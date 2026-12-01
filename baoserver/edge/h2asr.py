@@ -205,6 +205,7 @@ def respond_packets(pk, backend=None, min_bytes=MIN_AUDIO_BYTES, min_rms=MIN_OPU
         "reply_kind": rkind,
         "canned_asr": canned,
         "canned_value": cmd_val if canned else None,
+        "command_intent": ip.get("intent") if ip else None,
         "command_value": cmd_val,
         "recognized": recognized,
         "asr_engine": asr_meta.get("asr_engine"),

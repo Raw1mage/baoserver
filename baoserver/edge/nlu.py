@@ -5,52 +5,12 @@ import json
 import re
 
 from baoserver.agent.hook import utterance
+from baoserver.core.rules import parse_device_command, parse_volume_command
 from baoserver.edge import stubs
 from baoserver.edge.http1 import json_resp, route, shape
 
 HOOK = None  # set by baoserver.main
 LABEL_RX = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,40}$")
-_CN_DIGITS = {
-    "零": 0,
-    "〇": 0,
-    "一": 1,
-    "二": 2,
-    "兩": 2,
-    "两": 2,
-    "三": 3,
-    "四": 4,
-    "五": 5,
-    "六": 6,
-    "七": 7,
-    "八": 8,
-    "九": 9,
-    "十": 10,
-}
-_VOL_SET_RX = re.compile(
-    r"(?:音量|声音|聲音|volume)[\s,，]*(?:[调調设設开開改换換整定置了]{0,3}[到为為成至]?)[\s第]*"
-    r"(10|[0-9]|[零〇一二兩两三四五六七八九十])(?![0-9零〇一二兩两三四五六七八九十%％])",
-    re.IGNORECASE,
-)
-
-
-def parse_volume_command(text):
-    """Parse 音量 N (一..十 or 0..10) into a general_command/set_command Reply dict, or None."""
-    if not text:
-        return None
-    m = _VOL_SET_RX.search(text)
-    if not m:
-        return None
-    tok = m.group(1)
-    val = _CN_DIGITS[tok] if tok in _CN_DIGITS else int(tok)
-    if not (0 <= val <= 10):
-        return None
-    sval = str(val)
-    return {
-        "kind": "command",
-        "domain": "general_command",
-        "intent": "set_command",
-        "slots": {"command_value": [{"slot_type": "number", "text": sval, "value": sval}]},
-    }
 
 
 def build_intent_protocol(reply, sid, text=""):

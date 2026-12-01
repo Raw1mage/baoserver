@@ -35,9 +35,9 @@ class RuleTableHook:
                 return self._fix(rule["reply"])
         from baoserver.edge import nlu
 
-        vol = nlu.parse_volume_command(text)
-        if vol is not None:
-            return self._fix(vol)
+        cmd = nlu.parse_device_command(text)
+        if cmd is not None:
+            return self._fix(cmd)
         if utt.get("source") == "asr":
             return self._fix(self.t.get("asr_default", {"kind": "none"}))
         return {"kind": "none"}

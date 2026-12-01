@@ -18,6 +18,7 @@ ap.add_argument("--direct", action="store_true", help="LXC direct mode: 443 (fro
                 "8003 (h2tts plain), 80 (ota/media plain); verifies TLS against --ca")
 ap.add_argument("--target", default="127.0.0.1", help="target host for TCP connections")
 ap.add_argument("--no-spawn", action="store_true", help="test an already-running replica instead of spawning main.py")
+ap.add_argument("--server", choices=["replica", "baoserver"], default="replica", help="which server to spawn when --no-spawn is not set")
 ap.add_argument("--ca"); ap.add_argument("--tls-cert"); ap.add_argument("--tls-key")
 ap.add_argument("--media-host", default="192.168.50.10")
 a = ap.parse_args()
@@ -158,8 +159,19 @@ TYPES = {"object": dict, "array": list, "string": str, "integer": int, "number":
 def validate(s, v, path="$"):
     errs = []
     t = s.get("type")
-    if t and not isinstance(v, TYPES.get(t, object)) or (t in ("integer", "number") and isinstance(v, bool)):
-        return ["%s: type %s" % (path, t)]
+    if isinstance(t, list):
+        ok_t = any(
+            (v is None if x == "null" else (isinstance(v, TYPES.get(x, object)) and not (x in ("integer", "number") and isinstance(v, bool))))
+            for x in t
+        )
+        if not ok_t:
+            return ["%s: type %s" % (path, t)]
+    elif t:
+        if t == "null":
+            if v is not None:
+                return ["%s: type null" % path]
+        elif not isinstance(v, TYPES.get(t, object)) or (t in ("integer", "number") and isinstance(v, bool)):
+            return ["%s: type %s" % (path, t)]
     if "const" in s and v != s["const"]:
         errs.append("%s: const" % path)
     if "enum" in s and v not in s["enum"]:
@@ -379,24 +391,36 @@ def h2asr_replay(capture_rel, max_reply_s=2.0):
 proc = None
 if not a.no_spawn:
     logp = os.path.join(SCR, "vectors-replica.jsonl")
-    if MUX:
-        logp = os.path.join(SCR, "vectors-mux-replica.jsonl")
-        argv = ["--mux-port", str(MUX), "--bind", "0.0.0.0", "--media-host", a.media_host,
-                "--tls-cert", a.tls_cert, "--tls-key", a.tls_key]
+    if a.server == "baoserver":
+        cmd = [sys.executable, "-m", "baoserver", "--config", os.path.join(REPO, "baoserver/config/example.toml"), "--log", logp]
+        if MUX:
+            cmd += ["--mux-port", str(MUX), "--bind", "0.0.0.0", "--media-host", a.media_host]
+        else:
+            cmd += ["--base-port", str(B)]
+        if a.tls_cert and a.tls_key:
+            cmd += ["--tls-cert", a.tls_cert, "--tls-key", a.tls_key]
+        proc = subprocess.Popen(cmd, cwd=REPO, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     else:
-        cert = os.path.join(SCR, "certs", "h2asr.crt")
-        if not os.path.exists(cert):
-            sys.exit("h2asr cert missing (%s): run scripts/replica/run-m1.sh once" % cert)
-        argv = ["--base-port", str(B), "--media-host", "127.0.0.1", "--h2-cert", cert,
-                "--h2-key", os.path.join(SCR, "certs", "h2asr.key")]
-    proc = subprocess.Popen([sys.executable, os.path.join(REPO, "server/replica/main.py"), "--log", logp] + argv,
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if MUX:
+            logp = os.path.join(SCR, "vectors-mux-replica.jsonl")
+            argv = ["--mux-port", str(MUX), "--bind", "0.0.0.0", "--media-host", a.media_host,
+                    "--tls-cert", a.tls_cert, "--tls-key", a.tls_key]
+        else:
+            cert = os.path.join(SCR, "certs", "h2asr.crt")
+            if not os.path.exists(cert):
+                sys.exit("h2asr cert missing (%s): run scripts/replica/run-m1.sh once" % cert)
+            argv = ["--base-port", str(B), "--media-host", "127.0.0.1", "--h2-cert", cert,
+                    "--h2-key", os.path.join(SCR, "certs", "h2asr.key")]
+        proc = subprocess.Popen([sys.executable, os.path.join(REPO, "server/replica/main.py"), "--log", logp] + argv,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 results = []
 try:
     if proc:
         time.sleep(3.5)
     for tv in TV:
         if tv.get("mux_only") and not (MUX or DIRECT):
+            continue
+        if tv.get("baoserver_only") and not a.no_spawn and a.server != "baoserver":
             continue
         i, exp = tv["input"], tv["expected"]
         ep = i["endpoint"]

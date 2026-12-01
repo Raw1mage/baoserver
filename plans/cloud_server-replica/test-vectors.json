@@ -77,5 +77,47 @@
     "description": "h2asr captured 309 replay (voice attempt 5, user said '音量調到10'): real SenseVoice ASR recognizes '音量调到10。' and maps to value 10.",
     "input": {"endpoint": "h2asr-replay /streaming-asr", "capture_file": "work/recon/secret/device/r1-tts-fix-1-20261201T015533Z/raw/h2asr-conn-1796100264348.bin", "max_reply_s": 4.0},
     "expected": {"schema": "work/replica/schemas/h2asr-result.json", "body": {"asr_param": {"err_no": 0, "status": 3, "end_flag": 1, "pkg_type": "resource", "sid": "<echo>"}, "asr_content": {"nbest": ["音量调到10。"], "resource": "{\"code\":\"200\",\"sid\":\"<echo>\",\"domain\":\"general_command\",\"intent\":\"set_command\",\"slots\":{\"command_value\":[{\"slot_type\":\"number\",\"text\":\"10\",\"value\":\"10\"}]},\"answer\":{\"type\":\"T\",\"text\":\"\"}}"}}}
+  },
+  {
+    "id": "TV-14",
+    "baoserver_only": true,
+    "description": "W1a volume relative step ('調高兩格') produces general_command/up_command with command_value=2.",
+    "input": {"endpoint": "POST jp-ovs /intent/invoke", "form": {"text": "調高兩格", "intent": "[]", "params": "{}", "sid": "s-14", "sign": "x"}},
+    "expected": {"http": 200, "schema": "work/replica/schemas/intent-protocol.response.json", "body": {"code": "200", "sid": "s-14", "domain": "general_command", "english_domain": "general_command", "intent": "up_command", "slots": {"command_value": [{"slot_type": "number", "text": "2", "value": "2"}]}, "answer": {"type": "T", "text": "音量已调大"}}}
+  },
+  {
+    "id": "TV-15",
+    "baoserver_only": true,
+    "description": "W1a volume percent ('音量調到百分之五十') maps 50% -> level 5 on set_command.",
+    "input": {"endpoint": "POST jp-ovs /intent/invoke", "form": {"text": "音量調到百分之五十", "intent": "[]", "params": "{}", "sid": "s-15", "sign": "x"}},
+    "expected": {"http": 200, "schema": "work/replica/schemas/intent-protocol.response.json", "body": {"code": "200", "sid": "s-15", "domain": "general_command", "english_domain": "general_command", "intent": "set_command", "slots": {"command_value": [{"slot_type": "number", "text": "5", "value": "5"}]}, "answer": {"type": "T", "text": "音量调到五"}}}
+  },
+  {
+    "id": "TV-16",
+    "baoserver_only": true,
+    "description": "W1a volume mute ('靜音') produces general_command/mute with answer.text spoken by MuteVolume.",
+    "input": {"endpoint": "POST jp-ovs /intent/invoke", "form": {"text": "靜音", "intent": "[]", "params": "{}", "sid": "s-16", "sign": "x"}},
+    "expected": {"http": 200, "schema": "work/replica/schemas/intent-protocol.response.json", "body": {"code": "200", "sid": "s-16", "domain": "general_command", "english_domain": "general_command", "intent": "mute", "slots": {}, "answer": {"type": "T", "text": "已静音"}}}
+  },
+  {
+    "id": "TV-17",
+    "baoserver_only": true,
+    "description": "W1a bluetooth open ('打開藍牙') uses domain=general_command so h.java:124-128 dispatches to ah.java open_command.",
+    "input": {"endpoint": "POST jp-ovs /intent/invoke", "form": {"text": "打開藍牙", "intent": "[]", "params": "{}", "sid": "s-17", "sign": "x"}},
+    "expected": {"http": 200, "schema": "work/replica/schemas/intent-protocol.response.json", "body": {"code": "200", "sid": "s-17", "domain": "general_command", "english_domain": "general_command", "intent": "open_command", "slots": {}, "answer": {"type": "T", "text": "正在打开蓝牙"}}}
+  },
+  {
+    "id": "TV-18",
+    "baoserver_only": true,
+    "description": "W1a playback pause ('暫停') produces general_command/pause.",
+    "input": {"endpoint": "POST jp-ovs /intent/invoke", "form": {"text": "暫停", "intent": "[]", "params": "{}", "sid": "s-18", "sign": "x"}},
+    "expected": {"http": 200, "schema": "work/replica/schemas/intent-protocol.response.json", "body": {"code": "200", "sid": "s-18", "domain": "general_command", "english_domain": "general_command", "intent": "pause", "slots": {}, "answer": {"type": "T", "text": "已暂停"}}}
+  },
+  {
+    "id": "TV-19",
+    "baoserver_only": true,
+    "description": "W1a playback next ('下一首') produces general_command/next.",
+    "input": {"endpoint": "POST jp-ovs /intent/invoke", "form": {"text": "下一首", "intent": "[]", "params": "{}", "sid": "s-19", "sign": "x"}},
+    "expected": {"http": 200, "schema": "work/replica/schemas/intent-protocol.response.json", "body": {"code": "200", "sid": "s-19", "domain": "general_command", "english_domain": "general_command", "intent": "next", "slots": {}, "answer": {"type": "T", "text": "下一首"}}}
   }
 ]
