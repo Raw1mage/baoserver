@@ -14,6 +14,8 @@ ap.add_argument("--base-port", type=int, default=18120)
 ap.add_argument("--out", default=os.path.join(REPO, "work/replica/emu/vectors-receipt.json"))
 ap.add_argument("--mux-port", type=int, help="R1 single-port mode (DD-16): every vector goes to this port; TLS "
                 "hosts (jp-ovs, jp-xiaobaoapispeaker, jp-passport, jp-h2asr) use SNI and verify against --ca")
+ap.add_argument("--direct", action="store_true", help="LXC direct mode: 443 (front/h2asr TLS), 8888 (passport TLS), "
+                "8003 (h2tts plain), 80 (ota/media plain); verifies TLS against --ca")
 ap.add_argument("--target", default="127.0.0.1", help="target host for TCP connections")
 ap.add_argument("--no-spawn", action="store_true", help="test an already-running replica instead of spawning main.py")
 ap.add_argument("--ca"); ap.add_argument("--tls-cert"); ap.add_argument("--tls-key")
@@ -21,8 +23,18 @@ ap.add_argument("--media-host", default="192.168.50.10")
 a = ap.parse_args()
 B = a.base_port
 MUX = a.mux_port
+DIRECT = a.direct
 TGT = a.target
 TLS_HOSTS = {"jp-ovs.ainirobot.com", "jp-xiaobaoapispeaker.ainirobot.com", "jp-passport.ainirobot.com"}
+DIRECT_PORT = {
+    "jp-ovs.ainirobot.com": 443,
+    "jp-xiaobaoapispeaker.ainirobot.com": 443,
+    "jp-h2asr.ainirobot.com": 443,
+    "jp-passport.ainirobot.com": 8888,
+    "jp-h2tts.ainirobot.com": 8003,
+    "xb.asr.ainirobot.com": 8003,
+    "jp-api.update.ainirobot.com": 80,
+}
 
 
 def vctx(alpn):
@@ -33,7 +45,7 @@ TV = json.load(open(os.path.join(REPO, "plans/cloud_server-replica/test-vectors.
 
 
 def rebase(s):
-    if MUX:  # device-side media URL: http://<front>/ainirobot/... (portproxy :80)
+    if MUX or DIRECT:  # device-side media URL: http://<front>/ainirobot/... (portproxy or direct :80)
         s = re.sub(r"<replica-host>:8125", a.media_host, s)
     return re.sub(r":812([0-7])\b", lambda m: ":%d" % (B + int(m.group(1))), s)
 
@@ -161,12 +173,13 @@ def validate(s, v, path="$"):
 
 
 def http(method, role_off, host, path, form=None, query=None, alpn_offer=None):
-    if MUX:
+    if MUX or DIRECT:
         import http.client
+        port = MUX if MUX else DIRECT_PORT[host]
         p = path + ("?" + urllib.parse.urlencode(query) if query else "")
         data = urllib.parse.urlencode(form).encode() if form is not None else None
-        c = http.client.HTTPConnection(host, MUX, timeout=5)
-        raw = socket.create_connection((TGT, MUX), timeout=5)
+        c = http.client.HTTPConnection(host, port, timeout=5)
+        raw = socket.create_connection((TGT, port), timeout=5)
         negotiated_alpn = None
         if host in TLS_HOSTS:
             c.sock = vctx(alpn_offer or ["http/1.1"]).wrap_socket(raw, server_hostname=host)
@@ -219,12 +232,13 @@ def h2asr_session(sid, duplex=False):
     split_at = len(blob) // 2
     p1 = pkt({"sid": sid, "idx": 1, "protocol": "309"}, blob[:split_at])
     p2 = pkt({"sid": sid, "idx": -2, "protocol": "309"}, blob[split_at:])
-    if MUX:
+    if MUX or DIRECT:
         ctx = vctx(["h2"])
     else:
         ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
         ctx.set_alpn_protocols(["h2"])
-    s = ctx.wrap_socket(socket.create_connection((TGT, MUX or B + 4), timeout=5),
+    h2_port = MUX or (443 if DIRECT else B + 4)
+    s = ctx.wrap_socket(socket.create_connection((TGT, h2_port), timeout=5),
                         server_hostname="jp-h2asr.ainirobot.com")
     c = h2.connection.H2Connection(h2.config.H2Configuration(client_side=True, header_encoding="utf-8"))
     c.initiate_connection()
@@ -306,12 +320,13 @@ def h2asr_replay(capture_rel, max_reply_s=2.0):
     last_hdr = parse_hdr(chunks[-1])
     sid = str(first_hdr["sid"])
     assert isinstance(last_hdr.get("idx"), str) and int(last_hdr["idx"]) <= 0, "last frame idx not negative string"
-    if MUX:
+    if MUX or DIRECT:
         ctx = vctx(["h2"])
     else:
         ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
         ctx.set_alpn_protocols(["h2"])
-    s = ctx.wrap_socket(socket.create_connection((TGT, MUX or B + 4), timeout=5),
+    h2_port = MUX or (443 if DIRECT else B + 4)
+    s = ctx.wrap_socket(socket.create_connection((TGT, h2_port), timeout=5),
                         server_hostname="jp-h2asr.ainirobot.com")
     c = h2.connection.H2Connection(h2.config.H2Configuration(client_side=True, header_encoding="utf-8"))
     c.initiate_connection()
@@ -381,7 +396,7 @@ try:
     if proc:
         time.sleep(3.5)
     for tv in TV:
-        if tv.get("mux_only") and not MUX:
+        if tv.get("mux_only") and not (MUX or DIRECT):
             continue
         i, exp = tv["input"], tv["expected"]
         ep = i["endpoint"]

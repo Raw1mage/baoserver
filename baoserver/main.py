@@ -179,6 +179,10 @@ def start_server(cfg: BaoConfig):
         canned_fallback=cfg.stt.canned_fallback,
         tts_speed=cfg.tts.speed,
         rules_path=rt.path,
+        tts_model_dir=cfg.tts.model_dir,
+        asr_model_dir=cfg.stt.model_dir,
+        tts_python=cfg.tts.python_bin,
+        asr_python=cfg.stt.python_bin,
     )
     h2tts.BACKEND = backend
     tracker = HealthTracker(cfg, backend=backend)

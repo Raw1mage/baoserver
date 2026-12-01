@@ -151,12 +151,16 @@ class DeviceConfig:
 class SttConfig:
     provider: str = "sensevoice_local"
     canned_fallback: bool = False
+    model_dir: str = ""
+    python_bin: str = ""
 
 
 @dataclass
 class TtsConfig:
     provider: str = "sherpa_local"
     speed: float | None = None
+    model_dir: str = ""
+    python_bin: str = ""
 
 
 @dataclass
@@ -259,12 +263,20 @@ def load_config(config_path: str | None = None, *, require_config: bool = True) 
         cfg.stt.provider = str(sttsec["provider"]).strip()
     if "canned_fallback" in sttsec:
         cfg.stt.canned_fallback = bool(sttsec["canned_fallback"])
+    if sttsec.get("model_dir"):
+        cfg.stt.model_dir = _resolve_path(base_dir, str(sttsec["model_dir"]))
+    if sttsec.get("python_bin"):
+        cfg.stt.python_bin = _resolve_path(base_dir, str(sttsec["python_bin"]))
 
     ttssec = data.get("tts") or {}
     if ttssec.get("provider"):
         cfg.tts.provider = str(ttssec["provider"]).strip()
     if ttssec.get("speed") is not None:
         cfg.tts.speed = float(ttssec["speed"])
+    if ttssec.get("model_dir"):
+        cfg.tts.model_dir = _resolve_path(base_dir, str(ttssec["model_dir"]))
+    if ttssec.get("python_bin"):
+        cfg.tts.python_bin = _resolve_path(base_dir, str(ttssec["python_bin"]))
 
     asec = data.get("agent") or {}
     if asec.get("adapter"):

@@ -1,0 +1,50 @@
+# Production configuration template for baoserver on CT 510 (192.168.50.12).
+# Install at /etc/baoserver/baoserver.toml (0640 root:baoserver).
+
+[listen]
+mode = "direct"
+direct = ["0.0.0.0:443", "0.0.0.0:80", "0.0.0.0:8888", "0.0.0.0:8003"]
+h2_sni = ["jp-h2asr.ainirobot.com"]
+
+[tls]
+cert_file = "/etc/baoserver/tls/leaf-chain.pem"
+key_file = "/etc/baoserver/tls/leaf.key"
+
+[media]
+host = "192.168.50.12"
+dir = "/srv/baoserver/media"
+
+[device]
+default_id = "bao-01"
+locale = "zh-TW"
+
+[stt]
+provider = "sensevoice_local"
+canned_fallback = false
+model_dir = "/srv/baoserver/models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17"
+python_bin = "/opt/baoserver/venv/bin/python"
+
+[tts]
+provider = "sherpa_local"
+speed = 1.25
+model_dir = "/srv/baoserver/models/vits-icefall-zh-aishell3"
+python_bin = "/opt/baoserver/venv/bin/python"
+
+[agent]
+adapter = "rules"
+rules_file = "/etc/baoserver/rules.json"
+deadline_ms = 4500
+session_idle_s = 120
+
+[log]
+dir = "/srv/baoserver/log"
+scrub = true
+transcripts = false
+
+[health]
+enabled = true
+bind = "127.0.0.1"
+port = 8121
+probe_interval_s = 300
+probe_max_age_s = 600
+cert_warn_days = 30

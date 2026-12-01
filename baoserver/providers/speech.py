@@ -7,6 +7,7 @@ import math
 import os
 import struct
 import subprocess
+import sys
 import threading
 import time
 
@@ -18,6 +19,19 @@ MODEL_DIR = os.path.expanduser("~/.local/share/baobao-models/vits-icefall-zh-ais
 ASR_MODEL_DIR = os.path.expanduser(
     "~/.local/share/baobao-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17"
 )
+
+
+def _resolve_speech_python(explicit: str = "") -> str:
+    if explicit:
+        return explicit
+    env_py = os.environ.get("BAOSERVER_SPEECH_PYTHON", "").strip()
+    if env_py:
+        return env_py
+    try:
+        import sherpa_onnx  # noqa: F401
+        return sys.executable
+    except ImportError:
+        return VENV_PY
 
 _TTS_WORKER_SCRIPT = r"""
 import base64, json, os, sys
@@ -209,9 +223,21 @@ class LocalSpeechBackend(SpeechBackend):
         canned_fallback=None,
         tts_speed=None,
         rules_path=DEFAULT_RULES_PATH,
+        tts_model_dir="",
+        asr_model_dir="",
+        tts_python="",
+        asr_python="",
     ):
         self.asr_text = asr_text
         self.tts_speed = resolve_tts_speed(tts_speed, rules_path)
+        self.tts_model_dir = (
+            tts_model_dir or os.environ.get("BAOSERVER_TTS_MODEL_DIR", "").strip() or MODEL_DIR
+        )
+        self.asr_model_dir = (
+            asr_model_dir or os.environ.get("BAOSERVER_ASR_MODEL_DIR", "").strip() or ASR_MODEL_DIR
+        )
+        self.tts_python = _resolve_speech_python(tts_python)
+        self.asr_python = _resolve_speech_python(asr_python)
         if canned_fallback is None:
             canned_fallback = os.environ.get("REPLICA_ASR_CANNED_FALLBACK", "").lower() in (
                 "1",
@@ -225,15 +251,15 @@ class LocalSpeechBackend(SpeechBackend):
         self._worker_failed = False
         self._pcm_cache = {}
         self._tts_cache = {}
-        self._has_sherpa = os.path.isfile(VENV_PY) and os.path.isfile(
-            os.path.join(MODEL_DIR, "model.onnx")
+        self._has_sherpa = os.path.isfile(self.tts_python) and os.path.isfile(
+            os.path.join(self.tts_model_dir, "model.onnx")
         )
         self._asr_lock = threading.Lock()
         self._asr_proc = None
         self._asr_ready = False
         self._asr_failed = False
-        self._has_asr = os.path.isfile(VENV_PY) and os.path.isfile(
-            os.path.join(ASR_MODEL_DIR, "model.int8.onnx")
+        self._has_asr = os.path.isfile(self.asr_python) and os.path.isfile(
+            os.path.join(self.asr_model_dir, "model.int8.onnx")
         )
         if self._has_sherpa:
             self._spawn_worker()
@@ -246,7 +272,7 @@ class LocalSpeechBackend(SpeechBackend):
     def _spawn_worker(self):
         try:
             self._proc = subprocess.Popen(
-                [VENV_PY, "-c", _TTS_WORKER_SCRIPT, MODEL_DIR],
+                [self.tts_python, "-c", _TTS_WORKER_SCRIPT, self.tts_model_dir],
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
@@ -353,7 +379,7 @@ class LocalSpeechBackend(SpeechBackend):
     def _spawn_asr_worker(self):
         try:
             self._asr_proc = subprocess.Popen(
-                [VENV_PY, "-c", _ASR_WORKER_SCRIPT, ASR_MODEL_DIR],
+                [self.asr_python, "-c", _ASR_WORKER_SCRIPT, self.asr_model_dir],
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,

@@ -52,27 +52,23 @@
 
 ## P4. Deploy on CT 510 + cutover B
 
-- [ ] 4.1 G-PVE: done (CT 510 `baoserver`, 192.168.50.12, router lease and DNS name `baoserver`, 4 cores / 3 GiB, rootfs local-lvm 16G, mp0 local-lvm 10G at `/srv/baoserver`) — artifact: none (recorded approval)
-- [ ] 4.2 LXC provisioning:
+- [x] 4.1 G-PVE: done (CT 510 `baoserver`, 192.168.50.12, router lease and DNS name `baoserver`, 4 cores / 3 GiB, rootfs local-lvm 16G, mp0 local-lvm 10G at `/srv/baoserver`) — artifact: none (recorded approval)
+- [x] 4.2 LXC provisioning:
   - user `baoserver`
   - venv at `/opt/baoserver`
-  - remove `exim4`
-  - models staged through `rawdb`, then copied into `/srv/baoserver/models/`, never through PVE `/`; the transfer path is agreed with wuyangadmin
+  - remove `exim4` (exim4 absent; postfix purged so port 25 closed)
+  - models staged directly from WSL into `/srv/baoserver/models/` (on CT `mp0` `local-lvm`, never PVE `/`; officer decision in `B4-baoserver-P4-deploy-cutover`, replacing `rawdb` staging)
   - artifact: deploy/lxc/README.md
-- [ ] 4.3 systemd unit (non-root, `AmbientCapabilities=CAP_NET_BIND_SERVICE`, four direct listeners 443/80/8888/8003 plus admin 8121), logrotate for `/srv/baoserver/log`, health timer (design §13) — artifact: deploy/systemd/baoserver.service, deploy/logrotate/baoserver
-- [ ] 4.4 Place the secrets at runtime under `/etc/baoserver/` (`gcp-sa.json`, tokens, `weather.key`, TLS leaf; mode 0640 root:baoserver). `leak_guard.py` must report 0 hits over the repo — artifact: work/baoserver/P4/leak-guard.txt
-- [ ] 4.5 G-DEV cutover B: repoint the speaker `/system/etc/hosts` from `.10` to `192.168.50.12` with a fail-closed `r1-step2.sh` variant (`R1S2_MODE=repoint` or `scripts/device/hosts-repoint.sh`, design §11):
+- [x] 4.3 systemd unit (non-root, `AmbientCapabilities=CAP_NET_BIND_SERVICE`, four direct listeners 443/80/8888/8003 plus admin 8121), logrotate for `/srv/baoserver/log` (`HealthTracker` built-in periodic probes; separate timer not added) — artifact: deploy/systemd/baoserver.service, deploy/logrotate/baoserver, deploy/baoserver.toml.example
+- [x] 4.4 Place the secrets at runtime under `/etc/baoserver/` (TLS leaf/key + config/rules; mode 0640 root:baoserver; `gcp-sa.json` and `weather.key` deferred to P1/P3 per B4 scope). `leak_guard.py` reports 0 hits over the repo — artifact: work/baoserver/P4/leak-guard.txt
+- [x] 4.5 G-DEV cutover B: repoint the speaker `/system/etc/hosts` from `.10` to `192.168.50.12` with a fail-closed `scripts/device/hosts-repoint.sh` (design §11):
   - Preflight expects the `.10` hosts and our CA present.
   - Back up to `/data/local/baobao-failover/pre-112/hosts`.
   - A trap rollback restores the `.10` file.
   - Add a ledger entry in `docs/device-access.md` §3.
   - Emergency path A (Windows portproxy, run by the user) is documented, not executed.
-  - artifact: work/device/hosts-repoint-<UTC>/result.json
-- [ ] **P4 live acceptance**: with the WSL replica stopped and the Windows portproxy unused, the speaker completes the P3 scenario through the LXC on its direct listeners.
-  - `systemctl restart baoserver` and an LXC reboot: the speaker works again within 60 s, with no device change.
-  - `/readyz` is green.
-  - A dry run of the emergency rollback with `ROLLBACK=1` restores the `.10` hosts, then the repoint is re-applied.
-  - artifact: work/baoserver/P4/receipt.json
+  - artifact: work/device/hosts-repoint-20261201T102321Z/result.json
+- [ ] **P4 live acceptance**: with the WSL replica stopped and the Windows portproxy unused, P0-behaviour cutover on CT 510 verified (SenseVoice ASR + sherpa TTS `tts_speed=1.25` + volume 5→3 + `systemctl restart` + `sudo reboot` recovery ≤ 10 s + `/readyz` green — receipt: `work/baoserver/P4/receipt.json`); remaining P3 scenario and `ROLLBACK=1` dry-run deferred until P1–P3 land — artifact: work/baoserver/P4/receipt.json
 
 ## P5. Agent `cmsai_hook`: generic CMSAI plugin-hook binding (LAST; blocked on G-EXT)
 

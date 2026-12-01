@@ -13,7 +13,18 @@ import os, re, sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SECRET_DIR = os.path.join(REPO, "work", "recon", "secret")
-DEFAULT_TARGETS = ["server", "scripts/replica", "work/replica", "work/device", "plans/cloud_server-replica"]
+DEFAULT_TARGETS = [
+    "server",
+    "baoserver",
+    "deploy",
+    "scripts/replica",
+    "scripts/device",
+    "work/replica",
+    "work/baoserver",
+    "work/device",
+    "plans/cloud_server-replica",
+    "plans/baoserver",
+]
 QUERY_KEY_RX = re.compile(r"[?&](access_token|open_id|device_id|miot_key|sign|lat|lng)=([^&\s\"'`]+)")
 PLACEHOLDER_RX = re.compile(r"^<[^<>]+>$")
 
