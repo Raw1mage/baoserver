@@ -152,6 +152,7 @@ def result_json(sid, ip, nbest_text):
 
 def respond_packets(pk, backend=None, min_bytes=MIN_AUDIO_BYTES, min_rms=MIN_OPUS_RMS):
     """-> (result dict, scrubbed summary)."""
+    t_end = time.monotonic()
     hdr = next((p["header"] for p in pk if isinstance(p.get("header"), dict)), {}) or {}
     sid = str(hdr.get("sid") or "")
     ptc = str(hdr.get("protocol") or hdr.get("ptc") or "")
@@ -170,6 +171,8 @@ def respond_packets(pk, backend=None, min_bytes=MIN_AUDIO_BYTES, min_rms=MIN_OPU
     turn_id = None
     turn_status = None
     agent_adapter = None
+    agent_deadline = False
+    replayed = False
     if opus is not None:
         non_silent = ast["audio_bytes"] >= min_bytes and opus["audio_rms"] >= min_rms
         gate_desc = "opus_rms>=%.1f (bytes>=%d)" % (min_rms, min_bytes)
@@ -193,17 +196,21 @@ def respond_packets(pk, backend=None, min_bytes=MIN_AUDIO_BYTES, min_rms=MIN_OPU
             audio_ms = int(round(float(opus.get("audio_duration_s") or 0.0) * 1000)) if opus else 0
             stt_prov = str(asr_meta.get("asr_engine") or "")
             try:
+                elapsed_ms = int(round(max(0.0, (time.monotonic() - t_end) * 1000.0)))
                 ip, turn_meta = nlu.dispatch_turn(
                     sid=sid,
                     source="asr",
                     text=text,
                     stt_provider=stt_prov,
                     audio_ms=audio_ms,
+                    elapsed_ms=elapsed_ms,
                 )
                 rkind = turn_meta.get("reply_kind")
                 turn_id = turn_meta.get("turn_id")
                 turn_status = turn_meta.get("turn_status")
                 agent_adapter = turn_meta.get("agent_adapter")
+                agent_deadline = bool(turn_meta.get("agent_deadline"))
+                replayed = bool(turn_meta.get("replayed"))
             except AgentError as exc:
                 rkind = "agent_error"
                 agent_adapter = exc.adapter or "unknown"
@@ -243,6 +250,8 @@ def respond_packets(pk, backend=None, min_bytes=MIN_AUDIO_BYTES, min_rms=MIN_OPU
         "turn_id": turn_id,
         "turn_status": turn_status,
         "agent_adapter": agent_adapter,
+        "agent_deadline": agent_deadline,
+        "replayed": replayed,
         "canned_asr": canned,
         "canned_value": cmd_val if canned else None,
         "command_intent": ip.get("intent") if ip else None,

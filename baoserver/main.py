@@ -28,6 +28,7 @@ from baoserver.core.config import (
     load_config,
     parse_host_port,
 )
+from baoserver.core.conversation import ConversationManager
 from baoserver.core.mapper import DEFAULT_MAPPER
 from baoserver.core.turns import TurnStore
 from baoserver.edge import h2asr, h2tts, http1, mux, nlu, stubs  # noqa: F401 (registers routes)
@@ -182,12 +183,21 @@ def start_server(cfg: BaoConfig):
         ttl_s=cfg.agent.turn_ttl_s,
         max_entries=cfg.agent.turn_max_entries,
     )
+    conversation = ConversationManager(
+        final_time_out_ms=cfg.device.final_time_out_ms,
+        send_margin_ms=cfg.device.send_margin_ms,
+        late_capture_timeout_s=cfg.device.late_capture_timeout_s,
+        late_ttl_s=cfg.device.late_ttl_s,
+        max_history_turns=cfg.device.max_history_turns,
+        session_idle_s=float(cfg.agent.session_idle_s),
+    )
     nlu.configure(
         agent=agent,
         turn_store=turn_store,
+        conversation=conversation,
         mapper=DEFAULT_MAPPER,
         hook=nlu.AgentHookBridge(agent),
-        deadline_ms=cfg.agent.deadline_ms,
+        deadline_ms=conversation.compute_deadline_ms(),
         device_id=cfg.device.default_id,
         locale=cfg.device.locale,
     )
@@ -286,6 +296,7 @@ def start_server(cfg: BaoConfig):
         "tts_provider": tts_provider,
         "agent": agent,
         "turn_store": turn_store,
+        "conversation": conversation,
         "tracker": tracker,
         "listeners": listeners,
         "health_srv": health_srv,

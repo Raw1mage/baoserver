@@ -132,14 +132,18 @@ class HealthTracker:
         except Exception as e:
             stt_err = f"{type(e).__name__}: {str(e)[:120]}"
 
-        # 3. Agent probe: verify rule table / hook callable
+        # 3. Agent probe: verify rule table / agent readiness
         agent_err = None
         try:
             from baoserver.edge import nlu
 
-            if nlu.HOOK is None:
+            if nlu.AGENT is not None:
+                ok, detail = nlu.AGENT.probe()
+                if not ok:
+                    raise RuntimeError(detail or "agent probe failed")
+            elif nlu.HOOK is None:
                 raise RuntimeError("agent hook not initialized")
-            if hasattr(nlu.HOOK, "t") and not isinstance(nlu.HOOK.t, dict):
+            elif hasattr(nlu.HOOK, "t") and not isinstance(nlu.HOOK.t, dict):
                 raise RuntimeError("rules table invalid")
         except Exception as e:
             agent_err = f"{type(e).__name__}: {str(e)[:120]}"

@@ -38,6 +38,15 @@ class ConfigLoaderTest(unittest.TestCase):
         self.assertEqual(cfg.agent.echo_prefix, "")
         self.assertEqual(cfg.agent.turn_ttl_s, 600.0)
         self.assertEqual(cfg.agent.turn_max_entries, 1024)
+        self.assertEqual(cfg.device.final_time_out_ms, 12000)
+        self.assertEqual(cfg.device.send_margin_ms, 1200)
+        self.assertEqual(cfg.device.late_ttl_s, 600.0)
+        self.assertEqual(cfg.tts.transport, "cmsgw_relay")
+        self.assertEqual(cfg.cmsgw.token_file, "/etc/baoserver/cmsgw.token")
+        self.assertEqual(cfg.weather.api_key_file, "/etc/baoserver/weather.key")
+        self.assertEqual(cfg.llm_direct.api, "vertex")
+        self.assertEqual(cfg.llm_direct.model, "gemini-3-flash-preview")
+        self.assertEqual(cfg.llm_direct.location, "global")
 
     def test_missing_required_config_raises(self):
         with self.assertRaises(ConfigError):

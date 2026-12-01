@@ -4,12 +4,16 @@ from __future__ import annotations
 from baoserver.agent.base import AgentError, BaseAgent, HttpAgent, RulesAgent
 from baoserver.agent.echo import EchoAgent
 from baoserver.agent.hook import RuleTableHook
+from baoserver.agent.llm_direct import LlmDirectAgent
+from baoserver.agent.tools.weather import CwaWeatherTool
 from baoserver.core.config import BaoConfig, DEFAULT_RULES_PATH
+from baoserver.providers.vertex_transport import PINNED_GCP_PROJECT, VertexGenerateContentClient, VertexTransportError
 
 AGENT_ADAPTERS: dict[str, type[BaseAgent]] = {
     "rules": RulesAgent,
     "echo": EchoAgent,
     "http": HttpAgent,
+    "llm_direct": LlmDirectAgent,
 }
 
 
@@ -35,9 +39,49 @@ def build_agent(
         )
     if adapter == "http":
         return HttpAgent(cfg.agent.hook_url)
+    if adapter == "llm_direct":
+        api = (cfg.llm_direct.api or "vertex").strip().lower()
+        vertex_client = None
+        if api == "vertex":
+            try:
+                vertex_client = VertexGenerateContentClient(
+                    mode="cmsgw_relay",
+                    base_url=cfg.cmsgw.base_url,
+                    endpoint_template=cfg.cmsgw.endpoint_template,
+                    token_file=cfg.cmsgw.token_file,
+                    project=PINNED_GCP_PROJECT,
+                    location=cfg.llm_direct.location or "global",
+                    model=cfg.llm_direct.model or "gemini-3-flash-preview",
+                    timeout_s=cfg.llm_direct.timeout_s or cfg.cmsgw.timeout_s,
+                    max_response_bytes=cfg.cmsgw.max_response_bytes,
+                )
+            except VertexTransportError as exc:
+                raise AgentError(exc.code, str(exc), adapter="llm_direct") from exc
+        weather_tool = CwaWeatherTool(
+            key_file=cfg.weather.api_key_file,
+            timeout_s=cfg.weather.timeout_s,
+            cache_ttl_s=cfg.weather.cache_ttl_s,
+        )
+        return LlmDirectAgent(
+            api=api,
+            vertex_client=vertex_client,
+            location=cfg.llm_direct.location or "global",
+            model=cfg.llm_direct.model or "gemini-3-flash-preview",
+            system_prompt=cfg.llm_direct.system_prompt,
+            max_tool_rounds=cfg.llm_direct.max_tool_rounds,
+            timeout_s=cfg.llm_direct.timeout_s,
+            fast_path_rules=cfg.llm_direct.fast_path_rules,
+            rules_engine=engine,
+            rules_path=rules_path,
+            media_base=media_base,
+            weather_tool=weather_tool,
+            openai_base_url=cfg.llm_direct.openai_base_url,
+            openai_api_key_file=cfg.llm_direct.openai_api_key_file,
+            openai_model=cfg.llm_direct.openai_model,
+        )
     raise AgentError(
         "unknown_adapter",
-        f"unknown agent.adapter {cfg.agent.adapter!r}; expected one of ['rules', 'echo']",
+        f"unknown agent.adapter {cfg.agent.adapter!r}; expected one of {sorted(AGENT_ADAPTERS)}",
         adapter=adapter or "unknown",
     )
 
@@ -48,6 +92,7 @@ __all__ = [
     "BaseAgent",
     "EchoAgent",
     "HttpAgent",
+    "LlmDirectAgent",
     "RulesAgent",
     "build_agent",
 ]

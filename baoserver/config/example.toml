@@ -23,6 +23,23 @@ dir = "../../work/replica/media"
 [device]
 default_id = "bao-01"
 locale = "zh-TW"
+final_time_out_ms = 12000
+send_margin_ms = 1200
+late_ttl_s = 600.0
+late_capture_timeout_s = 30.0
+max_history_turns = 6
+
+[cmsgw]
+base_url = ""
+token_file = "/etc/baoserver/cmsgw.token"
+endpoint_template = "{base_url}/v1/vertex/locations/{location}/models/{model}:generateContent"
+pinned_account_id = "gemini-cli-subscription-raw-sob-com-tw--b0b"
+timeout_s = 30.0
+max_response_bytes = 16777216
+
+[weather]
+api_key_file = "/etc/baoserver/weather.key"
+cache_ttl_s = 900.0
 
 [gcp]
 sa_file = "/etc/baoserver/gcp-sa.json"
@@ -35,6 +52,7 @@ canned_fallback = false
 
 [tts]
 provider = "sherpa_vits"
+transport = "cmsgw_relay" # "cmsgw_relay" | "vertex_sa"
 speed = 1.25
 project = "project-79748e66-c07c-48d1-b0b"
 location = "us-central1"
@@ -47,13 +65,24 @@ cache_max_chars = 40
 header_per_chunk = true
 
 [agent]
-adapter = "rules"        # "rules" | "echo"
+adapter = "rules"        # "rules" | "echo" | "llm_direct"
 rules_file = "rules.json"
 echo_prefix = ""
 deadline_ms = 4500
 session_idle_s = 120
 turn_ttl_s = 600.0
 turn_max_entries = 1024
+
+[llm_direct]
+api = "vertex"           # "vertex" | "openai"
+model = "gemini-3-flash-preview"
+location = "global"
+system_prompt = ""
+max_tool_rounds = 1
+timeout_s = 30.0
+fast_path_rules = false
+openai_base_url = ""
+openai_api_key_file = "/etc/baoserver/llm.key"
 
 [log]
 dir = "../../work/baoserver/logs"

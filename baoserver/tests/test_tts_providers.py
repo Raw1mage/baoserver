@@ -7,6 +7,7 @@ import json
 import math
 import os
 import struct
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -277,6 +278,112 @@ class VertexGeminiTtsTest(unittest.TestCase):
             self.assertTrue(res.ok)
             self.assertEqual(call_count["tts"], 2)
 
+    def test_vertex_gemini_cmsgw_relay_mode_no_sa_or_cryptography_needed(self):
+        from baoserver.providers.vertex_transport import VertexGenerateContentClient
+
+        with tempfile.TemporaryDirectory() as td:
+            tok_path = os.path.join(td, "cmsgw.token")
+            with open(tok_path, "w", encoding="utf-8") as f:
+                f.write("cmsgw-tts-token-001\n")
+            os.chmod(tok_path, 0o600)
+
+            pcm24 = _make_sine_pcm(24000, duration_s=0.30, freq=587.33)
+            b64_pcm = base64.b64encode(pcm24).decode("ascii")
+            calls = []
+
+            def fake_relay_post(url, body, headers, timeout_s, max_bytes):
+                calls.append((url, body, headers, timeout_s, max_bytes))
+                return 200, json.dumps(
+                    {
+                        "candidates": [
+                            {
+                                "content": {
+                                    "parts": [
+                                        {
+                                            "inlineData": {
+                                                "mimeType": "audio/L16;codec=pcm;rate=24000",
+                                                "data": b64_pcm,
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        ]
+                    }
+                ).encode("utf-8")
+
+            client = VertexGenerateContentClient(
+                mode="cmsgw_relay",
+                base_url="https://cmsgw.local:8443",
+                token_file=tok_path,
+                location="us-central1",
+                model="gemini-2.5-flash-preview-tts",
+                timeout_s=15.0,
+                http_post=fake_relay_post,
+            )
+
+            # Force cryptography unavailable to prove cmsgw_relay never touches RS256/cryptography or gcp_sa_file
+            with mock.patch.dict("sys.modules", {"cryptography": None}):
+                prov = VertexGeminiTtsProvider(
+                    transport="cmsgw_relay",
+                    location="us-central1",
+                    model="gemini-2.5-flash-preview-tts",
+                    voice="Kore",
+                    timeout_s=9.0,
+                    gcp_sa_file="/nonexistent/gcp-sa.json",
+                    vertex_client=client,
+                )
+                blob, meta = prov.synthesize_tts("今天天氣很好", {"aue": "2"})
+
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(
+                calls[0][0],
+                "https://cmsgw.local:8443/v1/vertex/locations/us-central1/models/gemini-2.5-flash-preview-tts:generateContent",
+            )
+            self.assertEqual(calls[0][2]["Authorization"], "Bearer cmsgw-tts-token-001")
+            self.assertEqual(blob[:4], KRATOS_HEADER)
+            frames = parse_kratos_frames(blob)
+            self.assertTrue(all(1 <= plen <= MAX_TTS_PACKET_BYTES for plen, _, _ in frames))
+            self.assertEqual(meta["tts_provider"], "vertex_gemini")
+            self.assertEqual(meta["tts_source_format"], "pcm24k")
+
+            # Verify cmsgw_relay error maps cleanly to TtsProviderError with no fallback
+            def failing_relay_post(url, body, headers, timeout_s, max_bytes):
+                del url, body, headers, timeout_s, max_bytes
+                return 429, b'{"error":"rate_limited"}'
+
+            bad_client = VertexGenerateContentClient(
+                mode="cmsgw_relay",
+                base_url="https://cmsgw.local:8443",
+                token_file=tok_path,
+                location="global",
+                model="gemini-2.5-pro-preview-tts",
+                http_post=failing_relay_post,
+            )
+            prov_err = VertexGeminiTtsProvider(
+                transport="cmsgw_relay",
+                location="global",
+                model="gemini-2.5-pro-preview-tts",
+                gcp_sa_file="/nonexistent/gcp-sa.json",
+                vertex_client=bad_client,
+            )
+            with self.assertRaises(TtsProviderError) as ctx_429:
+                prov_err.synthesize_pcm("限流測試")
+            self.assertEqual(ctx_429.exception.code, "http_429")
+            self.assertEqual(ctx_429.exception.http_status, 429)
+
+            # Verify registry wiring builds cmsgw_relay mode from BaoConfig
+            cfg = BaoConfig()
+            cfg.tts.provider = "vertex_gemini"
+            cfg.tts.transport = "cmsgw_relay"
+            cfg.tts.gcp_sa_file = "/nonexistent/gcp-sa.json"
+            cfg.cmsgw.base_url = "https://cmsgw.local:8443"
+            cfg.cmsgw.token_file = tok_path
+            p_cfg = build_tts_provider(cfg)
+            self.assertIsInstance(p_cfg, VertexGeminiTtsProvider)
+            self.assertEqual(p_cfg.transport, "cmsgw_relay")
+            self.assertIn("cmsgw.local:8443", p_cfg.endpoint_url())
+
 
 class SherpaVitsAndRegistryTest(unittest.TestCase):
     def test_sherpa_vits_mocked_worker_and_strict_no_fallback(self):
@@ -311,6 +418,13 @@ class SherpaVitsAndRegistryTest(unittest.TestCase):
                     self.stdout = io.StringIO("".join(resp_lines))
                     self._rc = None
 
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *args):
+                    self.terminate()
+                    return False
+
                 def poll(self):
                     return self._rc
 
@@ -321,7 +435,14 @@ class SherpaVitsAndRegistryTest(unittest.TestCase):
                     del timeout
                     return 0
 
-            with mock.patch("subprocess.Popen", return_value=FakeProc()):
+            real_popen = subprocess.Popen
+
+            def _fake_popen(cmd, *args, **kwargs):
+                if isinstance(cmd, (list, tuple)) and cmd and cmd[0] == py_fake:
+                    return FakeProc()
+                return real_popen(cmd, *args, **kwargs)
+
+            with mock.patch("subprocess.Popen", side_effect=_fake_popen):
                 prov = SherpaVitsTtsProvider(
                     tts_speed=1.25,
                     model_dir=td,

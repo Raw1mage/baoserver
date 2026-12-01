@@ -1,0 +1,868 @@
+"""LlmDirectAgent: Vertex Gemini (cmsgw Mode A) + OpenAI-compatible agent adapter (P3.1, D-11..D-13)."""
+from __future__ import annotations
+
+import http.client
+import json
+import os
+import re
+import socket
+import threading
+import urllib.error
+import urllib.parse
+import urllib.request
+from typing import Any, Callable
+
+from baoserver.agent.base import AgentError, BaseAgent, RulesAgent
+from baoserver.agent.hook import RuleTableHook
+from baoserver.agent.tools.weather import (
+    CwaWeatherTool,
+    DEFAULT_WEATHER_KEY_FILE,
+    GET_WEATHER_DECLARATION,
+    WeatherToolError,
+)
+from baoserver.core.config import (
+    ConfigError,
+    DEFAULT_RULES_PATH,
+    SecretPermissionError,
+    check_secret_file,
+)
+from baoserver.core.mapper import FREEFORM_DOMAIN, FREEFORM_INTENT
+from baoserver.core.turns import (
+    CommandAction,
+    MAX_SPEAK_TEXT_CHARS,
+    TurnReply,
+    TurnRequest,
+)
+from baoserver.providers.vertex_transport import (
+    ALLOWED_LOCATIONS,
+    DEFAULT_CMSGW_TOKEN_FILE,
+    DEFAULT_ENDPOINT_TEMPLATE,
+    DEFAULT_MAX_RESPONSE_BYTES,
+    FORBIDDEN_MODELS,
+    PINNED_GCP_PROJECT,
+    VertexGenerateContentClient,
+    VertexTransportError,
+)
+
+ALLOWED_APIS: tuple[str, ...] = ("vertex", "openai")
+ALLOWED_VERTEX_LLM_MODELS: tuple[str, ...] = (
+    "gemini-3-flash-preview",
+    "gemini-3.1-pro-preview",
+)
+FORBIDDEN_VERTEX_LLM_MODELS: frozenset[str] = frozenset(FORBIDDEN_MODELS) | frozenset(
+    {
+        "gemini-2.5-flash-preview-tts",
+        "gemini-2.5-pro-preview-tts",
+    }
+)
+
+DEFAULT_SYSTEM_PROMPT = (
+    "你是小豹語音助理，使用自然口語繁體中文回答。"
+    "回答簡短直接（通常不超過120字，除非使用者要求詳細說明），不要使用 Markdown 符號、項目符號或表情符號。"
+    "查詢台灣天氣時必須呼叫 get_weather 工具；控制音量、藍牙或播放時必須呼叫對應裝置工具。"
+)
+
+SET_VOLUME_DECLARATION: dict[str, Any] = {
+    "name": "set_volume",
+    "description": "設定音箱音量到指定等級（0 到 10）",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "level": {
+                "type": "integer",
+                "description": "音量等級，0 到 10",
+                "minimum": 0,
+                "maximum": 10,
+            }
+        },
+        "required": ["level"],
+    },
+}
+
+ADJUST_VOLUME_DECLARATION: dict[str, Any] = {
+    "name": "adjust_volume",
+    "description": "相對調整音箱音量（調高、調低、最大聲、最小聲、靜音、取消靜音或查詢目前音量）",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "action": {
+                "type": "string",
+                "enum": ["up", "down", "max", "min", "mute", "unmute", "ask"],
+                "description": "調整動作",
+            },
+            "steps": {
+                "type": "integer",
+                "description": "up 或 down 時可選的調整格數（1 到 10）",
+                "minimum": 1,
+                "maximum": 10,
+            },
+        },
+        "required": ["action"],
+    },
+}
+
+SET_MUTE_DECLARATION: dict[str, Any] = {
+    "name": "set_mute",
+    "description": "將音箱靜音或取消靜音",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "muted": {
+                "type": "boolean",
+                "description": "true 為靜音，false 為取消靜音",
+            }
+        },
+        "required": ["muted"],
+    },
+}
+
+BLUETOOTH_CONTROL_DECLARATION: dict[str, Any] = {
+    "name": "bluetooth_control",
+    "description": "控制音箱藍牙（打開、關閉或連接）",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "action": {
+                "type": "string",
+                "enum": ["open", "close", "connect"],
+                "description": "open=打開藍牙，close=關閉藍牙，connect=連接藍牙",
+            }
+        },
+        "required": ["action"],
+    },
+}
+
+MEDIA_CONTROL_DECLARATION: dict[str, Any] = {
+    "name": "media_control",
+    "description": "控制媒體播放（繼續播放、暫停、停止、下一首、上一首）",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "action": {
+                "type": "string",
+                "enum": ["play", "pause", "stop", "next", "previous"],
+                "description": "播放控制動作",
+            }
+        },
+        "required": ["action"],
+    },
+}
+
+END_CONVERSATION_DECLARATION: dict[str, Any] = {
+    "name": "end_conversation",
+    "description": "使用者表示結束對話或道別時呼叫",
+    "parameters": {
+        "type": "object",
+        "properties": {},
+    },
+}
+
+VERTEX_FUNCTION_DECLARATIONS: tuple[dict[str, Any], ...] = (
+    GET_WEATHER_DECLARATION,
+    SET_VOLUME_DECLARATION,
+    ADJUST_VOLUME_DECLARATION,
+    SET_MUTE_DECLARATION,
+    BLUETOOTH_CONTROL_DECLARATION,
+    MEDIA_CONTROL_DECLARATION,
+    END_CONVERSATION_DECLARATION,
+)
+
+OPENAI_TOOL_DEFINITIONS: list[dict[str, Any]] = [
+    {"type": "function", "function": decl} for decl in VERTEX_FUNCTION_DECLARATIONS
+]
+
+_ADJUST_ACTION_MAP: dict[str, tuple[str, str]] = {
+    "up": ("volume_up", "音量已調大"),
+    "down": ("volume_down", "音量已調小"),
+    "max": ("volume_max", "已調到最大音量"),
+    "min": ("volume_min", "已調到最小音量"),
+    "mute": ("mute", "已靜音"),
+    "unmute": ("unmute", "已取消靜音"),
+    "ask": ("ask_volume", "正在查詢音量"),
+}
+
+_BT_ACTION_MAP: dict[str, tuple[str, str]] = {
+    "open": ("bt_open", "正在打開藍牙"),
+    "close": ("bt_close", "正在關閉藍牙"),
+    "connect": ("bt_connect", "正在連接藍牙"),
+}
+
+_MEDIA_ACTION_MAP: dict[str, tuple[str, str]] = {
+    "play": ("play", "繼續播放"),
+    "pause": ("pause", "已暫停"),
+    "stop": ("stop", "已停止"),
+    "next": ("next", "下一首"),
+    "previous": ("previous", "上一首"),
+}
+
+_CN_VOL = ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十"]
+_MD_STRIP_RX = re.compile(r"[*`#]+")
+
+OpenAiPostFn = Callable[[str, bytes, dict[str, str], float], tuple[int, bytes]]
+
+
+def _default_openai_post(
+    url: str,
+    body: bytes,
+    headers: dict[str, str],
+    timeout_s: float,
+) -> tuple[int, bytes]:
+    req = urllib.request.Request(url, data=body, headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+            return int(resp.status), resp.read()
+    except urllib.error.HTTPError as e:
+        err_body = b""
+        try:
+            err_body = e.read()
+        except Exception:
+            pass
+        return int(e.code), err_body
+    except (TimeoutError, socket.timeout) as e:
+        raise AgentError("timeout", f"OpenAI HTTP request timed out after {timeout_s}s: {e}", adapter="llm_direct") from e
+    except urllib.error.URLError as e:
+        reason = getattr(e, "reason", e)
+        if isinstance(reason, (TimeoutError, socket.timeout)):
+            raise AgentError(
+                "timeout",
+                f"OpenAI HTTP request timed out after {timeout_s}s: {reason}",
+                adapter="llm_direct",
+            ) from e
+        raise AgentError("network_error", f"OpenAI HTTP request failed: {reason}", adapter="llm_direct") from e
+    except (http.client.HTTPException, OSError) as e:
+        raise AgentError(
+            "network_error",
+            f"OpenAI HTTP connection failed: {type(e).__name__}: {e}",
+            adapter="llm_direct",
+        ) from e
+
+
+def _clean_spoken_text(text: str) -> str:
+    s = _MD_STRIP_RX.sub("", text or "")
+    s = re.sub(r"\s+", " ", s).strip()
+    if len(s) > MAX_SPEAK_TEXT_CHARS:
+        s = s[: MAX_SPEAK_TEXT_CHARS - 1].rstrip() + "。"
+    return s
+
+
+def _parse_int_Strict(val: Any) -> int | None:
+    if isinstance(val, bool):
+        return None
+    if isinstance(val, int):
+        return val
+    if isinstance(val, float) and val.is_integer():
+        return int(val)
+    if isinstance(val, str) and val.strip().lstrip("-").isdigit():
+        return int(val.strip())
+    return None
+
+
+def _tool_call_to_command(name: str, args: dict[str, Any]) -> tuple[CommandAction, str]:
+    if name == "set_volume":
+        lvl = _parse_int_Strict(args.get("level"))
+        if lvl is None or not (0 <= lvl <= 10):
+            raise AgentError("invalid_tool_args", f"set_volume level must be 0..10, got {args!r}", adapter="llm_direct")
+        return CommandAction(name="volume_set", value=lvl), f"音量調到{_CN_VOL[lvl]}"
+
+    if name == "adjust_volume":
+        act = str(args.get("action") or "").strip().lower()
+        if act not in _ADJUST_ACTION_MAP:
+            raise AgentError("invalid_tool_args", f"invalid adjust_volume action: {act!r}", adapter="llm_direct")
+        cmd_name, spoken = _ADJUST_ACTION_MAP[act]
+        steps_val: int | None = None
+        if "steps" in args and args["steps"] is not None:
+            if act not in ("up", "down"):
+                raise AgentError(
+                    "invalid_tool_args",
+                    f"adjust_volume steps only valid for up/down, got action={act!r}",
+                    adapter="llm_direct",
+                )
+            steps_val = _parse_int_Strict(args["steps"])
+            if steps_val is None or not (1 <= steps_val <= 10):
+                raise AgentError(
+                    "invalid_tool_args",
+                    f"adjust_volume steps must be 1..10, got {args['steps']!r}",
+                    adapter="llm_direct",
+                )
+        return CommandAction(name=cmd_name, value=steps_val), spoken
+
+    if name == "set_mute":
+        muted = args.get("muted")
+        if not isinstance(muted, bool):
+            raise AgentError("invalid_tool_args", f"set_mute muted must be boolean, got {muted!r}", adapter="llm_direct")
+        return (
+            CommandAction(name="mute" if muted else "unmute", value=None),
+            "已靜音" if muted else "已取消靜音",
+        )
+
+    if name in ("bluetooth_control", "bluetooth"):
+        act = str(args.get("action") or "").strip().lower()
+        if act not in _BT_ACTION_MAP:
+            raise AgentError("invalid_tool_args", f"invalid bluetooth action: {act!r}", adapter="llm_direct")
+        cmd_name, spoken = _BT_ACTION_MAP[act]
+        return CommandAction(name=cmd_name, value=None), spoken
+
+    if name in ("media_control", "playback"):
+        act = str(args.get("action") or "").strip().lower()
+        if act not in _MEDIA_ACTION_MAP:
+            raise AgentError("invalid_tool_args", f"invalid media action: {act!r}", adapter="llm_direct")
+        cmd_name, spoken = _MEDIA_ACTION_MAP[act]
+        return CommandAction(name=cmd_name, value=None), spoken
+
+    raise AgentError("unknown_tool", f"unsupported tool call: {name!r}", adapter="llm_direct")
+
+
+class LlmDirectAgent(BaseAgent):
+    """Vertex Gemini (`cmsgw_relay`) + secondary OpenAI agent adapter with server-side tools (D-11..D-13)."""
+
+    name = "llm_direct"
+
+    def __init__(
+        self,
+        *,
+        api: str = "vertex",
+        model: str = "gemini-3-flash-preview",
+        location: str = "global",
+        project: str = PINNED_GCP_PROJECT,
+        system_prompt: str = "",
+        max_tool_rounds: int = 1,
+        timeout_s: float = 30.0,
+        fast_path_rules: bool = False,
+        cmsgw_base_url: str = "",
+        cmsgw_token_file: str = DEFAULT_CMSGW_TOKEN_FILE,
+        cmsgw_endpoint_template: str = DEFAULT_ENDPOINT_TEMPLATE,
+        cmsgw_max_response_bytes: int = DEFAULT_MAX_RESPONSE_BYTES,
+        vertex_client: VertexGenerateContentClient | None = None,
+        weather_tool: CwaWeatherTool | None = None,
+        weather_key_file: str = DEFAULT_WEATHER_KEY_FILE,
+        weather_cache_ttl_s: float = 900.0,
+        weather_timeout_s: float = 8.0,
+        openai_base_url: str = "",
+        openai_api_key_file: str = "/etc/baoserver/llm.key",
+        openai_model: str = "",
+        openai_http_post: OpenAiPostFn | None = None,
+        rules_engine: RuleTableHook | None = None,
+        rules_path: str = DEFAULT_RULES_PATH,
+        media_base: str = "",
+    ):
+        norm_api = (api or "").strip().lower()
+        if norm_api not in ALLOWED_APIS:
+            raise AgentError(
+                "invalid_config",
+                f"unsupported llm_direct.api {api!r}; expected one of {ALLOWED_APIS}",
+                adapter=self.name,
+            )
+        self.api = norm_api
+        self.model = (model or "").strip() or "gemini-3-flash-preview"
+        self.location = (location or "").strip() or "global"
+        self.project = (project or "").strip() or PINNED_GCP_PROJECT
+        self.system_prompt = (system_prompt or "").strip() or DEFAULT_SYSTEM_PROMPT
+        self.max_tool_rounds = max(0, int(max_tool_rounds))
+        if float(timeout_s) <= 0:
+            raise AgentError("invalid_config", f"timeout_s must be > 0, got {timeout_s}", adapter=self.name)
+        self.timeout_s = float(timeout_s)
+        self.fast_path_rules = bool(fast_path_rules)
+
+        if self.api == "vertex":
+            if self.project != PINNED_GCP_PROJECT:
+                raise AgentError(
+                    "project_not_pinned",
+                    f"GCP project must remain pinned to {PINNED_GCP_PROJECT!r} (got {self.project!r})",
+                    adapter=self.name,
+                )
+            if self.model in FORBIDDEN_VERTEX_LLM_MODELS:
+                raise AgentError(
+                    "forbidden_model",
+                    f"model {self.model!r} is forbidden for llm_direct (D-13)",
+                    adapter=self.name,
+                )
+            if self.model not in ALLOWED_VERTEX_LLM_MODELS:
+                raise AgentError(
+                    "unsupported_model",
+                    f"model {self.model!r} is not supported for llm_direct; expected one of {ALLOWED_VERTEX_LLM_MODELS}",
+                    adapter=self.name,
+                )
+            if self.location not in ALLOWED_LOCATIONS:
+                raise AgentError(
+                    "unsupported_location",
+                    f"location {self.location!r} is not supported; expected one of {ALLOWED_LOCATIONS}",
+                    adapter=self.name,
+                )
+
+        self.cmsgw_base_url = (cmsgw_base_url or "").strip()
+        self.cmsgw_token_file = (cmsgw_token_file or "").strip() or DEFAULT_CMSGW_TOKEN_FILE
+        self.cmsgw_endpoint_template = (cmsgw_endpoint_template or DEFAULT_ENDPOINT_TEMPLATE).strip()
+        self.cmsgw_max_response_bytes = int(cmsgw_max_response_bytes)
+        self._vertex_client = vertex_client
+
+        self._weather_tool = weather_tool
+        self.weather_key_file = (weather_key_file or "").strip() or DEFAULT_WEATHER_KEY_FILE
+        self.weather_cache_ttl_s = float(weather_cache_ttl_s)
+        self.weather_timeout_s = float(weather_timeout_s)
+
+        self.openai_base_url = (openai_base_url or "").strip().rstrip("/")
+        self.openai_api_key_file = (openai_api_key_file or "").strip()
+        self.openai_model = (openai_model or "").strip() or self.model
+        self._openai_http_post = openai_http_post or _default_openai_post
+        self._openai_key_lock = threading.Lock()
+        self._cached_openai_key: str | None = None
+        self._cached_openai_stat: tuple[int, int] | None = None
+
+        self.rules_agent = RulesAgent(
+            rules_engine=rules_engine,
+            rules_path=rules_path,
+            media_base=media_base,
+        )
+
+    @property
+    def rules_engine(self) -> RuleTableHook:
+        return self.rules_agent.rules_engine
+
+    @property
+    def t(self) -> dict[str, Any]:
+        return self.rules_agent.t
+
+    def _get_vertex_client(self) -> VertexGenerateContentClient:
+        if self._vertex_client is not None:
+            return self._vertex_client
+        try:
+            client = VertexGenerateContentClient(
+                mode="cmsgw_relay",
+                base_url=self.cmsgw_base_url,
+                endpoint_template=self.cmsgw_endpoint_template,
+                token_file=self.cmsgw_token_file,
+                project=self.project,
+                location=self.location,
+                model=self.model,
+                timeout_s=self.timeout_s,
+                max_response_bytes=self.cmsgw_max_response_bytes,
+            )
+        except VertexTransportError as e:
+            raise AgentError(e.code, str(e), adapter=self.name) from e
+        self._vertex_client = client
+        return client
+
+    def _get_weather_tool(self) -> CwaWeatherTool:
+        if self._weather_tool is not None:
+            return self._weather_tool
+        try:
+            tool = CwaWeatherTool(
+                key_file=self.weather_key_file,
+                cache_ttl_s=self.weather_cache_ttl_s,
+                timeout_s=self.weather_timeout_s,
+            )
+        except WeatherToolError as e:
+            raise AgentError(f"weather_{e.code}", str(e), adapter=self.name) from e
+        self._weather_tool = tool
+        return tool
+
+    def _execute_get_weather(self, args: dict[str, Any]) -> dict[str, Any]:
+        location = str(args.get("location") or "").strip()
+        if not location:
+            raise AgentError("invalid_tool_args", "get_weather requires non-empty location", adapter=self.name)
+        raw_offset = args.get("day_offset", 0)
+        day_offset = _parse_int_Strict(raw_offset)
+        if day_offset is None:
+            raise AgentError(
+                "invalid_tool_args",
+                f"get_weather day_offset must be integer, got {raw_offset!r}",
+                adapter=self.name,
+            )
+        try:
+            res = self._get_weather_tool().get_weather(location, day_offset)
+        except WeatherToolError as e:
+            raise AgentError(f"weather_{e.code}", str(e), adapter=self.name) from e
+        return res.to_dict()
+
+    def _build_system_prompt(self, request: TurnRequest) -> str:
+        parts = [self.system_prompt]
+        if request.context.now:
+            parts.append(f"現在時間(UTC)：{request.context.now}")
+        if request.device.locale:
+            parts.append(f"語系：{request.device.locale}")
+        return "\n".join(parts)
+
+    def handle_business(self, business_intent: str) -> TurnReply:
+        return self.rules_agent.handle_business(business_intent)
+
+    def _extract_vertex_parts(self, resp: dict[str, Any]) -> tuple[dict[str, Any], list[str], list[dict[str, Any]]]:
+        candidates = resp.get("candidates")
+        if not isinstance(candidates, list) or not candidates:
+            block = (resp.get("promptFeedback") or {}).get("blockReason")
+            msg = f"Vertex response has no candidates (blockReason={block!r})" if block else "Vertex response has no candidates"
+            raise AgentError("bad_payload", msg, adapter=self.name)
+        cand = candidates[0] if isinstance(candidates[0], dict) else {}
+        content = cand.get("content") or {}
+        parts = content.get("parts") or []
+        if not isinstance(parts, list) or not parts:
+            raise AgentError("bad_payload", "Vertex candidate content has no parts", adapter=self.name)
+        texts: list[str] = []
+        calls: list[dict[str, Any]] = []
+        for part in parts:
+            if not isinstance(part, dict):
+                continue
+            if isinstance(part.get("text"), str) and part["text"].strip():
+                texts.append(part["text"])
+            fc = part.get("functionCall") or part.get("function_call")
+            if isinstance(fc, dict) and fc.get("name"):
+                calls.append(
+                    {
+                        "name": str(fc["name"]),
+                        "args": fc.get("args") if isinstance(fc.get("args"), dict) else {},
+                    }
+                )
+        return content, texts, calls
+
+    def _handle_vertex(self, request: TurnRequest) -> TurnReply:
+        client = self._get_vertex_client()
+        contents: list[dict[str, Any]] = []
+        for item in request.context.history:
+            role = "model" if item["role"] == "agent" else "user"
+            contents.append({"role": role, "parts": [{"text": item["text"]}]})
+        contents.append({"role": "user", "parts": [{"text": request.transcript.text}]})
+
+        base_payload: dict[str, Any] = {
+            "systemInstruction": {"parts": [{"text": self._build_system_prompt(request)}]},
+            "contents": contents,
+            "tools": [{"functionDeclarations": list(VERTEX_FUNCTION_DECLARATIONS)}],
+        }
+
+        try:
+            resp1 = client.generate_content(
+                base_payload,
+                location=self.location,
+                model=self.model,
+                timeout_s=self.timeout_s,
+            )
+        except VertexTransportError as e:
+            raise AgentError(e.code, str(e), adapter=self.name) from e
+
+        model_content, texts1, calls1 = self._extract_vertex_parts(resp1)
+        commands: list[CommandAction] = []
+        confirmations: list[str] = []
+        session_policy = "continue"
+        needs_followup = False
+
+        if not calls1:
+            spoken = _clean_spoken_text(" ".join(texts1))
+            if not spoken:
+                raise AgentError("empty_response", "Vertex returned empty text response", adapter=self.name)
+            return TurnReply(
+                speak_text=spoken,
+                commands=[],
+                session=session_policy,
+                domain=FREEFORM_DOMAIN,
+                intent=FREEFORM_INTENT,
+            )
+
+        tool_response_parts: list[dict[str, Any]] = []
+        for fc in calls1:
+            cname = fc["name"]
+            cargs = fc["args"]
+            if cname == "get_weather":
+                needs_followup = True
+                wdata = self._execute_get_weather(cargs)
+                tool_response_parts.append(
+                    {
+                        "functionResponse": {
+                            "name": cname,
+                            "response": wdata,
+                        }
+                    }
+                )
+            elif cname == "end_conversation":
+                session_policy = "end_session"
+                tool_response_parts.append(
+                    {
+                        "functionResponse": {
+                            "name": cname,
+                            "response": {"ok": True, "session": "end_session"},
+                        }
+                    }
+                )
+            else:
+                cmd, spoken_ack = _tool_call_to_command(cname, cargs)
+                commands.append(cmd)
+                confirmations.append(spoken_ack)
+                tool_response_parts.append(
+                    {
+                        "functionResponse": {
+                            "name": cname,
+                            "response": {"ok": True, "command": cmd.to_dict()},
+                        }
+                    }
+                )
+
+        if not needs_followup:
+            spoken = _clean_spoken_text(" ".join(texts1))
+            if not spoken:
+                spoken = confirmations[0] if confirmations else "好的，再見。"
+            return TurnReply(
+                speak_text=spoken,
+                commands=commands,
+                session="end_session" if (commands or session_policy == "end_session") else session_policy,
+                domain="" if commands else FREEFORM_DOMAIN,
+                intent="" if commands else FREEFORM_INTENT,
+            )
+
+        if self.max_tool_rounds < 1:
+            raise AgentError("tool_round_limit", "get_weather tool call exceeds max_tool_rounds=0", adapter=self.name)
+
+        followup_payload = {
+            "systemInstruction": base_payload["systemInstruction"],
+            "contents": [
+                *contents,
+                model_content if model_content.get("role") else {"role": "model", "parts": model_content.get("parts") or []},
+                {"role": "user", "parts": tool_response_parts},
+            ],
+            "tools": base_payload["tools"],
+        }
+        try:
+            resp2 = client.generate_content(
+                followup_payload,
+                location=self.location,
+                model=self.model,
+                timeout_s=self.timeout_s,
+            )
+        except VertexTransportError as e:
+            raise AgentError(e.code, str(e), adapter=self.name) from e
+
+        _, texts2, calls2 = self._extract_vertex_parts(resp2)
+        for fc in calls2:
+            if fc["name"] == "end_conversation":
+                session_policy = "end_session"
+            elif fc["name"] == "get_weather":
+                raise AgentError("tool_round_limit", "exceeded max 1 tool round", adapter=self.name)
+            else:
+                cmd, spoken_ack = _tool_call_to_command(fc["name"], fc["args"])
+                commands.append(cmd)
+                confirmations.append(spoken_ack)
+
+        spoken2 = _clean_spoken_text(" ".join(texts2))
+        if not spoken2:
+            if confirmations:
+                spoken2 = confirmations[0]
+            else:
+                raise AgentError("empty_response", "Vertex follow-up response contained no text", adapter=self.name)
+
+        return TurnReply(
+            speak_text=spoken2,
+            commands=commands,
+            session=session_policy,
+            domain="" if commands else FREEFORM_DOMAIN,
+            intent="" if commands else FREEFORM_INTENT,
+        )
+
+    def _load_openai_key(self) -> str:
+        if not self.openai_api_key_file:
+            raise AgentError("invalid_config", "openai_api_key_file must not be empty", adapter=self.name)
+        with self._openai_key_lock:
+            try:
+                check_secret_file(self.openai_api_key_file, required=True)
+            except SecretPermissionError as e:
+                self._cached_openai_key = None
+                self._cached_openai_stat = None
+                raise AgentError("key_permission", str(e), adapter=self.name) from e
+            except ConfigError as e:
+                self._cached_openai_key = None
+                self._cached_openai_stat = None
+                raise AgentError("key_missing", str(e), adapter=self.name) from e
+
+            try:
+                st = os.stat(self.openai_api_key_file)
+                sig = (int(st.st_mtime_ns), int(st.st_size))
+                if self._cached_openai_key is not None and self._cached_openai_stat == sig:
+                    return self._cached_openai_key
+                with open(self.openai_api_key_file, encoding="utf-8") as f:
+                    key = f.read().strip()
+            except OSError as e:
+                raise AgentError("key_read_error", f"failed to read OpenAI key file: {e}", adapter=self.name) from e
+            if not key or any(ch in key for ch in ("\r", "\n")):
+                raise AgentError("key_invalid", "OpenAI key file is empty or multi-line", adapter=self.name)
+            self._cached_openai_key = key
+            self._cached_openai_stat = sig
+            return key
+
+    def _openai_endpoint_url(self) -> str:
+        base = self.openai_base_url
+        if not base:
+            raise AgentError("invalid_config", "openai_base_url must not be empty", adapter=self.name)
+        parsed = urllib.parse.urlparse(base)
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            raise AgentError("invalid_config", f"invalid openai_base_url: {base!r}", adapter=self.name)
+        if base.endswith("/chat/completions"):
+            return base
+        if base.endswith("/v1"):
+            return f"{base}/chat/completions"
+        return f"{base}/v1/chat/completions"
+
+    def _call_openai(self, url: str, key: str, payload: dict[str, Any]) -> dict[str, Any]:
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        headers = {
+            "Authorization": f"Bearer {key}",
+            "Content-Type": "application/json; charset=utf-8",
+            "Accept": "application/json",
+        }
+        status, raw = self._openai_http_post(url, body, headers, self.timeout_s)
+        if status != 200:
+            detail = raw.decode("utf-8", "replace")[:200]
+            if key and key in detail:
+                detail = detail.replace(key, "<REDACTED>")
+            raise AgentError(f"http_{status}", f"OpenAI chat completions HTTP {status}: {detail}", adapter=self.name)
+        try:
+            decoded = json.loads(raw.decode("utf-8"))
+        except Exception as e:
+            raise AgentError("bad_payload", f"OpenAI response is not valid JSON: {e}", adapter=self.name) from e
+        if not isinstance(decoded, dict) or not isinstance(decoded.get("choices"), list) or not decoded["choices"]:
+            raise AgentError("bad_payload", "OpenAI response missing choices", adapter=self.name)
+        return decoded
+
+    def _handle_openai(self, request: TurnRequest) -> TurnReply:
+        url = self._openai_endpoint_url()
+        key = self._load_openai_key()
+        messages: list[dict[str, Any]] = [{"role": "system", "content": self._build_system_prompt(request)}]
+        for item in request.context.history:
+            role = "assistant" if item["role"] == "agent" else "user"
+            messages.append({"role": role, "content": item["text"]})
+        messages.append({"role": "user", "content": request.transcript.text})
+
+        resp1 = self._call_openai(
+            url,
+            key,
+            {
+                "model": self.openai_model,
+                "messages": messages,
+                "tools": OPENAI_TOOL_DEFINITIONS,
+            },
+        )
+        msg1 = (resp1["choices"][0] or {}).get("message") or {}
+        tool_calls = msg1.get("tool_calls") or []
+        content1 = _clean_spoken_text(str(msg1.get("content") or ""))
+
+        if not tool_calls:
+            if not content1:
+                raise AgentError("empty_response", "OpenAI returned empty message content", adapter=self.name)
+            return TurnReply(
+                speak_text=content1,
+                commands=[],
+                session="continue",
+                domain=FREEFORM_DOMAIN,
+                intent=FREEFORM_INTENT,
+            )
+
+        commands: list[CommandAction] = []
+        confirmations: list[str] = []
+        session_policy = "continue"
+        needs_followup = False
+        tool_msgs: list[dict[str, Any]] = []
+
+        for idx, tc in enumerate(tool_calls):
+            fn = (tc or {}).get("function") or {}
+            cname = str(fn.get("name") or "")
+            raw_args = fn.get("arguments") or "{}"
+            if isinstance(raw_args, str):
+                try:
+                    cargs = json.loads(raw_args) if raw_args.strip() else {}
+                except Exception as e:
+                    raise AgentError("invalid_tool_args", f"invalid JSON tool args: {e}", adapter=self.name) from e
+            elif isinstance(raw_args, dict):
+                cargs = raw_args
+            else:
+                raise AgentError("invalid_tool_args", f"unexpected tool args type: {type(raw_args).__name__}", adapter=self.name)
+            tc_id = str(tc.get("id") or f"call_{idx}")
+            if cname == "get_weather":
+                needs_followup = True
+                wdata = self._execute_get_weather(cargs)
+                tool_msgs.append({"role": "tool", "tool_call_id": tc_id, "content": json.dumps(wdata, ensure_ascii=False)})
+            elif cname == "end_conversation":
+                session_policy = "end_session"
+                tool_msgs.append({"role": "tool", "tool_call_id": tc_id, "content": '{"ok": true}'})
+            else:
+                cmd, spoken_ack = _tool_call_to_command(cname, cargs)
+                commands.append(cmd)
+                confirmations.append(spoken_ack)
+                tool_msgs.append(
+                    {"role": "tool", "tool_call_id": tc_id, "content": json.dumps(cmd.to_dict(), ensure_ascii=False)}
+                )
+
+        if not needs_followup:
+            spoken = content1 or (confirmations[0] if confirmations else "好的，再見。")
+            return TurnReply(
+                speak_text=spoken,
+                commands=commands,
+                session="end_session" if (commands or session_policy == "end_session") else session_policy,
+                domain="" if commands else FREEFORM_DOMAIN,
+                intent="" if commands else FREEFORM_INTENT,
+            )
+
+        if self.max_tool_rounds < 1:
+            raise AgentError("tool_round_limit", "get_weather tool call exceeds max_tool_rounds=0", adapter=self.name)
+
+        resp2 = self._call_openai(
+            url,
+            key,
+            {
+                "model": self.openai_model,
+                "messages": [*messages, msg1, *tool_msgs],
+                "tools": OPENAI_TOOL_DEFINITIONS,
+            },
+        )
+        msg2 = (resp2["choices"][0] or {}).get("message") or {}
+        if msg2.get("tool_calls"):
+            raise AgentError("tool_round_limit", "exceeded max 1 tool round", adapter=self.name)
+        spoken2 = _clean_spoken_text(str(msg2.get("content") or ""))
+        if not spoken2:
+            if confirmations:
+                spoken2 = confirmations[0]
+            else:
+                raise AgentError("empty_response", "OpenAI follow-up response contained no text", adapter=self.name)
+
+        return TurnReply(
+            speak_text=spoken2,
+            commands=commands,
+            session=session_policy,
+            domain="" if commands else FREEFORM_DOMAIN,
+            intent="" if commands else FREEFORM_INTENT,
+        )
+
+    def handle(self, request: TurnRequest) -> TurnReply:
+        if self.fast_path_rules:
+            matched = self.rules_agent.match_rules_only(request.transcript.text)
+            if matched is not None:
+                return matched
+        clean = (request.transcript.text or "").strip()
+        if not clean:
+            return TurnReply(speak_text="", commands=[], session="end_session")
+        if self.api == "vertex":
+            return self._handle_vertex(request)
+        return self._handle_openai(request)
+
+    def probe(self) -> tuple[bool, str | None]:
+        ok, err = self.rules_agent.probe()
+        if not ok:
+            return ok, err
+        if self.api == "vertex" and self._vertex_client is None:
+            if not self.cmsgw_base_url:
+                return False, "cmsgw.base_url not configured"
+            try:
+                check_secret_file(self.cmsgw_token_file, required=True)
+            except Exception as e:
+                return False, str(e)
+        return True, None
+
+
+__all__ = [
+    "ADJUST_VOLUME_DECLARATION",
+    "ALLOWED_APIS",
+    "ALLOWED_VERTEX_LLM_MODELS",
+    "BLUETOOTH_CONTROL_DECLARATION",
+    "DEFAULT_SYSTEM_PROMPT",
+    "END_CONVERSATION_DECLARATION",
+    "FORBIDDEN_VERTEX_LLM_MODELS",
+    "LlmDirectAgent",
+    "MEDIA_CONTROL_DECLARATION",
+    "OPENAI_TOOL_DEFINITIONS",
+    "SET_MUTE_DECLARATION",
+    "SET_VOLUME_DECLARATION",
+    "VERTEX_FUNCTION_DECLARATIONS",
+]

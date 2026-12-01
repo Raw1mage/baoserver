@@ -19,7 +19,16 @@ DEFAULT_RULES_PATH = os.path.join(PACKAGE_DIR, "config", "rules.json")
 DEFAULT_PORTS_PATH = os.path.join(PACKAGE_DIR, "config", "ports.json")
 DEFAULT_MEDIA_DIR = os.path.join(REPO_ROOT, "work", "replica", "media")
 
-_SECRET_FILE_KEYS = {"token_file", "key_file", "sa_file", "gcp_sa_file", "credentials_file", "secret_file"}
+_SECRET_FILE_KEYS = {
+    "token_file",
+    "key_file",
+    "sa_file",
+    "gcp_sa_file",
+    "credentials_file",
+    "secret_file",
+    "api_key_file",
+    "openai_api_key_file",
+}
 
 
 class ConfigError(RuntimeError):
@@ -145,6 +154,42 @@ class MediaConfig:
 class DeviceConfig:
     default_id: str = "bao-01"
     locale: str = "zh-TW"
+    final_time_out_ms: int = 12000
+    send_margin_ms: int = 1200
+    late_ttl_s: float = 600.0
+    late_capture_timeout_s: float = 30.0
+    max_history_turns: int = 6
+
+
+@dataclass
+class CmsgwConfig:
+    base_url: str = ""
+    token_file: str = "/etc/baoserver/cmsgw.token"
+    endpoint_template: str = "{base_url}/v1/vertex/locations/{location}/models/{model}:generateContent"
+    pinned_account_id: str = "gemini-cli-subscription-raw-sob-com-tw--b0b"
+    timeout_s: float = 30.0
+    max_response_bytes: int = 16 * 1024 * 1024
+
+
+@dataclass
+class WeatherConfig:
+    api_key_file: str = "/etc/baoserver/weather.key"
+    cache_ttl_s: float = 900.0
+    timeout_s: float = 8.0
+
+
+@dataclass
+class LlmDirectConfig:
+    api: str = "vertex"
+    model: str = "gemini-3-flash-preview"
+    location: str = "global"
+    system_prompt: str = ""
+    max_tool_rounds: int = 1
+    timeout_s: float = 30.0
+    fast_path_rules: bool = False
+    openai_base_url: str = ""
+    openai_api_key_file: str = "/etc/baoserver/llm.key"
+    openai_model: str = ""
 
 
 @dataclass
@@ -165,6 +210,7 @@ class GcpConfig:
 @dataclass
 class TtsConfig:
     provider: str = "sherpa_vits"
+    transport: str = "cmsgw_relay"  # "cmsgw_relay" | "vertex_sa"
     speed: float | None = None
     model_dir: str = ""
     python_bin: str = ""
@@ -221,10 +267,13 @@ class BaoConfig:
     tls: TlsConfig = field(default_factory=TlsConfig)
     media: MediaConfig = field(default_factory=MediaConfig)
     device: DeviceConfig = field(default_factory=DeviceConfig)
+    cmsgw: CmsgwConfig = field(default_factory=CmsgwConfig)
+    weather: WeatherConfig = field(default_factory=WeatherConfig)
     gcp: GcpConfig = field(default_factory=GcpConfig)
     stt: SttConfig = field(default_factory=SttConfig)
     tts: TtsConfig = field(default_factory=TtsConfig)
     agent: AgentConfig = field(default_factory=AgentConfig)
+    llm_direct: LlmDirectConfig = field(default_factory=LlmDirectConfig)
     log: LogConfig = field(default_factory=LogConfig)
     health: HealthConfig = field(default_factory=HealthConfig)
     secrets: dict[str, str] = field(default_factory=dict, repr=False)
@@ -281,6 +330,40 @@ def load_config(config_path: str | None = None, *, require_config: bool = True) 
         cfg.device.default_id = str(dsec["default_id"]).strip()
     if dsec.get("locale"):
         cfg.device.locale = str(dsec["locale"]).strip()
+    if "final_time_out_ms" in dsec and dsec["final_time_out_ms"] is not None:
+        cfg.device.final_time_out_ms = int(dsec["final_time_out_ms"])
+    if "send_margin_ms" in dsec and dsec["send_margin_ms"] is not None:
+        cfg.device.send_margin_ms = int(dsec["send_margin_ms"])
+    if "late_ttl_s" in dsec and dsec["late_ttl_s"] is not None:
+        cfg.device.late_ttl_s = float(dsec["late_ttl_s"])
+    if "late_capture_timeout_s" in dsec and dsec["late_capture_timeout_s"] is not None:
+        cfg.device.late_capture_timeout_s = float(dsec["late_capture_timeout_s"])
+    if "max_history_turns" in dsec and dsec["max_history_turns"] is not None:
+        cfg.device.max_history_turns = int(dsec["max_history_turns"])
+
+    csec = data.get("cmsgw") or {}
+    if csec.get("base_url") is not None:
+        cfg.cmsgw.base_url = str(csec["base_url"]).strip()
+    if csec.get("token_file"):
+        cfg.cmsgw.token_file = _resolve_path(base_dir, str(csec["token_file"]))
+    if csec.get("endpoint_template"):
+        cfg.cmsgw.endpoint_template = str(csec["endpoint_template"]).strip()
+    if csec.get("pinned_account_id"):
+        cfg.cmsgw.pinned_account_id = str(csec["pinned_account_id"]).strip()
+    if csec.get("timeout_s") is not None:
+        cfg.cmsgw.timeout_s = float(csec["timeout_s"])
+    if csec.get("max_response_bytes") is not None:
+        cfg.cmsgw.max_response_bytes = int(csec["max_response_bytes"])
+
+    wsec = data.get("weather") or {}
+    if wsec.get("api_key_file"):
+        cfg.weather.api_key_file = _resolve_path(base_dir, str(wsec["api_key_file"]))
+    elif wsec.get("key_file"):
+        cfg.weather.api_key_file = _resolve_path(base_dir, str(wsec["key_file"]))
+    if wsec.get("cache_ttl_s") is not None:
+        cfg.weather.cache_ttl_s = float(wsec["cache_ttl_s"])
+    if wsec.get("timeout_s") is not None:
+        cfg.weather.timeout_s = float(wsec["timeout_s"])
 
     gsec = data.get("gcp") or {}
     if gsec.get("sa_file"):
@@ -305,6 +388,10 @@ def load_config(config_path: str | None = None, *, require_config: bool = True) 
     ttssec = data.get("tts") or {}
     if ttssec.get("provider"):
         cfg.tts.provider = str(ttssec["provider"]).strip()
+    if ttssec.get("transport"):
+        cfg.tts.transport = str(ttssec["transport"]).strip().lower()
+    if cfg.tts.transport not in ("cmsgw_relay", "vertex_sa"):
+        raise ConfigError(f"invalid tts.transport: {cfg.tts.transport!r}")
     if ttssec.get("speed") is not None:
         cfg.tts.speed = float(ttssec["speed"])
     if ttssec.get("model_dir"):
@@ -357,6 +444,39 @@ def load_config(config_path: str | None = None, *, require_config: bool = True) 
         cfg.agent.turn_ttl_s = float(asec["turn_ttl_s"])
     if "turn_max_entries" in asec:
         cfg.agent.turn_max_entries = int(asec["turn_max_entries"])
+
+    llm_sec: dict[str, Any] = {}
+    if isinstance(asec.get("llm_direct"), dict):
+        llm_sec.update(asec["llm_direct"])
+    if isinstance(data.get("llm_direct"), dict):
+        llm_sec.update(data["llm_direct"])
+    openai_sec = asec.get("llm_openai") if isinstance(asec.get("llm_openai"), dict) else {}
+    if llm_sec.get("api"):
+        cfg.llm_direct.api = str(llm_sec["api"]).strip().lower()
+    if llm_sec.get("model"):
+        cfg.llm_direct.model = str(llm_sec["model"]).strip()
+    if llm_sec.get("location"):
+        cfg.llm_direct.location = str(llm_sec["location"]).strip()
+    if "system_prompt" in llm_sec and llm_sec["system_prompt"] is not None:
+        cfg.llm_direct.system_prompt = str(llm_sec["system_prompt"])
+    if llm_sec.get("max_tool_rounds") is not None:
+        cfg.llm_direct.max_tool_rounds = int(llm_sec["max_tool_rounds"])
+    if llm_sec.get("timeout_s") is not None:
+        cfg.llm_direct.timeout_s = float(llm_sec["timeout_s"])
+    if "fast_path_rules" in llm_sec:
+        cfg.llm_direct.fast_path_rules = bool(llm_sec["fast_path_rules"])
+    if llm_sec.get("openai_base_url"):
+        cfg.llm_direct.openai_base_url = str(llm_sec["openai_base_url"]).strip()
+    elif openai_sec.get("base_url"):
+        cfg.llm_direct.openai_base_url = str(openai_sec["base_url"]).strip()
+    if llm_sec.get("openai_api_key_file"):
+        cfg.llm_direct.openai_api_key_file = _resolve_path(base_dir, str(llm_sec["openai_api_key_file"]))
+    elif openai_sec.get("key_file"):
+        cfg.llm_direct.openai_api_key_file = _resolve_path(base_dir, str(openai_sec["key_file"]))
+    if llm_sec.get("openai_model"):
+        cfg.llm_direct.openai_model = str(llm_sec["openai_model"]).strip()
+    elif openai_sec.get("model"):
+        cfg.llm_direct.openai_model = str(openai_sec["model"]).strip()
 
     logsec = data.get("log") or {}
     if "dir" in logsec:

@@ -62,12 +62,17 @@ def build_tts_provider(cfg: BaoConfig, *, warm_phrases: tuple[str, ...] | None =
         )
     if raw_name == "vertex_gemini":
         return VertexGeminiTtsProvider(
+            transport=cfg.tts.transport,
             project=cfg.tts.project or cfg.gcp.project,
             location=cfg.tts.location or cfg.gcp.location,
             model=cfg.tts.model,
             voice=cfg.tts.voice,
             timeout_s=cfg.tts.timeout_s,
             gcp_sa_file=cfg.tts.gcp_sa_file or cfg.gcp.sa_file,
+            cmsgw_base_url=cfg.cmsgw.base_url,
+            cmsgw_token_file=cfg.cmsgw.token_file,
+            cmsgw_endpoint_template=cfg.cmsgw.endpoint_template,
+            cmsgw_max_response_bytes=cfg.cmsgw.max_response_bytes,
             cache_enabled=cfg.tts.cache_enabled,
             cache_max_entries=cfg.tts.cache_max_entries,
             cache_max_chars=cfg.tts.cache_max_chars,

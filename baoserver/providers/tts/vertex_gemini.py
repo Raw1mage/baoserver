@@ -24,12 +24,22 @@ import urllib.request
 from baoserver.codec.kratos_opus import FRAME_SAMPLES, SAMPLE_RATE
 from baoserver.core.config import ConfigError, SecretPermissionError, check_secret_file
 from baoserver.providers.tts.base import BaseTtsProvider, TtsProviderError, TtsResult
+from baoserver.providers.vertex_transport import (
+    DEFAULT_CMSGW_TOKEN_FILE,
+    DEFAULT_ENDPOINT_TEMPLATE,
+    DEFAULT_MAX_RESPONSE_BYTES,
+    PINNED_GCP_PROJECT,
+    VertexGenerateContentClient,
+    VertexTransportError,
+)
 
-DEFAULT_VERTEX_PROJECT = "project-79748e66-c07c-48d1-b0b"
+DEFAULT_VERTEX_PROJECT = PINNED_GCP_PROJECT
 DEFAULT_VERTEX_LOCATION = "us-central1"
 DEFAULT_VERTEX_MODEL = "gemini-2.5-flash-preview-tts"
 DEFAULT_VERTEX_VOICE = "Kore"
 DEFAULT_GCP_SA_FILE = "/etc/baoserver/gcp-sa.json"
+DEFAULT_TTS_TRANSPORT = "vertex_sa"
+ALLOWED_TTS_TRANSPORTS: tuple[str, ...] = ("cmsgw_relay", "vertex_sa")
 OAUTH_SCOPE = "https://www.googleapis.com/auth/cloud-platform"
 DEFAULT_TOKEN_URI = "https://oauth2.googleapis.com/token"
 
@@ -296,30 +306,53 @@ def _default_http_post(url: str, body: bytes, headers: dict[str, str], timeout_s
 
 
 class VertexGeminiTtsProvider(BaseTtsProvider):
-    """Vertex AI Gemini TTS provider with OAuth2 SA JWT auth and bounded phrase cache."""
+    """Vertex AI Gemini TTS provider (`cmsgw_relay` Mode A or `vertex_sa` JWT) with bounded cache."""
 
     name = "vertex_gemini"
 
     def __init__(
         self,
         *,
+        transport: str | None = None,
         project: str = DEFAULT_VERTEX_PROJECT,
         location: str = DEFAULT_VERTEX_LOCATION,
         model: str = DEFAULT_VERTEX_MODEL,
         voice: str = DEFAULT_VERTEX_VOICE,
         timeout_s: float = 8.0,
         gcp_sa_file: str = DEFAULT_GCP_SA_FILE,
+        cmsgw_base_url: str = "",
+        cmsgw_token_file: str = DEFAULT_CMSGW_TOKEN_FILE,
+        cmsgw_endpoint_template: str = DEFAULT_ENDPOINT_TEMPLATE,
+        cmsgw_max_response_bytes: int = DEFAULT_MAX_RESPONSE_BYTES,
+        vertex_client: VertexGenerateContentClient | None = None,
         cache_enabled: bool = True,
         cache_max_entries: int = 128,
         cache_max_chars: int = 40,
         http_post: Callable[[str, bytes, dict[str, str], float], tuple[int, bytes]] | None = None,
     ):
+        if transport is None:
+            eff_transport = "cmsgw_relay" if (vertex_client is not None or (cmsgw_base_url or "").strip()) else DEFAULT_TTS_TRANSPORT
+        else:
+            eff_transport = (transport or "").strip().lower()
+        if eff_transport not in ALLOWED_TTS_TRANSPORTS:
+            raise TtsProviderError(
+                "invalid_config",
+                f"unsupported tts.transport {transport!r}; expected one of {ALLOWED_TTS_TRANSPORTS}",
+                provider=self.name,
+            )
+
+        self.transport = eff_transport
         self.project = (project or "").strip() or DEFAULT_VERTEX_PROJECT
         self.location = (location or "").strip() or DEFAULT_VERTEX_LOCATION
         self.model = (model or "").strip() or DEFAULT_VERTEX_MODEL
         self.voice = (voice or "").strip() or DEFAULT_VERTEX_VOICE
         self.timeout_s = float(timeout_s)
         self.gcp_sa_file = (gcp_sa_file or "").strip() or DEFAULT_GCP_SA_FILE
+        self.cmsgw_base_url = (cmsgw_base_url or "").strip()
+        self.cmsgw_token_file = (cmsgw_token_file or "").strip() or DEFAULT_CMSGW_TOKEN_FILE
+        self.cmsgw_endpoint_template = (cmsgw_endpoint_template or DEFAULT_ENDPOINT_TEMPLATE).strip()
+        self.cmsgw_max_response_bytes = int(cmsgw_max_response_bytes)
+        self._vertex_client = vertex_client
         self.cache_enabled = bool(cache_enabled)
         self.cache_max_entries = max(0, int(cache_max_entries))
         self.cache_max_chars = max(0, int(cache_max_chars))
@@ -332,7 +365,34 @@ class VertexGeminiTtsProvider(BaseTtsProvider):
         self._cache_lock = threading.Lock()
         self._pcm_cache: OrderedDict[tuple[str, str, str, str], tuple[bytes, str]] = OrderedDict()
 
+    def _get_vertex_client(self) -> VertexGenerateContentClient:
+        if self._vertex_client is not None:
+            return self._vertex_client
+        try:
+            client = VertexGenerateContentClient(
+                mode="cmsgw_relay",
+                base_url=self.cmsgw_base_url,
+                endpoint_template=self.cmsgw_endpoint_template,
+                token_file=self.cmsgw_token_file,
+                project=self.project,
+                location=self.location,
+                model=self.model,
+                timeout_s=self.timeout_s,
+                max_response_bytes=self.cmsgw_max_response_bytes,
+            )
+        except VertexTransportError as e:
+            raise TtsProviderError(
+                e.code,
+                str(e),
+                provider=self.name,
+                http_status=e.http_status,
+            ) from e
+        self._vertex_client = client
+        return client
+
     def endpoint_url(self) -> str:
+        if self.transport == "cmsgw_relay":
+            return self._get_vertex_client().endpoint_url(location=self.location, model=self.model)
         # Vertex URL convention: global uses aiplatform.googleapis.com; regional uses {location}-aiplatform.googleapis.com
         if self.location == "global":
             host = "aiplatform.googleapis.com"
@@ -466,55 +526,69 @@ class VertexGeminiTtsProvider(BaseTtsProvider):
                     )
 
         t0 = time.monotonic()
-        token = self._get_access_token()
-        req_body = json.dumps(
-            {
-                "contents": [{"role": "user", "parts": [{"text": clean_text}]}],
-                "generationConfig": {
-                    "responseModalities": ["AUDIO"],
-                    "speechConfig": {
-                        "voiceConfig": {
-                            "prebuiltVoiceConfig": {
-                                "voiceName": eff_voice,
-                            }
+        req_obj = {
+            "contents": [{"role": "user", "parts": [{"text": clean_text}]}],
+            "generationConfig": {
+                "responseModalities": ["AUDIO"],
+                "speechConfig": {
+                    "voiceConfig": {
+                        "prebuiltVoiceConfig": {
+                            "voiceName": eff_voice,
                         }
-                    },
+                    }
                 },
             },
-            ensure_ascii=False,
-        ).encode("utf-8")
-
-        status, raw = self._http_post(
-            self.endpoint_url(),
-            req_body,
-            {
-                "Authorization": f"Bearer {token}",
-                "Content-Type": "application/json; charset=utf-8",
-            },
-            self.timeout_s,
-        )
-        if status != 200:
-            detail = raw.decode("utf-8", "replace")[:240]
-            # Invalidate token on 401 so next request re-mints
-            if status == 401:
-                with self._token_lock:
-                    self._access_token = None
-                    self._token_expires_at = 0.0
-            raise TtsProviderError(
-                f"http_{status}",
-                f"Vertex TTS HTTP {status}: {detail}",
-                provider=self.name,
-                http_status=status,
+        }
+        if self.transport == "cmsgw_relay":
+            client = self._get_vertex_client()
+            try:
+                payload = client.generate_content(
+                    req_obj,
+                    location=self.location,
+                    model=self.model,
+                    timeout_s=self.timeout_s,
+                )
+            except VertexTransportError as e:
+                raise TtsProviderError(
+                    e.code,
+                    str(e),
+                    provider=self.name,
+                    http_status=e.http_status,
+                ) from e
+        else:
+            token = self._get_access_token()
+            req_body = json.dumps(req_obj, ensure_ascii=False).encode("utf-8")
+            status, raw = self._http_post(
+                self.endpoint_url(),
+                req_body,
+                {
+                    "Authorization": f"Bearer {token}",
+                    "Content-Type": "application/json; charset=utf-8",
+                },
+                self.timeout_s,
             )
+            if status != 200:
+                detail = raw.decode("utf-8", "replace")[:240]
+                # Invalidate token on 401 so next request re-mints
+                if status == 401:
+                    with self._token_lock:
+                        self._access_token = None
+                        self._token_expires_at = 0.0
+                raise TtsProviderError(
+                    f"http_{status}",
+                    f"Vertex TTS HTTP {status}: {detail}",
+                    provider=self.name,
+                    http_status=status,
+                )
 
-        try:
-            payload = json.loads(raw.decode("utf-8"))
-        except Exception as e:
-            raise TtsProviderError(
-                "bad_payload",
-                f"Vertex TTS response is not valid JSON: {e}",
-                provider=self.name,
-            ) from e
+            try:
+                payload = json.loads(raw.decode("utf-8"))
+            except Exception as e:
+                raise TtsProviderError(
+                    "bad_payload",
+                    f"Vertex TTS response is not valid JSON: {e}",
+                    provider=self.name,
+                ) from e
 
         raw_pcm, src_rate, mime = parse_vertex_tts_response(payload)
         pcm_16k = resample_pcm_s16le(raw_pcm, src_rate, SAMPLE_RATE, pad_to_frame=FRAME_SAMPLES)

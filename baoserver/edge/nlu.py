@@ -7,6 +7,7 @@ from typing import Any
 
 from baoserver.agent.base import AgentError, BaseAgent
 from baoserver.agent.hook import utterance
+from baoserver.core.conversation import ConversationManager, is_replay_trigger
 from baoserver.core.mapper import (
     DEFAULT_MAPPER,
     FREEFORM_DOMAIN,
@@ -21,6 +22,7 @@ from baoserver.edge.http1 import json_resp, route, shape
 HOOK = None  # legacy RuleTableHook / AgentHookBridge (set by baoserver.main)
 AGENT: BaseAgent | None = None
 TURN_STORE: TurnStore | None = None
+CONVERSATION: ConversationManager | None = None
 MAPPER: ReplyMapper = DEFAULT_MAPPER
 AGENT_DEADLINE_MS: int = 4500
 DEVICE_ID: str = "bao-01"
@@ -104,15 +106,17 @@ def configure(
     *,
     agent: BaseAgent | None = None,
     turn_store: TurnStore | None = None,
+    conversation: ConversationManager | None = None,
     mapper: ReplyMapper | None = None,
     hook: Any = None,
-    deadline_ms: int = 4500,
+    deadline_ms: int | None = None,
     device_id: str = "bao-01",
     locale: str = "zh-TW",
 ) -> None:
-    global HOOK, AGENT, TURN_STORE, MAPPER, AGENT_DEADLINE_MS, DEVICE_ID, DEVICE_LOCALE
+    global HOOK, AGENT, TURN_STORE, CONVERSATION, MAPPER, AGENT_DEADLINE_MS, DEVICE_ID, DEVICE_LOCALE
     AGENT = agent
     TURN_STORE = turn_store
+    CONVERSATION = conversation
     MAPPER = mapper or DEFAULT_MAPPER
     if hook is not None:
         HOOK = hook
@@ -120,13 +124,41 @@ def configure(
         HOOK = AgentHookBridge(agent)
     else:
         HOOK = None
-    AGENT_DEADLINE_MS = int(deadline_ms)
+    if deadline_ms is not None:
+        AGENT_DEADLINE_MS = int(deadline_ms)
+    elif conversation is not None:
+        AGENT_DEADLINE_MS = conversation.compute_deadline_ms()
+    else:
+        AGENT_DEADLINE_MS = 4500
     DEVICE_ID = (device_id or "bao-01").strip()
     DEVICE_LOCALE = (locale or "zh-TW").strip()
 
 
 def build_intent_protocol(reply, sid, text=""):
     return MAPPER.map(reply, sid=sid, transcript=text)
+
+
+def _coerce_turn_reply(answer: Any) -> TurnReply:
+    if isinstance(answer, TurnReply):
+        return answer
+    if isinstance(answer, dict):
+        if "speak_text" in answer and "commands" in answer and "session" in answer:
+            return TurnReply.from_dict(answer)
+        if "text" in answer:
+            return TurnReply(
+                speak_text=str(answer.get("text") or ""),
+                commands=[],
+                session="end_session",
+                domain=str(answer.get("domain") or FREEFORM_DOMAIN),
+                intent=str(answer.get("intent") or FREEFORM_INTENT),
+            )
+    return TurnReply(
+        speak_text=str(answer or ""),
+        commands=[],
+        session="end_session",
+        domain=FREEFORM_DOMAIN,
+        intent=FREEFORM_INTENT,
+    )
 
 
 def dispatch_turn(
@@ -137,9 +169,10 @@ def dispatch_turn(
     business_intent: str | None = None,
     stt_provider: str = "",
     audio_ms: int = 0,
+    elapsed_ms: int = 0,
     deadline_ms: int | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Run one turn through BaseAgent + TurnStore + ReplyMapper (or legacy HOOK if AGENT unset)."""
+    """Run one turn through BaseAgent + TurnStore + ConversationManager + ReplyMapper."""
     if business_intent:
         if AGENT is not None:
             reply = AGENT.handle_business(business_intent)
@@ -172,7 +205,35 @@ def dispatch_turn(
     clean_text = text or ""
     if AGENT is not None:
         store = TURN_STORE or _FALLBACK_TURN_STORE
-        eff_deadline_ms = AGENT_DEADLINE_MS if deadline_ms is None else int(deadline_ms)
+        conv = CONVERSATION
+        if conv is not None and is_replay_trigger(clean_text, conv.replay_triggers):
+            outcome = conv.consume_late_reply(
+                DEVICE_ID,
+                sid or None,
+                user_text=clean_text,
+            )
+            replay_reply = _coerce_turn_reply(outcome.answer)
+            mapped = MAPPER.map_with_meta(replay_reply, sid=sid, transcript=clean_text)
+            meta = {
+                "reply_kind": mapped.reply_kind,
+                "command_intent": mapped.command_intent,
+                "dropped_commands": list(mapped.dropped_commands),
+                "turn_id": outcome.turn_id,
+                "turn_status": outcome.status,
+                "agent_adapter": AGENT.name,
+                "agent_deadline": False,
+                "replayed": outcome.replayed,
+            }
+            return mapped.intent_protocol, meta
+
+        history = conv.get_context_history(DEVICE_ID) if conv is not None else []
+        if deadline_ms is not None:
+            eff_deadline_ms = int(deadline_ms)
+        elif conv is not None:
+            eff_deadline_ms = conv.compute_deadline_ms(elapsed_ms=elapsed_ms)
+        else:
+            eff_deadline_ms = AGENT_DEADLINE_MS
+
         turn_req = TurnRequest.new(
             text=clean_text,
             session_id=sid,
@@ -181,8 +242,78 @@ def dispatch_turn(
             stt_provider=stt_provider,
             audio_ms=audio_ms,
             deadline_ms=eff_deadline_ms,
+            history=history,
         )
         turn_id = AGENT.submit(turn_req, store)
+
+        if conv is not None:
+            capture_wait_s = max(1.0, conv.late_capture_timeout_s + 5.0)
+
+            def _await_agent() -> TurnReply:
+                rec = store.await_reply(turn_id, timeout_s=capture_wait_s)
+                if rec is None:
+                    raise AgentError("turn_missing", f"turn {turn_id} disappeared", adapter=AGENT.name)
+                if rec.status == "failed":
+                    raise AgentError("turn_failed", rec.error or "agent execution failed", adapter=AGENT.name)
+                if rec.reply is None:
+                    raise AgentError("turn_incomplete", f"turn {turn_id} ended without reply", adapter=AGENT.name)
+                return rec.reply
+
+            outcome = conv.execute_turn(
+                device_id=DEVICE_ID,
+                user_text=clean_text,
+                handler=_await_agent,
+                session_id=sid,
+                turn_id=turn_id,
+                elapsed_ms=elapsed_ms,
+                deadline_ms=eff_deadline_ms,
+            )
+            if outcome.status == "deadline_filler":
+                store.mark_timed_out(turn_id)
+                hold_reply = TurnReply(
+                    speak_text=str(outcome.answer),
+                    commands=[],
+                    session="continue",
+                    domain=FREEFORM_DOMAIN,
+                    intent=FREEFORM_INTENT,
+                )
+                mapped = MAPPER.map_with_meta(hold_reply, sid=sid, transcript=clean_text)
+                meta = {
+                    "reply_kind": mapped.reply_kind,
+                    "command_intent": mapped.command_intent,
+                    "dropped_commands": list(mapped.dropped_commands),
+                    "turn_id": turn_id,
+                    "turn_status": "timed_out",
+                    "agent_adapter": AGENT.name,
+                    "agent_deadline": True,
+                    "replayed": False,
+                    "deadline_ms": outcome.deadline_ms,
+                }
+                return mapped.intent_protocol, meta
+            final_reply = _coerce_turn_reply(outcome.answer)
+            mapped = MAPPER.map_with_meta(final_reply, sid=sid, transcript=clean_text)
+            if mapped.dropped_commands:
+                http1.LOG.write(
+                    {
+                        "kind": "dropped_command",
+                        "role": "mapper",
+                        "turn_id": turn_id,
+                        "dropped": list(mapped.dropped_commands),
+                    }
+                )
+            meta = {
+                "reply_kind": mapped.reply_kind,
+                "command_intent": mapped.command_intent,
+                "dropped_commands": list(mapped.dropped_commands),
+                "turn_id": turn_id,
+                "turn_status": "completed",
+                "agent_adapter": AGENT.name,
+                "agent_deadline": False,
+                "replayed": False,
+                "deadline_ms": outcome.deadline_ms,
+            }
+            return mapped.intent_protocol, meta
+
         rec = store.await_reply(turn_id, timeout_s=max(0.05, eff_deadline_ms / 1000.0))
         if rec is None:
             raise AgentError("turn_missing", f"turn {turn_id} disappeared", adapter=AGENT.name)
@@ -206,6 +337,7 @@ def dispatch_turn(
                 "turn_status": "timed_out",
                 "agent_adapter": AGENT.name,
                 "agent_deadline": True,
+                "replayed": False,
             }
             return mapped.intent_protocol, meta
 
@@ -226,6 +358,8 @@ def dispatch_turn(
             "turn_id": turn_id,
             "turn_status": "completed",
             "agent_adapter": AGENT.name,
+            "agent_deadline": False,
+            "replayed": False,
         }
         return mapped.intent_protocol, meta
 
