@@ -119,5 +119,48 @@
     "description": "W1a playback next ('下一首') produces general_command/next.",
     "input": {"endpoint": "POST jp-ovs /intent/invoke", "form": {"text": "下一首", "intent": "[]", "params": "{}", "sid": "s-19", "sign": "x"}},
     "expected": {"http": 200, "schema": "work/replica/schemas/intent-protocol.response.json", "body": {"code": "200", "sid": "s-19", "domain": "general_command", "english_domain": "general_command", "intent": "next", "slots": {}, "answer": {"type": "T", "text": "下一首"}}}
+  },
+  {
+    "id": "TV-20",
+    "baoserver_only": true,
+    "description": "P2.3 multi-chunk h2tts N=2: idx=1 returns idx=1, idx=2 returns idx=-2 with valid Kratos Opus in both chunks.",
+    "input": {
+      "endpoint": "POST jp-h2tts:8003 /text2audio",
+      "steps": [
+        {"form": {"sn": "sn-20", "idx": "1", "tex": "第一段測試語音正在播放中，請確認第一句的長度已經超過三十五個字元以便自動分段。第二段測試語音接著順利送出並正常完成整段播報。", "ctp": "10", "cod": "2", "aue": "2", "rate": "4"}, "expected": {"http": 200, "content_type": "not application/json", "parts": [{"json": {"err_no": 0, "sn": "sn-20", "idx": 1}}]}},
+        {"form": {"sn": "sn-20", "idx": "2"}, "expected": {"http": 200, "content_type": "not application/json", "parts": [{"json": {"err_no": 0, "sn": "sn-20", "idx": -2}}]}}
+      ]
+    },
+    "expected": {"steps_pass": true}
+  },
+  {
+    "id": "TV-21",
+    "baoserver_only": true,
+    "description": "P2.3 multi-chunk h2tts N=5: ordered delivery idx=1,2,3,4,-5 with valid Kratos Opus in every chunk.",
+    "input": {
+      "endpoint": "POST jp-h2tts:8003 /text2audio",
+      "steps": [
+        {"form": {"sn": "sn-21", "idx": "1", "tex": "第一段語音播報現在開始測試，這段句子專門用來確認系統會切成第一個區塊並立刻合成。第二段語音播報緊接著繼續執行，這段句子專門用來確認背景執行緒能穩定準備第二個區塊。第三段語音播報正在依序推進中，這段句子專門用來驗證客戶端能夠連續向伺服器請求下一個區塊。第四段語音播報已經接近尾聲了，這段句子專門用來檢查多段語音之間切換是否流暢沒有中斷。第五段語音播報最後總結並收尾，這段句子專門用來驗證伺服器會在最後一段回傳負數索引結束播放。", "ctp": "10", "cod": "2", "aue": "2", "rate": "4"}, "expected": {"http": 200, "content_type": "not application/json", "parts": [{"json": {"err_no": 0, "sn": "sn-21", "idx": 1}}]}},
+        {"form": {"sn": "sn-21", "idx": "2"}, "expected": {"http": 200, "content_type": "not application/json", "parts": [{"json": {"err_no": 0, "sn": "sn-21", "idx": 2}}]}},
+        {"form": {"sn": "sn-21", "idx": "3"}, "expected": {"http": 200, "content_type": "not application/json", "parts": [{"json": {"err_no": 0, "sn": "sn-21", "idx": 3}}]}},
+        {"form": {"sn": "sn-21", "idx": "4"}, "expected": {"http": 200, "content_type": "not application/json", "parts": [{"json": {"err_no": 0, "sn": "sn-21", "idx": 4}}]}},
+        {"form": {"sn": "sn-21", "idx": "5"}, "expected": {"http": 200, "content_type": "not application/json", "parts": [{"json": {"err_no": 0, "sn": "sn-21", "idx": -5}}]}}
+      ]
+    },
+    "expected": {"steps_pass": true}
+  },
+  {
+    "id": "TV-22",
+    "baoserver_only": true,
+    "description": "P2.3 h2tts 6144 GBK-byte cap: oversized tex (6146 GBK bytes) returns application/json err_no=2005.",
+    "input": {"endpoint": "POST jp-h2tts:8003 /text2audio", "form": {"sn": "sn-22", "idx": "1", "tex_repeat": {"char": "啊", "count": 3073}, "ctp": "10", "cod": "2", "aue": "2", "rate": "4"}},
+    "expected": {"http": 200, "content_type": "application/json", "schema": "work/replica/schemas/h2tts-text2audio.json#/$defs/response_error", "body": {"err_no": 2005, "err_msg": "<non-empty>"}}
+  },
+  {
+    "id": "TV-23",
+    "baoserver_only": true,
+    "description": "P2.3 h2tts empty tex returns application/json err_no=2004.",
+    "input": {"endpoint": "POST jp-h2tts:8003 /text2audio", "form": {"sn": "sn-23", "idx": "1", "tex": "", "ctp": "10", "cod": "2", "aue": "2", "rate": "4"}},
+    "expected": {"http": 200, "content_type": "application/json", "schema": "work/replica/schemas/h2tts-text2audio.json#/$defs/response_error", "body": {"err_no": 2004, "err_msg": "<non-empty>"}}
   }
 ]

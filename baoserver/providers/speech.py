@@ -227,6 +227,7 @@ class LocalSpeechBackend(SpeechBackend):
         asr_model_dir="",
         tts_python="",
         asr_python="",
+        enable_tts=True,
     ):
         self.asr_text = asr_text
         self.tts_speed = resolve_tts_speed(tts_speed, rules_path)
@@ -251,7 +252,7 @@ class LocalSpeechBackend(SpeechBackend):
         self._worker_failed = False
         self._pcm_cache = {}
         self._tts_cache = {}
-        self._has_sherpa = os.path.isfile(self.tts_python) and os.path.isfile(
+        self._has_sherpa = bool(enable_tts) and os.path.isfile(self.tts_python) and os.path.isfile(
             os.path.join(self.tts_model_dir, "model.onnx")
         )
         self._asr_lock = threading.Lock()

@@ -19,7 +19,7 @@ DEFAULT_RULES_PATH = os.path.join(PACKAGE_DIR, "config", "rules.json")
 DEFAULT_PORTS_PATH = os.path.join(PACKAGE_DIR, "config", "ports.json")
 DEFAULT_MEDIA_DIR = os.path.join(REPO_ROOT, "work", "replica", "media")
 
-_SECRET_FILE_KEYS = {"token_file", "key_file", "sa_file", "credentials_file", "secret_file"}
+_SECRET_FILE_KEYS = {"token_file", "key_file", "sa_file", "gcp_sa_file", "credentials_file", "secret_file"}
 
 
 class ConfigError(RuntimeError):
@@ -156,11 +156,31 @@ class SttConfig:
 
 
 @dataclass
+class GcpConfig:
+    sa_file: str = "/etc/baoserver/gcp-sa.json"
+    project: str = "project-79748e66-c07c-48d1-b0b"
+    location: str = "us-central1"
+
+
+@dataclass
 class TtsConfig:
-    provider: str = "sherpa_local"
+    provider: str = "sherpa_vits"
     speed: float | None = None
     model_dir: str = ""
     python_bin: str = ""
+    project: str = ""
+    location: str = ""
+    model: str = "gemini-2.5-flash-preview-tts"
+    voice: str = "Kore"
+    timeout_s: float = 8.0
+    gcp_sa_file: str = ""
+    cache_enabled: bool = True
+    cache_max_entries: int = 128
+    cache_max_chars: int = 40
+    header_per_chunk: bool = True
+    chunk_max_chars: int = 60
+    chunk_late_s: float = 8.0
+    session_ttl_s: float = 120.0
 
 
 @dataclass
@@ -198,6 +218,7 @@ class BaoConfig:
     tls: TlsConfig = field(default_factory=TlsConfig)
     media: MediaConfig = field(default_factory=MediaConfig)
     device: DeviceConfig = field(default_factory=DeviceConfig)
+    gcp: GcpConfig = field(default_factory=GcpConfig)
     stt: SttConfig = field(default_factory=SttConfig)
     tts: TtsConfig = field(default_factory=TtsConfig)
     agent: AgentConfig = field(default_factory=AgentConfig)
@@ -258,6 +279,16 @@ def load_config(config_path: str | None = None, *, require_config: bool = True) 
     if dsec.get("locale"):
         cfg.device.locale = str(dsec["locale"]).strip()
 
+    gsec = data.get("gcp") or {}
+    if gsec.get("sa_file"):
+        cfg.gcp.sa_file = _resolve_path(base_dir, str(gsec["sa_file"]))
+    if gsec.get("project"):
+        cfg.gcp.project = str(gsec["project"]).strip()
+    if gsec.get("location"):
+        cfg.gcp.location = str(gsec["location"]).strip()
+    elif gsec.get("region"):
+        cfg.gcp.location = str(gsec["region"]).strip()
+
     sttsec = data.get("stt") or {}
     if sttsec.get("provider"):
         cfg.stt.provider = str(sttsec["provider"]).strip()
@@ -277,6 +308,34 @@ def load_config(config_path: str | None = None, *, require_config: bool = True) 
         cfg.tts.model_dir = _resolve_path(base_dir, str(ttssec["model_dir"]))
     if ttssec.get("python_bin"):
         cfg.tts.python_bin = _resolve_path(base_dir, str(ttssec["python_bin"]))
+    if ttssec.get("project"):
+        cfg.tts.project = str(ttssec["project"]).strip()
+    if ttssec.get("location"):
+        cfg.tts.location = str(ttssec["location"]).strip()
+    elif ttssec.get("region"):
+        cfg.tts.location = str(ttssec["region"]).strip()
+    if ttssec.get("model"):
+        cfg.tts.model = str(ttssec["model"]).strip()
+    if ttssec.get("voice"):
+        cfg.tts.voice = str(ttssec["voice"]).strip()
+    if ttssec.get("timeout_s") is not None:
+        cfg.tts.timeout_s = float(ttssec["timeout_s"])
+    if ttssec.get("gcp_sa_file"):
+        cfg.tts.gcp_sa_file = _resolve_path(base_dir, str(ttssec["gcp_sa_file"]))
+    if "cache_enabled" in ttssec:
+        cfg.tts.cache_enabled = bool(ttssec["cache_enabled"])
+    if ttssec.get("cache_max_entries") is not None:
+        cfg.tts.cache_max_entries = int(ttssec["cache_max_entries"])
+    if ttssec.get("cache_max_chars") is not None:
+        cfg.tts.cache_max_chars = int(ttssec["cache_max_chars"])
+    if "header_per_chunk" in ttssec:
+        cfg.tts.header_per_chunk = bool(ttssec["header_per_chunk"])
+    if ttssec.get("chunk_max_chars") is not None:
+        cfg.tts.chunk_max_chars = int(ttssec["chunk_max_chars"])
+    if ttssec.get("chunk_late_s") is not None:
+        cfg.tts.chunk_late_s = float(ttssec["chunk_late_s"])
+    if ttssec.get("session_ttl_s") is not None:
+        cfg.tts.session_ttl_s = float(ttssec["session_ttl_s"])
 
     asec = data.get("agent") or {}
     if asec.get("adapter"):

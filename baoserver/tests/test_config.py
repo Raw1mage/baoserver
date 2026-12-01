@@ -26,8 +26,13 @@ class ConfigLoaderTest(unittest.TestCase):
         )
         self.assertEqual(cfg.health.port, 8121)
         self.assertEqual(cfg.stt.provider, "sensevoice_local")
-        self.assertEqual(cfg.tts.provider, "sherpa_local")
+        self.assertEqual(cfg.tts.provider, "sherpa_vits")
         self.assertAlmostEqual(cfg.tts.speed, 1.25)
+        self.assertEqual(cfg.gcp.project, "project-79748e66-c07c-48d1-b0b")
+        self.assertEqual(cfg.gcp.location, "us-central1")
+        self.assertEqual(cfg.tts.model, "gemini-2.5-flash-preview-tts")
+        self.assertEqual(cfg.tts.voice, "Kore")
+        self.assertTrue(cfg.tts.header_per_chunk)
         self.assertTrue(os.path.basename(cfg.agent.rules_file) == "rules.json")
 
     def test_missing_required_config_raises(self):
@@ -69,6 +74,25 @@ class ConfigLoaderTest(unittest.TestCase):
             os.chmod(key_path, 0o600)
             cfg = load_config(toml_path, require_config=True)
             self.assertEqual(cfg.secret_files.get("tls.key_file"), key_path)
+
+    def test_gcp_sa_file_permission_guard(self):
+        with tempfile.TemporaryDirectory() as td:
+            sa_path = os.path.join(td, "gcp-sa.json")
+            with open(sa_path, "w", encoding="utf-8") as f:
+                f.write("{}\n")
+            os.chmod(sa_path, 0o644)
+
+            toml_path = os.path.join(td, "baoserver.toml")
+            with open(toml_path, "w", encoding="utf-8") as f:
+                f.write('[gcp]\nsa_file = "gcp-sa.json"\n[tts]\nprovider = "vertex_gemini"\n')
+
+            with self.assertRaises(SecretPermissionError):
+                load_config(toml_path, require_config=True)
+
+            os.chmod(sa_path, 0o600)
+            cfg = load_config(toml_path, require_config=True)
+            self.assertEqual(cfg.secret_files.get("gcp.sa_file"), sa_path)
+            self.assertEqual(cfg.tts.provider, "vertex_gemini")
 
     def test_parse_host_port(self):
         self.assertEqual(parse_host_port("0.0.0.0:8120"), ("0.0.0.0", 8120))

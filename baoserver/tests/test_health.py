@@ -95,6 +95,16 @@ class HealthEndpointTest(unittest.TestCase):
             self.assertEqual(st, 503)
             self.assertEqual(body["providers"]["stt"]["name"], cfg.stt.provider)
             self.assertIn("asr probe boom", body["providers"]["stt"]["last_error"])
+
+            # Separate tts_provider failing -> readyz=503 without switching provider
+            backend.asr_ok = True
+            cfg.tts.provider = "vertex_gemini"
+            tracker2 = HealthTracker(cfg, backend=backend, tts_provider=_DummyBackend(tts_ok=False, asr_ok=True))
+            tracker2.set_listeners([_FakeSocket()])
+            snap2 = tracker2.probe_once()
+            self.assertFalse(snap2["ready"])
+            self.assertEqual(snap2["providers"]["tts"]["name"], "vertex_gemini")
+            self.assertIn("tts probe boom", snap2["providers"]["tts"]["last_error"])
         finally:
             srv.shutdown()
             srv.server_close()

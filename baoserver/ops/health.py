@@ -15,9 +15,10 @@ from baoserver import __version__
 class HealthTracker:
     """Tracks mux/listener liveness, TLS cert expiry, provider probes, and 24h turn/error counts."""
 
-    def __init__(self, cfg, backend=None):
+    def __init__(self, cfg, backend=None, tts_provider=None):
         self.cfg = cfg
         self.backend = backend
+        self.tts_provider = tts_provider if tts_provider is not None else backend
         self.started_mono = time.monotonic()
         self.started_at = time.time()
         self.lock = threading.Lock()
@@ -108,13 +109,14 @@ class HealthTracker:
         # 1. TTS probe: synthesize "測試"
         tts_err = None
         try:
-            if self.backend is None:
+            tts_target = self.tts_provider if self.tts_provider is not None else self.backend
+            if tts_target is None:
                 raise RuntimeError("tts backend not initialized")
-            blob, meta = self.backend.synthesize_tts("測試", {"aue": "2"})
+            blob, meta = tts_target.synthesize_tts("測試", {"aue": "2", "_probe": True})
             if not blob or len(blob) < 12:
                 raise RuntimeError("tts probe produced empty opus")
-            if meta.get("tts_engine") == "tone_fallback" and self.cfg.tts.provider == "sherpa_local":
-                raise RuntimeError("sherpa_local fell back to tone_fallback")
+            if meta.get("tts_engine") == "tone_fallback" and self.cfg.tts.provider in ("sherpa_local", "sherpa_vits"):
+                raise RuntimeError(f"{self.cfg.tts.provider} fell back to tone_fallback")
         except Exception as e:
             tts_err = f"{type(e).__name__}: {str(e)[:120]}"
 

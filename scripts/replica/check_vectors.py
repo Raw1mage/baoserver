@@ -190,8 +190,8 @@ def http(method, role_off, host, path, form=None, query=None, alpn_offer=None):
         port = MUX if MUX else DIRECT_PORT[host]
         p = path + ("?" + urllib.parse.urlencode(query) if query else "")
         data = urllib.parse.urlencode(form).encode() if form is not None else None
-        c = http.client.HTTPConnection(host, port, timeout=5)
-        raw = socket.create_connection((TGT, port), timeout=5)
+        c = http.client.HTTPConnection(host, port, timeout=10)
+        raw = socket.create_connection((TGT, port), timeout=10)
         negotiated_alpn = None
         if host in TLS_HOSTS:
             c.sock = vctx(alpn_offer or ["http/1.1"]).wrap_socket(raw, server_hostname=host)
@@ -214,7 +214,7 @@ def http(method, role_off, host, path, form=None, query=None, alpn_offer=None):
     if data is not None:
         r.add_header("Content-Type", "application/x-www-form-urlencoded")
     try:
-        with urllib.request.urlopen(r, timeout=5) as resp:
+        with urllib.request.urlopen(r, timeout=10) as resp:
             return resp.status, resp.headers.get("Content-Type", ""), resp.read(), None
     except urllib.error.HTTPError as e:
         return e.code, e.headers.get("Content-Type", ""), e.read(), None
@@ -460,33 +460,55 @@ try:
             else:
                 method, host, path = ep.split()[0], ep.split()[1].split(":")[0] + ".ainirobot.com", ep.split()[2]
                 off = {"jp-ovs": 0, "jp-xiaobaoapispeaker": 0, "jp-passport": 1, "jp-h2tts": 2, "jp-api.update": 3}[ep.split()[1].split(":")[0]]
-                form = {k: v for k, v in (i.get("form") or {}).items()} if method == "POST" else None
-                if form is not None and "tex" in form:
-                    form["tex"] = urllib.parse.unquote(form["tex"])
-                st, ct, raw, alpn = http(method, off, host, path, form, i.get("query"), i.get("tls_alpn_offer"))
-                if st != exp.get("http", 200):
-                    errs.append("http %s" % st)
-                if "alpn" in exp and alpn != exp["alpn"]:
-                    errs.append("alpn want %r got %r" % (exp["alpn"], alpn))
-                if "parts" in exp:
-                    if "application/json" in ct:
-                        errs.append("content-type is json")
-                    sep = b"----BD**TTS++LIB"
-                    parts = raw.split(sep)
-                    if len(parts) != 4 or parts[0] != b"" or parts[3] != b"":
-                        errs.append("bad multipart framing (parts=%d)" % len(parts))
+
+                def _prep_form(raw_form):
+                    if method != "POST":
+                        return None
+                    fm = {k: v for k, v in (raw_form or {}).items()}
+                    if "tex_repeat" in fm:
+                        spec = fm.pop("tex_repeat")
+                        fm["tex"] = str(spec["char"]) * int(spec["count"])
+                    elif "tex" in fm:
+                        fm["tex"] = urllib.parse.unquote(fm["tex"])
+                    return fm
+
+                def _check_one_http(step_form, step_exp, step_query=None, step_alpn=None, label=""):
+                    step_errs = []
+                    st, ct, raw, alpn = http(method, off, host, path, step_form, step_query, step_alpn)
+                    if st != step_exp.get("http", 200):
+                        step_errs.append("%shttp %s" % (label, st))
+                    if "alpn" in step_exp and alpn != step_exp["alpn"]:
+                        step_errs.append("%salpn want %r got %r" % (label, step_exp["alpn"], alpn))
+                    if "parts" in step_exp:
+                        if "application/json" in ct:
+                            step_errs.append("%scontent-type is json" % label)
+                        sep = b"----BD**TTS++LIB"
+                        parts = raw.split(sep)
+                        if len(parts) != 4 or parts[0] != b"" or parts[3] != b"":
+                            step_errs.append("%sbad multipart framing (parts=%d)" % (label, len(parts)))
+                        else:
+                            got = {"content_type": ct, "parts": len(parts), "json": json.loads(parts[1]), "audio_bytes": len(parts[2])}
+                            step_errs += match(step_exp["parts"][0]["json"], got["json"], sid, "$" if not label else "$" + label)
+                            if got["audio_bytes"] == 0:
+                                step_errs.append("%sno audio" % label)
+                            elif (step_form or {}).get("aue") == "2":
+                                step_errs += verify_kratos_opus(parts[2])
                     else:
-                        got = {"content_type": ct, "parts": len(parts), "json": json.loads(parts[1]), "audio_bytes": len(parts[2])}
-                        errs += match(exp["parts"][0]["json"], got["json"], sid)
-                        if got["audio_bytes"] == 0:
-                            errs.append("no audio")
-                        elif (form or {}).get("aue") == "2":
-                            errs += verify_kratos_opus(parts[2])
+                        if step_exp.get("content_type") == "application/json" and "application/json" not in ct:
+                            step_errs.append("%swant application/json content-type, got %r" % (label, ct))
+                        got = json.loads(raw)
+                        step_errs += match(step_exp["body"], got, sid, "$" if not label else "$" + label)
+                        if step_exp.get("schema"):
+                            step_errs += validate(load_schema(step_exp["schema"]), got)
+                    return step_errs
+
+                if "steps" in i:
+                    for s_idx, step in enumerate(i["steps"], 1):
+                        s_form = _prep_form(step.get("form"))
+                        errs += _check_one_http(s_form, step["expected"], step.get("query"), step.get("tls_alpn_offer"), label="step%d:" % s_idx)
                 else:
-                    got = json.loads(raw)
-                    errs += match(exp["body"], got, sid)
-                    if exp.get("schema"):
-                        errs += validate(load_schema(exp["schema"]), got)
+                    form = _prep_form(i.get("form"))
+                    errs += _check_one_http(form, exp, i.get("query"), i.get("tls_alpn_offer"))
         except Exception as e:
             errs.append("%s: %s" % (type(e).__name__, str(e)[:160]))
         results.append({"id": tv["id"], "endpoint": ep, "pass": not errs, "errors": errs})

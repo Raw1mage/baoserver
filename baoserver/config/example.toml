@@ -24,13 +24,27 @@ dir = "../../work/replica/media"
 default_id = "bao-01"
 locale = "zh-TW"
 
+[gcp]
+sa_file = "/etc/baoserver/gcp-sa.json"
+project = "project-79748e66-c07c-48d1-b0b"
+location = "us-central1"
+
 [stt]
 provider = "sensevoice_local"
 canned_fallback = false
 
 [tts]
-provider = "sherpa_local"
+provider = "sherpa_vits"
 speed = 1.25
+project = "project-79748e66-c07c-48d1-b0b"
+location = "us-central1"
+model = "gemini-2.5-flash-preview-tts"
+voice = "Kore"
+timeout_s = 8.0
+cache_enabled = true
+cache_max_entries = 128
+cache_max_chars = 40
+header_per_chunk = true
 
 [agent]
 adapter = "rules"

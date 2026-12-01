@@ -31,6 +31,7 @@ from baoserver.edge import h2asr, h2tts, http1, mux, nlu, stubs  # noqa: F401 (r
 from baoserver.edge.http1 import JsonlLog, Response, json_resp, route
 from baoserver.ops.health import HealthTracker, serve_health
 from baoserver.providers.speech import LocalSpeechBackend
+from baoserver.providers.tts import build_tts_provider
 
 MIME = {
     ".mp3": "audio/mpeg",
@@ -183,9 +184,17 @@ def start_server(cfg: BaoConfig):
         asr_model_dir=cfg.stt.model_dir,
         tts_python=cfg.tts.python_bin,
         asr_python=cfg.stt.python_bin,
+        enable_tts=False,
     )
-    h2tts.BACKEND = backend
-    tracker = HealthTracker(cfg, backend=backend)
+    tts_provider = build_tts_provider(cfg)
+    h2tts.configure(
+        tts_provider,
+        header_per_chunk=cfg.tts.header_per_chunk,
+        chunk_max_chars=cfg.tts.chunk_max_chars,
+        chunk_late_s=cfg.tts.chunk_late_s,
+        session_ttl_s=cfg.tts.session_ttl_s,
+    )
+    tracker = HealthTracker(cfg, backend=backend, tts_provider=tts_provider)
 
     log = JsonlLog(log_file, error_path=error_file, on_record=tracker.record_log_event)
     http1.LOG = log
@@ -258,6 +267,7 @@ def start_server(cfg: BaoConfig):
         "cfg": cfg,
         "log": log,
         "backend": backend,
+        "tts_provider": tts_provider,
         "tracker": tracker,
         "listeners": listeners,
         "health_srv": health_srv,
@@ -288,6 +298,7 @@ def main(argv=None):
                     ls.close()
             except Exception:
                 pass
+        runtime["tts_provider"].close()
         runtime["backend"].close()
         runtime["log"].close()
 
