@@ -1,6 +1,6 @@
 # Architecture: Baobao speaker + LAN cloud replica
 
-State as of 2026-12-01. The protocol details behind each box are in [reverse-engineering/](reverse-engineering/README.md). Device access and the mutations made on the device are in [device-access.md](device-access.md).
+State as of 2026-12-01. The protocol details behind each box are in [reverse-engineering/](reverse-engineering/README.md). Device access and the mutations made on the device are in [device-access.md](device-access.md). External GPU inference services on `rainpc` (`127.0.0.1:8200–8213`) and their SSH tunnel reachability are documented in [rainpc-services.md](rainpc-services.md).
 
 ## 1. Goal and principle
 
