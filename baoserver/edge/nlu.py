@@ -3,38 +3,246 @@ from __future__ import annotations
 
 import json
 import re
+from typing import Any
 
+from baoserver.agent.base import AgentError, BaseAgent
 from baoserver.agent.hook import utterance
+from baoserver.core.mapper import (
+    DEFAULT_MAPPER,
+    FREEFORM_DOMAIN,
+    FREEFORM_INTENT,
+    ReplyMapper,
+)
 from baoserver.core.rules import parse_device_command, parse_volume_command
-from baoserver.edge import stubs
+from baoserver.core.turns import TurnReply, TurnRequest, TurnStore
+from baoserver.edge import http1, stubs
 from baoserver.edge.http1 import json_resp, route, shape
 
-HOOK = None  # set by baoserver.main
+HOOK = None  # legacy RuleTableHook / AgentHookBridge (set by baoserver.main)
+AGENT: BaseAgent | None = None
+TURN_STORE: TurnStore | None = None
+MAPPER: ReplyMapper = DEFAULT_MAPPER
+AGENT_DEADLINE_MS: int = 4500
+DEVICE_ID: str = "bao-01"
+DEVICE_LOCALE: str = "zh-TW"
+HOLD_LINE_TEXT = "稍等，我想一下。等一下問我「剛剛呢」。"
+PROVIDER_ERROR_LINE_TEXT = "語音服務暫時有問題"
+_FALLBACK_TURN_STORE = TurnStore()
+
 LABEL_RX = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,40}$")
 
 
-def build_intent_protocol(reply, sid, text=""):
-    kind = reply.get("kind", "none")
-    ip = {"code": "200", "sid": sid or "", "text": text or ""}
-    dom = reply.get("domain")
-    if dom:
-        ip["english_domain"] = dom
-        ip["domain"] = dom
-    if reply.get("intent"):
-        ip["intent"] = reply["intent"]
-    if kind == "play":
-        ip["answer"] = {
-            "type": "A",
-            "audio": reply["audio_url"],
-            "text": reply.get("text") or "",
-            "needHistoryReport": False,
+class AgentHookBridge:
+    """Legacy HOOK-compatible facade routing through nlu.dispatch_turn (for h2tts /healthz)."""
+
+    def __init__(self, agent: BaseAgent):
+        self.agent = agent
+        if hasattr(agent, "t"):
+            self.t = agent.t
+
+    def handle(self, utt: dict[str, Any]) -> dict[str, Any]:
+        bi = utt.get("business_intent")
+        sid = str(utt.get("sid") or "")
+        source = str(utt.get("source") or "invoke")
+        text = None if bi else (utt.get("text") or "")
+        ip, meta = nlu_dispatch_with_reply(
+            sid=sid,
+            source=source,
+            text=text,
+            business_intent=bi,
+        )
+        del ip
+        return meta
+
+
+def nlu_dispatch_with_reply(
+    *,
+    sid: str,
+    source: str,
+    text: str | None = None,
+    business_intent: str | None = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    ip, meta = dispatch_turn(
+        sid=sid,
+        source=source,
+        text=text,
+        business_intent=business_intent,
+    )
+    ans = ip.get("answer") or {}
+    dom = ip.get("domain") or ""
+    intent = ip.get("intent") or ""
+    rkind = meta.get("reply_kind") or "none"
+    if rkind == "command":
+        legacy = {
+            "kind": "command",
+            "domain": dom,
+            "intent": intent,
+            "slots": ip.get("slots") or {},
+            "text": ans.get("text") or "",
         }
-    elif kind == "speak":
-        ip["answer"] = {"type": "T", "text": reply.get("text") or ""}
-    elif kind == "command":
-        ip["slots"] = reply.get("slots") or {}
-        ip["answer"] = {"type": "T", "text": reply.get("text") or ""}
-    return ip
+    elif rkind == "play":
+        legacy = {
+            "kind": "play",
+            "audio_url": ans.get("audio") or "",
+            "text": ans.get("text") or "",
+            "domain": dom,
+            "intent": intent,
+        }
+    elif rkind == "speak":
+        legacy = {
+            "kind": "speak",
+            "domain": dom,
+            "intent": intent,
+            "text": ans.get("text") or "",
+        }
+    else:
+        legacy = {"kind": "none"}
+    return ip, legacy
+
+
+def configure(
+    *,
+    agent: BaseAgent | None = None,
+    turn_store: TurnStore | None = None,
+    mapper: ReplyMapper | None = None,
+    hook: Any = None,
+    deadline_ms: int = 4500,
+    device_id: str = "bao-01",
+    locale: str = "zh-TW",
+) -> None:
+    global HOOK, AGENT, TURN_STORE, MAPPER, AGENT_DEADLINE_MS, DEVICE_ID, DEVICE_LOCALE
+    AGENT = agent
+    TURN_STORE = turn_store
+    MAPPER = mapper or DEFAULT_MAPPER
+    if hook is not None:
+        HOOK = hook
+    elif agent is not None:
+        HOOK = AgentHookBridge(agent)
+    else:
+        HOOK = None
+    AGENT_DEADLINE_MS = int(deadline_ms)
+    DEVICE_ID = (device_id or "bao-01").strip()
+    DEVICE_LOCALE = (locale or "zh-TW").strip()
+
+
+def build_intent_protocol(reply, sid, text=""):
+    return MAPPER.map(reply, sid=sid, transcript=text)
+
+
+def dispatch_turn(
+    *,
+    sid: str,
+    source: str,
+    text: str | None = None,
+    business_intent: str | None = None,
+    stt_provider: str = "",
+    audio_ms: int = 0,
+    deadline_ms: int | None = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Run one turn through BaseAgent + TurnStore + ReplyMapper (or legacy HOOK if AGENT unset)."""
+    if business_intent:
+        if AGENT is not None:
+            reply = AGENT.handle_business(business_intent)
+            if reply is None:
+                reply = TurnReply(speak_text="", commands=[], session="end_session")
+            mapped = MAPPER.map_with_meta(reply, sid=sid, transcript="")
+            meta = {
+                "reply_kind": mapped.reply_kind,
+                "command_intent": mapped.command_intent,
+                "dropped_commands": list(mapped.dropped_commands),
+                "turn_id": None,
+                "turn_status": "business",
+                "agent_adapter": AGENT.name,
+            }
+            return mapped.intent_protocol, meta
+        if HOOK is not None:
+            raw_reply = HOOK.handle(utterance(sid, source, None, business_intent))
+            mapped = MAPPER.map_with_meta(raw_reply, sid=sid, transcript="")
+            meta = {
+                "reply_kind": mapped.reply_kind,
+                "command_intent": mapped.command_intent,
+                "dropped_commands": list(mapped.dropped_commands),
+                "turn_id": None,
+                "turn_status": "business",
+                "agent_adapter": "legacy_hook",
+            }
+            return mapped.intent_protocol, meta
+        raise AgentError("not_initialized", "neither AGENT nor HOOK is configured")
+
+    clean_text = text or ""
+    if AGENT is not None:
+        store = TURN_STORE or _FALLBACK_TURN_STORE
+        eff_deadline_ms = AGENT_DEADLINE_MS if deadline_ms is None else int(deadline_ms)
+        turn_req = TurnRequest.new(
+            text=clean_text,
+            session_id=sid,
+            device_id=DEVICE_ID,
+            locale=DEVICE_LOCALE,
+            stt_provider=stt_provider,
+            audio_ms=audio_ms,
+            deadline_ms=eff_deadline_ms,
+        )
+        turn_id = AGENT.submit(turn_req, store)
+        rec = store.await_reply(turn_id, timeout_s=max(0.05, eff_deadline_ms / 1000.0))
+        if rec is None:
+            raise AgentError("turn_missing", f"turn {turn_id} disappeared", adapter=AGENT.name)
+        if rec.status == "failed":
+            raise AgentError("turn_failed", rec.error or "agent execution failed", adapter=AGENT.name)
+        if rec.status == "pending" or rec.reply is None:
+            store.mark_timed_out(turn_id)
+            hold_reply = TurnReply(
+                speak_text=HOLD_LINE_TEXT,
+                commands=[],
+                session="continue",
+                domain=FREEFORM_DOMAIN,
+                intent=FREEFORM_INTENT,
+            )
+            mapped = MAPPER.map_with_meta(hold_reply, sid=sid, transcript=clean_text)
+            meta = {
+                "reply_kind": mapped.reply_kind,
+                "command_intent": mapped.command_intent,
+                "dropped_commands": list(mapped.dropped_commands),
+                "turn_id": turn_id,
+                "turn_status": "timed_out",
+                "agent_adapter": AGENT.name,
+                "agent_deadline": True,
+            }
+            return mapped.intent_protocol, meta
+
+        mapped = MAPPER.map_with_meta(rec.reply, sid=sid, transcript=clean_text)
+        if mapped.dropped_commands:
+            http1.LOG.write(
+                {
+                    "kind": "dropped_command",
+                    "role": "mapper",
+                    "turn_id": turn_id,
+                    "dropped": list(mapped.dropped_commands),
+                }
+            )
+        meta = {
+            "reply_kind": mapped.reply_kind,
+            "command_intent": mapped.command_intent,
+            "dropped_commands": list(mapped.dropped_commands),
+            "turn_id": turn_id,
+            "turn_status": "completed",
+            "agent_adapter": AGENT.name,
+        }
+        return mapped.intent_protocol, meta
+
+    if HOOK is not None:
+        raw_reply = HOOK.handle(utterance(sid, source, clean_text, None))
+        mapped = MAPPER.map_with_meta(raw_reply, sid=sid, transcript=clean_text)
+        meta = {
+            "reply_kind": mapped.reply_kind,
+            "command_intent": mapped.command_intent,
+            "dropped_commands": list(mapped.dropped_commands),
+            "turn_id": None,
+            "turn_status": "legacy_hook",
+            "agent_adapter": "legacy_hook",
+        }
+        return mapped.intent_protocol, meta
+
+    raise AgentError("not_initialized", "neither AGENT nor HOOK is configured")
 
 
 def business_label(text, intent_raw):
@@ -64,13 +272,36 @@ def intent_invoke(req):
     req.note.update(
         sign_present=bool(f.get("sign")),
         business_intent=bi,
+        transcript_len=0 if bi else len(text),
         text_len=len(text),
         intent_shape=_intent_shape(intent_raw),
     )
-    utt = utterance(sid, "invoke", None if bi else text, bi)
-    reply = HOOK.handle(utt)
-    req.note["reply_kind"] = reply.get("kind")
-    return json_resp(build_intent_protocol(reply, sid, text if not bi else ""))
+    try:
+        ip, meta = dispatch_turn(
+            sid=sid,
+            source="invoke",
+            text=None if bi else text,
+            business_intent=bi,
+        )
+    except AgentError as exc:
+        req.note["reply_kind"] = "agent_error"
+        req.note["agent_error"] = exc.code
+        http1.LOG.write(
+            {
+                "kind": "provider_error",
+                "role": "agent",
+                "provider": exc.adapter or "unknown",
+                "code": exc.code,
+                "detail": exc.message[:160],
+            }
+        )
+        return json_resp({"code": "500", "sid": sid, "error": exc.code, "desc": str(exc)}, 500)
+    req.note["reply_kind"] = meta["reply_kind"]
+    req.note["command_intent"] = meta["command_intent"]
+    req.note["turn_id"] = meta["turn_id"]
+    req.note["turn_status"] = meta["turn_status"]
+    req.note["agent_adapter"] = meta["agent_adapter"]
+    return json_resp(ip)
 
 
 def _intent_shape(raw):

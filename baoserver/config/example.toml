@@ -47,10 +47,13 @@ cache_max_chars = 40
 header_per_chunk = true
 
 [agent]
-adapter = "rules"
+adapter = "rules"        # "rules" | "echo"
 rules_file = "rules.json"
+echo_prefix = ""
 deadline_ms = 4500
 session_idle_s = 120
+turn_ttl_s = 600.0
+turn_max_entries = 1024
 
 [log]
 dir = "../../work/baoserver/logs"

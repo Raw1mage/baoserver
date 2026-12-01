@@ -19,6 +19,7 @@ ap.add_argument("--direct", action="store_true", help="LXC direct mode: 443 (fro
 ap.add_argument("--target", default="127.0.0.1", help="target host for TCP connections")
 ap.add_argument("--no-spawn", action="store_true", help="test an already-running replica instead of spawning main.py")
 ap.add_argument("--server", choices=["replica", "baoserver"], default="replica", help="which server to spawn when --no-spawn is not set")
+ap.add_argument("--agent", default=None, help="override baoserver --agent adapter when spawning or filtering agent-specific vectors")
 ap.add_argument("--ca"); ap.add_argument("--tls-cert"); ap.add_argument("--tls-key")
 ap.add_argument("--media-host", default="192.168.50.10")
 a = ap.parse_args()
@@ -388,8 +389,7 @@ def h2asr_replay(capture_rel, max_reply_s=2.0):
     return json.loads(out), sid
 
 
-proc = None
-if not a.no_spawn:
+def _spawn_server(agent_override=None):
     logp = os.path.join(SCR, "vectors-replica.jsonl")
     if a.server == "baoserver":
         cmd = [sys.executable, "-m", "baoserver", "--config", os.path.join(REPO, "baoserver/config/example.toml"), "--log", logp]
@@ -399,119 +399,152 @@ if not a.no_spawn:
             cmd += ["--base-port", str(B)]
         if a.tls_cert and a.tls_key:
             cmd += ["--tls-cert", a.tls_cert, "--tls-key", a.tls_key]
-        proc = subprocess.Popen(cmd, cwd=REPO, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        eff_agent = agent_override if agent_override is not None else a.agent
+        if eff_agent:
+            cmd += ["--agent", eff_agent]
+        if agent_override is not None:
+            cmd += ["--health-port", "0"]
+        return subprocess.Popen(cmd, cwd=REPO, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if MUX:
+        logp = os.path.join(SCR, "vectors-mux-replica.jsonl")
+        argv = ["--mux-port", str(MUX), "--bind", "0.0.0.0", "--media-host", a.media_host,
+                "--tls-cert", a.tls_cert, "--tls-key", a.tls_key]
     else:
-        if MUX:
-            logp = os.path.join(SCR, "vectors-mux-replica.jsonl")
-            argv = ["--mux-port", str(MUX), "--bind", "0.0.0.0", "--media-host", a.media_host,
-                    "--tls-cert", a.tls_cert, "--tls-key", a.tls_key]
+        cert = os.path.join(SCR, "certs", "h2asr.crt")
+        if not os.path.exists(cert):
+            sys.exit("h2asr cert missing (%s): run scripts/replica/run-m1.sh once" % cert)
+        argv = ["--base-port", str(B), "--media-host", "127.0.0.1", "--h2-cert", cert,
+                "--h2-key", os.path.join(SCR, "certs", "h2asr.key")]
+    return subprocess.Popen([sys.executable, os.path.join(REPO, "server/replica/main.py"), "--log", logp] + argv,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def _run_vector(tv):
+    i, exp = tv["input"], tv["expected"]
+    ep = i["endpoint"]
+    sid = (i.get("form") or {}).get("sid", "")
+    errs, got = [], None
+    try:
+        if ep.startswith("h2asr"):
+            if ep.startswith("h2asr-replay"):
+                got, sid = h2asr_replay(i["capture_file"], float(i.get("max_reply_s", 2.0)))
+            else:
+                duplex = ep.startswith("h2asr-duplex")
+                sid = "tv10-sid" if duplex else "tv2-sid"
+                got = h2asr_session(sid, duplex=duplex)
+            errs += match({k: v for k, v in exp["body"].items() if k != "asr_content"}, got, sid)
+            res = got.get("asr_content", {})
+            errs += match({"nbest": exp["body"]["asr_content"]["nbest"]}, res, sid)
+            errs += match(json.loads(exp["body"]["asr_content"]["resource"]), json.loads(res.get("resource", "{}")),
+                          sid, "$.asr_content.resource")
+            # Static Java-bean numeric field guard: ASRParam / TTSParam / IntentProtocol / AnswerBean
+            bean_numeric = [
+                (got.get("asr_param") or {}, ("decoder_time_cost", "idx", "end_flag", "time_cost", "status",
+                                              "err_no", "tts_time_cost", "cpid", "dialog_time_cost"), "$.asr_param"),
+                (got.get("tts_param") or {}, ("tts_idx", "tts_percent", "err_no"), "$.tts_param"),
+            ]
+            if res.get("resource"):
+                ip_obj = json.loads(res["resource"])
+                bean_numeric.append((ip_obj, ("is_middle_result", "is_timeout", "alarmId"), "$.asr_content.resource"))
+                if isinstance(ip_obj.get("answer"), dict):
+                    bean_numeric.append((ip_obj["answer"], ("audio_type", "flagForcePlayResType"), "$.asr_content.resource.answer"))
+            for obj, keys, jpath in bean_numeric:
+                for k in keys:
+                    if k in obj and (obj[k] == "" or isinstance(obj[k], bool) or not isinstance(obj[k], (int, float))):
+                        errs.append("%s.%s: want numeric (not %r)" % (jpath, k, obj[k]))
+            errs += validate(load_schema(exp["schema"] + "#/$defs/result") if "$defs" in json.load(
+                open(os.path.join(REPO, exp["schema"]))) and "result" in json.load(
+                open(os.path.join(REPO, exp["schema"])))["$defs"] else {}, got)
         else:
-            cert = os.path.join(SCR, "certs", "h2asr.crt")
-            if not os.path.exists(cert):
-                sys.exit("h2asr cert missing (%s): run scripts/replica/run-m1.sh once" % cert)
-            argv = ["--base-port", str(B), "--media-host", "127.0.0.1", "--h2-cert", cert,
-                    "--h2-key", os.path.join(SCR, "certs", "h2asr.key")]
-        proc = subprocess.Popen([sys.executable, os.path.join(REPO, "server/replica/main.py"), "--log", logp] + argv,
-                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            method, host, path = ep.split()[0], ep.split()[1].split(":")[0] + ".ainirobot.com", ep.split()[2]
+            off = {"jp-ovs": 0, "jp-xiaobaoapispeaker": 0, "jp-passport": 1, "jp-h2tts": 2, "jp-api.update": 3}[ep.split()[1].split(":")[0]]
+
+            def _prep_form(raw_form):
+                if method != "POST":
+                    return None
+                fm = {k: v for k, v in (raw_form or {}).items()}
+                if "tex_repeat" in fm:
+                    spec = fm.pop("tex_repeat")
+                    fm["tex"] = str(spec["char"]) * int(spec["count"])
+                elif "tex" in fm:
+                    fm["tex"] = urllib.parse.unquote(fm["tex"])
+                return fm
+
+            def _check_one_http(step_form, step_exp, step_query=None, step_alpn=None, label=""):
+                step_errs = []
+                st, ct, raw, alpn = http(method, off, host, path, step_form, step_query, step_alpn)
+                if st != step_exp.get("http", 200):
+                    step_errs.append("%shttp %s" % (label, st))
+                if "alpn" in step_exp and alpn != step_exp["alpn"]:
+                    step_errs.append("%salpn want %r got %r" % (label, step_exp["alpn"], alpn))
+                if "parts" in step_exp:
+                    if "application/json" in ct:
+                        step_errs.append("%scontent-type is json" % label)
+                    sep = b"----BD**TTS++LIB"
+                    parts = raw.split(sep)
+                    if len(parts) != 4 or parts[0] != b"" or parts[3] != b"":
+                        step_errs.append("%sbad multipart framing (parts=%d)" % (label, len(parts)))
+                    else:
+                        got = {"content_type": ct, "parts": len(parts), "json": json.loads(parts[1]), "audio_bytes": len(parts[2])}
+                        step_errs += match(step_exp["parts"][0]["json"], got["json"], sid, "$" if not label else "$" + label)
+                        if got["audio_bytes"] == 0:
+                            step_errs.append("%sno audio" % label)
+                        elif (step_form or {}).get("aue") == "2":
+                            step_errs += verify_kratos_opus(parts[2])
+                else:
+                    if step_exp.get("content_type") == "application/json" and "application/json" not in ct:
+                        step_errs.append("%swant application/json content-type, got %r" % (label, ct))
+                    got = json.loads(raw)
+                    step_errs += match(step_exp["body"], got, sid, "$" if not label else "$" + label)
+                    if step_exp.get("schema"):
+                        step_errs += validate(load_schema(step_exp["schema"]), got)
+                return step_errs
+
+            if "steps" in i:
+                for s_idx, step in enumerate(i["steps"], 1):
+                    s_form = _prep_form(step.get("form"))
+                    errs += _check_one_http(s_form, step["expected"], step.get("query"), step.get("tls_alpn_offer"), label="step%d:" % s_idx)
+            else:
+                form = _prep_form(i.get("form"))
+                errs += _check_one_http(form, exp, i.get("query"), i.get("tls_alpn_offer"))
+    except Exception as e:
+        errs.append("%s: %s" % (type(e).__name__, str(e)[:160]))
+    return {"id": tv["id"], "endpoint": ep, "pass": not errs, "errors": errs}
+
+
+proc = None
+if not a.no_spawn:
+    proc = _spawn_server()
 results = []
 try:
     if proc:
         time.sleep(3.5)
+    deferred_by_agent = {}
     for tv in TV:
         if tv.get("mux_only") and not (MUX or DIRECT):
             continue
         if tv.get("baoserver_only") and not a.no_spawn and a.server != "baoserver":
             continue
-        i, exp = tv["input"], tv["expected"]
-        ep = i["endpoint"]
-        sid = (i.get("form") or {}).get("sid", "")
-        errs, got = [], None
-        try:
-            if ep.startswith("h2asr"):
-                if ep.startswith("h2asr-replay"):
-                    got, sid = h2asr_replay(i["capture_file"], float(i.get("max_reply_s", 2.0)))
-                else:
-                    duplex = ep.startswith("h2asr-duplex")
-                    sid = "tv10-sid" if duplex else "tv2-sid"
-                    got = h2asr_session(sid, duplex=duplex)
-                errs += match({k: v for k, v in exp["body"].items() if k != "asr_content"}, got, sid)
-                res = got.get("asr_content", {})
-                errs += match({"nbest": exp["body"]["asr_content"]["nbest"]}, res, sid)
-                errs += match(json.loads(exp["body"]["asr_content"]["resource"]), json.loads(res.get("resource", "{}")),
-                              sid, "$.asr_content.resource")
-                # Static Java-bean numeric field guard: ASRParam / TTSParam / IntentProtocol / AnswerBean
-                bean_numeric = [
-                    (got.get("asr_param") or {}, ("decoder_time_cost", "idx", "end_flag", "time_cost", "status",
-                                                  "err_no", "tts_time_cost", "cpid", "dialog_time_cost"), "$.asr_param"),
-                    (got.get("tts_param") or {}, ("tts_idx", "tts_percent", "err_no"), "$.tts_param"),
-                ]
-                if res.get("resource"):
-                    ip_obj = json.loads(res["resource"])
-                    bean_numeric.append((ip_obj, ("is_middle_result", "is_timeout", "alarmId"), "$.asr_content.resource"))
-                    if isinstance(ip_obj.get("answer"), dict):
-                        bean_numeric.append((ip_obj["answer"], ("audio_type", "flagForcePlayResType"), "$.asr_content.resource.answer"))
-                for obj, keys, jpath in bean_numeric:
-                    for k in keys:
-                        if k in obj and (obj[k] == "" or isinstance(obj[k], bool) or not isinstance(obj[k], (int, float))):
-                            errs.append("%s.%s: want numeric (not %r)" % (jpath, k, obj[k]))
-                errs += validate(load_schema(exp["schema"] + "#/$defs/result") if "$defs" in json.load(
-                    open(os.path.join(REPO, exp["schema"]))) and "result" in json.load(
-                    open(os.path.join(REPO, exp["schema"])))["$defs"] else {}, got)
-            else:
-                method, host, path = ep.split()[0], ep.split()[1].split(":")[0] + ".ainirobot.com", ep.split()[2]
-                off = {"jp-ovs": 0, "jp-xiaobaoapispeaker": 0, "jp-passport": 1, "jp-h2tts": 2, "jp-api.update": 3}[ep.split()[1].split(":")[0]]
+        req_agent = tv.get("agent")
+        if req_agent:
+            if a.no_spawn:
+                if a.agent != req_agent:
+                    continue
+            elif a.server == "baoserver" and a.agent is None:
+                deferred_by_agent.setdefault(req_agent, []).append(tv)
+                continue
+            elif a.agent != req_agent:
+                continue
+        results.append(_run_vector(tv))
 
-                def _prep_form(raw_form):
-                    if method != "POST":
-                        return None
-                    fm = {k: v for k, v in (raw_form or {}).items()}
-                    if "tex_repeat" in fm:
-                        spec = fm.pop("tex_repeat")
-                        fm["tex"] = str(spec["char"]) * int(spec["count"])
-                    elif "tex" in fm:
-                        fm["tex"] = urllib.parse.unquote(fm["tex"])
-                    return fm
-
-                def _check_one_http(step_form, step_exp, step_query=None, step_alpn=None, label=""):
-                    step_errs = []
-                    st, ct, raw, alpn = http(method, off, host, path, step_form, step_query, step_alpn)
-                    if st != step_exp.get("http", 200):
-                        step_errs.append("%shttp %s" % (label, st))
-                    if "alpn" in step_exp and alpn != step_exp["alpn"]:
-                        step_errs.append("%salpn want %r got %r" % (label, step_exp["alpn"], alpn))
-                    if "parts" in step_exp:
-                        if "application/json" in ct:
-                            step_errs.append("%scontent-type is json" % label)
-                        sep = b"----BD**TTS++LIB"
-                        parts = raw.split(sep)
-                        if len(parts) != 4 or parts[0] != b"" or parts[3] != b"":
-                            step_errs.append("%sbad multipart framing (parts=%d)" % (label, len(parts)))
-                        else:
-                            got = {"content_type": ct, "parts": len(parts), "json": json.loads(parts[1]), "audio_bytes": len(parts[2])}
-                            step_errs += match(step_exp["parts"][0]["json"], got["json"], sid, "$" if not label else "$" + label)
-                            if got["audio_bytes"] == 0:
-                                step_errs.append("%sno audio" % label)
-                            elif (step_form or {}).get("aue") == "2":
-                                step_errs += verify_kratos_opus(parts[2])
-                    else:
-                        if step_exp.get("content_type") == "application/json" and "application/json" not in ct:
-                            step_errs.append("%swant application/json content-type, got %r" % (label, ct))
-                        got = json.loads(raw)
-                        step_errs += match(step_exp["body"], got, sid, "$" if not label else "$" + label)
-                        if step_exp.get("schema"):
-                            step_errs += validate(load_schema(step_exp["schema"]), got)
-                    return step_errs
-
-                if "steps" in i:
-                    for s_idx, step in enumerate(i["steps"], 1):
-                        s_form = _prep_form(step.get("form"))
-                        errs += _check_one_http(s_form, step["expected"], step.get("query"), step.get("tls_alpn_offer"), label="step%d:" % s_idx)
-                else:
-                    form = _prep_form(i.get("form"))
-                    errs += _check_one_http(form, exp, i.get("query"), i.get("tls_alpn_offer"))
-        except Exception as e:
-            errs.append("%s: %s" % (type(e).__name__, str(e)[:160]))
-        results.append({"id": tv["id"], "endpoint": ep, "pass": not errs, "errors": errs})
+    for req_agent, tv_list in deferred_by_agent.items():
+        if proc:
+            proc.terminate(); proc.wait(5)
+            proc = None
+        proc = _spawn_server(agent_override=req_agent)
+        time.sleep(3.5)
+        for tv in tv_list:
+            results.append(_run_vector(tv))
 finally:
     if proc:
         proc.terminate(); proc.wait(5)

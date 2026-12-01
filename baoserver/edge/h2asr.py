@@ -12,8 +12,10 @@ import threading
 import time
 from collections import Counter
 
+from baoserver.agent.base import AgentError
 from baoserver.agent.hook import utterance
 from baoserver.codec.kratos_opus import decode_opus_rms
+from baoserver.core.turns import TurnReply
 from baoserver.edge import http1, nlu
 
 BOUND = b"--DD**ASR**LIB"
@@ -165,6 +167,9 @@ def respond_packets(pk, backend=None, min_bytes=MIN_AUDIO_BYTES, min_rms=MIN_OPU
     canned = False
     recognized = False
     asr_meta = {}
+    turn_id = None
+    turn_status = None
+    agent_adapter = None
     if opus is not None:
         non_silent = ast["audio_bytes"] >= min_bytes and opus["audio_rms"] >= min_rms
         gate_desc = "opus_rms>=%.1f (bytes>=%d)" % (min_rms, min_bytes)
@@ -185,9 +190,41 @@ def respond_packets(pk, backend=None, min_bytes=MIN_AUDIO_BYTES, min_rms=MIN_OPU
         recognized = bool(asr_meta.get("recognized"))
         canned = bool(asr_meta.get("canned_asr"))
         if text:
-            reply = nlu.HOOK.handle(utterance(sid, "asr", text))
-            ip = nlu.build_intent_protocol(reply, sid, text)
-            rkind = reply.get("kind")
+            audio_ms = int(round(float(opus.get("audio_duration_s") or 0.0) * 1000)) if opus else 0
+            stt_prov = str(asr_meta.get("asr_engine") or "")
+            try:
+                ip, turn_meta = nlu.dispatch_turn(
+                    sid=sid,
+                    source="asr",
+                    text=text,
+                    stt_provider=stt_prov,
+                    audio_ms=audio_ms,
+                )
+                rkind = turn_meta.get("reply_kind")
+                turn_id = turn_meta.get("turn_id")
+                turn_status = turn_meta.get("turn_status")
+                agent_adapter = turn_meta.get("agent_adapter")
+            except AgentError as exc:
+                rkind = "agent_error"
+                agent_adapter = exc.adapter or "unknown"
+                http1.LOG.write(
+                    {
+                        "kind": "provider_error",
+                        "role": "agent",
+                        "provider": agent_adapter,
+                        "code": exc.code,
+                        "detail": exc.message[:160],
+                    }
+                )
+                ip = nlu.MAPPER.map(
+                    TurnReply(
+                        speak_text=nlu.PROVIDER_ERROR_LINE_TEXT,
+                        commands=[],
+                        session="end_session",
+                    ),
+                    sid=sid,
+                    transcript=text,
+                )
         else:
             ip, text, rkind = None, "", "unrecognized"
     else:
@@ -203,6 +240,9 @@ def respond_packets(pk, backend=None, min_bytes=MIN_AUDIO_BYTES, min_rms=MIN_OPU
         "audio_lens": [p["audio_len"] for p in pk][:50],
         "header_errors": sorted({p["header_err"] for p in pk if p["header_err"]}),
         "reply_kind": rkind,
+        "turn_id": turn_id,
+        "turn_status": turn_status,
+        "agent_adapter": agent_adapter,
         "canned_asr": canned,
         "canned_value": cmd_val if canned else None,
         "command_intent": ip.get("intent") if ip else None,
@@ -211,6 +251,7 @@ def respond_packets(pk, backend=None, min_bytes=MIN_AUDIO_BYTES, min_rms=MIN_OPU
         "asr_engine": asr_meta.get("asr_engine"),
         "asr_ms": asr_meta.get("asr_ms"),
         "asr_text_len": len(text) if text else 0,
+        "transcript_len": len(text) if text else 0,
         "non_silent": non_silent,
         "non_silent_gate": gate_desc,
         "codec": "unknown",

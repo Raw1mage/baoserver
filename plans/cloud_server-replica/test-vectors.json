@@ -162,5 +162,21 @@
     "description": "P2.3 h2tts empty tex returns application/json err_no=2004.",
     "input": {"endpoint": "POST jp-h2tts:8003 /text2audio", "form": {"sn": "sn-23", "idx": "1", "tex": "", "ctp": "10", "cod": "2", "aue": "2", "rate": "4"}},
     "expected": {"http": 200, "content_type": "application/json", "schema": "work/replica/schemas/h2tts-text2audio.json#/$defs/response_error", "body": {"err_no": 2004, "err_msg": "<non-empty>"}}
+  },
+  {
+    "id": "TV-24",
+    "baoserver_only": true,
+    "agent": "echo",
+    "description": "P1 free-form speech via echo agent ('今天天氣很好') produces domain=chat, intent=chat_reply, answer.type=T.",
+    "input": {"endpoint": "POST jp-ovs /intent/invoke", "form": {"text": "今天天氣很好", "intent": "[]", "params": "{}", "sid": "s-24", "sign": "x"}},
+    "expected": {"http": 200, "schema": "work/replica/schemas/intent-protocol.response.json", "body": {"code": "200", "sid": "s-24", "text": "今天天氣很好", "domain": "chat", "english_domain": "chat", "intent": "chat_reply", "answer": {"type": "T", "text": "今天天氣很好"}}}
+  },
+  {
+    "id": "TV-25",
+    "baoserver_only": true,
+    "agent": "echo",
+    "description": "P1 echo agent device command pass-through ('打開藍牙') executes W1a general_command/open_command instead of echoing.",
+    "input": {"endpoint": "POST jp-ovs /intent/invoke", "form": {"text": "打開藍牙", "intent": "[]", "params": "{}", "sid": "s-25", "sign": "x"}},
+    "expected": {"http": 200, "schema": "work/replica/schemas/intent-protocol.response.json", "body": {"code": "200", "sid": "s-25", "domain": "general_command", "english_domain": "general_command", "intent": "open_command", "slots": {}, "answer": {"type": "T", "text": "正在打开蓝牙"}}}
   }
 ]

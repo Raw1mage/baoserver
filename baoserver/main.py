@@ -16,7 +16,8 @@ import signal
 import sys
 import threading
 
-from baoserver.agent.hook import HttpHook, RuleTableHook
+from baoserver.agent import build_agent
+from baoserver.agent.hook import RuleTableHook
 from baoserver.core.config import (
     DEFAULT_CONFIG_PATH,
     DEFAULT_MEDIA_DIR,
@@ -27,6 +28,8 @@ from baoserver.core.config import (
     load_config,
     parse_host_port,
 )
+from baoserver.core.mapper import DEFAULT_MAPPER
+from baoserver.core.turns import TurnStore
 from baoserver.edge import h2asr, h2tts, http1, mux, nlu, stubs  # noqa: F401 (registers routes)
 from baoserver.edge.http1 import JsonlLog, Response, json_resp, route
 from baoserver.ops.health import HealthTracker, serve_health
@@ -78,6 +81,7 @@ def _build_arg_parser():
     ap.add_argument("--media-host", default=None, help="host part of LAN audio URLs as the client sees it")
     ap.add_argument("--h2-cert", default=None)
     ap.add_argument("--h2-key", default=None)
+    ap.add_argument("--agent", default=None, help="override agent.adapter (e.g. rules, echo)")
     ap.add_argument("--agent-url", default=None)
     ap.add_argument(
         "--mux-port",
@@ -131,6 +135,8 @@ def _load_effective_config(args) -> BaoConfig:
         cfg.tls.cert_file = args.h2_cert
     if args.h2_key is not None and not cfg.tls.key_file:
         cfg.tls.key_file = args.h2_key
+    if args.agent is not None:
+        cfg.agent.adapter = args.agent
     if args.agent_url is not None:
         cfg.agent.adapter = "http"
         cfg.agent.hook_url = args.agent_url
@@ -171,10 +177,20 @@ def start_server(cfg: BaoConfig):
 
     rules_path = cfg.agent.rules_file or DEFAULT_RULES_PATH
     rt = RuleTableHook(path=rules_path, media_base=media_base)
-    if cfg.agent.hook_url:
-        nlu.HOOK = HttpHook(cfg.agent.hook_url, rt)
-    else:
-        nlu.HOOK = rt
+    agent = build_agent(cfg, rules_engine=rt, media_base=media_base)
+    turn_store = TurnStore(
+        ttl_s=cfg.agent.turn_ttl_s,
+        max_entries=cfg.agent.turn_max_entries,
+    )
+    nlu.configure(
+        agent=agent,
+        turn_store=turn_store,
+        mapper=DEFAULT_MAPPER,
+        hook=nlu.AgentHookBridge(agent),
+        deadline_ms=cfg.agent.deadline_ms,
+        device_id=cfg.device.default_id,
+        locale=cfg.device.locale,
+    )
 
     backend = LocalSpeechBackend(
         canned_fallback=cfg.stt.canned_fallback,
@@ -259,7 +275,7 @@ def start_server(cfg: BaoConfig):
             "ports": reported_ports,
             "media_base": media_base,
             "h2asr": bool(cfg.tls.cert_file),
-            "agent": "http" if cfg.agent.hook_url else cfg.agent.adapter,
+            "agent": agent.name,
             "health": f"http://{cfg.health.bind}:{cfg.health.port}" if health_srv else None,
         }
     )
@@ -268,6 +284,8 @@ def start_server(cfg: BaoConfig):
         "log": log,
         "backend": backend,
         "tts_provider": tts_provider,
+        "agent": agent,
+        "turn_store": turn_store,
         "tracker": tracker,
         "listeners": listeners,
         "health_srv": health_srv,

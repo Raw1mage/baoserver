@@ -34,6 +34,10 @@ class ConfigLoaderTest(unittest.TestCase):
         self.assertEqual(cfg.tts.voice, "Kore")
         self.assertTrue(cfg.tts.header_per_chunk)
         self.assertTrue(os.path.basename(cfg.agent.rules_file) == "rules.json")
+        self.assertEqual(cfg.agent.adapter, "rules")
+        self.assertEqual(cfg.agent.echo_prefix, "")
+        self.assertEqual(cfg.agent.turn_ttl_s, 600.0)
+        self.assertEqual(cfg.agent.turn_max_entries, 1024)
 
     def test_missing_required_config_raises(self):
         with self.assertRaises(ConfigError):

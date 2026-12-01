@@ -188,8 +188,11 @@ class AgentConfig:
     adapter: str = "rules"
     rules_file: str = DEFAULT_RULES_PATH
     hook_url: str = ""
+    echo_prefix: str = ""
     deadline_ms: int = 4500
     session_idle_s: int = 120
+    turn_ttl_s: float = 600.0
+    turn_max_entries: int = 1024
 
 
 @dataclass
@@ -344,10 +347,16 @@ def load_config(config_path: str | None = None, *, require_config: bool = True) 
         cfg.agent.rules_file = _resolve_path(base_dir, str(asec["rules_file"]))
     if asec.get("hook_url"):
         cfg.agent.hook_url = str(asec["hook_url"]).strip()
+    if "echo_prefix" in asec and asec["echo_prefix"] is not None:
+        cfg.agent.echo_prefix = str(asec["echo_prefix"])
     if "deadline_ms" in asec:
         cfg.agent.deadline_ms = int(asec["deadline_ms"])
     if "session_idle_s" in asec:
         cfg.agent.session_idle_s = int(asec["session_idle_s"])
+    if "turn_ttl_s" in asec:
+        cfg.agent.turn_ttl_s = float(asec["turn_ttl_s"])
+    if "turn_max_entries" in asec:
+        cfg.agent.turn_max_entries = int(asec["turn_max_entries"])
 
     logsec = data.get("log") or {}
     if "dir" in logsec:
