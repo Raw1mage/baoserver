@@ -11,6 +11,6 @@
   {"match": "大聲|调大|調大", "reply": {"kind": "command", "domain": "general_command", "intent": "up_command", "slots": {}}},
   {"match": "小聲|调小|調小", "reply": {"kind": "command", "domain": "general_command", "intent": "down_command", "slots": {}}}
  ],
-  "asr_default": {"kind": "command", "domain": "general_command", "intent": "set_command",
-   "slots": {"command_value": [{"slot_type": "number", "text": "5", "value": "5"}]}}
+  "tts_speed": 1.25,
+  "asr_default": {"kind": "none"}
 }

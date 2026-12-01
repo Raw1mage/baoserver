@@ -32,6 +32,10 @@ class RuleTableHook:
         for rule in self.t.get("utterances", []):
             if re.search(rule["match"], text):
                 return self._fix(rule["reply"])
+        import nlu
+        vol = nlu.parse_volume_command(text)
+        if vol is not None:
+            return self._fix(vol)
         if utt.get("source") == "asr":
             return self._fix(self.t.get("asr_default", {"kind": "none"}))
         return {"kind": "none"}

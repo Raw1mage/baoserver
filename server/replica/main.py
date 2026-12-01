@@ -60,7 +60,7 @@ def main():
     media_base = "http://%s:%d/ainirobot" % (a.media_host, port["media"])
     rt = agent_hook.RuleTableHook(media_base=media_base)
     nlu.HOOK = agent_hook.HttpHook(a.agent_url, rt) if a.agent_url else rt
-    backend = LocalSpeechBackend()
+    backend = LocalSpeechBackend(rules_path=rt.path)
     h2tts.BACKEND = backend
     if a.mux_port:
         import mux

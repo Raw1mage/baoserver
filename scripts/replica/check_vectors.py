@@ -195,15 +195,30 @@ def http(method, role_off, host, path, form=None, query=None, alpn_offer=None):
         return e.code, e.headers.get("Content-Type", ""), e.read(), None
 
 
+_SAMPLE_KRATOS_OPUS = None
+
+
+def _get_sample_kratos_opus():
+    """Load deterministic Kratos-framed 16 kHz mono Opus fixture ('音量调到五' -> '音量调到5。') for TV-2/TV-10."""
+    global _SAMPLE_KRATOS_OPUS
+    if _SAMPLE_KRATOS_OPUS is not None:
+        return _SAMPLE_KRATOS_OPUS
+    fix_path = os.path.join(REPO, "work", "replica", "fixtures", "asr-vol5.kratos.opus")
+    _SAMPLE_KRATOS_OPUS = open(fix_path, "rb").read()
+    return _SAMPLE_KRATOS_OPUS
+
+
 def h2asr_session(sid, duplex=False):
-    """One h2 stream: two framed packets (idx 1, then idx -2 last), like StreamingQnet.java:469-529."""
+    """One h2 stream: two framed packets (idx 1, then idx -2 last) carrying real Kratos Opus speech."""
     import h2.connection, h2.config, h2.events, struct
     def pkt(hdr, audio):
         gz = bytearray(gzip.compress(json.dumps(hdr).encode()))
         gz[0:2] = b"u{"
         return (b"\r\n--DD**ASR**LIB\r\n" + bytes(gz) + b"\r\n--DD**ASR**LIB\r\n" + audio + b"\r\n--DD**ASR**LIB--\r\n")
-    p1 = pkt({"sid": sid, "idx": 1, "protocol": "309"}, b"\x01" * 640)
-    p2 = pkt({"sid": sid, "idx": -2, "protocol": "309"}, b"\x02" * 640)
+    blob = _get_sample_kratos_opus()
+    split_at = len(blob) // 2
+    p1 = pkt({"sid": sid, "idx": 1, "protocol": "309"}, blob[:split_at])
+    p2 = pkt({"sid": sid, "idx": -2, "protocol": "309"}, blob[split_at:])
     if MUX:
         ctx = vctx(["h2"])
     else:
@@ -364,7 +379,7 @@ if not a.no_spawn:
 results = []
 try:
     if proc:
-        time.sleep(1.5)
+        time.sleep(3.5)
     for tv in TV:
         if tv.get("mux_only") and not MUX:
             continue

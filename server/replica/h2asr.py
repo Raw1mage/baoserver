@@ -210,6 +210,8 @@ def respond_packets(pk, backend=None, min_bytes=MIN_AUDIO_BYTES, min_rms=MIN_OPU
     ast = _audio_stats(audio)
     opus = _decode_opus_rms(audio)
     canned = False
+    recognized = False
+    asr_meta = {}
     if opus is not None:
         non_silent = ast["audio_bytes"] >= min_bytes and opus["audio_rms"] >= min_rms
         gate_desc = "opus_rms>=%.1f (bytes>=%d)" % (min_rms, min_bytes)
@@ -219,25 +221,41 @@ def respond_packets(pk, backend=None, min_bytes=MIN_AUDIO_BYTES, min_rms=MIN_OPU
     if ptc == "200":
         ip, text, rkind = None, "", "wakeup_ack"
     elif non_silent:
-        text = backend.recognize([p.get("audio") or b"" for p in pk], hdr) if backend else None
-        reply = nlu.HOOK.handle(utterance(sid, "asr", text))
-        ip = nlu.build_intent_protocol(reply, sid, text or "")
-        rkind = reply.get("kind")
-        canned = True
+        chunks = [p.get("audio") or b"" for p in pk]
+        if backend and hasattr(backend, "recognize_with_meta"):
+            text, asr_meta = backend.recognize_with_meta(chunks, hdr)
+        elif backend:
+            text = backend.recognize(chunks, hdr)
+            asr_meta = {"recognized": False, "canned_asr": bool(text), "asr_engine": "canned"}
+        else:
+            text = None
+        recognized = bool(asr_meta.get("recognized"))
+        canned = bool(asr_meta.get("canned_asr"))
+        if text:
+            reply = nlu.HOOK.handle(utterance(sid, "asr", text))
+            ip = nlu.build_intent_protocol(reply, sid, text)
+            rkind = reply.get("kind")
+        else:
+            ip, text, rkind = None, "", "unrecognized"
     else:
         ip, text, rkind = None, "", "insufficient_audio"
+    cmd_val = ((ip.get("slots") or {}).get("command_value") or [{}])[0].get("value") if ip else None
     summary = {"packets": len(pk), "ptc": ptc or None, "sid_present": bool(sid),
                "header_keys": sorted({k for p in hdr_pks for k in p["header"]}),
                "idx": idxs[:50], "end_marker": has_end_marker,
                "audio_lens": [p["audio_len"] for p in pk][:50],
                "header_errors": sorted({p["header_err"] for p in pk if p["header_err"]}),
-               "reply_kind": rkind, "canned_asr": canned, "canned_value": (
-                   ((ip.get("slots") or {}).get("command_value") or [{}])[0].get("value") if (canned and ip) else None
-               ), "recognized": False,
+               "reply_kind": rkind, "canned_asr": canned,
+               "canned_value": cmd_val if canned else None,
+               "command_value": cmd_val,
+               "recognized": recognized,
+               "asr_engine": asr_meta.get("asr_engine"),
+               "asr_ms": asr_meta.get("asr_ms"),
+               "asr_text_len": len(text) if text else 0,
                "non_silent": non_silent, "non_silent_gate": gate_desc,
                "codec": "unknown", "audio_rms": None,
                **(opus or {}), **ast}
-    return result_json(sid, ip, text if canned else ""), summary
+    return result_json(sid, ip, text if (recognized or canned) else ""), summary
 
 
 def respond(body, backend=None):

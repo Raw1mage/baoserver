@@ -7,9 +7,9 @@
   },
   {
     "id": "TV-2",
-    "description": "M1-a: h2asr final result carries a set_command IntentProtocol in asr_content.resource (protocol-notes §2.2, §5). Canned value 5 (index 0-10 without %, BaseVolumeCommand.java:40-46).",
-    "input": {"endpoint": "h2asr /streaming-asr", "packets": "any; last idx negative"},
-    "expected": {"schema": "work/replica/schemas/h2asr-result.json", "body": {"asr_param": {"err_no": 0, "status": 3, "end_flag": 1, "sid": "<echo>"}, "asr_content": {"nbest": ["音量調到五"], "resource": "{\"code\":\"200\",\"sid\":\"<echo>\",\"domain\":\"general_command\",\"intent\":\"set_command\",\"slots\":{\"command_value\":[{\"slot_type\":\"number\",\"text\":\"5\",\"value\":\"5\"}]},\"answer\":{\"type\":\"T\",\"text\":\"\"}}"}}}
+    "description": "M1-a: h2asr final result carries a set_command IntentProtocol in asr_content.resource (protocol-notes §2.2, §5). Uses real Kratos Opus speech ('音量调到五') recognized via local SenseVoice ASR -> value 5.",
+    "input": {"endpoint": "h2asr /streaming-asr", "packets": "Kratos Opus speech '音量调到五'; last idx negative"},
+    "expected": {"schema": "work/replica/schemas/h2asr-result.json", "body": {"asr_param": {"err_no": 0, "status": 3, "end_flag": 1, "sid": "<echo>"}, "asr_content": {"nbest": ["音量调到5。"], "resource": "{\"code\":\"200\",\"sid\":\"<echo>\",\"domain\":\"general_command\",\"intent\":\"set_command\",\"slots\":{\"command_value\":[{\"slot_type\":\"number\",\"text\":\"5\",\"value\":\"5\"}]},\"answer\":{\"type\":\"T\",\"text\":\"\"}}"}}}
   },
   {
     "id": "TV-3",
@@ -55,9 +55,9 @@
   },
   {
     "id": "TV-10",
-    "description": "h2asr full-duplex: :status 200 headers arrive immediately on RequestReceived before client ends stream; 4B length-prefixed packets with idx<=0 finish stream without client END_STREAM.",
-    "input": {"endpoint": "h2asr-duplex /streaming-asr", "packets": "length-prefixed; last idx negative; no END_STREAM until after response"},
-    "expected": {"schema": "work/replica/schemas/h2asr-result.json", "body": {"asr_param": {"err_no": 0, "status": 3, "end_flag": 1, "sid": "<echo>"}, "asr_content": {"nbest": ["音量調到五"], "resource": "{\"code\":\"200\",\"sid\":\"<echo>\",\"domain\":\"general_command\",\"intent\":\"set_command\",\"slots\":{\"command_value\":[{\"slot_type\":\"number\",\"text\":\"5\",\"value\":\"5\"}]},\"answer\":{\"type\":\"T\",\"text\":\"\"}}"}}}
+    "description": "h2asr full-duplex: :status 200 headers arrive immediately on RequestReceived before client ends stream; 4B length-prefixed Kratos Opus packets with idx<=0 finish stream without client END_STREAM.",
+    "input": {"endpoint": "h2asr-duplex /streaming-asr", "packets": "length-prefixed Kratos Opus speech '音量调到五'; last idx negative; no END_STREAM until after response"},
+    "expected": {"schema": "work/replica/schemas/h2asr-result.json", "body": {"asr_param": {"err_no": 0, "status": 3, "end_flag": 1, "sid": "<echo>"}, "asr_content": {"nbest": ["音量调到5。"], "resource": "{\"code\":\"200\",\"sid\":\"<echo>\",\"domain\":\"general_command\",\"intent\":\"set_command\",\"slots\":{\"command_value\":[{\"slot_type\":\"number\",\"text\":\"5\",\"value\":\"5\"}]},\"answer\":{\"type\":\"T\",\"text\":\"\"}}"}}}
   },
   {
     "id": "TV-11",
@@ -68,8 +68,14 @@
   },
   {
     "id": "TV-12",
-    "description": "h2asr captured 309 replay (from secret/raw): 4B length-prefixed frames, NUL-terminated u{ gzip headers, string idx, no END_STREAM; final DATA with pkg_type=resource and echoed sid arrives <= 2s after negative idx.",
-    "input": {"endpoint": "h2asr-replay /streaming-asr", "capture_file": "work/recon/secret/device/r1-voice-fix-1-20261130T174823Z/raw/h2asr-conn-1796061531743.bin", "max_reply_s": 2.0},
-    "expected": {"schema": "work/replica/schemas/h2asr-result.json", "body": {"asr_param": {"err_no": 0, "status": 3, "end_flag": 1, "pkg_type": "resource", "sid": "<echo>"}, "asr_content": {"nbest": ["音量調到五"], "resource": "{\"code\":\"200\",\"sid\":\"<echo>\",\"domain\":\"general_command\",\"intent\":\"set_command\",\"slots\":{\"command_value\":[{\"slot_type\":\"number\",\"text\":\"5\",\"value\":\"5\"}]},\"answer\":{\"type\":\"T\",\"text\":\"\"}}"}}}
+    "description": "h2asr captured 309 replay (from secret/raw): 4B length-prefixed frames, NUL-terminated u{ gzip headers, string idx, no END_STREAM; real SenseVoice ASR recognizes '音量调到3。' and maps to value 3.",
+    "input": {"endpoint": "h2asr-replay /streaming-asr", "capture_file": "work/recon/secret/device/r1-voice-fix-1-20261130T174823Z/raw/h2asr-conn-1796061531743.bin", "max_reply_s": 4.0},
+    "expected": {"schema": "work/replica/schemas/h2asr-result.json", "body": {"asr_param": {"err_no": 0, "status": 3, "end_flag": 1, "pkg_type": "resource", "sid": "<echo>"}, "asr_content": {"nbest": ["音量调到3。"], "resource": "{\"code\":\"200\",\"sid\":\"<echo>\",\"domain\":\"general_command\",\"intent\":\"set_command\",\"slots\":{\"command_value\":[{\"slot_type\":\"number\",\"text\":\"3\",\"value\":\"3\"}]},\"answer\":{\"type\":\"T\",\"text\":\"\"}}"}}}
+  },
+  {
+    "id": "TV-13",
+    "description": "h2asr captured 309 replay (voice attempt 5, user said '音量調到10'): real SenseVoice ASR recognizes '音量调到10。' and maps to value 10.",
+    "input": {"endpoint": "h2asr-replay /streaming-asr", "capture_file": "work/recon/secret/device/r1-tts-fix-1-20261201T015533Z/raw/h2asr-conn-1796100264348.bin", "max_reply_s": 4.0},
+    "expected": {"schema": "work/replica/schemas/h2asr-result.json", "body": {"asr_param": {"err_no": 0, "status": 3, "end_flag": 1, "pkg_type": "resource", "sid": "<echo>"}, "asr_content": {"nbest": ["音量调到10。"], "resource": "{\"code\":\"200\",\"sid\":\"<echo>\",\"domain\":\"general_command\",\"intent\":\"set_command\",\"slots\":{\"command_value\":[{\"slot_type\":\"number\",\"text\":\"10\",\"value\":\"10\"}]},\"answer\":{\"type\":\"T\",\"text\":\"\"}}"}}}
   }
 ]
