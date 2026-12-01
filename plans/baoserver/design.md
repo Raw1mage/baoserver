@@ -238,8 +238,8 @@ Design (decision D-3, amended 2026-12-01 per user Q-1):
 
 ### 5.3 Adapter `llm_direct`: Vertex Gemini with tools (primary), OpenAI-compatible (secondary)
 
-- User decision 2026-12-01 (Q-5): **Vertex Gemini is the primary LLM.** It shares the GCP project and service account with the Vertex STT/TTS providers (§6), so there is one credential, `/etc/baoserver/gcp-sa.json`. The OpenAI-compatible `/v1/chat/completions` form stays documented as a secondary option behind the same adapter interface, selected by `agent.llm_direct.api = "vertex" | "openai"`.
-- Vertex call: `generateContent` with `tools[].functionDeclarations` (the schema below, minus the OpenAI `type/function` wrapper), `stream=false` for the first cut. Model id and region come from config (`<gemini_model>`, `<gcp_region>`); the exact model is chosen at P3 by latency.
+- User decision 2026-12-01 (Q-5) and standing GCP ruling (D-13): **Vertex Gemini is the primary LLM** on GCP project `project-79748e66-c07c-48d1-b0b` (`raw.example.com`). It shares that project and a dedicated least-privilege GCP Service Account (`roles/aiplatform.user`) at `/etc/baoserver/gcp-sa.json` (`0640 root:baoserver`, never in git) with the Vertex STT/TTS providers (§6). **Credential custody boundary:** never copy CMSAI's `~/.config/opencode/accounts.json` or personal OAuth refresh tokens to CT 510. **No automatic/silent project switching (D-13):** on any quota, billing, auth, or API error on `project-79748e66-c07c-48d1-b0b`, `baoserver` and operators MUST stop and report; switching to either backup GCP project (`gen-lang-client-0837410581` / `gen-lang-client-0857568615`) requires explicit verbal authorization from the user. The OpenAI-compatible `/v1/chat/completions` form stays documented as a secondary option behind the same adapter interface, selected by `agent.llm_direct.api = "vertex" | "openai"`.
+- Vertex call: `generateContent` with `tools[].functionDeclarations` (the schema below, minus the OpenAI `type/function` wrapper), `stream=false` for the first cut. Measured availability on `project-79748e66-c07c-48d1-b0b` (2026-12-01 CMSAI read-only audit `WO_20261201_GEMINI_VERTEX_TTS_AUDIT`): `gemini-3-flash-preview` and `gemini-3.1-pro-preview` returned `HTTP 200` in `global` (`region = "global"`). **Do NOT configure `gemini-2.5-flash` or `gemini-2.5-pro` (non-TTS) for P3 on this project** — both returned `HTTP 404` on `project-79748e66-c07c-48d1-b0b`. The exact P3 model (`gemini-3-flash-preview` vs `gemini-3.1-pro-preview`) is chosen at P3 by latency.
 - Budget: one LLM round plus at most one tool round, within `context.deadline_ms` (§4.3).
 - The system prompt states: spoken Mandarin, short (≤ 120 characters unless asked), no markdown.
 - Tool schema (OpenAI `tools` form; Vertex uses the same JSON as `functionDeclarations`):
@@ -316,7 +316,7 @@ Decision D-4: providers are selected per role in config. **There is no automatic
 
 | Provider id | Role | Engine | Notes |
 |---|---|---|---|
-| `vertex_gemini` | STT, TTS | Gemini on Vertex (first test, user decision), called directly with the shared GCP service account `/etc/baoserver/gcp-sa.json`, the same one `llm_direct` uses (Q-5) | STT: an audio-in prompt that returns the transcript only. TTS: output is decoded to PCM, resampled to 16 kHz mono and encoded to Kratos Opus (`codec/kratos_opus.py`). Model ids and region come from config |
+| `vertex_gemini` | STT, TTS | Gemini on Vertex (first test, user decision), called directly on `project-79748e66-c07c-48d1-b0b` (`raw.example.com`) with the dedicated least-privilege SA (`roles/aiplatform.user`) at `/etc/baoserver/gcp-sa.json` (`0640 root:baoserver`, shared with `llm_direct`; never CMSAI `~/.config/opencode/accounts.json` or personal OAuth refresh tokens). No automatic/silent project switching to `gen-lang-client-0837410581` / `gen-lang-client-0857568615` (D-13) | **STT / Audio:** an audio-in prompt that returns the transcript only; `gemini-3-flash-preview` and `gemini-3.1-pro-preview` returned `HTTP 200` in `global` (`gemini-2.5-flash` / `gemini-2.5-pro` non-TTS returned `HTTP 404` and must not be configured). **TTS (measured `WO_20261201_GEMINI_VERTEX_TTS_AUDIT`, 2026-12-01):** `gemini-2.5-flash-preview-tts` (recommended low-latency primary) and `gemini-2.5-pro-preview-tts` (highest quality) both returned `HTTP 200` in `us-central1` and `global`, outputting `audio/L16;codec=pcm;rate=24000` (`responseModalities: ["AUDIO"]`, `prebuiltVoiceConfig.voiceName`); decoded/resampled to 16 kHz mono and encoded to Kratos Opus (`codec/kratos_opus.py`). Cloud Text-to-Speech API `cmn-TW` returned only 6 voices (3 WaveNet; no Chirp/Neural2 for `cmn-TW`) |
 | `sensevoice_local` | STT | SenseVoice (sherpa-onnx runtime) in the LXC | CPU only. Latency measured in P1 |
 | `sherpa_vits` | TTS | sherpa-onnx `vits-icefall-zh-aishell3` (today's engine, `server/replica/speech_backend.py:19-91`) | Proven live |
 | `rules` | agent | `RuleTableHook` (`server/replica/agent_hook.py:12-37`) | Regression baseline only |
@@ -410,7 +410,7 @@ Emergency rollback (target: speaker working again within 5 min):
 /etc/baoserver/              # 0750 root:baoserver; secrets live here (user decision), NOT in git
   baoserver.toml             # non-secret; template tracked as deploy/baoserver.toml.example
   rules.json                 # business table + canned replies (from server/replica/rules.json)
-  gcp-sa.json                # 0640 root:baoserver; shared by Vertex STT/TTS/LLM (Q-5)
+  gcp-sa.json                # 0640 root:baoserver; dedicated SA (roles/aiplatform.user) on project-79748e66-c07c-48d1-b0b (D-13); never CMSAI accounts.json or OAuth refresh tokens; shared by Vertex STT/TTS/LLM (Q-5)
   cmsai-hook.token           # 0640; generic plugin-hook ingress token (P5)
   agent-callback.token       # 0640; token presented on /agent/reply
   weather.key                # 0640
@@ -430,19 +430,19 @@ Emergency rollback (target: speaker working again within 5 min):
 [device]   default_id = "bao-01"; locale = "zh-TW"
            final_time_out_ms = 12000     # what the device uses (D-10); 6000 if not written or reverted
            send_margin_ms = 1500
-[gcp]      sa_file = "/etc/baoserver/gcp-sa.json"; project = "<gcp_project>"; region = "<gcp_region>"
-[stt]      provider = "vertex_gemini"    # | sensevoice_local | canned
-[tts]      provider = "vertex_gemini"    # | sherpa_vits | tone
+[gcp]      sa_file = "/etc/baoserver/gcp-sa.json"; project = "project-79748e66-c07c-48d1-b0b"; region = "global"   # raw.example.com; D-13 forbids auto-switch to backup projects
+[stt]      provider = "vertex_gemini"    # | sensevoice_local | canned; model = "gemini-3-flash-preview" (global; never 2.5 non-TTS)
+[tts]      provider = "vertex_gemini"    # | sherpa_vits | tone; model = "gemini-2.5-flash-preview-tts" (or 2.5-pro-preview-tts; us-central1 | global)
 [agent]    adapter = "llm_direct"        # | cmsai_hook | rules | echo
            session_idle_s = 120; late_ttl_s = 600   # agent deadline computed per turn (§4.3)
-[agent.llm_direct]  api = "vertex"; model = "<gemini_model>"   # api = "openai" is secondary
+[agent.llm_direct]  api = "vertex"; model = "gemini-3-flash-preview"   # or gemini-3.1-pro-preview (global); never gemini-2.5-flash / 2.5-pro (404); api = "openai" is secondary
 [agent.llm_openai]  base_url = "<llm_base_url>"; model = "<model>"; key_file = "/etc/baoserver/llm.key"
 [agent.cmsai_hook]  ingress = "<daemon_hook_url>"; token_file = "/etc/baoserver/cmsai-hook.token"
                     reply_token_file = "/etc/baoserver/agent-callback.token"
 [log]      dir = "/srv/baoserver/log"; scrub = true; transcripts = false
 ```
 
-Secrets are read only from the files named in `*_file` keys at start-up. Start-up refuses to run if a secret file is world-readable. The config never inlines a secret. `leak_guard.py` is extended to scan `baoserver/`, `deploy/` and `plans/baoserver/`.
+Secrets are read only from the files named in `*_file` keys at start-up. Start-up refuses to run if a secret file is world-readable. The config never inlines a secret. **Credential custody boundary (D-13):** CT 510 uses only a dedicated least-privilege GCP Service Account (`roles/aiplatform.user`) under `project-79748e66-c07c-48d1-b0b` at `/etc/baoserver/gcp-sa.json` (`0640 root:baoserver`, never in git); CMSAI's `~/.config/opencode/accounts.json` and personal OAuth refresh tokens must never be copied to CT 510. `leak_guard.py` is extended to scan `baoserver/`, `deploy/` and `plans/baoserver/`.
 
 ## 13. Operations
 
@@ -485,3 +485,4 @@ Secrets are read only from the files named in `*_file` keys at start-up. Start-u
 - D-10: device pref `asr_prefer.xml` `final_time_out` = 12 000 (G-DEV, revertable).
 - D-11: `llm_direct` uses Vertex Gemini on the shared GCP account; OpenAI-compatible is secondary.
 - D-12: the turn contract is frozen: inbound `{turn_id, device, session, transcript, context}`, reply `{speak_text, commands[], session}`; every adapter is asynchronous (§5.4).
+- D-13: primary GCP project is `project-79748e66-c07c-48d1-b0b` (`raw.example.com`). On any quota, billing, auth, or API error on that project, `baoserver` and operators MUST stop and report — no automatic or silent project switching; switching to either backup GCP project (`gen-lang-client-0837410581` / `gen-lang-client-0857568615`) requires explicit verbal user authorization. Dedicated least-privilege GCP Service Account (`roles/aiplatform.user`) at `/etc/baoserver/gcp-sa.json` (`0640 root:baoserver`, never in git); never copy CMSAI `~/.config/opencode/accounts.json` or personal OAuth refresh tokens to CT 510. Measured model availability (`WO_20261201_GEMINI_VERTEX_TTS_AUDIT`, 2026-12-01): TTS `gemini-2.5-flash-preview-tts` (recommended low-latency primary) / `gemini-2.5-pro-preview-tts` (highest quality) in `us-central1` and `global` (`audio/L16;codec=pcm;rate=24000`, `responseModalities: ["AUDIO"]`, `prebuiltVoiceConfig.voiceName`; Cloud TTS `cmn-TW` has only 6 voices / 3 WaveNet, no Chirp/Neural2); LLM/Audio `gemini-3-flash-preview` / `gemini-3.1-pro-preview` in `global` (`gemini-2.5-flash` / `gemini-2.5-pro` non-TTS returned `HTTP 404` on this project and must not be configured).

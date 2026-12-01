@@ -11,13 +11,13 @@
    - Side A is the speaker, keeping the existing replica protocol surface: h2asr, h2tts, NLU resource JSON and the stubs.
    - Side B is an agent behind one internal contract. Input: `{device, session, transcript, context}`. Output: `{speak_text, commands[], end_session | continue}`.
 2. **Agent adapters.**
-   - `llm_direct` (lands FIRST, amended 2026-12-01): Vertex Gemini with a tool schema for device commands, sharing the GCP account with STT/TTS. OpenAI-compatible stays documented as secondary.
+   - `llm_direct` (lands FIRST, amended 2026-12-01): Vertex Gemini with a tool schema for device commands, sharing the GCP project `project-79748e66-c07c-48d1-b0b` (`raw.example.com`) and dedicated SA (`/etc/baoserver/gcp-sa.json`) with STT/TTS. OpenAI-compatible stays documented as secondary.
    - `cmsai_hook` (LAST, blocked on external delivery): a STANDARD generic CMSAI "plugin hook ↔ agent session" binding, not a bao-only hack. It is owned by the CMSAI side (`BR_20261201_plugin_hook_session_binding`, `plans/plugin-hook-binding/` in the opencode repo); its ETA is after user review and behind their fleet P0.
    - The turn contract is frozen: inbound `{turn_id, device, session, transcript, context}` (`turn_id` required), reply `{speak_text, commands[], session}`. Every adapter is asynchronous (callback/poll); a deadline miss speaks the filler 「稍等」 and the answer is replayed on the next wake.
 3. **STT and TTS are pluggable providers selected in config.**
-   - First test: Gemini on Vertex, called directly with the shared GCP service account.
+   - First test: Gemini on Vertex, called directly on `project-79748e66-c07c-48d1-b0b` (`raw.example.com`) with a dedicated least-privilege GCP service account (`roles/aiplatform.user`, `/etc/baoserver/gcp-sa.json`, never CMSAI `~/.config/opencode/accounts.json` or OAuth refresh tokens).
    - Local SenseVoice (STT) and sherpa-onnx (TTS) stay selectable.
-   - **No automatic fallback.** A provider failure is a logged error, and the device hears a fixed error line.
+   - **No automatic fallback and no automatic/silent GCP project switching (design D-4, D-13).** A provider or GCP error stops and logs; switching to backup GCP projects requires explicit verbal user authorization.
 4. **Vertex TTS output is transcoded to the Kratos Opus contract** (`docs/reverse-engineering/h2tts-kratos-opus.md`).
 5. **Deploy on CT 510 `baoserver` on asuspve** (resolved 2026-12-01): `192.168.50.12` (router fixed lease, DNS `baoserver`), 4 cores / 3 GiB, rootfs local-lvm 16G, mp0 local-lvm 10G at `/srv/baoserver`. Models >100 MB are staged via rawdb. The service runs non-root with `CAP_NET_BIND_SERVICE` and binds 443/80/8888/8003 directly. Secrets live in `/etc/baoserver`. exim4 is removed. G-PVE is done.
 7. **Deadline (Q-2/Q-6): both.** The device pref `final_time_out` is raised to 12 000 ms (G-DEV, revertable; design §4.4), and the hold/filler line plus replay is kept for misses.

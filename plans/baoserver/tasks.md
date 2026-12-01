@@ -18,7 +18,7 @@
 
 ## P1. Real STT + free-form spoken answer (echo agent)
 
-- [ ] 1.1 Build the STT registry (design §6) with providers `vertex_gemini` (direct, shared GCP SA), `sensevoice_local` and `canned`. No fallback; failure logs `provider_error` — artifact: baoserver/providers/stt/
+- [ ] 1.1 Build the STT registry (design §6) with providers `vertex_gemini` (direct on `project-79748e66-c07c-48d1-b0b` via dedicated `roles/aiplatform.user` SA `/etc/baoserver/gcp-sa.json`, `gemini-3-flash-preview` in `global`), `sensevoice_local` and `canned`. No fallback and no GCP project switching (D-4, D-13); failure stops and logs `provider_error` — artifact: baoserver/providers/stt/
 - [ ] 1.2 Decode the h2asr uplink to PCM and feed the selected STT. Log `stt_ms`, `audio_ms` and `transcript_len`, never the text at info level — artifact: baoserver/edge/h2asr.py
 - [ ] 1.3 Build the reply mapper: `speak_text` → `domain=chat`, `intent=chat_reply`, `answer.type T` (design §7). Commands map per design §5.1 — artifact: baoserver/core/mapper.py
 - [ ] 1.4 Build the agent registry on the frozen turn contract (design §5.1, D-12) and the async lifecycle with the turn store (design §5.4). Providers `rules` and `echo` — artifact: baoserver/agent/, baoserver/core/turns.py
@@ -27,14 +27,14 @@
 
 ## P2. TTS providers + long answers
 
-- [ ] 2.1 Build the TTS registry with `vertex_gemini` (transcoded to 16 kHz mono → Kratos Opus) and `sherpa_vits`. No fallback; failure returns JSON `err_no` and logs `provider_error` — artifact: baoserver/providers/tts/
+- [ ] 2.1 Build the TTS registry with `vertex_gemini` (`gemini-2.5-flash-preview-tts` primary / `gemini-2.5-pro-preview-tts`, `us-central1`/`global`, `audio/L16;codec=pcm;rate=24000` transcoded to 16 kHz mono → Kratos Opus) and `sherpa_vits`. No fallback and no GCP project switching (D-4, D-13); failure returns JSON `err_no` and logs `provider_error` — artifact: baoserver/providers/tts/
 - [ ] 2.2 Multi-chunk h2tts per design §8: sentence split, state keyed by `sn`, `idx 1..N-1, -N`, `tts_chunk_late` at 8 s — artifact: baoserver/edge/h2tts.py
 - [ ] 2.3 Unit vectors for multi-chunk (N=1, 2, 5), the GBK length cap and an empty `tex` — artifact: work/baoserver/P2/vectors-receipt.json
 - [ ] **P2 live acceptance**: a rules reply of about 300 characters (5+ chunks) is spoken completely and in order, first with `tts=vertex_gemini`, then with `tts=sherpa_vits`. The gap between chunks is under 1 s, both by ear and in the log. Zero `1009`/`1011`. Record whether each chunk needs its own `44 00 00 00` header (resolves the design §8 UNVERIFIED) — artifact: work/baoserver/P2/receipt.json
 
 ## P3. Agent `llm_direct`: Vertex Gemini with tools, plus the device deadline window
 
-- [ ] 3.1 `llm_direct` adapter on the frozen contract (D-12). `api="vertex"` is primary: `generateContent` + `functionDeclarations` (design §5.3) on the shared GCP SA. `api="openai"` is secondary and covered by unit tests only. Allow one tool round within `context.deadline_ms` — artifact: baoserver/agent/llm_direct.py
+- [ ] 3.1 `llm_direct` adapter on the frozen contract (D-12). `api="vertex"` is primary: `generateContent` + `functionDeclarations` (design §5.3) on `project-79748e66-c07c-48d1-b0b` (`global`, `gemini-3-flash-preview` / `gemini-3.1-pro-preview`; never `gemini-2.5-flash` / `gemini-2.5-pro`) using the dedicated SA `/etc/baoserver/gcp-sa.json` (D-13). `api="openai"` is secondary and covered by unit tests only. Allow one tool round within `context.deadline_ms` — artifact: baoserver/agent/llm_direct.py
 - [ ] 3.2 `get_weather` tool, executed on the server; the API key is read from `/etc/baoserver/weather.key` — artifact: baoserver/agent/tools/weather.py
 - [ ] 3.3 Deadline policy D-2 on the async lifecycle (design §4.3, §5.4): per-turn `agent_deadline` from `device.final_time_out_ms`, filler line 「稍等」, late answer stored for 10 min, replay on 「剛剛呢」 — artifact: baoserver/core/conversation.py
 - [ ] 3.4 G-DEV D-10: write `final_time_out` = 12000 into `asr_prefer.xml` with the new fail-closed `scripts/device/asr-pref.sh` (design §4.4: preflight, backup to `/data/local/baobao-failover/orig/`, kill `:asr`, write, verify the logcat marker `init final time out value:12000`, trap rollback, `ROLLBACK=1`). Add a ledger entry in `docs/device-access.md` §3. Needs its own work order and a recorded user approval — artifact: work/device/asr-pref-<UTC>/result.json
