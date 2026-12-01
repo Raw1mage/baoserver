@@ -1,0 +1,75 @@
+[
+  {
+    "id": "TV-1",
+    "description": "M1-b: longTermPress business invoke returns a playable LAN audio answer (protocol-notes §2.3, §2.5).",
+    "input": {"endpoint": "POST jp-ovs /intent/invoke", "form": {"text": "longTermPress", "intent": "<BizSpeaker longTermPress array>", "params": "<CommentArguments json>", "sid": "00000000-0000-4000-8000-000000000001", "sign": "0123456789abcdef0123456789abcdef"}},
+    "expected": {"http": 200, "schema": "work/replica/schemas/intent-protocol.response.json", "body": {"code": "200", "sid": "00000000-0000-4000-8000-000000000001", "domain": "music", "intent": "play", "answer": {"type": "A", "audio": "http://<replica-host>:8125/ainirobot/m1.mp3"}}}
+  },
+  {
+    "id": "TV-2",
+    "description": "M1-a: h2asr final result carries a set_command IntentProtocol in asr_content.resource (protocol-notes §2.2, §5). Canned value 5 (index 0-10 without %, BaseVolumeCommand.java:40-46).",
+    "input": {"endpoint": "h2asr /streaming-asr", "packets": "any; last idx negative"},
+    "expected": {"schema": "work/replica/schemas/h2asr-result.json", "body": {"asr_param": {"err_no": 0, "status": 3, "end_flag": 1, "sid": "<echo>"}, "asr_content": {"nbest": ["音量調到五"], "resource": "{\"code\":\"200\",\"sid\":\"<echo>\",\"domain\":\"general_command\",\"intent\":\"set_command\",\"slots\":{\"command_value\":[{\"slot_type\":\"number\",\"text\":\"5\",\"value\":\"5\"}]},\"answer\":{\"type\":\"T\",\"text\":\"\"}}"}}}
+  },
+  {
+    "id": "TV-3",
+    "description": "Unknown business invoke (e.g. BizSpeaker.updateStatus) is acknowledged without side effect.",
+    "input": {"endpoint": "POST jp-ovs /intent/invoke", "form": {"text": "音箱", "intent": "<BizSpeaker updateStatus array>", "sid": "s-3", "sign": "x"}},
+    "expected": {"http": 200, "body": {"code": "200", "sid": "s-3"}}
+  },
+  {
+    "id": "TV-4",
+    "description": "Sign is not verified (DD-3): a wrong sign gives the same answer as TV-3.",
+    "input": {"endpoint": "POST jp-ovs /intent/invoke", "form": {"text": "音箱", "intent": "<BizSpeaker updateStatus array>", "sid": "s-4", "sign": "ffffffffffffffffffffffffffffffff"}},
+    "expected": {"http": 200, "body": {"code": "200", "sid": "s-4"}}
+  },
+  {
+    "id": "TV-5",
+    "description": "Passport token stub, both grant types (protocol-notes §1.5).",
+    "input": {"endpoint": "POST jp-passport:8888 /oauth2/token", "form": {"grant_type": "refresh_token", "client_id": "<id>", "timestamp": "1796000000", "sign": "x", "refresh_token": "<opaque>"}},
+    "expected": {"http": 200, "schema": "work/replica/schemas/passport-token.json#/$defs/response", "body": {"error_code": 0, "access_token": "<opaque>", "refresh_token": "<opaque>", "expires_in": 2592000, "open_id": "<opaque>"}}
+  },
+  {
+    "id": "TV-6",
+    "description": "Passport user stub returns non-null data.",
+    "input": {"endpoint": "GET jp-passport:8888 /ucenter/foundation/user", "query": {"access_token": "<opaque>", "client_id": "<id>", "timestamp": "1796000000", "sign": "x"}},
+    "expected": {"http": 200, "body": {"code": 0, "desc": "", "data": {"open_id": "<opaque>", "user_id": "<opaque>"}}}
+  },
+  {
+    "id": "TV-7",
+    "description": "Speaker API checkBindMijia: accepted, unbound.",
+    "input": {"endpoint": "GET jp-xiaobaoapispeaker /SmartHome/checkBindMijia", "query": {"data": "{}", "params": "<json>", "appid": "<id>", "sign": "x"}},
+    "expected": {"http": 200, "schema": "work/replica/schemas/speaker-api.response.json", "body": {"code": 200, "message": "", "data": {"is_bind": 0}}}
+  },
+  {
+    "id": "TV-8",
+    "description": "OTA checks always answer no update (code string != 200).",
+    "input": {"endpoint": "GET jp-api.update /check/updateApp", "query": {"app_version": "<v>", "channel_id": "<c>", "client_id": "<id>", "device_id": "<d>", "dt": "<t>", "os_version": "22", "pkg": "<pkg>", "sign": "x"}},
+    "expected": {"http": 200, "schema": "work/replica/schemas/ota-check.json", "body": {"code": "404", "desc": "no update"}}
+  },
+  {
+    "id": "TV-9",
+    "description": "h2tts returns multipart Kratos-framed 16 kHz mono Opus with err_no 0 and idx -1 (protocol-notes §6, §9).",
+    "input": {"endpoint": "POST jp-h2tts:8003 /text2audio", "form": {"sn": "sn-9", "idx": "1", "tex": "%E9%9F%B3%E9%87%8F%E8%B0%83%E5%88%B0%E4%BA%94", "ctp": "10", "cod": "2", "aue": "2", "rate": "4"}},
+    "expected": {"http": 200, "content_type": "not application/json", "parts": [{"json": {"err_no": 0, "sn": "sn-9", "idx": -1}}, {"audio": "Kratos-framed 16 kHz mono Opus (44 00 00 00 + >II plen/rng + 20ms Opus, plen <= 320B; decoded PCM non-silent)"}]}
+  },
+  {
+    "id": "TV-10",
+    "description": "h2asr full-duplex: :status 200 headers arrive immediately on RequestReceived before client ends stream; 4B length-prefixed packets with idx<=0 finish stream without client END_STREAM.",
+    "input": {"endpoint": "h2asr-duplex /streaming-asr", "packets": "length-prefixed; last idx negative; no END_STREAM until after response"},
+    "expected": {"schema": "work/replica/schemas/h2asr-result.json", "body": {"asr_param": {"err_no": 0, "status": 3, "end_flag": 1, "sid": "<echo>"}, "asr_content": {"nbest": ["音量調到五"], "resource": "{\"code\":\"200\",\"sid\":\"<echo>\",\"domain\":\"general_command\",\"intent\":\"set_command\",\"slots\":{\"command_value\":[{\"slot_type\":\"number\",\"text\":\"5\",\"value\":\"5\"}]},\"answer\":{\"type\":\"T\",\"text\":\"\"}}"}}}
+  },
+  {
+    "id": "TV-11",
+    "description": "mux TLS SNI/ALPN routing: jp-ovs over TLS offering ALPN [h2, http/1.1] negotiates http/1.1 and answers via front.py (IntentProtocol shape), not h2asr JSON.",
+    "mux_only": true,
+    "input": {"endpoint": "POST jp-ovs /intent/invoke", "tls_alpn_offer": ["h2", "http/1.1"], "form": {"text": "longTermPress", "intent": "<BizSpeaker longTermPress array>", "params": "<CommentArguments json>", "sid": "00000000-0000-4000-8000-000000000011", "sign": "0123456789abcdef0123456789abcdef"}},
+    "expected": {"http": 200, "alpn": "http/1.1", "schema": "work/replica/schemas/intent-protocol.response.json", "body": {"code": "200", "sid": "00000000-0000-4000-8000-000000000011", "domain": "music", "intent": "play", "answer": {"type": "A", "audio": "http://<replica-host>:8125/ainirobot/m1.mp3"}}}
+  },
+  {
+    "id": "TV-12",
+    "description": "h2asr captured 309 replay (from secret/raw): 4B length-prefixed frames, NUL-terminated u{ gzip headers, string idx, no END_STREAM; final DATA with pkg_type=resource and echoed sid arrives <= 2s after negative idx.",
+    "input": {"endpoint": "h2asr-replay /streaming-asr", "capture_file": "work/recon/secret/device/r1-voice-fix-1-20261130T174823Z/raw/h2asr-conn-1796061531743.bin", "max_reply_s": 2.0},
+    "expected": {"schema": "work/replica/schemas/h2asr-result.json", "body": {"asr_param": {"err_no": 0, "status": 3, "end_flag": 1, "pkg_type": "resource", "sid": "<echo>"}, "asr_content": {"nbest": ["音量調到五"], "resource": "{\"code\":\"200\",\"sid\":\"<echo>\",\"domain\":\"general_command\",\"intent\":\"set_command\",\"slots\":{\"command_value\":[{\"slot_type\":\"number\",\"text\":\"5\",\"value\":\"5\"}]},\"answer\":{\"type\":\"T\",\"text\":\"\"}}"}}}
+  }
+]

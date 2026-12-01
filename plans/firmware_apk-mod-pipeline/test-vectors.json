@@ -1,0 +1,8 @@
+[
+  { "id": "TV-1", "description": "No-op rebuild is reproducible", "input": { "patches": [] , "builds": 2 }, "expected": { "apk_sha256_equal": true, "exit": 0 } },
+  { "id": "TV-2", "description": "Tampered pristine APK is refused", "input": { "pristine_sha256": "mismatch" }, "expected": { "error": "APK_PRISTINE_MISMATCH", "exit": 1 } },
+  { "id": "TV-3", "description": "Deploy without pass receipt makes no device write", "input": { "receipt": null }, "expected": { "error": "DEPLOY_NO_RECEIPT", "device_writes": 0 } },
+  { "id": "TV-4", "description": "Storage gate blocks when /data would drop below 300 MiB", "input": { "data_free_mib": 350, "staging_mib": 120 }, "expected": { "outcome": "not-run", "error": "DEPLOY_STORAGE_LOW", "device_writes": 0 } },
+  { "id": "TV-5", "description": "Crash-looping candidate is restored automatically", "input": { "candidate": "no-op + injected crash in Application.onCreate" }, "expected": { "boots_until_restore": 2, "third_boot": "healthy", "device_apk_sha256": "equals backup" } },
+  { "id": "TV-6", "description": "Healthy candidate stays deployed", "input": { "candidate": "no-op build" }, "expected": { "healthy_boots": 2, "restored": false } }
+]

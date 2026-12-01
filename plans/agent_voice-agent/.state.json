@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "state": "proposed",
+  "profile": [],
+  "history": [
+    {
+      "from": null,
+      "to": "proposed",
+      "at": "2026-11-29T19:26:52.906Z",
+      "by": "pkcs12",
+      "mode": "new",
+      "reason": "initial spec created via plan-init.ts"
+    }
+  ],
+  "tasks_contract": {
+    "version": "1"
+  },
+  "outcome_contract": {
+    "version": "1"
+  },
+  "module_contract": {
+    "version": "1"
+  }
+}

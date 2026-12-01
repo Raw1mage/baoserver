@@ -1,0 +1,74 @@
+{
+  "diagram_title": "Find out how BAOBAO depends on the vendor cloud",
+  "node_reference": "A0",
+  "activities": [
+    {
+      "id": "A1",
+      "title": "Static Analysis",
+      "description": "jadx/strings scan of APK and native libs for endpoints, SDK configs, auth and pinning; offline extraction of app data from the userdata image",
+      "decomposition": null,
+      "modules": [
+        { "path": "scripts/recon/static-endpoints.sh", "responsibility": "jadx export plus grep of URL/domain/IP literals and SDK config; strings scan of lib/arm; write work/recon/static-endpoints.json" },
+        { "path": "scripts/recon/userdata-extract.sh", "responsibility": "debugfs extraction of the app shared_prefs/databases from mmcblk0p11 into work/recon/secret/ (DD-5)" }
+      ]
+    },
+    {
+      "id": "A2",
+      "title": "Passive Device Observation",
+      "description": "Read-only socket-to-process snapshots, logcat and properties on the live device, correlated with user-triggered behaviours and router DNS logs",
+      "decomposition": null,
+      "modules": [
+        { "path": "scripts/recon/device-netwatch.sh", "responsibility": "Periodic /proc/net snapshots mapped to packages, filtered logcat with token scrubbing (DD-2)" }
+      ]
+    },
+    {
+      "id": "A3",
+      "title": "Emulator Dynamic Capture",
+      "description": "Run the stock APK in the emulator behind a TLS-intercepting proxy with a user CA; record flows per scenario; flag pinned endpoints",
+      "decomposition": null,
+      "modules": [
+        { "path": "scripts/recon/emu-mitm.sh", "responsibility": "Start mitmproxy, boot the AVD with the proxy and the CA, run scenarios, dump flows to work/recon/flows/ (DD-3)" }
+      ]
+    },
+    {
+      "id": "A4",
+      "title": "Dependency Classification",
+      "description": "Merge the evidence into DependencyMap entries; probe liveness from the host; assign function, criticality, replicability and redirect method",
+      "decomposition": null,
+      "modules": [
+        { "path": "scripts/recon/build-map.sh", "responsibility": "Merge the static, passive and dynamic evidence into work/recon/dependency-map.json (DD-1, DD-7)" },
+        { "path": "scripts/recon/liveness-probe.sh", "responsibility": "Host-side DNS/TCP/TLS/HTTP single probe per endpoint (DD-6)" }
+      ]
+    },
+    {
+      "id": "A5",
+      "title": "Replication Feasibility Report",
+      "description": "Function chain from boot to playback, per-dependency replicate/stub/drop/bypass recommendation, input requirements for the replica server",
+      "decomposition": null,
+      "modules": [
+        { "path": "docs/cloud-dependency-map.md", "responsibility": "Human-readable report with scrubbed evidence references" }
+      ]
+    }
+  ],
+  "arrows": [
+    { "id": "AR1", "source": "EXTERNAL", "target": "A1:input", "type": "input", "label": "APK, lib/arm, userdata and system images" },
+    { "id": "AR2", "source": "EXTERNAL", "target": "A1:control", "type": "control", "label": "Secret hygiene rules" },
+    { "id": "AR3", "source": "EXTERNAL", "target": "A1:mechanism", "type": "mechanism", "label": "Recon Analyst (jadx, debugfs)" },
+    { "id": "AR4", "source": "A1:output", "target": "A2:control", "type": "control", "label": "Candidate endpoint list" },
+    { "id": "AR5", "source": "EXTERNAL", "target": "A2:input", "type": "input", "label": "Live device (read-only ADB) and router DNS logs" },
+    { "id": "AR6", "source": "EXTERNAL", "target": "A2:control", "type": "control", "label": "Read-only device policy" },
+    { "id": "AR7", "source": "EXTERNAL", "target": "A2:mechanism", "type": "mechanism", "label": "Device Observer + user behaviour triggers" },
+    { "id": "AR8", "source": "A1:output", "target": "A3:control", "type": "control", "label": "Scenarios and endpoints to exercise" },
+    { "id": "AR9", "source": "EXTERNAL", "target": "A3:input", "type": "input", "label": "Stock APK" },
+    { "id": "AR10", "source": "EXTERNAL", "target": "A3:mechanism", "type": "mechanism", "label": "AVD from apk-mod-pipeline A1 + mitmproxy" },
+    { "id": "AR11", "source": "A1:output", "target": "A4:input", "type": "input", "label": "Static evidence" },
+    { "id": "AR12", "source": "A2:output", "target": "A4:input", "type": "input", "label": "Passive evidence" },
+    { "id": "AR13", "source": "A3:output", "target": "A4:input", "type": "input", "label": "Dynamic flows and pinning flags" },
+    { "id": "AR14", "source": "EXTERNAL", "target": "A4:control", "type": "control", "label": "Classification rules (DD-1, DD-7) and probe limits (DD-6)" },
+    { "id": "AR15", "source": "EXTERNAL", "target": "A4:mechanism", "type": "mechanism", "label": "Recon Analyst" },
+    { "id": "AR16", "source": "A4:output", "target": "A5:input", "type": "input", "label": "Dependency map" },
+    { "id": "AR17", "source": "EXTERNAL", "target": "A5:control", "type": "control", "label": "Main-line goals (replica, voice agent)" },
+    { "id": "AR18", "source": "EXTERNAL", "target": "A5:mechanism", "type": "mechanism", "label": "Recon Analyst + user review" },
+    { "id": "AR19", "source": "A5:output", "target": "EXTERNAL", "type": "output", "label": "Replica requirements for cloud/server-replica" }
+  ]
+}

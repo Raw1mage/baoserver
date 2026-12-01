@@ -1,0 +1,16 @@
+[
+  {
+    "title": "Triangulating one dependency entry",
+    "participants": ["Analyst", "StaticScan", "Device", "Router", "Emulator", "MapBuilder"],
+    "messages": [
+      { "from": "Analyst", "to": "StaticScan", "label": "static-endpoints.sh (APK, lib/arm, userdata)" },
+      { "from": "StaticScan", "to": "MapBuilder", "label": "candidate endpoints + pinning flags" },
+      { "from": "Analyst", "to": "Device", "label": "device-netwatch.sh (read-only /proc/net, logcat)" },
+      { "from": "Device", "to": "MapBuilder", "label": "socket -> process snapshots" },
+      { "from": "Router", "to": "MapBuilder", "label": "DNS / connection log (user-supplied)" },
+      { "from": "Analyst", "to": "Emulator", "label": "emu-mitm.sh scenarios behind mitmproxy" },
+      { "from": "Emulator", "to": "MapBuilder", "label": "decrypted flows or pinned flag" },
+      { "from": "MapBuilder", "to": "Analyst", "label": "dependency-map.json (confidence, liveness, replicability)" }
+    ]
+  }
+]

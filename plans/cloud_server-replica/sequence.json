@@ -1,0 +1,41 @@
+[
+  {
+    "title": "M1-b play a LAN sound via mute-key long press (emulator)",
+    "participants": ["User/Harness", "StockApp", "mitmproxy", "Replica A1", "Replica A3", "AgentHook", "MediaHost :8125", ":media"],
+    "messages": [
+      {"from": "User/Harness", "to": "StockApp", "label": "mute key long press 2.5 s (hardware/key/g.java:126-142)"},
+      {"from": "StockApp", "to": "mitmproxy", "label": "POST jp-ovs /intent/invoke text=longTermPress (BizSpeaker)"},
+      {"from": "mitmproxy", "to": "Replica A1", "label": "map jp-ovs:443 -> 127.0.0.1:8120 (Host/SNI unchanged)"},
+      {"from": "Replica A1", "to": "Replica A3", "label": "route /intent/invoke"},
+      {"from": "Replica A3", "to": "AgentHook", "label": "handle(Utterance{business_intent=BizSpeaker.longTermPress})"},
+      {"from": "AgentHook", "to": "Replica A3", "label": "Reply{kind=play, audio_url=http://<host>:8125/ainirobot/m1.mp3}"},
+      {"from": "Replica A3", "to": "StockApp", "label": "200 IntentProtocol{code:'200', answer{type:'A', audio}}"},
+      {"from": "StockApp", "to": ":media", "label": "content player -> ORMediaService (blades/b/a/c.java:121)"},
+      {"from": ":media", "to": "MediaHost :8125", "label": "GET /ainirobot/m1.mp3"},
+      {"from": "MediaHost :8125", "to": ":media", "label": "200 audio/mpeg"}
+    ]
+  },
+  {
+    "title": "M1-a volume change via h2asr final result (emulator)",
+    "participants": ["User/Harness", "StockApp :asr", "Replica A4 h2asr", "AgentHook", "StockApp dispatcher", "AudioManager"],
+    "messages": [
+      {"from": "User/Harness", "to": "StockApp :asr", "label": "start ASR session (trigger resolved by task 1.4)"},
+      {"from": "StockApp :asr", "to": "Replica A4 h2asr", "label": "Qnet session: packets --DD**ASR**LIB framed, last idx < 0"},
+      {"from": "Replica A4 h2asr", "to": "AgentHook", "label": "handle(Utterance{source=asr, audio_ref})"},
+      {"from": "AgentHook", "to": "Replica A4 h2asr", "label": "Reply{kind=command, intent=set_command, slots.command_value=30}"},
+      {"from": "Replica A4 h2asr", "to": "StockApp :asr", "label": "asr_param{err_no 0, status 3, end_flag 1} + asr_content.resource=IntentProtocol"},
+      {"from": "StockApp :asr", "to": "StockApp dispatcher", "label": "Directive(domain, set_command) (asr/orion/g.java:279-284)"},
+      {"from": "StockApp dispatcher", "to": "AudioManager", "label": "setStreamVolume(STREAM_MUSIC, 30 scaled) (common/d/a.java:114-117)"}
+    ]
+  },
+  {
+    "title": "Provisioned-device boot handshake (regime C, real device after G-DEV/G-NET)",
+    "participants": ["StockApp", "Replica A2 passport :8888", "Replica A3"],
+    "messages": [
+      {"from": "StockApp", "to": "Replica A2 passport :8888", "label": "POST oauth2/token grant_type=refresh_token (sauth/b.java:176-190)"},
+      {"from": "Replica A2 passport :8888", "to": "StockApp", "label": "{error_code:0, access_token, refresh_token, expires_in, open_id}"},
+      {"from": "StockApp", "to": "Replica A3", "label": "POST /intent/invoke (union_access_token in params) every business call"},
+      {"from": "Replica A3", "to": "StockApp", "label": "{code:'200', sid}"}
+    ]
+  }
+]

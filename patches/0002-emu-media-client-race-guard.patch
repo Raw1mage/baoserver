@@ -1,0 +1,170 @@
+--- a/smali_classes2/orion/kratos/blades/b/a/c.smali	2026-11-30 15:56:24.918602910 +0800
++++ b/smali_classes2/orion/kratos/blades/b/a/c.smali	2026-11-30 16:05:31.443341894 +0800
+@@ -25,6 +25,9 @@
+ 
+ .field private d:Lorion/kratos/blades/b/a/b;
+ 
++# emu-only (DD-12 rev): callbacks registered before media_client init, replayed in p()
++.field private emuPending:Landroid/util/SparseArray;
++
+ .field private e:Lorion/kratos/blades/b/a/g;
+ 
+ .field private f:Lorion/kratos/blades/b/a/f;
+@@ -517,7 +520,7 @@
+ .end method
+ 
+ .method private p()V
+-    .locals 1
++    .locals 6
+ 
+     .prologue
+     .line 196
+@@ -525,10 +528,78 @@
+ 
+     invoke-direct {v0, p0}, Lorion/kratos/blades/b/a/b;-><init>(Lorion/kratos/blades/b/a/c;)V
+ 
++    # emu-only (DD-12 rev): publish d and replay queued callback registrations under the same lock as a(I,c)
++    monitor-enter p0
++
++    :try_start_emup
+     iput-object v0, p0, Lorion/kratos/blades/b/a/c;->d:Lorion/kratos/blades/b/a/b;
+ 
++    iget-object v1, p0, Lorion/kratos/blades/b/a/c;->emuPending:Landroid/util/SparseArray;
++
++    if-eqz v1, :emu_p_done
++
++    const/4 v2, 0x0
++
++    :emu_p_loop
++    invoke-virtual {v1}, Landroid/util/SparseArray;->size()I
++
++    move-result v3
++
++    if-ge v2, v3, :emu_p_clear
++
++    invoke-virtual {v1, v2}, Landroid/util/SparseArray;->keyAt(I)I
++
++    move-result v3
++
++    invoke-virtual {v1, v2}, Landroid/util/SparseArray;->valueAt(I)Ljava/lang/Object;
++
++    move-result-object v4
++
++    check-cast v4, Lorion/kratos/media/c;
++
++    invoke-virtual {v0, v3, v4}, Lorion/kratos/blades/b/a/b;->a(ILorion/kratos/media/c;)V
++
++    new-instance v4, Ljava/lang/StringBuilder;
++
++    invoke-direct {v4}, Ljava/lang/StringBuilder;-><init>()V
++
++    const-string v5, "emu: replayed queued callback id="
++
++    invoke-virtual {v4, v5}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
++
++    invoke-virtual {v4, v3}, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
++
++    invoke-virtual {v4}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
++
++    move-result-object v4
++
++    const-string v5, "media_client"
++
++    invoke-static {v5, v4}, Landroid/util/Log;->w(Ljava/lang/String;Ljava/lang/String;)I
++
++    add-int/lit8 v2, v2, 0x1
++
++    goto :emu_p_loop
++
++    :emu_p_clear
++    const/4 v1, 0x0
++
++    iput-object v1, p0, Lorion/kratos/blades/b/a/c;->emuPending:Landroid/util/SparseArray;
++
++    :emu_p_done
++    monitor-exit p0
++    :try_end_emup
++    .catchall {:try_start_emup .. :try_end_emup} :catchall_emup
++
+     .line 197
+     return-void
++
++    :catchall_emup
++    move-exception v1
++
++    monitor-exit p0
++
++    throw v1
+ .end method
+ 
+ .method private q()V
+@@ -579,16 +650,68 @@
+ .end method
+ 
+ .method public a(ILorion/kratos/media/c;)V
+-    .locals 1
++    .locals 3
+ 
+     .prologue
++    # emu-only (DD-12 rev): registration can run before media_client init sets d -> queue it, p() replays it
++    monitor-enter p0
++
++    :try_start_emua
+     .line 200
+     iget-object v0, p0, Lorion/kratos/blades/b/a/c;->d:Lorion/kratos/blades/b/a/b;
+ 
++    if-eqz v0, :emu_queue
++
+     invoke-virtual {v0, p1, p2}, Lorion/kratos/blades/b/a/b;->a(ILorion/kratos/media/c;)V
+ 
++    goto :emu_out
++
++    :emu_queue
++    iget-object v1, p0, Lorion/kratos/blades/b/a/c;->emuPending:Landroid/util/SparseArray;
++
++    if-nez v1, :emu_have
++
++    new-instance v1, Landroid/util/SparseArray;
++
++    invoke-direct {v1}, Landroid/util/SparseArray;-><init>()V
++
++    iput-object v1, p0, Lorion/kratos/blades/b/a/c;->emuPending:Landroid/util/SparseArray;
++
++    :emu_have
++    invoke-virtual {v1, p1, p2}, Landroid/util/SparseArray;->put(ILjava/lang/Object;)V
++
++    new-instance v1, Ljava/lang/StringBuilder;
++
++    invoke-direct {v1}, Ljava/lang/StringBuilder;-><init>()V
++
++    const-string v2, "emu: queued callback before init id="
++
++    invoke-virtual {v1, v2}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
++
++    invoke-virtual {v1, p1}, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
++
++    invoke-virtual {v1}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
++
++    move-result-object v1
++
++    const-string v2, "media_client"
++
++    invoke-static {v2, v1}, Landroid/util/Log;->w(Ljava/lang/String;Ljava/lang/String;)I
++
++    :emu_out
++    monitor-exit p0
++    :try_end_emua
++    .catchall {:try_start_emua .. :try_end_emua} :catchall_emua
++
+     .line 201
+     return-void
++
++    :catchall_emua
++    move-exception v0
++
++    monitor-exit p0
++
++    throw v0
+ .end method
+ 
+ .method public a(Landroid/content/Context;)V

@@ -1,0 +1,25 @@
+{
+  "schemas": [
+    {
+      "name": "DependencyEntry",
+      "kind": "json",
+      "fields": [
+        { "name": "id", "type": "string", "notes": "stable slug, e.g. tencent-txdevice-login" },
+        { "name": "endpoint", "type": "object", "notes": "{domain?, ips[], port, path_prefix?}" },
+        { "name": "protocol", "type": "http|https|xmpp|mqtt|udp|tcp-binary|websocket|unknown", "notes": "" },
+        { "name": "tls", "type": "none|standard|pinned|native-custom|unknown", "notes": "pinned per DD-3" },
+        { "name": "component", "type": "string", "notes": "Java package / service / native lib that owns the client" },
+        { "name": "process", "type": "string", "notes": "main | :audio | :media | :asr | :state | :other | vendor app" },
+        { "name": "function", "type": "boot|online|binding|wake|asr|nlu|tts|content|iot|push|ota|telemetry|location|unknown", "notes": "" },
+        { "name": "criticality", "type": "blocking|core-voice|feature|optional", "notes": "blocking = device misbehaves without it" },
+        { "name": "auth", "type": "string", "notes": "scheme only (e.g. signed token, device cert); values live in work/recon/secret/" },
+        { "name": "evidence", "type": "object[]", "notes": "{source: static|passive|dynamic|router, ref: path:line or capture file}" },
+        { "name": "confidence", "type": "confirmed|suspected", "notes": "DD-1" },
+        { "name": "liveness", "type": "alive|dead|changed|not-run", "notes": "DD-6, with probed_at ISO-8601" },
+        { "name": "replicability", "type": "easy|medium|hard|infeasible", "notes": "DD-7" },
+        { "name": "redirect_method", "type": "dns|dns+ca|apk-patch|bypass|none", "notes": "" },
+        { "name": "recommendation", "type": "replicate|stub|drop|bypass", "notes": "" }
+      ]
+    }
+  ]
+}

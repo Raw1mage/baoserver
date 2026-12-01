@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "state": "implementing",
+  "profile": [
+    "research"
+  ],
+  "history": [
+    {
+      "from": null,
+      "to": "proposed",
+      "at": "2026-11-29T19:20:34.529Z",
+      "by": "pkcs12",
+      "mode": "new",
+      "reason": "initial spec created via plan-init.ts"
+    },
+    {
+      "from": "proposed",
+      "to": "proposed",
+      "at": "2026-11-29T19:20:34.645Z",
+      "by": "pkcs12",
+      "mode": "sync",
+      "reason": "Deliverable is a dependency map report + capture corpus; replica server design is a separate software plan"
+    },
+    {
+      "from": "proposed",
+      "to": "designed",
+      "at": "2026-11-29T19:28:18.426Z",
+      "by": "pkcs12",
+      "mode": "promote",
+      "reason": "Recon IDEF0 (A1-A5 triangulation), DD-1..DD-7, DependencyEntry schema authored"
+    },
+    {
+      "from": "designed",
+      "to": "planned",
+      "at": "2026-11-29T19:28:18.540Z",
+      "by": "pkcs12",
+      "mode": "promote",
+      "reason": "18 tasks across static/passive/dynamic/classification/report; handoff stop gates"
+    },
+    {
+      "from": "planned",
+      "to": "implementing",
+      "at": "2026-11-29T19:50:55.236Z",
+      "by": "pkcs12",
+      "mode": "promote",
+      "reason": "A1 static analysis accepted (tasks 0.1,1.1-1.5; bytes sha256-verified by duty officer)"
+    }
+  ],
+  "tasks_contract": {
+    "version": "1"
+  },
+  "outcome_contract": {
+    "version": "1"
+  },
+  "module_contract": {
+    "version": "1"
+  }
+}

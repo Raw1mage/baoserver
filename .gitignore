@@ -1,0 +1,11 @@
+backups/
+work/
+__pycache__/
+*.pyc
+.venv/
+node_modules/
+androguard.log
+*.log
+.specbase/events.sqlite-wal
+.specbase/events.sqlite-shm
+.specbase/events.sqlite-journal

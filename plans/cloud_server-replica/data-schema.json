@@ -1,0 +1,66 @@
+{
+  "wire_contracts": {
+    "note": "Wire shapes are owned by work/replica/schemas/*.json (static recovery, protocol-notes.md). This file only adds replica-internal shapes.",
+    "refs": [
+      "work/replica/schemas/intent-invoke.request.json",
+      "work/replica/schemas/intent-protocol.response.json",
+      "work/replica/schemas/passport-token.json",
+      "work/replica/schemas/passport-user.json",
+      "work/replica/schemas/h2asr-result.json",
+      "work/replica/schemas/h2tts-text2audio.json",
+      "work/replica/schemas/speaker-api.response.json",
+      "work/replica/schemas/ota-check.json"
+    ]
+  },
+  "schemas": [
+    {
+      "name": "Utterance",
+      "kind": "message",
+      "notes": "AgentHook input (DD-8). Produced by A3 from /intent/invoke text or by A4 from an ASR session.",
+      "fields": [
+        {"name": "sid", "type": "string", "notes": "Request sid, echoed in the reply."},
+        {"name": "source", "type": "enum[invoke, asr, text_query]", "notes": "Which client path produced it."},
+        {"name": "text", "type": "string|null", "notes": "Recognised or provided text; null when only audio exists."},
+        {"name": "audio_ref", "type": "string|null", "notes": "Path under the replica scratch dir to the raw ASR payload; codec unknown (protocol-notes §5)."},
+        {"name": "business_intent", "type": "string|null", "notes": "e.g. BizSpeaker.longTermPress when the call is a business invoke."},
+        {"name": "received_at", "type": "string(date-time)", "notes": "Monotonic freshness stamp for logs."}
+      ]
+    },
+    {
+      "name": "Reply",
+      "kind": "message",
+      "notes": "AgentHook output, mapped by A3 into IntentProtocol.",
+      "fields": [
+        {"name": "kind", "type": "enum[speak, play, command, none]", "notes": "speak -> answer.type T; play -> answer.type A; command -> domain/intent/slots; none -> code 200, empty answer."},
+        {"name": "text", "type": "string|null", "notes": "Spoken text (answer.text)."},
+        {"name": "audio_url", "type": "string|null", "notes": "LAN URL; DD-6 path segment 'ainirobot'."},
+        {"name": "domain", "type": "string|null", "notes": "Never 'bluetooth' for command intents (blades/h.java:125)."},
+        {"name": "intent", "type": "string|null", "notes": "Command name from command/ah.java:46-95 or registry intent."},
+        {"name": "slots", "type": "object|null", "notes": "e.g. {command_value:[{slot_type,text,value}]}."}
+      ]
+    },
+    {
+      "name": "RuleTable",
+      "kind": "config",
+      "notes": "server/replica/rules.json, built-in AgentHook implementation.",
+      "fields": [
+        {"name": "business", "type": "map<string, Reply>", "notes": "Keyed by business_intent; default {kind:none}."},
+        {"name": "utterances", "type": "list<{match: regex, reply: Reply}>", "notes": "Ordered; first match wins."},
+        {"name": "asr_default", "type": "Reply", "notes": "Reply for any ASR session in M1-a (set_command 30)."}
+      ]
+    },
+    {
+      "name": "Receipt",
+      "kind": "json",
+      "notes": "work/replica/emu/<milestone>-<UTC>/receipt.json written by A5.",
+      "fields": [
+        {"name": "milestone", "type": "enum[M1-a, M1-b, M2, M3]", "notes": ""},
+        {"name": "outcome", "type": "enum[ok, failed, empty, not-run, indeterminate]", "notes": "errors.md codomain."},
+        {"name": "apk_sha256", "type": "string", "notes": "Installed build (emu0002)."},
+        {"name": "evidence", "type": "list<{kind: flow|logcat|dumpsys, path, line}>", "notes": "Scrubbed copies only; raw under work/recon/secret/."},
+        {"name": "started_at", "type": "string(date-time)", "notes": ""},
+        {"name": "finished_at", "type": "string(date-time)", "notes": ""}
+      ]
+    }
+  ]
+}

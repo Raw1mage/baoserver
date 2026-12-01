@@ -1,0 +1,111 @@
+{
+  "$scaffold": "plan-builder:scaffold",
+  "diagram_title": "<placeholder: what agent_voice-agent does>",
+  "node_reference": "A0",
+  "activities": [
+    {
+      "id": "A1",
+      "title": "Specification & Contract",
+      "description": "<placeholder: define I/O contracts, schemas, and acceptance criteria>",
+      "decomposition": null,
+      "modules": [
+        {
+          "path": "<placeholder: repo-relative path of the module that implements A1>",
+          "responsibility": "<placeholder: one responsibility of this module>",
+          "exports": []
+        }
+      ]
+    },
+    {
+      "id": "A2",
+      "title": "Core Implementation",
+      "description": "<placeholder: implement core functionality within upstream contract constraints>",
+      "decomposition": null,
+      "modules": [
+        {
+          "path": "<placeholder: repo-relative path of the module that implements A2>",
+          "responsibility": "<placeholder: one responsibility of this module>",
+          "exports": []
+        }
+      ]
+    },
+    {
+      "id": "A3",
+      "title": "Independent Verification",
+      "description": "<placeholder: verify deliverables against acceptance gates>",
+      "decomposition": null,
+      "modules": [
+        {
+          "path": "<placeholder: repo-relative path of the module that implements A3>",
+          "responsibility": "<placeholder: one responsibility of this module>",
+          "exports": []
+        }
+      ]
+    }
+  ],
+  "arrows": [
+    {
+      "id": "AR1",
+      "source": "EXTERNAL",
+      "target": "A1:input",
+      "type": "input",
+      "label": "<placeholder requirements>"
+    },
+    {
+      "id": "AR2",
+      "source": "EXTERNAL",
+      "target": "A1:control",
+      "type": "control",
+      "label": "<placeholder standards & constraints>"
+    },
+    {
+      "id": "AR3",
+      "source": "EXTERNAL",
+      "target": "A1:mechanism",
+      "type": "mechanism",
+      "label": "Spec Lead"
+    },
+    {
+      "id": "AR4",
+      "source": "A1:output",
+      "target": "A2:control",
+      "type": "control",
+      "label": "Contract & Schema"
+    },
+    {
+      "id": "AR5",
+      "source": "A1:output",
+      "target": "A3:control",
+      "type": "control",
+      "label": "Acceptance Criteria"
+    },
+    {
+      "id": "AR6",
+      "source": "EXTERNAL",
+      "target": "A2:mechanism",
+      "type": "mechanism",
+      "label": "Worker"
+    },
+    {
+      "id": "AR7",
+      "source": "A2:output",
+      "target": "A3:input",
+      "type": "input",
+      "label": "Deliverables"
+    },
+    {
+      "id": "AR8",
+      "source": "EXTERNAL",
+      "target": "A3:mechanism",
+      "type": "mechanism",
+      "label": "QA"
+    },
+    {
+      "id": "AR9",
+      "source": "A3:output",
+      "target": "EXTERNAL",
+      "type": "output",
+      "label": "Verified Package"
+    }
+  ]
+}

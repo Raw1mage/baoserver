@@ -1,0 +1,86 @@
+[
+  {
+    "StepNumber": 0,
+    "ModuleRef": "A1",
+    "StepType": "initial",
+    "StepAction": "Preflight: protocol-notes + schemas frozen; port range 8120-8127 allocated; emulator emu0002 baseline available",
+    "LinkInputType": [],
+    "LinkInputNumber": [],
+    "LinkOutputNumber": [1],
+    "LinkOutputType": "track",
+    "Condition": ["schemas validate && port_registry allocation recorded"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 1,
+    "ModuleRef": "A1",
+    "StepType": "normal",
+    "StepAction": "A1 front door + A2 stubs (passport :8888, speaker API, OTA no-update) answer test vectors TV-5..TV-8",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [0, 5],
+    "LinkOutputNumber": [2, 5],
+    "LinkOutputType": "divergence_or",
+    "Condition": ["check_vectors.py stubs exit 0", "stub vector failed -> blocker hub"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 2,
+    "ModuleRef": "A3",
+    "StepType": "normal",
+    "StepAction": "M1-b: /intent/invoke answers BizSpeaker.longTermPress with answer.type A + LAN audio URL; emulator :media plays the file",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [1, 5],
+    "LinkOutputNumber": [3, 5],
+    "LinkOutputType": "divergence_or",
+    "Condition": ["M1-b receipt: mitm GET audio 200 + :media playback log", "no playback -> blocker hub"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 3,
+    "ModuleRef": "A4",
+    "StepType": "normal",
+    "StepAction": "M1-a: h2asr stub returns final result with asr_content.resource = set_command IntentProtocol; emulator STREAM_MUSIC changes",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [2, 5],
+    "LinkOutputNumber": [4, 5],
+    "LinkOutputType": "divergence_or",
+    "Condition": ["M1-a receipt: dumpsys audio index == requested", "Qnet session undecodable or no volume change -> blocker hub"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 4,
+    "ModuleRef": "A5",
+    "StepType": "normal",
+    "StepAction": "Emulator acceptance: all vectors, M1 receipts, leak guard; then wait for user gates G-DEV / G-NET before any real-device or router step",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [3],
+    "LinkOutputNumber": [6, 5],
+    "LinkOutputType": "divergence_or",
+    "Condition": ["all acceptance checks pass && user approval event recorded for the requested gate", "check failed -> blocker hub"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 5,
+    "ModuleRef": "A5",
+    "StepType": "normal",
+    "StepAction": "Blocker hub: record event + [BRNS-ASK]; route back to the owning activity (A1/A2 -> 1, A3 -> 2, A4 -> 3)",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [1, 2, 3, 4],
+    "LinkOutputNumber": [1, 2, 3],
+    "LinkOutputType": "divergence_or",
+    "Condition": ["owner A1/A2", "owner A3", "owner A4"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 6,
+    "ModuleRef": "A5",
+    "StepType": "normal",
+    "StepAction": "M1 accepted in emulator; hand AgentHook to agent/voice-agent; later milestones M2 (real speech backends) and M3 (canned skills) re-enter at step 3",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [4],
+    "LinkOutputNumber": [],
+    "LinkOutputType": "track",
+    "Condition": [],
+    "SubGrafcet": []
+  }
+]

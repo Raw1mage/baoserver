@@ -1,0 +1,120 @@
+{
+ "plan": "cloud/server-replica",
+ "decision": "DD-4, DD-15, DD-16",
+ "registry": {
+  "tool": "port_registry",
+  "allocated": [
+   {
+    "port": 8120,
+    "entry": "baobao",
+    "service_requested": "replica-front",
+    "at": "2026-11-30"
+   }
+  ],
+  "refused": [
+   {
+    "port": 8121,
+    "service_requested": "replica-passport",
+    "error": "prefix already registered (one registry entry per project)"
+   }
+  ],
+  "note": "R1 (real device) needs only 8120 (DD-16 single-port mux). 8121-8127 remain emulator-plan roles; emulator runs bind the test range 18120-18127."
+ },
+ "roles": {
+  "front": {
+   "offset": 0,
+   "planned": 8120,
+   "test": 18120,
+   "replaces": "jp-ovs:443, jp-xiaobaoapispeaker:443"
+  },
+  "passport": {
+   "offset": 1,
+   "planned": 8121,
+   "test": 18121,
+   "replaces": "jp-passport:8888"
+  },
+  "tts": {
+   "offset": 2,
+   "planned": 8122,
+   "test": 18122,
+   "replaces": "jp-h2tts:8003, xb.asr:8003 (/text-asr/v1)"
+  },
+  "ota": {
+   "offset": 3,
+   "planned": 8123,
+   "test": 18123,
+   "replaces": "jp-api.update:80"
+  },
+  "h2asr": {
+   "offset": 4,
+   "planned": 8124,
+   "test": 18124,
+   "replaces": "jp-h2asr:443 (TLS + h2)"
+  },
+  "media": {
+   "offset": 5,
+   "planned": 8125,
+   "test": 18125,
+   "replaces": "LAN audio host (DD-6)"
+  },
+  "agent": {
+   "offset": 6,
+   "planned": 8126,
+   "test": 18126,
+   "replaces": "AgentHook HTTP (DD-8), agent/voice-agent"
+  },
+  "spare": {
+   "offset": 7,
+   "planned": 8127,
+   "test": 18127,
+   "replaces": null
+  }
+ },
+ "bind": "emulator: 127.0.0.1 with --base-port 18120; real device: --mux-port 8120 on 0.0.0.0 (reached via portproxy only)",
+ "real_device": {
+  "front_door": "192.168.50.10 (Windows, netsh portproxy v4tov4, DD-15)",
+  "wsl_listen": {
+   "port": 8120,
+   "bind": "0.0.0.0",
+   "mode": "mux: TLS (SNI/ALPN) or plain HTTP, routed by Host/path"
+  },
+  "portproxy": [
+   {
+    "device_port": 443,
+    "to": "WSL:8120",
+    "hosts": [
+     "jp-ovs",
+     "jp-xiaobaoapispeaker",
+     "jp-h2asr (h2)"
+    ],
+    "tls": true
+   },
+   {
+    "device_port": 8888,
+    "to": "WSL:8120",
+    "hosts": [
+     "jp-passport"
+    ],
+    "tls": true
+   },
+   {
+    "device_port": 8003,
+    "to": "WSL:8120",
+    "hosts": [
+     "jp-h2tts"
+    ],
+    "tls": false
+   },
+   {
+    "device_port": 80,
+    "to": "WSL:8120",
+    "hosts": [
+     "jp-api.update",
+     "LAN media /ainirobot/*"
+    ],
+    "tls": false
+   }
+  ],
+  "start": "python3 server/replica/main.py --mux-port 8120 --bind 0.0.0.0 --media-host 192.168.50.10 --tls-cert work/recon/secret/replica-ca/leaf-chain.pem --tls-key work/recon/secret/replica-ca/leaf.key"
+ }
+}

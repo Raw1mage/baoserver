@@ -1,0 +1,75 @@
+{
+  "diagram_title": "A0 Replicate the BAOBAO vendor cloud on the LAN",
+  "node_reference": "A0",
+  "activities": [
+    {
+      "id": "A1",
+      "title": "Front Door & Routing",
+      "description": "TLS with our CA, host/port to handler routing, scrubbed request logging.",
+      "decomposition": null,
+      "modules": [
+        {"path": "server/replica/main.py", "responsibility": "process entry, listener setup on DD-4 ports", "facade": true, "max_lines": 300},
+        {"path": "server/replica/front.py", "responsibility": "TLS context, host routing, scrubbed access log", "exports": ["route", "make_ssl_context"]}
+      ]
+    },
+    {
+      "id": "A2",
+      "title": "Session & Stubs",
+      "description": "Passport :8888 token/user, speaker API bind and wifi info, OTA no-update.",
+      "decomposition": null,
+      "modules": [
+        {"path": "server/replica/stubs.py", "responsibility": "passport, speaker-api and OTA minimal accepting bodies", "exports": ["passport_token", "passport_user", "speaker_api", "ota_check"]}
+      ]
+    },
+    {
+      "id": "A3",
+      "title": "NLU Core",
+      "description": "/intent/invoke: business-intent table, AgentHook for utterances, IntentProtocol builder.",
+      "decomposition": null,
+      "modules": [
+        {"path": "server/replica/nlu.py", "responsibility": "intent/invoke handler and IntentProtocol builder", "exports": ["intent_invoke", "build_intent_protocol"]},
+        {"path": "server/replica/agent_hook.py", "responsibility": "AgentHook interface, static rule table, HTTP client to agent/voice-agent", "exports": ["AgentHook", "StaticRules"]}
+      ]
+    },
+    {
+      "id": "A4",
+      "title": "Speech Edge",
+      "description": "h2asr streaming session (DD**ASR**LIB framing, final result with IntentProtocol) and h2tts multipart audio over SpeechBackend.",
+      "decomposition": null,
+      "modules": [
+        {"path": "server/replica/h2asr.py", "responsibility": "HTTP/2 listener, packet decode, result JSON", "exports": ["serve_h2asr", "decode_packet"]},
+        {"path": "server/replica/h2tts.py", "responsibility": "text2audio form handler and --BD**TTS++LIB multipart writer", "exports": ["text2audio"]},
+        {"path": "server/replica/speech_backend.py", "responsibility": "SpeechBackend interface; null and canned-audio backends", "exports": ["SpeechBackend"]}
+      ]
+    },
+    {
+      "id": "A5",
+      "title": "Emulator Acceptance",
+      "description": "Drive AVD via emu-mitm.sh with host mapping to the replica, collect receipts, validate vectors.",
+      "decomposition": null,
+      "modules": [
+        {"path": "scripts/replica/run-m1.sh", "responsibility": "M1 emulator driver and receipt writer"},
+        {"path": "scripts/replica/check_vectors.py", "responsibility": "validate replica responses against work/replica/schemas and test-vectors.json"}
+      ]
+    }
+  ],
+  "arrows": [
+    {"id": "AR1", "source": "EXTERNAL", "target": "A1:input", "type": "input", "label": "app HTTP(S)/h2 requests"},
+    {"id": "AR2", "source": "EXTERNAL", "target": "A1:control", "type": "control", "label": "protocol-notes + schemas"},
+    {"id": "AR3", "source": "EXTERNAL", "target": "A1:mechanism", "type": "mechanism", "label": "Replica Engineer"},
+    {"id": "AR4", "source": "A1:output", "target": "A2:input", "type": "input", "label": "routed session requests"},
+    {"id": "AR5", "source": "EXTERNAL", "target": "A2:control", "type": "control", "label": "minimal accepting bodies (§1.5, §7)"},
+    {"id": "AR6", "source": "EXTERNAL", "target": "A2:mechanism", "type": "mechanism", "label": "Replica Engineer"},
+    {"id": "AR7", "source": "A1:output", "target": "A3:input", "type": "input", "label": "intent/invoke forms"},
+    {"id": "AR8", "source": "EXTERNAL", "target": "A3:control", "type": "control", "label": "dispatch table (§2.2), AgentHook contract"},
+    {"id": "AR9", "source": "EXTERNAL", "target": "A3:mechanism", "type": "mechanism", "label": "Replica Engineer"},
+    {"id": "AR10", "source": "A1:output", "target": "A4:input", "type": "input", "label": "ASR streams, TTS forms"},
+    {"id": "AR11", "source": "A3:output", "target": "A4:control", "type": "control", "label": "IntentProtocol for ASR final result"},
+    {"id": "AR12", "source": "EXTERNAL", "target": "A4:mechanism", "type": "mechanism", "label": "Speech Engineer"},
+    {"id": "AR13", "source": "A2:output", "target": "A5:input", "type": "input", "label": "stub responses"},
+    {"id": "AR14", "source": "A4:output", "target": "A5:input", "type": "input", "label": "speech responses"},
+    {"id": "AR15", "source": "EXTERNAL", "target": "A5:control", "type": "control", "label": "acceptance checks, gates G-DEV/G-NET"},
+    {"id": "AR16", "source": "EXTERNAL", "target": "A5:mechanism", "type": "mechanism", "label": "QA (emulator harness)"},
+    {"id": "AR17", "source": "A5:output", "target": "EXTERNAL", "type": "output", "label": "M1 receipts, verified replica"}
+  ]
+}

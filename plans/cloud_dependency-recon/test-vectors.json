@@ -1,0 +1,8 @@
+[
+  { "id": "TV-1", "description": "A single-source endpoint stays suspected", "input": { "evidence": ["static"] }, "expected": { "confidence": "suspected" } },
+  { "id": "TV-2", "description": "Two sources confirm an endpoint", "input": { "evidence": ["static", "passive"] }, "expected": { "confidence": "confirmed" } },
+  { "id": "TV-3", "description": "TLS refused only under the proxy is classified pinned", "input": { "direct_tls": "ok", "proxied_tls": "handshake_failure" }, "expected": { "tls": "pinned", "redirect_method": "apk-patch" } },
+  { "id": "TV-4", "description": "Secret leak guard blocks the report write", "input": { "report_contains_secret_value": true }, "expected": { "error": "RECON_SECRET_LEAK_GUARD", "written": false } },
+  { "id": "TV-5", "description": "Encrypted userdata yields not-run, not failure", "input": { "userdata_fs": "not-ext4" }, "expected": { "outcome": "not-run", "error": "RECON_USERDATA_ENCRYPTED" } },
+  { "id": "TV-6", "description": "Dead endpoint is recorded with a probe timestamp", "input": { "dns": "NXDOMAIN" }, "expected": { "liveness": "dead", "probed_at": "ISO-8601" } }
+]

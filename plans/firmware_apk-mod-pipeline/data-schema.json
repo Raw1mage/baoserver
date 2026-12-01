@@ -1,0 +1,52 @@
+{
+  "schemas": [
+    {
+      "name": "BuildManifest",
+      "kind": "json",
+      "fields": [
+        { "name": "pristine_sha256", "type": "string", "notes": "must equal backups/sha256sums.txt entry for xiaobaoTWSpeaker.apk" },
+        { "name": "patches", "type": "string[]", "notes": "ordered patches/NNNN-*.patch file names" },
+        { "name": "apk_sha256", "type": "string", "notes": "sha256 of signed, zipaligned output" },
+        { "name": "signer", "type": "string", "notes": "certificate SHA-256 digest used by apksigner" },
+        { "name": "built_at", "type": "string", "notes": "ISO-8601 UTC" }
+      ]
+    },
+    {
+      "name": "RegressionReceipt",
+      "kind": "json",
+      "fields": [
+        { "name": "apk_sha256", "type": "string", "notes": "binds receipt to one APK" },
+        { "name": "mode", "type": "baseline|candidate", "notes": "" },
+        { "name": "emulator", "type": "string", "notes": "emulator build + system image id (DD-1 choice)" },
+        { "name": "processes", "type": "string[]", "notes": "package processes alive after launch window" },
+        { "name": "crashes", "type": "object[]", "notes": "FATAL EXCEPTION / ANR entries for the package" },
+        { "name": "native_libs", "type": "object", "notes": "lib name -> loaded|failed|not-run" },
+        { "name": "verdict", "type": "pass|fail|not-run", "notes": "candidate: no new crash class and no lost process vs baseline" },
+        { "name": "generated_at", "type": "string", "notes": "ISO-8601 UTC, monotonic freshness stamp" }
+      ]
+    },
+    {
+      "name": "PreflightReport",
+      "kind": "json",
+      "fields": [
+        { "name": "device_apk_sha256_matches_backup", "type": "boolean", "notes": "" },
+        { "name": "signer_is_test_key", "type": "boolean", "notes": "Path A prerequisite" },
+        { "name": "root", "type": "proven|absent|not-run", "notes": "not-run until G2 approval" },
+        { "name": "boot_hook", "type": "string|null", "notes": "init.rc service usable for Path B" },
+        { "name": "data_free_mib", "type": "number", "notes": "" },
+        { "name": "system_free_mib", "type": "number", "notes": "" },
+        { "name": "deploy_path", "type": "A|B|none", "notes": "exactly one, with evidence" }
+      ]
+    },
+    {
+      "name": "FailoverStore",
+      "kind": "config",
+      "fields": [
+        { "name": "/data/local/baobao-failover/orig/", "type": "dir", "notes": "original APK, lib/arm, app data tarball, SHA256SUMS" },
+        { "name": "/data/local/baobao-failover/state", "type": "file", "notes": "candidate sha256, boot_count, armed flag" },
+        { "name": "/data/local/baobao-failover/healthy", "type": "file", "notes": "marker written by health-check per boot" },
+        { "name": "/data/local/baobao-failover/log", "type": "file", "notes": "append-only deploy/restore events" }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,64 @@
+# emu-only (cloud/server-replica DD-11): CommandReceiver extra_cmd 259 = push JSON -> PushMsgHandler.a(String); 260 = IFuncProcessor.o() start ASR; MuteKeyProcessor.d() Wi-Fi gate forced true (AVD has no TYPE_WIFI). Debug-signed, deploy FORBIDDEN, not for firmware 2.5 / G3.
+diff -ruN a/smali/com/cmcm/xiaobao/speaker/hardware/key/g.smali b/smali/com/cmcm/xiaobao/speaker/hardware/key/g.smali
+--- a/smali/com/cmcm/xiaobao/speaker/hardware/key/g.smali	2026-11-30 14:59:00.072482049 +0800
++++ b/smali/com/cmcm/xiaobao/speaker/hardware/key/g.smali	2026-11-30 14:59:11.202895755 +0800
+@@ -619,6 +619,10 @@
+ 
+     move-result v0
+ 
++    # emu-only (server-replica DD-11, patch 0003): the AVD has no TYPE_WIFI network (c/g.java:26), so the
++    # long-press fever-music request is never sent; treat any connectivity as Wi-Fi for this gate only
++    const/4 v0, 0x1
++
+     if-eqz v0, :cond_1
+ 
+     .line 186
+diff -ruN a/smali/com/cmcm/xiaobao/speaker/impl/CommandReceiver.smali b/smali/com/cmcm/xiaobao/speaker/impl/CommandReceiver.smali
+--- a/smali/com/cmcm/xiaobao/speaker/impl/CommandReceiver.smali	2026-11-30 14:32:13.966890934 +0800
++++ b/smali/com/cmcm/xiaobao/speaker/impl/CommandReceiver.smali	2026-11-30 14:33:20.914355244 +0800
+@@ -132,6 +132,37 @@
+ 
+     goto :goto_0
+ 
++    # emu-only (server-replica DD-11, patch 0003): 259 = feed extra push_json to the push handler
++    # (PushMsgHandler.a(String), the Xiaomi/Aliyun push entry) -> BizInverseControl text query
++    :pswitch_emu_push
++    const-string v1, "push_json"
++
++    invoke-virtual {p2, v1}, Landroid/content/Intent;->getStringExtra(Ljava/lang/String;)Ljava/lang/String;
++
++    move-result-object v1
++
++    invoke-static {}, Lcom/cmcm/xiaobao/speaker/push/PushMsgHandler;->a()Lcom/cmcm/xiaobao/speaker/push/PushMsgHandler;
++
++    move-result-object v2
++
++    invoke-virtual {v2, v1}, Lcom/cmcm/xiaobao/speaker/push/PushMsgHandler;->a(Ljava/lang/String;)V
++
++    goto :goto_0
++
++    # emu-only: 260 = start an ASR session (IFuncProcessor.o() -> FuncProcessor.p() "open recording")
++    :pswitch_emu_listen
++    invoke-static {}, Lorion/kratos/sdk/a;->a()Lorion/kratos/sdk/a;
++
++    move-result-object v1
++
++    invoke-virtual {v1}, Lorion/kratos/sdk/a;->d()Lorion/kratos/sdk/api/l;
++
++    move-result-object v1
++
++    invoke-interface {v1}, Lorion/kratos/sdk/api/l;->o()V
++
++    goto :goto_0
++
+     .line 49
+     nop
+ 
+@@ -139,5 +170,7 @@
+     .packed-switch 0x101
+         :pswitch_0
+         :pswitch_1
++        :pswitch_emu_push
++        :pswitch_emu_listen
+     .end packed-switch
+ .end method

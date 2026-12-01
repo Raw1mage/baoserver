@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "state": "implementing",
+  "profile": [],
+  "history": [
+    {
+      "from": null,
+      "to": "proposed",
+      "at": "2026-11-29T19:20:34.769Z",
+      "by": "pkcs12",
+      "mode": "new",
+      "reason": "initial spec created via plan-init.ts"
+    },
+    {
+      "from": "proposed",
+      "to": "designed",
+      "at": "2026-11-30T04:53:12.828Z",
+      "by": "pkcs12",
+      "mode": "promote",
+      "reason": "Design authored from jadx protocol recovery (work/replica/protocol-notes.md sha256 2dd530f9); officer re-hashed 21 artifacts."
+    },
+    {
+      "from": "designed",
+      "to": "planned",
+      "at": "2026-11-30T04:53:13.044Z",
+      "by": "pkcs12",
+      "mode": "promote",
+      "reason": "Officer re-ran plan-validate --target-state planned: PASS (12 required). User accepted the recon report (cloud/dependency-recon 5.2)."
+    },
+    {
+      "from": "planned",
+      "to": "implementing",
+      "at": "2026-11-30T05:05:21.335Z",
+      "by": "pkcs12",
+      "mode": "promote",
+      "reason": "User approved starting M1 on 2026-11-30 (emulator only; G-DEV/G-NET gates unchanged)."
+    }
+  ],
+  "tasks_contract": {
+    "version": "1"
+  },
+  "outcome_contract": {
+    "version": "1"
+  },
+  "module_contract": {
+    "version": "1"
+  }
+}

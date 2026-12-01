@@ -1,0 +1,80 @@
+{
+  "diagram_title": "Reproduce, modify and safely redeploy the BAOBAO stock speaker APK",
+  "node_reference": "A0",
+  "activities": [
+    {
+      "id": "A1",
+      "title": "Emulator Environment",
+      "description": "Install SDK/emulator, create API 22 ARM AVD, inject vendor files extracted offline from the system image backup, add stubs for missing Rockchip services",
+      "decomposition": null,
+      "modules": [
+        { "path": "scripts/emu/setup-sdk.sh", "responsibility": "Install pinned SDK cmdline-tools, emulator build and API 22 armeabi-v7a image; probe ARM32 boot (DD-1)" },
+        { "path": "scripts/emu/extract-system.sh", "responsibility": "Extract vendor packages/libs/framework from backups/partitions/mmcblk0p14 with userspace ext4 tools (DD-2)" },
+        { "path": "scripts/emu/create-avd.sh", "responsibility": "Create and boot the AVD, push vendor files and stubs, emit emulator serial" }
+      ]
+    },
+    {
+      "id": "A2",
+      "title": "APK Workbench",
+      "description": "Decompile the pristine APK with apktool/jadx, apply ordered patches, rebuild, zipalign and sign; record sha256 and patch list",
+      "decomposition": null,
+      "modules": [
+        { "path": "scripts/apk/decompile.sh", "responsibility": "Verify pristine sha256, apktool decode into work/apk/src, jadx view into work/apk/jadx" },
+        { "path": "scripts/apk/build.sh", "responsibility": "Apply patches/NNNN-*.patch on clean tree, apktool build, zipalign, apksigner, write build manifest" }
+      ]
+    },
+    {
+      "id": "A3",
+      "title": "Emulator Regression",
+      "description": "Install baseline or candidate APK into the AVD, run scripted checks, emit pass/fail receipt bound to APK sha256",
+      "decomposition": null,
+      "modules": [
+        { "path": "scripts/emu/regression.sh", "responsibility": "Install APK, launch, collect processes/logcat/native-lib loads, compare to baseline, write receipt JSON" }
+      ]
+    },
+    {
+      "id": "A4",
+      "title": "Device Preflight",
+      "description": "Read-only device checks: signer comparison, root availability, storage headroom, boot hook presence; select deploy path A or B",
+      "decomposition": null,
+      "modules": [
+        { "path": "scripts/device/preflight.sh", "responsibility": "Read-only probes and preflight report naming exactly one deploy path with evidence (DD-4, DD-7, DD-8)" }
+      ]
+    },
+    {
+      "id": "A5",
+      "title": "Guarded Deploy & Failover",
+      "description": "Stage original APK, deploy candidate through the chosen path, run health checks, auto-restore original on failure via guard APK or boot hook",
+      "decomposition": null,
+      "modules": [
+        { "path": "scripts/device/failover-deploy.sh", "responsibility": "Receipt gate, storage gate, stage original, atomic swap or pm install, arm failover" },
+        { "path": "scripts/device/health-check.sh", "responsibility": "DD-6 health definition; write healthy marker" },
+        { "path": "scripts/device/rollback.sh", "responsibility": "Manual and automatic restore of the original APK and app data; verify sha256" },
+        { "path": "guard/baobao-guard/", "responsibility": "Path A guard APK: BOOT_COMPLETED counter and health deadline, uninstalls update on failure (DD-5)" }
+      ]
+    }
+  ],
+  "arrows": [
+    { "id": "AR1", "source": "EXTERNAL", "target": "A1:input", "type": "input", "label": "System image backup (mmcblk0p14)" },
+    { "id": "AR2", "source": "EXTERNAL", "target": "A1:control", "type": "control", "label": "Device platform facts (API 22, armeabi-v7a)" },
+    { "id": "AR3", "source": "EXTERNAL", "target": "A1:mechanism", "type": "mechanism", "label": "Env Engineer" },
+    { "id": "AR4", "source": "A1:output", "target": "A3:mechanism", "type": "mechanism", "label": "Booted AVD with vendor layer" },
+    { "id": "AR5", "source": "EXTERNAL", "target": "A2:input", "type": "input", "label": "Pristine stock APK + lib/arm" },
+    { "id": "AR6", "source": "EXTERNAL", "target": "A2:control", "type": "control", "label": "Approved modification goals" },
+    { "id": "AR7", "source": "EXTERNAL", "target": "A2:mechanism", "type": "mechanism", "label": "APK Engineer" },
+    { "id": "AR8", "source": "A2:output", "target": "A3:input", "type": "input", "label": "Signed candidate APK + build manifest" },
+    { "id": "AR9", "source": "EXTERNAL", "target": "A3:control", "type": "control", "label": "Regression checklist & stock baseline" },
+    { "id": "AR10", "source": "A3:output", "target": "A2:control", "type": "control", "label": "Regression failures" },
+    { "id": "AR11", "source": "A3:output", "target": "A5:control", "type": "control", "label": "Pass receipt (sha256-bound)" },
+    { "id": "AR12", "source": "EXTERNAL", "target": "A4:input", "type": "input", "label": "Live device (read-only ADB)" },
+    { "id": "AR13", "source": "EXTERNAL", "target": "A4:control", "type": "control", "label": "Read-only policy & approval rules" },
+    { "id": "AR14", "source": "EXTERNAL", "target": "A4:mechanism", "type": "mechanism", "label": "Device Engineer" },
+    { "id": "AR15", "source": "A4:output", "target": "A5:control", "type": "control", "label": "Preflight report (deploy path, storage)" },
+    { "id": "AR16", "source": "A2:output", "target": "A5:input", "type": "input", "label": "Candidate APK" },
+    { "id": "AR17", "source": "EXTERNAL", "target": "A5:control", "type": "control", "label": "User deploy approval" },
+    { "id": "AR18", "source": "EXTERNAL", "target": "A5:mechanism", "type": "mechanism", "label": "Device Engineer + guard/boot hook" },
+    { "id": "AR19", "source": "A5:output", "target": "EXTERNAL", "type": "output", "label": "Healthy modified BAOBAO or restored original" },
+    { "id": "AR20", "source": "A5:output", "target": "A2:control", "type": "control", "label": "Device failure evidence" },
+    { "id": "AR21", "source": "EXTERNAL", "target": "A3:mechanism", "type": "mechanism", "label": "QA Engineer" }
+  ]
+}

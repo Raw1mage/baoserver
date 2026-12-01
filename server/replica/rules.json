@@ -1,0 +1,16 @@
+{
+ "_doc": "RuleTable for the built-in AgentHook (data-schema RuleTable). @media/<file> expands to the replica media base URL (DD-6: path segment 'ainirobot').",
+ "business": {
+  "BizSpeaker.longTermPress": {"kind": "play", "audio_url": "@media/m1.mp3", "text": "", "domain": "music", "intent": "play"}
+ },
+ "utterances": [
+  {"match": "音量.*(三十|30)", "reply": {"kind": "command", "domain": "general_command", "intent": "set_command",
+   "slots": {"command_value": [{"slot_type": "number", "text": "3", "value": "3"}]}}},
+  {"match": "(?i)^volume\\s*3$", "reply": {"kind": "command", "domain": "general_command", "intent": "set_command",
+   "slots": {"command_value": [{"slot_type": "number", "text": "3", "value": "3"}]}}},
+  {"match": "大聲|调大|調大", "reply": {"kind": "command", "domain": "general_command", "intent": "up_command", "slots": {}}},
+  {"match": "小聲|调小|調小", "reply": {"kind": "command", "domain": "general_command", "intent": "down_command", "slots": {}}}
+ ],
+  "asr_default": {"kind": "command", "domain": "general_command", "intent": "set_command",
+   "slots": {"command_value": [{"slot_type": "number", "text": "5", "value": "5"}]}}
+}

@@ -1,0 +1,19 @@
+[
+  {
+    "title": "Candidate build to device with automatic failover",
+    "participants": ["Operator", "APKWorkbench", "Emulator", "DeployScript", "Device", "Guard"],
+    "messages": [
+      { "from": "Operator", "to": "APKWorkbench", "label": "build.sh (pristine APK + patches)" },
+      { "from": "APKWorkbench", "to": "Emulator", "label": "candidate APK + build manifest" },
+      { "from": "Emulator", "to": "Operator", "label": "regression receipt (sha256, verdict)" },
+      { "from": "Operator", "to": "DeployScript", "label": "failover-deploy.sh (after approval G1/G5)" },
+      { "from": "DeployScript", "to": "Device", "label": "receipt gate + storage gate + stage original" },
+      { "from": "DeployScript", "to": "Device", "label": "install candidate (Path A pm / Path B swap)" },
+      { "from": "DeployScript", "to": "Guard", "label": "arm boot counter + health deadline" },
+      { "from": "Device", "to": "Guard", "label": "BOOT_COMPLETED" },
+      { "from": "Guard", "to": "Device", "label": "health-check: write healthy marker or count failure" },
+      { "from": "Guard", "to": "Device", "label": "2 failed boots: restore original (rollback)" },
+      { "from": "DeployScript", "to": "Operator", "label": "deploy report (healthy | restored)" }
+    ]
+  }
+]
