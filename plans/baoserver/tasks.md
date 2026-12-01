@@ -3,6 +3,8 @@
 > Every phase ends with a **live acceptance test on the real speaker** (192.168.50.64), and its receipt goes under `work/baoserver/<phase>-<UTC>/receipt.json`. Each `- [x]` names its artifact. Gates: G-DEV (device write, recorded user approval), G-NET (Windows/router, run by the user), G-EXT (external delivery from the CMSAI owner). G-PVE is done (CT 510, design §10).
 >
 > Phase order (amended 2026-12-01): P0 → P1 → P2 → **P3 `llm_direct` (Vertex)** → **P4 LXC + cutover B** → **P5 `cmsai_hook` (last, blocked on G-EXT)** → P6 retire replica. P5 can run whenever its delivery lands after P4; nothing before it depends on it.
+>
+> Stock-feature restoration roadmap (waves W1–W4, per-feature carriers and sources): [feature-matrix.md](feature-matrix.md).
 
 ## P0. Package and wire-compatibility (no behaviour change)
 
