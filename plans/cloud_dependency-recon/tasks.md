@@ -19,7 +19,7 @@
 - [x] 2.1 Read-only socket snapshots mapped to packages at idle, every 10 s for 10 min — artifact: scripts/recon/device-netwatch.sh
 - [x] 2.2 Filtered logcat of the speaker package, with tokens scrubbed — artifact: scripts/recon/device-netwatch.sh
 - [ ] 2.3 Behaviour-trigger sessions with the user present: wake word, voice question, music request, button press, Bluetooth connect; each session gets timestamped capture — artifact: none (requires user presence; logs land in work/recon/passive/)
-- [ ] 2.4 Router DNS and connection log for the device IP over at least 24 h, supplied by the user — artifact: none (user-supplied; stored in work/recon/passive/)
+- [x] 2.4 Router DNS and connection log for the device IP over at least 24 h, supplied by the user — artifact: work/recon/router/flows.jsonl (sha256 4aa2489e11e56c18c0c8e172438890cb2625ee685d21de281429542fbbb44da5; 9238 flows, 2026-11-30T04:28:23+08:00..2026-12-01T04:28:21+08:00, 23.9994 h by flow timestamps; conntrack only per DD-8, no DNS log) merged by scripts/recon/build-map.sh into work/recon/dependency-map.json (sha256 0c34a56ad08ea74f8ad9566b1564c2c67ae6088d49dea6430572c8fbd4606c41; router cutoff 2026-12-01T04:28:21+08:00)
 
 ## 3. Emulator Dynamic Capture — A3 (Owner: ◆baobao Recon Analyst; depends on firmware/apk-mod-pipeline 1.1–1.3)
 
