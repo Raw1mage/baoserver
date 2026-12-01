@@ -15,7 +15,7 @@ flowchart LR
     APP[xiaobao app :asr / :media]
   end
   subgraph EDGE[Edge: unchanged replica surface]
-    MUX[mux :8120<br/>TLS SNI/ALPN + Host routing]
+    MUX[mux :443 :80 :8888 :8003 (+:8120)<br/>TLS SNI/ALPN + Host routing]
     H2ASR[h2asr adapter]
     H2TTS[h2tts adapter<br/>multi-chunk + Kratos Opus]
     NLU[/intent/invoke + stubs/]
@@ -28,8 +28,8 @@ flowchart LR
     MAP[Reply mapper<br/>AgentReply -> IntentProtocol]
   end
   subgraph B[Side B]
-    CMSAI[CMSAI daemon webhook 'bao'<br/>bound agent session]
-    LLM[LLM API<br/>OpenAI-compat / Vertex + tools]
+    CMSAI[CMSAI generic plugin hook 'bao'<br/>bound agent session]
+    LLM[Vertex Gemini + tools<br/>OpenAI-compat secondary]
   end
   APP -- hosts + CA --> MUX
   MUX --> H2ASR & H2TTS & NLU
@@ -38,7 +38,7 @@ flowchart LR
   AG --> LLM
   AG --> MAP --> H2ASR
   H2TTS --> TTS
-  STT -.-> VTX[Vertex Gemini via CMSAI] 
+  STT -.-> VTX[Vertex Gemini<br/>shared GCP account]
   STT -.-> SV[SenseVoice local]
   TTS -.-> VTX
   TTS -.-> SH[sherpa-onnx local]
@@ -55,7 +55,7 @@ sequenceDiagram
   participant T as h2tts + TTS provider
   D->>E: HEADERS (no END_STREAM), :status 200 sent at once
   D->>E: Opus packets idx 1..n, last idx<0
-  Note over D: final_time_out timer starts (6 s default)
+  Note over D: final_time_out timer starts (6 s stock, 12 s after D-10)
   E->>S: PCM 16 kHz (decoded from Kratos uplink)
   S-->>E: transcript
   E->>G: AgentRequest {device, session, transcript, context}
@@ -82,7 +82,7 @@ Decision D-1: **package, not rename-in-place.** `server/replica/` stays as the f
 | `baoserver/providers/{stt,tts}/*.py` | `speech_backend.py` (sherpa worker) | new registry, §6 |
 | `baoserver/agent/*.py` | `agent_hook.py` | new contract, §5; `RuleTableHook` kept as provider `rules` |
 | `baoserver/core/conversation.py`, `mapper.py` | `nlu.py:17-35` | new |
-| `baoserver/ops/health.py` | — | new, §9 |
+| `baoserver/ops/health.py` | — | new, §13 |
 
 The emulator harness (`scripts/replica/check_vectors.py`, TV-1..TV-12) is pointed at baoserver unchanged. Passing it is the wire-compatibility gate of P0.
 
@@ -93,7 +93,7 @@ The emulator harness (`scripts/replica/check_vectors.py`, TV-1..TV-12) is pointe
 | Stage | Limit | Evidence | Effect when exceeded |
 |---|---|---|---|
 | h2asr connect (HEADERS → `:status 200`) | 15 000 ms | `com/cm/speech/http/StreamingQnet.java:40,453` | ASR error 1217 "Qnet Connect failed" (`com/cm/speech/asr/Er.java:69`). Seen **live** before the full-duplex fix (`docs/reverse-engineering/pitfalls.md`) |
-| **h2asr final result after end of speech** | **6 000 ms default**, from pref `final_time_out` | `com/cm/speech/asr/g.java:10,12-14` | The timer starts when the client sends the negative (last) packet (`com/cm/speech/asr/d.java:1131-1136`, `this.f = currentTimeMillis`). It is checked by `k()` (`d.java:1220-1222`). Overtime runs `l()` (`d.java:1330-1336`), which emits `result.final.timeout` → `Er.EVENT_RESULT_FINAL_TIMEOUT` 10022 (`SpeechRecognitionService.java:637-640`, `orion/kratos/b/h.java:103-104`). The turn is lost |
+| **h2asr final result after end of speech** | **6 000 ms default**, from int pref `final_time_out` in SharedPreferences file `asr_prefer` (`com/cm/speech/a/a.java:12,27-29`), read once when the `:asr` service starts (`com/cm/speech/asr/SpeechRecognitionService.java:101` → `g.a()`; service runs in process `:asr`, manifest `AndroidManifest.xml:322-325`) | `com/cm/speech/asr/g.java:10,12-14` | The timer starts when the client sends the negative (last) packet (`com/cm/speech/asr/d.java:1131-1136`, `this.f = currentTimeMillis`). It is checked by `k()` (`d.java:1220-1222`). Overtime runs `l()` (`d.java:1330-1336`), which emits `result.final.timeout` → `Er.EVENT_RESULT_FINAL_TIMEOUT` 10022 (`SpeechRecognitionService.java:637-640`, `orion/kratos/b/h.java:103-104`). The turn is lost |
 | Adaptive growth | +2 000 ms per overtime, capped at 12 000 ms, persisted | `g.java:21-27` (called from `d.java:1333`) | Repeated timeouts widen the window to 12 s. Do **not** rely on this: it is persisted per device, and **UNVERIFIED** whether it ever shrinks back |
 | Non-intent results | 4 000 ms | `d.java:46` (`j = 4000`), `d.java:1257` | Applies when the server has sent results **without** an intent. Do not send partials without an intent |
 | h2tts connect | 3 500 ms default, overridable through the bundle key `com.orion.tts.connection.timeout` | `com/orion/a/a/a.java:11`, `com/orion/a/b/c.java:266-270` | Retry (`c.java:284`), then a TTS error. PN §9 recorded 5 000 ms at `c.java:277`; the two readings disagree, so **UNVERIFIED** which applies on the device |
@@ -101,25 +101,52 @@ The emulator harness (`scripts/replica/check_vectors.py`, TV-1..TV-12) is pointe
 | PCM starvation in the player | 10 s with an empty queue while not at EOF | `orion/kratos/media/c/a/b.java:186-194` (`h2tts-kratos-opus.md`) | Error 1011 |
 | TTS text length | 6 144 GBK bytes | `com/orion/a/b.java:69-77` | Error 2005, nothing spoken |
 
-### 4.2 Budget (cold device, 6 s window)
+### 4.2 Budget (window W = `final_time_out`)
 
-The whole of STT + agent + reply mapping must fit between the client's last packet and the final result:
+The whole of STT + agent + reply mapping must fit between the client's last packet and the final result. W is 6 000 ms on a stock device and 12 000 ms after the D-10 pref write (§4.4):
 
-| Step | Target | Notes |
-|---|---|---|
-| Opus decode + STT | ≤ 1.5 s | Streaming STT during upload, so most of the work is done before the last packet arrives. Vertex Gemini via CMSAI is a batch call: **measure in P1** |
-| Agent | ≤ 3.5 s | Phase 1 webhook to a CMSAI session is the largest risk (§5.3) |
-| Map + send | ≤ 0.1 s | |
-| Margin | ≥ 0.9 s | |
+| Step | Target (W = 12 s) | Target (W = 6 s, stock) | Notes |
+|---|---|---|---|
+| Opus decode + STT | ≤ 1.5 s | ≤ 1.5 s | Vertex Gemini STT is a batch call: **measure in P1** |
+| Agent | ≤ 9.0 s | ≤ 3.5 s | Derived by §4.3 |
+| Map + send | ≤ 0.1 s | ≤ 0.1 s | |
+| Network/clock margin | ≥ 1.4 s | ≥ 0.9 s | |
 
 TTS runs **after** the final result, inside its own 10 s per-chunk read window. A multi-chunk reply streams, so only the first chunk's latency is audible (§8).
 
-### 4.3 Deadline policy (decision D-2)
+### 4.3 Deadline policy (decision D-2, re-derived for D-10)
 
-- baoserver tracks `t_end` = the arrival of the negative-idx packet. At `t_end + agent_deadline_ms` (default 4 500), if the agent has not answered, baoserver sends the final result with a fixed hold line ("我想一下，等一下再問我一次") as `answer.type T`, and stores the late answer under the device id.
-- The next wake whose transcript matches a "replay" pattern (for example 「剛剛呢」) speaks the stored answer.
-- This is not a provider fallback. It is a deadline reply, and it is logged as `agent_deadline`.
-- Risk: the hold line itself consumes the user's patience. The alternative of raising `final_time_out` on the device needs a pref write (G-DEV) and is left as an open question.
+User decision 2026-12-01 (Q-6/Q-2): do **both** — widen the window on the device (D-10) **and** keep the hold line plus replay.
+
+- Config `device.final_time_out_ms` states the window the device is known to use (12 000 after D-10, 6 000 if the pref write is not done or is reverted). baoserver never guesses it.
+- baoserver tracks `t_end` = arrival of the negative-idx packet. The final-result deadline is `t_final = t_end + final_time_out_ms − send_margin_ms` (default margin 1 500 ms, covers the Wi-Fi RTT and the device clock check in `d.java:1220-1222`).
+- The agent deadline is computed per turn: `agent_deadline = t_final − now_after_stt − map_ms(100)`. With W = 12 000 and STT at 1.5 s this gives **≈ 9.0 s**. With W = 6 000 it gives ≈ 3.0-3.5 s. `context.deadline_ms` in the AgentRequest carries the value to the agent.
+- The agent is **never assumed to answer synchronously** (CMSAI officer, 2026-12-01). Every adapter runs through the asynchronous turn lifecycle of §5.4. If the reply has not arrived by `agent_deadline`, baoserver sends the final result with the fixed filler line 「稍等，我想一下。等一下問我『剛剛呢』。」 as `answer.type T`. The turn stays `pending`, and the late reply is kept under the device id (TTL 10 min).
+- Delivery of a late answer: the next wake within the TTL whose transcript matches a replay pattern (「剛剛呢」, 「答案呢」) speaks the stored answer. There is no push path to the speaker: the vendor push channels are dead (`docs/reverse-engineering/endpoint-inventory.md` §2), so a late answer can only ride the next wake.
+- This is not a provider fallback. It is a deadline reply, logged as `agent_deadline`.
+- Never exceed W: a result after W is dropped by the client and the persisted window grows (`g.java:21-27`), which only matters if W < 12 000.
+- Risk R-12: with W = 12 s the user hears up to ~10.5 s of silence before the hold line. There is only one final result per turn, so no earlier filler is possible on this path (**UNVERIFIED** whether a partial `status` 1-2 result with no intent plays anything; it would trigger the 4 s non-intent rule, so it is not used).
+
+### 4.4 Widening the window on the device (decision D-10, G-DEV)
+
+Facts (static):
+- Pref file: `/data/data/com.cmcm.xiaobao.speaker.taiwan/shared_prefs/asr_prefer.xml`. The SharedPreferences name is `asr_prefer` and the mode is private (`com/cm/speech/a/a.java:12`). The package name comes from `AndroidManifest.xml:5`. The file is owned by uid 10012 (`u0_a12`).
+- Key: `final_time_out`, stored as `<int name="final_time_out" value="..."/>`. It is read by `getInt(key, 6000)` (`a.java:27-29`, `g.java:12-14`) and written with `commit()` (`a.java:31-35`).
+- It is read once, in `SpeechRecognitionService.onCreate` (`SpeechRecognitionService.java:101`), in process `:asr` (`AndroidManifest.xml:322-325`). A running `:asr` keeps the old value in memory.
+- The client itself writes the key in `g.c()` on every overtime (`g.java:21-27`), and only while the value is below 12 000. The file can therefore be absent (never timed out) or already hold 8 000 / 10 000 / 12 000.
+- Log marker after a reload: `FinalTimeOut: init final time out value:<n>` (`g.java:13`).
+
+Proposed value: **12 000 ms.** This is the client's own cap. At this value `g.c()` never rewrites the key, so the setting is stable and cannot be overwritten by the app.
+
+Procedure `scripts/device/asr-pref.sh` (new; it follows the `r1-step2.sh` discipline: fail closed, pinned artifacts, read-only preflight, trap rollback, temp cleanup):
+1. **Preflight (read-only).** Check adb `device`, `su 0 id` = uid 0, the health baseline (4 uid-10012 processes, wlan0, listeners as in `docs/device-access.md` §4), and record the `:asr` pid. Read whether the pref file exists, plus its md5, `ls -lZ` (owner, mode, context) and contents; raw output goes to `work/recon/secret/device/<run>/`.
+2. **Backup.** `su 0 cp -p <pref> /data/local/baobao-failover/orig/asr_prefer.xml` and verify the md5 read-back. If the file is absent, write the marker `asr_prefer.absent` instead.
+3. **Build on the host.** Pull a copy through `su 0 cp` → `/data/local/tmp/baobao-pref/` → `adb pull`. Set or replace only the `final_time_out` int (or create a minimal `<map>` with that one key), then push the new file back to the staging dir and pin it with md5. The device has no `sed` (`docs/device-access.md` §2.5), so all editing happens on the host.
+4. **Write.** `su 0 kill <:asr pid>`. Immediately after, `su 0 cp` the staged file over the pref, then `chown` it to `u0_a12:u0_a12`, `chmod 660`, and `chcon` it to the context recorded in step 1. The kill comes first so that a live `:asr` cannot `commit()` its old map over the new file.
+5. **Reload and verify.** Wait for `:asr` to come back (a service restart by the system is **UNVERIFIED**). If it is not back within 30 s, `su 0 am startservice` is **not** used; the device is power-cycled instead, which is the proven recovery (`docs/device-access.md` §2.7). Pass criteria: logcat shows `init final time out value:12000`, the pref md5 equals the staged md5, and the health baseline is unchanged.
+6. **Rollback** (trap on any failure after step 4, or `ROLLBACK=1`): kill `:asr`, then restore the backup (or delete the file if the marker says it was absent). Set the attributes and verify the md5. Reload `:asr` the same way.
+
+Ledger: this is a new `docs/device-access.md` §3 entry, with its revert as above. If the user later resets the app data, the pref returns to 6 000. baoserver's config `device.final_time_out_ms` must then be set back to 6 000 (§4.3); nothing detects this automatically. Risk R-13.
 
 ## 5. Agent contract (Side B)
 
@@ -129,8 +156,9 @@ TTS runs **after** the final result, inside its own 10 s per-chunk read window. 
 {
   "$id": "baoserver/agent-request.schema.json",
   "type": "object",
-  "required": ["device", "session", "transcript", "context"],
+  "required": ["turn_id", "device", "session", "transcript", "context"],
   "properties": {
+    "turn_id": {"type": "string", "description": "unique per turn (UUID); REQUIRED; correlates the async reply"},
     "device": {"type": "object", "required": ["id"], "properties": {
       "id": {"type": "string", "description": "stable baoserver-assigned alias, never the hardware serial"},
       "model": {"type": "string"}, "volume": {"type": "integer", "minimum": 0, "maximum": 10},
@@ -169,6 +197,8 @@ TTS runs **after** the final result, inside its own 10 s per-chunk read window. 
 }
 ```
 
+**The turn contract is FROZEN (2026-12-01).** Inbound: `{turn_id, device, session, transcript, context}` (`turn_id` required). Reply: `{speak_text, commands[], session}`. Every adapter (`llm_direct`, `cmsai_hook`, `rules`, `echo`) consumes and produces exactly these two documents, so the CMSAI hook adapter is a thin transport swap. A change to either schema needs a new decision entry. On the wire, the reply is wrapped as `{turn_id, reply}` (§5.4).
+
 Command mapping (reply mapper → IntentProtocol, `docs/reverse-engineering/nlu-intent-dispatch.md` §4):
 
 | `name` | `intent` (`orion/kratos/blades/command/ah.java:46-95`) | Slots |
@@ -180,7 +210,7 @@ Command mapping (reply mapper → IntentProtocol, `docs/reverse-engineering/nlu-
 
 Only **one** directive can ride a final result (`asr_content.resource` holds one IntentProtocol). When `commands` has a command **and** `speak_text`, the command intent is sent, and `answer.text` carries the speech. The command's own local confirmation string may be spoken as well (`BaseVolumeCommand.java:115-121`): **UNVERIFIED** which wins. When there is more than one command, only the first is executed and the rest are logged as `dropped_command` (risk R-6).
 
-### 5.2 Phase 1 adapter: CMSAI webhook "bao"
+### 5.2 Adapter `cmsai_hook`: generic CMSAI plugin-hook binding, plugin id "bao"
 
 What the LINE bot binding does (evidence: `skill("line-agent")`, `~/.local/bin/line-agent --help`, read 2026-12-01):
 - `line-agent bind-session <group> <session-id> [--mode off|mention|active]` binds a LINE group 1:1 to one OpenCMS session worker.
@@ -194,15 +224,23 @@ What was **UNKNOWN** (`ragbase_query "line bot webhook agent binding"` and `"web
 - Whether CMSAI already has a generic hook type that a non-LINE source can register ("bao" does not exist yet).
 - The turn latency of a bound session. It is an LLM agent turn with full context, so **expect seconds to tens of seconds**.
 
-Design (decision D-3):
-- The adapter is asynchronous with correlation. `POST <cmsai_hook_url>/bao` carries `AgentRequest` plus `turn_id`, with the bearer token from secrets. The bound session answers by calling back `POST <baoserver>/agent/reply` with `{turn_id, AgentReply}`. This mirrors `line-agent send`.
-- baoserver waits until the deadline (§4.3). A late reply becomes the stored "late answer".
-- The CMSAI-side work (the "bao" hook type, the `bao-agent` CLI or tool for the reply, the binding command) is a CMSAI change. It is out of this repo and is a dependency (open question Q-1).
-- Risk R-1: the bound-session latency will usually exceed 3.5 s, so Phase 1 is expected to rely on the hold line plus replay. That is acceptable as a proof of the contract, but not as the final user experience. Phase 2 fixes the latency.
+Design (decision D-3, amended 2026-12-01 per user Q-1):
+- **The CMSAI side is a STANDARD generic "plugin hook ↔ agent session" binding in the daemon, not a bao-only hack.** Future plugins reuse it, and "bao" is only the first plugin id. The opencode duty officer owns it (assignment pending, external delivery). baoserver targets that generic contract and adds nothing bao-specific to the daemon.
+- Expected generic contract (baoserver's requirement; the final shape belongs to the owner, and everything below is **UNKNOWN until delivered**):
+  - **Register / bind.** A plugin id (`bao`) is bound 1:1 to an agent session, the same way `line-agent bind-session` binds a group, with a mode (`off`/`active`).
+  - **Ingress.** `POST <daemon>/hooks/<plugin_id>/events` with a bearer token per plugin. The body is an opaque plugin payload (here: `AgentRequest` + `turn_id` + `reply_to`) delivered into the bound session as an A2A injection.
+  - **Egress.** The bound session answers through a generic tool or CLI (the analogue of `line-agent send`), which POSTs `{turn_id, payload}` to the plugin's registered `reply_to` URL (here: `POST <baoserver>/agent/reply` with `AgentReply`, plus a bearer token).
+  - **Optional synchronous mode.** If the daemon offers `?wait=<ms>`, the adapter uses it and skips the callback. Otherwise it relies on the callback.
+- The adapter is asynchronous with correlation by `turn_id`, and its deadline comes from §4.3. A late reply becomes the stored "late answer".
+- Owner and status (CMSAI officer reply, 2026-12-01): the generic hook belongs to the CMSAI side, tracked as `BR_20261201_plugin_hook_session_binding` and `plans/plugin-hook-binding/` in the opencode repo. Its ETA is after user review and behind their fleet P0. The paths above are baoserver's expectation, not the delivered shape.
+- Because the delivery is external and late, the phase order puts `llm_direct` (§5.3) **first** (tasks.md P3). `cmsai_hook` is the **last** phase (tasks.md P5), blocked on that delivery. The adapter can be built against a local mock of the frozen contract (§5.1, §5.4); only its live acceptance waits.
+- Risk R-1: a bound-session turn is a full LLM agent turn, typically several seconds to tens of seconds. With W = 12 s (D-10) the agent budget is ≈ 9 s, so short answers can arrive in time. Longer ones go through hold plus replay.
 
-### 5.3 Phase 2 adapter: direct LLM API with tools
+### 5.3 Adapter `llm_direct`: Vertex Gemini with tools (primary), OpenAI-compatible (secondary)
 
-- The provider is OpenAI-compatible `/v1/chat/completions` or Vertex `generateContent`, selected in config. `stream=false` is the first cut. Budget: one LLM round plus at most one tool round.
+- User decision 2026-12-01 (Q-5): **Vertex Gemini is the primary LLM.** It shares the GCP project and service account with the Vertex STT/TTS providers (§6), so there is one credential, `/etc/baoserver/gcp-sa.json`. The OpenAI-compatible `/v1/chat/completions` form stays documented as a secondary option behind the same adapter interface, selected by `agent.llm_direct.api = "vertex" | "openai"`.
+- Vertex call: `generateContent` with `tools[].functionDeclarations` (the schema below, minus the OpenAI `type/function` wrapper), `stream=false` for the first cut. Model id and region come from config (`<gemini_model>`, `<gcp_region>`); the exact model is chosen at P3 by latency.
+- Budget: one LLM round plus at most one tool round, within `context.deadline_ms` (§4.3).
 - The system prompt states: spoken Mandarin, short (≤ 120 characters unless asked), no markdown.
 - Tool schema (OpenAI `tools` form; Vertex uses the same JSON as `functionDeclarations`):
 
@@ -223,6 +261,34 @@ Design (decision D-3):
 ```
 
 - Device tools are not executed by baoserver. They become `commands[]` and ride the final result (§5.1 mapping). `get_weather` is executed server-side, with the API key loaded from secrets.
+
+### 5.4 Asynchronous turn lifecycle (callback and poll, first-class)
+
+Every adapter implements the same three operations, so the in-process `llm_direct` and the remote `cmsai_hook` behave identically toward the edge:
+
+| Operation | `llm_direct` / `rules` / `echo` | `cmsai_hook` |
+|---|---|---|
+| `submit(AgentRequest) -> turn_id` | starts a worker task | `POST` ingress with the request |
+| reply via **callback** | the worker task resolves the turn | the bound session `POST`s `{turn_id, reply}` to `/agent/reply` (bearer token) |
+| reply via **poll** | `GET /agent/turns/<turn_id>` reads the store | baoserver polls the daemon's turn status if the daemon offers it (**UNKNOWN**); otherwise callback only |
+
+```mermaid
+stateDiagram-v2
+  [*] --> submitted: submit(turn_id)
+  submitted --> answered: reply before agent_deadline
+  submitted --> pending: agent_deadline passed / filler 「稍等」 sent
+  answered --> [*]: final result carries the reply
+  pending --> stored: late reply arrives (callback or poll)
+  pending --> expired: TTL 10 min, no reply
+  stored --> delivered: next wake matches replay pattern
+  stored --> expired: TTL 10 min
+  delivered --> [*]
+  expired --> [*]
+```
+
+- The turn store (`/srv/baoserver/state/turns.sqlite`) keeps `turn_id`, `device_id`, state, timestamps and the reply. A restart does not lose a pending turn.
+- A duplicate callback for the same `turn_id` is idempotent. A callback for an unknown or expired `turn_id` returns 404 and is logged as `late_orphan`.
+- `/agent/reply` and `/agent/turns/*` are served only on the admin listener (`192.168.50.12:8121`), never on the device-facing ports, and require the callback token.
 
 ## 6. STT / TTS provider contract
 
@@ -250,7 +316,7 @@ Decision D-4: providers are selected per role in config. **There is no automatic
 
 | Provider id | Role | Engine | Notes |
 |---|---|---|---|
-| `vertex_gemini` | STT, TTS | Gemini on Vertex, reached through CMSAI (first test, user decision) | STT: an audio-in prompt that returns the transcript only. TTS: output is decoded to PCM, resampled to 16 kHz mono and encoded to Kratos Opus (`codec/kratos_opus.py`). The CMSAI endpoint and auth are **UNKNOWN** (Q-2) |
+| `vertex_gemini` | STT, TTS | Gemini on Vertex (first test, user decision), called directly with the shared GCP service account `/etc/baoserver/gcp-sa.json`, the same one `llm_direct` uses (Q-5) | STT: an audio-in prompt that returns the transcript only. TTS: output is decoded to PCM, resampled to 16 kHz mono and encoded to Kratos Opus (`codec/kratos_opus.py`). Model ids and region come from config |
 | `sensevoice_local` | STT | SenseVoice (sherpa-onnx runtime) in the LXC | CPU only. Latency measured in P1 |
 | `sherpa_vits` | TTS | sherpa-onnx `vits-icefall-zh-aishell3` (today's engine, `server/replica/speech_backend.py:19-91`) | Proven live |
 | `rules` | agent | `RuleTableHook` (`server/replica/agent_hook.py:12-37`) | Regression baseline only |
@@ -295,81 +361,127 @@ Server design:
 - `continue` is still useful: the agent can ask a question ("要設幾點？"), and the user's next wake answers it.
 - Risk R-5: users expect a follow-up without a wake word. If P3 shows that `single_round_end_flag=0` keeps the mic open, D-7 is revised.
 
-## 10. Deployment: LXC on asuspve (decision D-8)
+## 10. Deployment: LXC on asuspve (decision D-8, resolved 2026-12-01)
 
-- Host: a dedicated unprivileged LXC on asuspve (`192.168.50.87`), Debian 12, 2 vCPU, 2 GiB RAM (4 GiB if local SenseVoice or sherpa-onnx is enabled), static IP `<lxc_ip>` on the 192.168.50.0/24 LAN.
-- **Storage: TBD.** It waits for wuyangadmin approval through `[BRNS-ASK]`. Per the asuspve red line, the rootfs and any model store go on `local-lvm` or `data-ssd`, never on PVE `/` (`AGENTS.md` §2.5). Model files (SenseVoice and vits-aishell3, about 1 GB) live on the data volume.
-- There is no Docker. The service is a Python 3.12 venv under `/opt/baoserver`, run by systemd.
-- The LXC binds 443, 80, 8888 and 8003 directly as root-dropped capabilities (`AmbientCapabilities=CAP_NET_BIND_SERVICE`) **or** keeps one port 8120 behind the Windows portproxy (see D-9). Both are served by the same mux.
+Provisioned (G-PVE done, user Q-3):
 
-## 11. Network cutover (decision D-9)
+| Item | Value |
+|---|---|
+| Container | CT 510 `baoserver` on asuspve (`192.168.50.87`) |
+| Address | `192.168.50.12`, router fixed lease, router DNS name `baoserver` |
+| Size | 4 cores, 3 GiB RAM |
+| rootfs | `local-lvm`, 16G |
+| Data | `mp0` on `local-lvm`, 10G, mounted at `/srv/baoserver` |
 
-| Option | Device change | Path | Pros | Cons |
-|---|---|---|---|---|
-| **A. Re-point the Windows portproxy** to `<lxc_ip>:8120` | none | speaker → 192.168.50.10:{443,80,8888,8003} → LXC:8120 | Zero device writes. Revert = re-point to WSL. The proven path stays intact | Windows stays in the path: if it reboots or sleeps, the speaker loses its cloud. Two hops |
-| B. Change the speaker's `/system/etc/hosts` to `<lxc_ip>` | su remount write (G-DEV) | speaker → LXC:{443,80,8888,8003} | No Windows dependency, one hop. The LXC binds the real ports | A `/system` write, a new mutation-ledger entry, and the same revert discipline as R1 step 2 (`docs/device-access.md` §3) |
+- Data volume layout: `/srv/baoserver/models/` (SenseVoice, vits-aishell3), `/srv/baoserver/state/` (turns.sqlite, sessions), `/srv/baoserver/log/`. Code and venv on the rootfs under `/opt/baoserver`.
+- **Model staging.** Anything larger than about 100 MB is staged through `rawdb` (`/mnt/rawdb` on the PVE host), then copied into `/srv/baoserver/models/`, never through PVE `/` (asuspve red line, `AGENTS.md` §2.5). The exact transfer (bind mount or `pct push` from rawdb) is agreed with wuyangadmin at task 4.2.
+- RAM is 3 GiB. Loading SenseVoice and sherpa-onnx together is tight, so only the **selected** providers are loaded (lazy load). P1/P2 record the RSS of each provider worker.
+- Host hygiene: remove `exim4` (Debian default MTA, unused). No Docker; a Python 3.12 venv run by systemd.
+- **Listeners.** The service runs as the non-root user `baoserver` with `AmbientCapabilities=CAP_NET_BIND_SERVICE` and binds **443, 80, 8888 and 8003 directly** on `192.168.50.12`. No portproxy sits in front of the LXC.
+- **How the mux handles four listeners.** `serve_mux` today binds one socket (`server/replica/mux.py:53`). baoserver changes it to take a list of `(addr, port)` and opens one listening socket plus one accept thread per port, all sharing the same per-connection handler. Routing does not depend on the port and is unchanged: first byte `0x16` → TLS (SNI offers ALPN h2 only to `jp-h2asr`, `mux.py:48-51`), else plain HTTP/1.1, then Host/path routing (`mux.py:17-30`). The local port is logged as `lport` for diagnosis only. So behaviour is identical whether traffic arrives on four ports (cutover B) or on one (portproxy emergency path). An optional fifth listener `:8120` (config `emergency_8120`, off by default) serves that emergency path.
 
-**Recommendation: A first, then B.** Cut over with A in P4. It is reversible in seconds and needs no device approval. Once the LXC has passed 7 days of soak, do B in P5 under a G-DEV order, because a permanent fixture should not depend on a desktop PC. B reuses `scripts/device/r1-step2.sh` with a `hosts.new` that points at `<lxc_ip>`. The replica CA (`1bbc61a8.0`) stays valid, because the leaf SAN lists names, not IPs.
+## 11. Network cutover (decision D-9, amended: B directly)
 
-Revert:
-- A: `win-portproxy.ps1 -Action Add` with the WSL target restores the old path.
-- B: `ROLLBACK=1 scripts/device/r1-step2.sh`, or the next step-2 run writes `192.168.50.10` back.
+User decision 2026-12-01 (Q-4): **cut over with B directly.** Option A (Windows portproxy) remains only as the emergency rollback path.
+
+| Option | Device change | Path | Role |
+|---|---|---|---|
+| **B. Speaker `/system/etc/hosts` → `192.168.50.12`** | su remount write (G-DEV) | speaker → LXC:{443,80,8888,8003} | **The cutover.** One hop, no Windows dependency |
+| A. Windows portproxy | only restoring the `.10` hosts | speaker → 192.168.50.10:{443,80,8888,8003} → WSL replica:8120 (or LXC:8120 with `emergency_8120`) | **Emergency rollback only** |
+
+Cutover procedure (task 4.5):
+- Same discipline as `scripts/device/r1-step2.sh` (fail closed, pinned artifacts, read-only preflight, trap rollback, temp cleanup), with a new pinned artifact set: `hosts.new` mapping the six jp-* names to `192.168.50.12`. The CA `1bbc61a8.0` is already installed and stays valid, because the leaf SAN lists names, not IPs.
+- r1-step2.sh's preflight expects the stock hosts and an absent CA, so it cannot run as-is. A variant is needed (`R1S2_MODE=repoint`, or a new `scripts/device/hosts-repoint.sh`) whose preflight expects: hosts == the current `.10` file (md5 from `work/device/r1-step2-20261130T155442Z/`), CA **present** with our md5, `/system` ro, health baseline.
+  1. Back up the current `.10` hosts to `/data/local/baobao-failover/pre-112/hosts`, md5 read-back.
+  2. Remount rw; cp, `chown root:root`, `chmod 644`, `chcon u:object_r:system_file:s0`; remount ro.
+  3. Verify md5 and the health baseline.
+  4. A trap restores `pre-112/hosts` on any failure after the first write.
+- The CA is not touched. `/data/local/baobao-failover/orig/hosts` (stock) is kept.
+- Android DNS cache for hosts-file entries on API 22 is **UNVERIFIED**; the receipt records when the first connection reaches the LXC, and the app is not restarted.
+
+Emergency rollback (target: speaker working again within 5 min):
+1. `ROLLBACK=1` on the repoint script restores `pre-112/hosts` (acts only if hosts == the `.112` file).
+2. The user runs `win-portproxy.ps1 -Action Add` (DD-15) towards a running WSL replica on 8120, or towards `192.168.50.12:8120` with `emergency_8120` enabled.
+3. Full uninstall back to stock stays the existing R1 step-2 rollback (`docs/device-access.md` §3).
 
 ## 12. Config layout
 
 ```
-/etc/baoserver/
-  baoserver.toml        # non-secret, git-tracked template in plans/baoserver/ then deploy/
-  rules.json            # business table + canned replies (from server/replica/rules.json)
-/etc/baoserver/secrets/ # 0700 root:baoserver, NOT in git
-  gcp-sa.json           # Vertex service account (if not via CMSAI)
-  cmsai-hook.token
-  agent-callback.token
-  weather.key
-  tls/leaf-chain.pem, tls/leaf.key   # replica leaf; the CA key never leaves the build host
-/var/lib/baoserver/     # sessions.sqlite, late-answer store, model cache link
-/var/log/baoserver/     # baoserver.jsonl (scrubbed) + error.jsonl
+/etc/baoserver/              # 0750 root:baoserver; secrets live here (user decision), NOT in git
+  baoserver.toml             # non-secret; template tracked as deploy/baoserver.toml.example
+  rules.json                 # business table + canned replies (from server/replica/rules.json)
+  gcp-sa.json                # 0640 root:baoserver; shared by Vertex STT/TTS/LLM (Q-5)
+  cmsai-hook.token           # 0640; generic plugin-hook ingress token (P5)
+  agent-callback.token       # 0640; token presented on /agent/reply
+  weather.key                # 0640
+  tls/leaf-chain.pem, tls/leaf.key   # 0640; replica leaf, the CA key never leaves the build host
+/opt/baoserver/              # code + venv (rootfs)
+/srv/baoserver/models/       # mp0: SenseVoice, vits-aishell3 (staged via rawdb)
+/srv/baoserver/state/        # turns.sqlite (§5.4), sessions
+/srv/baoserver/log/          # baoserver.jsonl (scrubbed) + error.jsonl
 ```
 
 `baoserver.toml` (shape):
 
 ```toml
-[listen]   mux = "0.0.0.0:8120"        # P5: also 443/80/8888/8003
+[listen]   addrs = ["192.168.50.12:443", "192.168.50.12:80", "192.168.50.12:8888", "192.168.50.12:8003"]
+           emergency_8120 = false        # optional 5th listener for the portproxy rollback path
+           admin = "192.168.50.12:8121" # /healthz /readyz /agent/reply /agent/turns
 [device]   default_id = "bao-01"; locale = "zh-TW"
-[stt]      provider = "vertex_cmsai"    # | sensevoice_local | canned
-[tts]      provider = "vertex_cmsai"    # | sherpa_local | tone
-[agent]    adapter = "cmsai_webhook"   # | llm_openai | llm_vertex | rules
-           deadline_ms = 4500; session_idle_s = 120
-[agent.cmsai_webhook] url = "<cmsai_hook_url>/bao"; token_file = "secrets/cmsai-hook.token"
-[agent.llm_openai]    base_url = "<llm_base_url>"; model = "<model>"; key_file = "secrets/llm.key"
-[log]      dir = "/var/log/baoserver"; scrub = true
+           final_time_out_ms = 12000     # what the device uses (D-10); 6000 if not written or reverted
+           send_margin_ms = 1500
+[gcp]      sa_file = "/etc/baoserver/gcp-sa.json"; project = "<gcp_project>"; region = "<gcp_region>"
+[stt]      provider = "vertex_gemini"    # | sensevoice_local | canned
+[tts]      provider = "vertex_gemini"    # | sherpa_vits | tone
+[agent]    adapter = "llm_direct"        # | cmsai_hook | rules | echo
+           session_idle_s = 120; late_ttl_s = 600   # agent deadline computed per turn (§4.3)
+[agent.llm_direct]  api = "vertex"; model = "<gemini_model>"   # api = "openai" is secondary
+[agent.llm_openai]  base_url = "<llm_base_url>"; model = "<model>"; key_file = "/etc/baoserver/llm.key"
+[agent.cmsai_hook]  ingress = "<daemon_hook_url>"; token_file = "/etc/baoserver/cmsai-hook.token"
+                    reply_token_file = "/etc/baoserver/agent-callback.token"
+[log]      dir = "/srv/baoserver/log"; scrub = true; transcripts = false
 ```
 
-Secrets are read only from the files named in `*_file` keys at start-up. The config never inlines a secret. `leak_guard.py` is extended to scan `deploy/` and `plans/baoserver/`.
+Secrets are read only from the files named in `*_file` keys at start-up. Start-up refuses to run if a secret file is world-readable. The config never inlines a secret. `leak_guard.py` is extended to scan `baoserver/`, `deploy/` and `plans/baoserver/`.
 
 ## 13. Operations
 
-- **systemd unit** `baoserver.service`: `Type=simple`, `User=baoserver`, `ExecStart=/opt/baoserver/venv/bin/python -m baoserver --config /etc/baoserver/baoserver.toml`, `Restart=on-failure`, `RestartSec=2`, `AmbientCapabilities=CAP_NET_BIND_SERVICE` (P5 only), `ProtectSystem=strict`, `ReadWritePaths=/var/lib/baoserver /var/log/baoserver`, `NoNewPrivileges=yes`, `LimitNOFILE=4096`. The sherpa or SenseVoice workers are child processes of the same unit.
-- **Health**: `GET http://<lxc_ip>:8121/healthz`, on a separate admin port bound to the LAN only, returns `{status, uptime_s, build, providers:{stt,tts,agent: {name, last_ok_at, last_error}}, turns_24h, errors_24h}`. The checks are: mux listening, TLS leaf not expiring within 30 days, each selected provider's last probe at most 10 min old (a probe synthesizes 「測試」 and transcribes a stored 1 s clip). `/readyz` fails if any selected provider failed its last probe. The probe never switches provider.
-- **Logs**: JSONL with the scrubbing rules of `server/replica/front.py:24-38` (keys and shapes only, no values of params, sign or tokens; transcripts are logged only if `log.transcripts=true`). `logrotate` runs daily, keeps 14 files, compresses with `copytruncate`. An error line is written for every provider or agent failure, with `kind`, `provider`, `turn_id` and an error class.
+- **systemd unit** `baoserver.service`: `Type=simple`, `User=baoserver`, `ExecStart=/opt/baoserver/venv/bin/python -m baoserver --config /etc/baoserver/baoserver.toml`, `Restart=on-failure`, `RestartSec=2`, `AmbientCapabilities=CAP_NET_BIND_SERVICE`, `CapabilityBoundingSet=CAP_NET_BIND_SERVICE`, `ProtectSystem=strict`, `ReadWritePaths=/srv/baoserver/state /srv/baoserver/log`, `ReadOnlyPaths=/srv/baoserver/models /etc/baoserver`, `NoNewPrivileges=yes` (does not block ambient caps set by systemd), `PrivateTmp=yes`, `LimitNOFILE=4096`. The sherpa or SenseVoice workers are child processes of the same unit.
+- **Health**: `GET http://192.168.50.12:8121/healthz`, on a separate admin port bound to the LAN only, returns `{status, uptime_s, build, providers:{stt,tts,agent: {name, last_ok_at, last_error}}, turns_24h, errors_24h}`. The checks are: all four device-facing listeners accepting, pending turns older than `late_ttl_s` count as errors, TLS leaf not expiring within 30 days, each selected provider's last probe at most 10 min old (a probe synthesizes 「測試」 and transcribes a stored 1 s clip). `/readyz` fails if any selected provider failed its last probe. The probe never switches provider.
+- **Logs**: JSONL with the scrubbing rules of `server/replica/front.py:24-38` (keys and shapes only, no values of params, sign or tokens; transcripts are logged only if `log.transcripts=true`). `logrotate` runs daily, keeps 14 files, compresses with `copytruncate`, path `/srv/baoserver/log/*.jsonl`. An error line is written for every provider or agent failure, with `kind`, `provider`, `turn_id` and an error class.
 - **Metrics in the log**: per turn `t_end→stt`, `stt→agent`, `agent→final`, TTS first-chunk latency, `deadline_hit`.
 
 ## 14. Risks
 
 | ID | Risk | Mitigation |
 |---|---|---|
-| R-1 | CMSAI bound-session latency exceeds the 6 s window | Deadline hold line + replay (D-2). Phase 2 direct LLM. Open question on raising `final_time_out` |
-| R-2 | Vertex STT via CMSAI is batch-only, so the latency is too high | Measure in P1. SenseVoice local is selectable (by config, not by fallback) |
+| R-1 | Agent (especially a CMSAI bound session) exceeds the agent budget (≈ 9 s at W = 12 s) | Async lifecycle with filler 「稍等」 + replay (§4.3, §5.4). `llm_direct` lands first |
+| R-2 | Vertex Gemini STT is batch-only, so the latency is too high | Measure in P1. SenseVoice local is selectable (by config, not by fallback) |
 | R-3 | The generic `answer.type T` fallback is not proven live | P1 acceptance. The weather carrier is the reserve shape |
 | R-4 | Multi-chunk h2tts never exercised. Decoder state across chunks unknown | P2 acceptance with 1-, 2- and 5-chunk texts |
-| R-5 | No server-triggered follow-up listening | Context-only multi-turn. Test `single_round_end_flag=0` in P3 |
+| R-5 | No server-triggered follow-up listening; a late answer can only ride the next wake | Context-only multi-turn. Test `single_round_end_flag=0` in P3 |
 | R-6 | One directive per turn, so commands and speech conflict | The mapper sends the first command and logs the rest |
-| R-7 | The Windows portproxy is a single point of failure | Cutover B in P5 |
+| R-7 | Cutover B is a `/system` write; a bad hosts file cuts the speaker off | Fail-closed repoint script with trap rollback to the `.10` file; emergency path A (§11) |
 | R-8 | No automatic fallback means a provider outage silences the speaker | `/readyz` alerting, plus a fixed local error line spoken from the tone backend ("服務暫時有問題") |
-| R-9 | LXC storage not approved | P4 is blocked until wuyangadmin answers |
+| R-9 | 3 GiB RAM is tight with SenseVoice and sherpa-onnx both loaded | Lazy-load only the selected providers; RSS measured in P1/P2 |
 | R-10 | Vertex TTS sample rate is 24 kHz | Resampling to 16 kHz before the Opus encoder. Wrong rate = 1009 (`docs/reverse-engineering/pitfalls.md`) |
 | R-11 | The TLS leaf expires | Health check warns 30 days ahead. Re-issue from the existing CA |
+| R-12 | Up to ~10.5 s of silence before the filler when W = 12 s | Accepted (user Q-6); measured in the latency report |
+| R-13 | An app-data reset silently returns W to 6 s and baoserver over-runs it | D-10 receipt records the logcat marker; soak checks logcat for `10022`; config set back by hand |
+| R-14 | The CMSAI generic hook is late or ships a different shape | Frozen turn contract (§5.1); `cmsai_hook` is a thin transport adapter built against a mock; phase is last and blocked |
+| R-15 | The D-10 `:asr` kill-and-write races the app's own `commit()` or `:asr` does not restart | Kill first, write, then verify the logcat marker; power-cycle is the recovery; trap rollback |
 
 ## 15. Decisions summary
 
-D-1 package `baoserver/`, freeze `server/replica`; D-2 agent deadline 4.5 s with hold line and replay; D-3 CMSAI webhook asynchronous with callback; D-4 providers by config, no fallback; D-5 free-form answers as `answer.type T` on `domain=chat` / `intent=chat_reply`; D-6 sentence-split multi-chunk h2tts; D-7 server-side multi-turn context; D-8 Python venv + systemd in an LXC; D-9 cutover A then B.
+- D-1: package `baoserver/`, freeze `server/replica`.
+- D-2: agent deadline computed per turn from `final_time_out_ms` (≈ 9 s at W = 12 s); on a miss, filler 「稍等」 + replay on the next wake.
+- D-3: `cmsai_hook` targets the generic CMSAI "plugin hook ↔ agent session" binding (`BR_20261201_plugin_hook_session_binding`, owned by CMSAI); asynchronous callback/poll; last phase, blocked on external delivery.
+- D-4: providers by config, no automatic fallback.
+- D-5: free-form answers as `answer.type T` on `domain=chat` / `intent=chat_reply`.
+- D-6: sentence-split multi-chunk h2tts.
+- D-7: server-side multi-turn context.
+- D-8: CT 510 at 192.168.50.12, venv + systemd, non-root with `CAP_NET_BIND_SERVICE`, four direct listeners, secrets in `/etc/baoserver`, exim4 removed.
+- D-9: cutover B directly (hosts → `.112`); A (portproxy) is the emergency rollback only.
+- D-10: device pref `asr_prefer.xml` `final_time_out` = 12 000 (G-DEV, revertable).
+- D-11: `llm_direct` uses Vertex Gemini on the shared GCP account; OpenAI-compatible is secondary.
+- D-12: the turn contract is frozen: inbound `{turn_id, device, session, transcript, context}`, reply `{speak_text, commands[], session}`; every adapter is asynchronous (§5.4).

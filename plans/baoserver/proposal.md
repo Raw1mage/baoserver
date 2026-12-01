@@ -11,14 +11,17 @@
    - Side A is the speaker, keeping the existing replica protocol surface: h2asr, h2tts, NLU resource JSON and the stubs.
    - Side B is an agent behind one internal contract. Input: `{device, session, transcript, context}`. Output: `{speak_text, commands[], end_session | continue}`.
 2. **Agent adapters.**
-   - Phase 1: HTTP POST to a CMSAI daemon webhook. On the CMSAI side, an agent session binds to the "bao" hook, the same way the LINE bot binds a group to a session.
-   - Phase 2: a direct standard LLM API (OpenAI-compatible or Vertex), with a tool schema for device commands.
+   - `llm_direct` (lands FIRST, amended 2026-12-01): Vertex Gemini with a tool schema for device commands, sharing the GCP account with STT/TTS. OpenAI-compatible stays documented as secondary.
+   - `cmsai_hook` (LAST, blocked on external delivery): a STANDARD generic CMSAI "plugin hook ↔ agent session" binding, not a bao-only hack. It is owned by the CMSAI side (`BR_20261201_plugin_hook_session_binding`, `plans/plugin-hook-binding/` in the opencode repo); its ETA is after user review and behind their fleet P0.
+   - The turn contract is frozen: inbound `{turn_id, device, session, transcript, context}` (`turn_id` required), reply `{speak_text, commands[], session}`. Every adapter is asynchronous (callback/poll); a deadline miss speaks the filler 「稍等」 and the answer is replayed on the next wake.
 3. **STT and TTS are pluggable providers selected in config.**
-   - First test: Gemini on Vertex through CMSAI.
+   - First test: Gemini on Vertex, called directly with the shared GCP service account.
    - Local SenseVoice (STT) and sherpa-onnx (TTS) stay selectable.
    - **No automatic fallback.** A provider failure is a logged error, and the device hears a fixed error line.
 4. **Vertex TTS output is transcoded to the Kratos Opus contract** (`docs/reverse-engineering/h2tts-kratos-opus.md`).
-5. **Deploy on a dedicated LXC on asuspve.** Storage placement is TBD until wuyangadmin approves it.
+5. **Deploy on CT 510 `baoserver` on asuspve** (resolved 2026-12-01): `192.168.50.12` (router fixed lease, DNS `baoserver`), 4 cores / 3 GiB, rootfs local-lvm 16G, mp0 local-lvm 10G at `/srv/baoserver`. Models >100 MB are staged via rawdb. The service runs non-root with `CAP_NET_BIND_SERVICE` and binds 443/80/8888/8003 directly. Secrets live in `/etc/baoserver`. exim4 is removed. G-PVE is done.
+7. **Deadline (Q-2/Q-6): both.** The device pref `final_time_out` is raised to 12 000 ms (G-DEV, revertable; design §4.4), and the hold/filler line plus replay is kept for misses.
+8. **Cutover (Q-4): B directly.** The speaker `/system/etc/hosts` is re-pointed to `192.168.50.12` (G-DEV, rollback to the current `.10` hosts). The Windows portproxy is the emergency rollback path only.
 6. **Secrets are loaded at runtime from outside git.** This covers GCP credentials, webhook tokens and the weather API key.
 
 ## Original requirement wording (baseline)
@@ -48,10 +51,10 @@
 ## Success
 
 - Phase acceptance tests in `tasks.md` pass live on the real speaker.
-- The final state is: a free-form Mandarin question asked to the speaker gets an agent answer spoken through the speaker, served from the LXC under systemd, with the Windows host relaying only TCP (or not at all, see design D-9).
+- The final state is: a free-form Mandarin question asked to the speaker gets an agent answer spoken through the speaker, served from CT 510 under systemd, with no Windows hop (design D-9).
 
 ## Constraints
 
-- The speaker's own timeouts (design §4) bound the whole STT + agent budget to about **6 s** after the end of speech on a cold device. This is the main risk.
-- Read-only on the device during this plan, unless a later phase records a G-DEV approval.
+- The speaker's own timeout (design §4) bounds STT + agent to the `final_time_out` window: 6 s stock, 12 s after D-10 (agent budget ≈ 9 s). This is the main risk.
+- Device writes happen only in tasks 3.5 (pref) and 4.5 (hosts), each under a recorded G-DEV approval.
 - asuspve storage red line: nothing goes on `/` of the PVE host (`AGENTS.md` §2.5).

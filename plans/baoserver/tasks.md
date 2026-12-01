@@ -1,58 +1,86 @@
 # Tasks: baoserver
 
-> Every phase ends with a **live acceptance test on the real speaker** (192.168.50.64), and its receipt goes under `work/baoserver/<phase>-<UTC>/receipt.json`. Each `- [x]` names its artifact. Gates: G-DEV (device write), G-NET (router/Windows), G-PVE (asuspve storage, wuyangadmin), G-CMSAI (CMSAI-side change). No phase writes to the device unless a recorded approval exists.
+> Every phase ends with a **live acceptance test on the real speaker** (192.168.50.64), and its receipt goes under `work/baoserver/<phase>-<UTC>/receipt.json`. Each `- [x]` names its artifact. Gates: G-DEV (device write, recorded user approval), G-NET (Windows/router, run by the user), G-EXT (external delivery from the CMSAI owner). G-PVE is done (CT 510, design §10).
+>
+> Phase order (amended 2026-12-01): P0 → P1 → P2 → **P3 `llm_direct` (Vertex)** → **P4 LXC + cutover B** → **P5 `cmsai_hook` (last, blocked on G-EXT)** → P6 retire replica. P5 can run whenever its delivery lands after P4; nothing before it depends on it.
 
 ## P0. Package and wire-compatibility (no behaviour change)
 
 - [ ] 0.1 Create the `baoserver/` package, seeded from `server/replica/` per design §3. `server/replica/` stays frozen — artifact: baoserver/
-- [ ] 0.2 Add a config loader (`/etc/baoserver/baoserver.toml` + `secrets.env`, design §12). Startup refuses to run if any secret file is world-readable — artifact: baoserver/core/config.py
-- [ ] 0.3 Extract the Kratos Opus codec (encode + decode-to-PCM) with unit tests: round-trip, plen ≤ 320, `44 00 00 00` header — artifact: baoserver/codec/kratos_opus.py
-- [ ] 0.4 Add the `/healthz` and `/readyz` endpoints (design §13) — artifact: baoserver/ops/health.py
-- [ ] 0.5 Wire gate: `check_vectors.py` TV-1..TV-12 against baoserver in WSL — artifact: work/baoserver/P0/vectors-receipt.json
-- [ ] **P0 live acceptance**: swap the WSL process from replica to baoserver (same port 8120, no other change). The existing volume voice command ("音量調到五") changes STREAM_MUSIC and the confirmation is spoken. 3/3 runs, zero `1009`/`1217`/`10022` in logcat — artifact: work/baoserver/P0/receipt.json
+- [ ] 0.2 Add a config loader (`/etc/baoserver/baoserver.toml`, secret files under `/etc/baoserver/`, design §12). Startup refuses to run if any secret file is world-readable — artifact: baoserver/core/config.py
+- [ ] 0.3 Make the mux take a list of listeners (design §10). One socket and one accept thread per port, the same handler, `lport` logged — artifact: baoserver/edge/mux.py
+- [ ] 0.4 Extract the Kratos Opus codec (encode + decode-to-PCM) with unit tests: round-trip, plen ≤ 320, `44 00 00 00` header — artifact: baoserver/codec/kratos_opus.py
+- [ ] 0.5 Add the `/healthz` and `/readyz` endpoints on the admin listener (design §13) — artifact: baoserver/ops/health.py
+- [ ] 0.6 Wire gate: `check_vectors.py` TV-1..TV-12 against baoserver in WSL — artifact: work/baoserver/P0/vectors-receipt.json
+- [ ] **P0 live acceptance**: swap the WSL process from replica to baoserver (single listener 8120 behind the existing portproxy, no other change). The volume voice command ("音量調到五") changes STREAM_MUSIC and the confirmation is spoken. 3/3 runs, zero `1009`/`1217`/`10022` in logcat — artifact: work/baoserver/P0/receipt.json
 
-## P1. Real STT + free-form spoken answer (rules agent)
+## P1. Real STT + free-form spoken answer (echo agent)
 
-- [ ] 1.1 Build the STT registry (design §6) with providers `vertex_gemini` (through CMSAI), `sensevoice` and `canned`. No fallback; failure logs `stt_error` — artifact: baoserver/providers/stt/
+- [ ] 1.1 Build the STT registry (design §6) with providers `vertex_gemini` (direct, shared GCP SA), `sensevoice_local` and `canned`. No fallback; failure logs `provider_error` — artifact: baoserver/providers/stt/
 - [ ] 1.2 Decode the h2asr uplink to PCM and feed the selected STT. Log `stt_ms`, `audio_ms` and `transcript_len`, never the text at info level — artifact: baoserver/edge/h2asr.py
 - [ ] 1.3 Build the reply mapper: `speak_text` → `domain=chat`, `intent=chat_reply`, `answer.type T` (design §7). Commands map per design §5.1 — artifact: baoserver/core/mapper.py
-- [ ] 1.4 Build the agent registry with provider `rules` (the RuleTable port) and an `echo` provider that speaks the transcript back — artifact: baoserver/agent/
-- [ ] 1.5 Measure the latency of each STT provider on 20 recorded utterances (P50/P95, both providers) — artifact: work/baoserver/P1/stt-latency.json
-- [ ] **P1 live acceptance**: with `agent=echo`, `stt=vertex_gemini`, the speaker repeats a free-form sentence ("今天天氣很好") back in Mandarin. Run 5 utterances, ≥ 4/5 spoken. Repeat with `stt=sensevoice`. Zero `10022`. This verifies D-5, the unregistered-intent `T` path — artifact: work/baoserver/P1/receipt.json
+- [ ] 1.4 Build the agent registry on the frozen turn contract (design §5.1, D-12) and the async lifecycle with the turn store (design §5.4). Providers `rules` and `echo` — artifact: baoserver/agent/, baoserver/core/turns.py
+- [ ] 1.5 Measure the latency and worker RSS of each STT provider on 20 recorded utterances (P50/P95) — artifact: work/baoserver/P1/stt-latency.json
+- [ ] **P1 live acceptance**: with `agent=echo` and `stt=vertex_gemini`, the speaker repeats a free-form sentence ("今天天氣很好") in Mandarin. Run 5 utterances; at least 4/5 must be spoken. Repeat with `stt=sensevoice_local`. Zero `10022`. This verifies D-5, the unregistered-intent `T` path — artifact: work/baoserver/P1/receipt.json
 
 ## P2. TTS providers + long answers
 
-- [ ] 2.1 Build the TTS registry with `vertex_gemini` (transcoded to 16 kHz mono → Kratos Opus) and `sherpa_onnx`. No fallback; failure returns JSON `err_no` and logs `tts_error` — artifact: baoserver/providers/tts/
+- [ ] 2.1 Build the TTS registry with `vertex_gemini` (transcoded to 16 kHz mono → Kratos Opus) and `sherpa_vits`. No fallback; failure returns JSON `err_no` and logs `provider_error` — artifact: baoserver/providers/tts/
 - [ ] 2.2 Multi-chunk h2tts per design §8: sentence split, state keyed by `sn`, `idx 1..N-1, -N`, `tts_chunk_late` at 8 s — artifact: baoserver/edge/h2tts.py
 - [ ] 2.3 Unit vectors for multi-chunk (N=1, 2, 5), the GBK length cap and an empty `tex` — artifact: work/baoserver/P2/vectors-receipt.json
-- [ ] **P2 live acceptance**: a rules reply of about 300 characters (5+ chunks) is spoken completely and in order with `tts=vertex_gemini`, then with `tts=sherpa_onnx`. Gap between chunks < 1 s by ear and in the log. Zero `1009`/`1011`. Record whether each chunk needs its own `44 00 00 00` header (resolves the design §8 UNVERIFIED) — artifact: work/baoserver/P2/receipt.json
+- [ ] **P2 live acceptance**: a rules reply of about 300 characters (5+ chunks) is spoken completely and in order, first with `tts=vertex_gemini`, then with `tts=sherpa_vits`. The gap between chunks is under 1 s, both by ear and in the log. Zero `1009`/`1011`. Record whether each chunk needs its own `44 00 00 00` header (resolves the design §8 UNVERIFIED) — artifact: work/baoserver/P2/receipt.json
 
-## P3. Agent Phase 1: CMSAI "bao" webhook
+## P3. Agent `llm_direct`: Vertex Gemini with tools, plus the device deadline window
 
-- [ ] 3.1 G-CMSAI: the "bao" hook type, the binding command and the callback tool exist on the CMSAI side (dependency, open question Q-1) — artifact: none (external)
-- [ ] 3.2 `cmsai_webhook` adapter: async POST plus `/agent/reply` callback, `turn_id` correlation, bearer token from secrets — artifact: baoserver/agent/cmsai_webhook.py
-- [ ] 3.3 Deadline policy D-2: hold line at 4.5 s, a stored late answer, replay on 「剛剛呢」 — artifact: baoserver/core/conversation.py
-- [ ] 3.4 Multi-turn context per design §9, plus one probe of `single_round_end_flag=0` (does the mic stay open?) — artifact: work/baoserver/P3/multiturn-probe.json
-- [ ] **P3 live acceptance**: a question to the speaker reaches the bound CMSAI session, and its answer is spoken, either directly or through hold plus replay. A follow-up question refers to the previous turn ("那明天呢") and is answered in context. A voice command ("音量調到三") still changes the volume — artifact: work/baoserver/P3/receipt.json
+- [ ] 3.1 `llm_direct` adapter on the frozen contract (D-12). `api="vertex"` is primary: `generateContent` + `functionDeclarations` (design §5.3) on the shared GCP SA. `api="openai"` is secondary and covered by unit tests only. Allow one tool round within `context.deadline_ms` — artifact: baoserver/agent/llm_direct.py
+- [ ] 3.2 `get_weather` tool, executed on the server; the API key is read from `/etc/baoserver/weather.key` — artifact: baoserver/agent/tools/weather.py
+- [ ] 3.3 Deadline policy D-2 on the async lifecycle (design §4.3, §5.4): per-turn `agent_deadline` from `device.final_time_out_ms`, filler line 「稍等」, late answer stored for 10 min, replay on 「剛剛呢」 — artifact: baoserver/core/conversation.py
+- [ ] 3.4 G-DEV D-10: write `final_time_out` = 12000 into `asr_prefer.xml` with the new fail-closed `scripts/device/asr-pref.sh` (design §4.4: preflight, backup to `/data/local/baobao-failover/orig/`, kill `:asr`, write, verify the logcat marker `init final time out value:12000`, trap rollback, `ROLLBACK=1`). Add a ledger entry in `docs/device-access.md` §3. Needs its own work order and a recorded user approval — artifact: work/device/asr-pref-<UTC>/result.json
+- [ ] 3.5 Multi-turn context (design §9), plus one probe of `single_round_end_flag=0` (does the mic stay open?) — artifact: work/baoserver/P3/multiturn-probe.json
+- [ ] 3.6 Latency report over 30 turns: P50/P95 from end of speech to final result, and the filler rate. P95 must stay below `final_time_out_ms − send_margin_ms` — artifact: work/baoserver/P3/latency.json
+- [ ] **P3 live acceptance** (still on WSL behind the portproxy):
+  - Free-form Q&A: 5 questions, ≥ 4/5 spoken without the filler.
+  - "把音量調大", through a tool call, changes the volume.
+  - "明天台北天氣" speaks a real forecast.
+  - "藍牙打開" makes the speaker discoverable.
+  - A follow-up "那後天呢" is answered in context.
+  - One forced-slow turn (test hook delays the agent past the deadline) speaks 「稍等」, and the following 「剛剛呢」 speaks the stored answer.
+  - Zero `10022` in logcat.
+  - artifact: work/baoserver/P3/receipt.json
 
-## P4. Deploy on asuspve LXC + cutover
+## P4. Deploy on CT 510 + cutover B
 
-- [ ] 4.1 G-PVE: wuyangadmin approves the storage placement for the LXC rootfs and the model cache (TBD in design §10) — artifact: none (approval event)
-- [ ] 4.2 LXC provisioning: Debian 12, user `baoserver`, venv at `/opt/baoserver`, models on the approved volume — artifact: deploy/lxc/README.md
-- [ ] 4.3 systemd unit, logrotate and the health timer (design §13) — artifact: deploy/systemd/baoserver.service, deploy/logrotate/baoserver
-- [ ] 4.4 Secrets placed on the LXC at runtime (`/etc/baoserver/secrets.env` 0600, GCP SA json 0600). `leak_guard.py` 0 hits over the repo — artifact: work/baoserver/P4/leak-guard.txt
-- [ ] 4.5 G-NET cutover A: re-point the Windows portproxy connect address to the LXC IP:8120. Revert = re-point it to WSL — artifact: work/baoserver/P4/portproxy-show.txt
-- [ ] **P4 live acceptance**: with WSL replica stopped, the speaker completes the P3 scenario through the LXC. Restart the service (`systemctl restart baoserver`) and reboot the LXC; the speaker works again within 60 s, with no device change. `/readyz` is green — artifact: work/baoserver/P4/receipt.json
-- [ ] 4.6 (optional, G-DEV) cutover B: change the speaker hosts to the LXC IP with `r1-step2.sh`. This retires the Windows hop — artifact: work/device/<run>/result.json
+- [ ] 4.1 G-PVE: done (CT 510 `baoserver`, 192.168.50.12, router lease and DNS name `baoserver`, 4 cores / 3 GiB, rootfs local-lvm 16G, mp0 local-lvm 10G at `/srv/baoserver`) — artifact: none (recorded approval)
+- [ ] 4.2 LXC provisioning:
+  - user `baoserver`
+  - venv at `/opt/baoserver`
+  - remove `exim4`
+  - models staged through `rawdb`, then copied into `/srv/baoserver/models/`, never through PVE `/`; the transfer path is agreed with wuyangadmin
+  - artifact: deploy/lxc/README.md
+- [ ] 4.3 systemd unit (non-root, `AmbientCapabilities=CAP_NET_BIND_SERVICE`, four direct listeners 443/80/8888/8003 plus admin 8121), logrotate for `/srv/baoserver/log`, health timer (design §13) — artifact: deploy/systemd/baoserver.service, deploy/logrotate/baoserver
+- [ ] 4.4 Place the secrets at runtime under `/etc/baoserver/` (`gcp-sa.json`, tokens, `weather.key`, TLS leaf; mode 0640 root:baoserver). `leak_guard.py` must report 0 hits over the repo — artifact: work/baoserver/P4/leak-guard.txt
+- [ ] 4.5 G-DEV cutover B: repoint the speaker `/system/etc/hosts` from `.10` to `192.168.50.12` with a fail-closed `r1-step2.sh` variant (`R1S2_MODE=repoint` or `scripts/device/hosts-repoint.sh`, design §11):
+  - Preflight expects the `.10` hosts and our CA present.
+  - Back up to `/data/local/baobao-failover/pre-112/hosts`.
+  - A trap rollback restores the `.10` file.
+  - Add a ledger entry in `docs/device-access.md` §3.
+  - Emergency path A (Windows portproxy, run by the user) is documented, not executed.
+  - artifact: work/device/hosts-repoint-<UTC>/result.json
+- [ ] **P4 live acceptance**: with the WSL replica stopped and the Windows portproxy unused, the speaker completes the P3 scenario through the LXC on its direct listeners.
+  - `systemctl restart baoserver` and an LXC reboot: the speaker works again within 60 s, with no device change.
+  - `/readyz` is green.
+  - A dry run of the emergency rollback with `ROLLBACK=1` restores the `.10` hosts, then the repoint is re-applied.
+  - artifact: work/baoserver/P4/receipt.json
 
-## P5. Agent Phase 2: direct LLM with tools
+## P5. Agent `cmsai_hook`: generic CMSAI plugin-hook binding (LAST; blocked on G-EXT)
 
-- [ ] 5.1 `llm_direct` adapter: OpenAI-compatible and Vertex, the tool schema in design §5.3, one tool round, a 3.5 s budget — artifact: baoserver/agent/llm_direct.py
-- [ ] 5.2 `get_weather` tool executed server-side (API key from secrets) — artifact: baoserver/agent/tools/weather.py
-- [ ] 5.3 Latency report: P50/P95 end-of-speech → final result over 30 turns. P95 must be < 5.5 s — artifact: work/baoserver/P5/latency.json
-- [ ] **P5 live acceptance**: free-form Q&A (5 questions) spoken without the hold line in ≥ 4/5. "把音量調大" through a tool call changes the volume. "明天台北天氣" speaks a real forecast. "藍牙打開" makes the speaker discoverable — artifact: work/baoserver/P5/receipt.json
+- [ ] 5.1 G-EXT: the CMSAI side delivers the generic "plugin hook ↔ agent session" binding (`BR_20261201_plugin_hook_session_binding`, `plans/plugin-hook-binding/`, opencode repo; ETA after user review and behind their fleet P0) — artifact: none (external delivery)
+- [ ] 5.2 Build the `cmsai_hook` adapter against a local mock of the frozen contract (inbound `{turn_id, device, session, transcript, context}`, reply `{speak_text, commands[], session}`). It is a thin transport layer: ingress POST, `/agent/reply` callback and polling if offered, `turn_id` correlation, bearer tokens from `/etc/baoserver/`. It can be built before 5.1 — artifact: baoserver/agent/cmsai_hook.py
+- [ ] 5.3 Adapt the transport to the delivered shape. The turn contract does not change; a change to it needs a new decision — artifact: baoserver/agent/cmsai_hook.py
+- [ ] 5.4 Bind plugin id `bao` to a dedicated agent session (never `★main`), using the delivered binding command — artifact: work/baoserver/P5/binding.json
+- [ ] **P5 live acceptance**: with `agent.adapter = "cmsai_hook"`, a question reaches the bound session and its answer is spoken, either directly or through 「稍等」 followed by replay. A follow-up refers to the previous turn. "音量調到三" still changes the volume. Switching back to `llm_direct` is one config change plus a restart — artifact: work/baoserver/P5/receipt.json
 
 ## P6. Retire server/replica
 
-- [ ] 6.1 Move `server/replica/` to `server/.history/replica/` (or tag it) once P4 has run for 7 days without `agent_deadline` > 20 % — artifact: none (git tag)
-- [ ] 6.2 Update `docs/architecture.md` to baoserver — artifact: docs/architecture.md
+- [ ] 6.1 Move `server/replica/` to `server/.history/replica/` (or tag it) after 7 days of P4 operation with `agent_deadline` ≤ 20 % and zero `10022` — artifact: none (git tag)
+- [ ] 6.2 Update `docs/architecture.md` and `docs/device-access.md` to baoserver — artifact: docs/architecture.md
