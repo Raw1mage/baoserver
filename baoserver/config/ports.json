@@ -1,0 +1,14 @@
+{
+ "plan": "baoserver",
+ "note": "Seeded from server/replica/ports.json. R1/WSL uses single-port mux 8120; LXC direct mode uses 443/80/8888/8003; test/emulator uses base_port 18120+.",
+ "roles": {
+  "front": {"offset": 0, "planned": 8120, "test": 18120, "replaces": "jp-ovs:443, jp-xiaobaoapispeaker:443"},
+  "passport": {"offset": 1, "planned": 8121, "test": 18121, "replaces": "jp-passport:8888"},
+  "tts": {"offset": 2, "planned": 8122, "test": 18122, "replaces": "jp-h2tts:8003, xb.asr:8003 (/text-asr/v1)"},
+  "ota": {"offset": 3, "planned": 8123, "test": 18123, "replaces": "jp-api.update:80"},
+  "h2asr": {"offset": 4, "planned": 8124, "test": 18124, "replaces": "jp-h2asr:443 (TLS + h2)"},
+  "media": {"offset": 5, "planned": 8125, "test": 18125, "replaces": "LAN audio host (DD-6)"},
+  "agent": {"offset": 6, "planned": 8126, "test": 18126, "replaces": "AgentHook HTTP"},
+  "spare": {"offset": 7, "planned": 8127, "test": 18127, "replaces": null}
+ }
+}

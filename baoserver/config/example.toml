@@ -1,0 +1,52 @@
+# Example WSL development configuration for baoserver (non-secret template).
+# Production on LXC uses /etc/baoserver/baoserver.toml + /etc/baoserver/secrets.env (0600).
+
+[listen]
+# "mux" = single port (8120 behind Windows portproxy in WSL)
+# "direct" = bind 443, 80, 8888, 8003 directly on LXC (same mux handlers)
+# "roles" = per-role ports from base_port (emulator harness)
+mode = "mux"
+mux = "0.0.0.0:8120"
+direct = ["0.0.0.0:443", "0.0.0.0:80", "0.0.0.0:8888", "0.0.0.0:8003"]
+base_port = 18120
+bind = "127.0.0.1"
+h2_sni = ["jp-h2asr.ainirobot.com"]
+
+[tls]
+cert_file = "../../work/recon/secret/replica-ca/leaf-chain.pem"
+key_file = "../../work/recon/secret/replica-ca/leaf.key"
+
+[media]
+host = "192.168.50.10"
+dir = "../../work/replica/media"
+
+[device]
+default_id = "bao-01"
+locale = "zh-TW"
+
+[stt]
+provider = "sensevoice_local"
+canned_fallback = false
+
+[tts]
+provider = "sherpa_local"
+speed = 1.25
+
+[agent]
+adapter = "rules"
+rules_file = "rules.json"
+deadline_ms = 4500
+session_idle_s = 120
+
+[log]
+dir = "../../work/baoserver/logs"
+scrub = true
+transcripts = false
+
+[health]
+enabled = true
+bind = "127.0.0.1"
+port = 8121
+probe_interval_s = 300
+probe_max_age_s = 600
+cert_warn_days = 30

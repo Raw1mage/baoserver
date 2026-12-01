@@ -1,0 +1,82 @@
+"""Unit tests for baoserver.core.config (task 0.2)."""
+from __future__ import annotations
+
+import os
+import tempfile
+import unittest
+
+from baoserver.core.config import (
+    ConfigError,
+    SecretPermissionError,
+    load_config,
+    parse_host_port,
+)
+
+
+class ConfigLoaderTest(unittest.TestCase):
+    def test_example_toml_loads(self):
+        repo_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        ex = os.path.join(repo_root, "baoserver", "config", "example.toml")
+        cfg = load_config(ex, require_config=True)
+        self.assertEqual(cfg.listen.mode, "mux")
+        self.assertEqual(cfg.listen.mux, "0.0.0.0:8120")
+        self.assertEqual(
+            cfg.listen.direct,
+            ["0.0.0.0:443", "0.0.0.0:80", "0.0.0.0:8888", "0.0.0.0:8003"],
+        )
+        self.assertEqual(cfg.health.port, 8121)
+        self.assertEqual(cfg.stt.provider, "sensevoice_local")
+        self.assertEqual(cfg.tts.provider, "sherpa_local")
+        self.assertAlmostEqual(cfg.tts.speed, 1.25)
+        self.assertTrue(os.path.basename(cfg.agent.rules_file) == "rules.json")
+
+    def test_missing_required_config_raises(self):
+        with self.assertRaises(ConfigError):
+            load_config("/nonexistent/baoserver-missing.toml", require_config=True)
+
+    def test_secrets_env_permission_guard(self):
+        with tempfile.TemporaryDirectory() as td:
+            env_path = os.path.join(td, "secrets.env")
+            with open(env_path, "w", encoding="utf-8") as f:
+                f.write("CMSAI_HOOK_TOKEN=test-token\n")
+            os.chmod(env_path, 0o644)
+
+            toml_path = os.path.join(td, "baoserver.toml")
+            with open(toml_path, "w", encoding="utf-8") as f:
+                f.write('[listen]\nmode = "mux"\n')
+
+            with self.assertRaises(SecretPermissionError):
+                load_config(toml_path, require_config=True)
+
+            os.chmod(env_path, 0o600)
+            cfg = load_config(toml_path, require_config=True)
+            self.assertEqual(cfg.secrets.get("CMSAI_HOOK_TOKEN"), "test-token")
+
+    def test_secret_key_file_permission_guard(self):
+        with tempfile.TemporaryDirectory() as td:
+            key_path = os.path.join(td, "leaf.key")
+            with open(key_path, "w", encoding="utf-8") as f:
+                f.write("not-a-real-key\n")
+            os.chmod(key_path, 0o644)
+
+            toml_path = os.path.join(td, "baoserver.toml")
+            with open(toml_path, "w", encoding="utf-8") as f:
+                f.write('[tls]\nkey_file = "leaf.key"\n')
+
+            with self.assertRaises(SecretPermissionError):
+                load_config(toml_path, require_config=True)
+
+            os.chmod(key_path, 0o600)
+            cfg = load_config(toml_path, require_config=True)
+            self.assertEqual(cfg.secret_files.get("tls.key_file"), key_path)
+
+    def test_parse_host_port(self):
+        self.assertEqual(parse_host_port("0.0.0.0:8120"), ("0.0.0.0", 8120))
+        self.assertEqual(parse_host_port("443"), ("0.0.0.0", 443))
+        self.assertEqual(parse_host_port("[::]:8003"), ("::", 8003))
+        with self.assertRaises(ConfigError):
+            parse_host_port("0.0.0.0:99999")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,292 @@
+"""baoserver entry point (P0: zero wire behaviour change vs server/replica).
+
+Supports:
+  * --config <path> (default /etc/baoserver/baoserver.toml; falls back to CLI flags if omitted & absent)
+  * listen.mode = "mux" (WSL single-port 8120)
+  * listen.mode = "direct" (LXC multi-port 443/80/8888/8003 sharing the same mux handlers)
+  * listen.mode = "roles" (per-role ports from --base-port, for emulator harness)
+  * /healthz and /readyz on health.bind:health.port (when enabled)
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import signal
+import sys
+import threading
+
+from baoserver.agent.hook import HttpHook, RuleTableHook
+from baoserver.core.config import (
+    DEFAULT_CONFIG_PATH,
+    DEFAULT_MEDIA_DIR,
+    DEFAULT_PORTS_PATH,
+    DEFAULT_RULES_PATH,
+    BaoConfig,
+    check_secret_file,
+    load_config,
+    parse_host_port,
+)
+from baoserver.edge import h2asr, h2tts, http1, mux, nlu, stubs  # noqa: F401 (registers routes)
+from baoserver.edge.http1 import JsonlLog, Response, json_resp, route
+from baoserver.ops.health import HealthTracker, serve_health
+from baoserver.providers.speech import LocalSpeechBackend
+
+MIME = {
+    ".mp3": "audio/mpeg",
+    ".wav": "audio/wav",
+    ".ogg": "audio/ogg",
+    ".m4a": "audio/mp4",
+}
+MEDIA_DIR = DEFAULT_MEDIA_DIR
+
+
+@route("media", "GET", r"/ainirobot/[A-Za-z0-9._-]+")
+def media_file(req):
+    p = os.path.join(MEDIA_DIR, os.path.basename(req.path))
+    if not os.path.isfile(p):
+        return json_resp({"code": "404"}, 404)
+    with open(p, "rb") as f:
+        data = f.read()
+    rng = req.headers.get("Range", "")
+    req.note["range"] = rng or None
+    ct = MIME.get(os.path.splitext(p)[1], "application/octet-stream")
+    if rng.startswith("bytes="):
+        a, _, b = rng[6:].partition("-")
+        a = int(a or 0)
+        b = int(b) if b else len(data) - 1
+        part = data[a : b + 1]
+        return Response(
+            206,
+            part,
+            ct,
+            {
+                "Content-Range": "bytes %d-%d/%d" % (a, a + len(part) - 1, len(data)),
+                "Accept-Ranges": "bytes",
+            },
+        )
+    return Response(200, data, ct, {"Accept-Ranges": "bytes"})
+
+
+def _build_arg_parser():
+    ap = argparse.ArgumentParser(prog="baoserver")
+    ap.add_argument("--config", help=f"TOML config path (default {DEFAULT_CONFIG_PATH} if present)")
+    ap.add_argument("--base-port", type=int, default=None)
+    ap.add_argument("--bind", default=None)
+    ap.add_argument("--log", default=None)
+    ap.add_argument("--media-host", default=None, help="host part of LAN audio URLs as the client sees it")
+    ap.add_argument("--h2-cert", default=None)
+    ap.add_argument("--h2-key", default=None)
+    ap.add_argument("--agent-url", default=None)
+    ap.add_argument(
+        "--mux-port",
+        type=int,
+        default=None,
+        help="single-port mux listener (needs --tls-cert/--tls-key)",
+    )
+    ap.add_argument("--direct", action="store_true", help="bind config [listen].direct ports (443/80/8888/8003)")
+    ap.add_argument("--tls-cert", default=None)
+    ap.add_argument("--tls-key", default=None)
+    ap.add_argument("--health-port", type=int, default=None, help="override healthz/readyz port (0 disables)")
+    return ap
+
+
+def _load_effective_config(args) -> BaoConfig:
+    if args.config:
+        cfg = load_config(args.config, require_config=True)
+    elif os.environ.get("BAOSERVER_CONFIG"):
+        cfg = load_config(os.environ["BAOSERVER_CONFIG"], require_config=True)
+    elif os.path.exists(DEFAULT_CONFIG_PATH):
+        cfg = load_config(DEFAULT_CONFIG_PATH, require_config=True)
+    else:
+        cfg = load_config(DEFAULT_CONFIG_PATH, require_config=False)
+        cfg.listen.mode = "roles"
+        cfg.media.host = "10.200.2.2"
+        cfg.log.dir = ""
+        cfg.health.enabled = False
+
+    if args.base_port is not None:
+        cfg.listen.base_port = args.base_port
+        if not args.mux_port and not args.direct:
+            cfg.listen.mode = "roles"
+    if args.bind is not None:
+        cfg.listen.bind = args.bind
+        if args.mux_port is not None:
+            _, p = parse_host_port(cfg.listen.mux)
+            cfg.listen.mux = f"{args.bind}:{p}"
+    if args.mux_port is not None:
+        cfg.listen.mode = "mux"
+        bind_h = args.bind or parse_host_port(cfg.listen.mux)[0]
+        cfg.listen.mux = f"{bind_h}:{args.mux_port}"
+    if args.direct:
+        cfg.listen.mode = "direct"
+    if args.media_host is not None:
+        cfg.media.host = args.media_host
+    if args.tls_cert is not None:
+        cfg.tls.cert_file = args.tls_cert
+    if args.tls_key is not None:
+        cfg.tls.key_file = args.tls_key
+    if args.h2_cert is not None and not cfg.tls.cert_file:
+        cfg.tls.cert_file = args.h2_cert
+    if args.h2_key is not None and not cfg.tls.key_file:
+        cfg.tls.key_file = args.h2_key
+    if args.agent_url is not None:
+        cfg.agent.adapter = "http"
+        cfg.agent.hook_url = args.agent_url
+    if args.log is not None:
+        cfg.log.file = args.log
+    if args.health_port is not None:
+        if args.health_port <= 0:
+            cfg.health.enabled = False
+        else:
+            cfg.health.enabled = True
+            cfg.health.port = args.health_port
+    if cfg.tls.key_file:
+        check_secret_file(cfg.tls.key_file, required=True)
+    return cfg
+
+
+def start_server(cfg: BaoConfig):
+    global MEDIA_DIR
+    MEDIA_DIR = cfg.media.dir
+
+    with open(DEFAULT_PORTS_PATH, encoding="utf-8") as f:
+        ports_def = json.load(f)["roles"]
+    role_ports = {r: cfg.listen.base_port + v["offset"] for r, v in ports_def.items()}
+
+    log_file = cfg.log.file
+    error_file = None
+    if not log_file and cfg.log.dir:
+        os.makedirs(cfg.log.dir, exist_ok=True)
+        log_file = os.path.join(cfg.log.dir, "baoserver.jsonl")
+        error_file = os.path.join(cfg.log.dir, "error.jsonl")
+    elif log_file:
+        error_file = os.path.join(os.path.dirname(os.path.abspath(log_file)), "error.jsonl")
+
+    if cfg.listen.mode == "roles":
+        media_base = f"http://{cfg.media.host}:{role_ports['media']}/ainirobot"
+    else:
+        media_base = f"http://{cfg.media.host}/ainirobot"
+
+    rules_path = cfg.agent.rules_file or DEFAULT_RULES_PATH
+    rt = RuleTableHook(path=rules_path, media_base=media_base)
+    if cfg.agent.hook_url:
+        nlu.HOOK = HttpHook(cfg.agent.hook_url, rt)
+    else:
+        nlu.HOOK = rt
+
+    backend = LocalSpeechBackend(
+        canned_fallback=cfg.stt.canned_fallback,
+        tts_speed=cfg.tts.speed,
+        rules_path=rt.path,
+    )
+    h2tts.BACKEND = backend
+    tracker = HealthTracker(cfg, backend=backend)
+
+    log = JsonlLog(log_file, error_path=error_file, on_record=tracker.record_log_event)
+    http1.LOG = log
+
+    listeners = []
+    raw_dir = cfg.log.raw_dir or os.environ.get("REPLICA_RAW_DIR")
+    if cfg.listen.mode == "mux":
+        host, mport = parse_host_port(cfg.listen.mux)
+        ls = mux.serve_mux(
+            host,
+            mport,
+            cfg.tls.cert_file,
+            cfg.tls.key_file,
+            log,
+            backend,
+            h2_sni=cfg.listen.h2_sni,
+            raw_dir=raw_dir,
+        )
+        listeners.append(ls)
+        reported_ports = {"mux": mport}
+    elif cfg.listen.mode == "direct":
+        addrs = [parse_host_port(spec) for spec in cfg.listen.direct]
+        listeners.extend(
+            mux.serve_direct(
+                addrs,
+                cfg.tls.cert_file,
+                cfg.tls.key_file,
+                log,
+                backend,
+                h2_sni=cfg.listen.h2_sni,
+                raw_dir=raw_dir,
+            )
+        )
+        reported_ports = {"direct": [p for _, p in addrs]}
+    else:
+        for role in ("front", "passport", "tts", "ota", "media"):
+            listeners.append(http1.serve(role, cfg.listen.bind, role_ports[role]))
+        if cfg.tls.cert_file and cfg.tls.key_file:
+            listeners.append(
+                h2asr.serve_h2(
+                    cfg.listen.bind,
+                    role_ports["h2asr"],
+                    cfg.tls.cert_file,
+                    cfg.tls.key_file,
+                    log,
+                    backend,
+                    raw_dir=raw_dir,
+                )
+            )
+        reported_ports = role_ports
+
+    tracker.set_listeners(listeners)
+    health_srv = None
+    if cfg.health.enabled:
+        health_srv = serve_health(cfg.health.bind, cfg.health.port, tracker)
+        tracker.start_prober()
+
+    log.write(
+        {
+            "kind": "replica-start",
+            "mode": cfg.listen.mode,
+            "ports": reported_ports,
+            "media_base": media_base,
+            "h2asr": bool(cfg.tls.cert_file),
+            "agent": "http" if cfg.agent.hook_url else cfg.agent.adapter,
+            "health": f"http://{cfg.health.bind}:{cfg.health.port}" if health_srv else None,
+        }
+    )
+    return {
+        "cfg": cfg,
+        "log": log,
+        "backend": backend,
+        "tracker": tracker,
+        "listeners": listeners,
+        "health_srv": health_srv,
+    }
+
+
+def main(argv=None):
+    args = _build_arg_parser().parse_args(argv)
+    cfg = _load_effective_config(args)
+    runtime = start_server(cfg)
+    ev = threading.Event()
+    signal.signal(signal.SIGTERM, lambda *_: ev.set())
+    signal.signal(signal.SIGINT, lambda *_: ev.set())
+    try:
+        ev.wait()
+    finally:
+        runtime["tracker"].stop_prober()
+        if runtime["health_srv"]:
+            runtime["health_srv"].shutdown()
+            runtime["health_srv"].server_close()
+        for ls in runtime["listeners"]:
+            try:
+                if hasattr(ls, "shutdown"):
+                    ls.shutdown()
+                if hasattr(ls, "server_close"):
+                    ls.server_close()
+                else:
+                    ls.close()
+            except Exception:
+                pass
+        runtime["backend"].close()
+        runtime["log"].close()
+
+
+if __name__ == "__main__":
+    main()

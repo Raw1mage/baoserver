@@ -1,0 +1,326 @@
+"""Configuration and secret loader for baoserver (design §12).
+
+Loads /etc/baoserver/baoserver.toml (or --config <path>) and companion secrets.env / *_file secrets.
+Startup refuses to run if any secret file is world-readable (or world-writable/executable).
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import os
+import stat
+import tomllib
+from typing import Any
+
+
+DEFAULT_CONFIG_PATH = "/etc/baoserver/baoserver.toml"
+PACKAGE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+REPO_ROOT = os.path.dirname(PACKAGE_DIR)
+DEFAULT_RULES_PATH = os.path.join(PACKAGE_DIR, "config", "rules.json")
+DEFAULT_PORTS_PATH = os.path.join(PACKAGE_DIR, "config", "ports.json")
+DEFAULT_MEDIA_DIR = os.path.join(REPO_ROOT, "work", "replica", "media")
+
+_SECRET_FILE_KEYS = {"token_file", "key_file", "sa_file", "credentials_file", "secret_file"}
+
+
+class ConfigError(RuntimeError):
+    """Raised on invalid configuration or missing required files."""
+
+
+class SecretPermissionError(ConfigError):
+    """Raised when a secret file has unsafe (world-accessible) permissions."""
+
+
+def parse_host_port(spec: str, default_host: str = "0.0.0.0") -> tuple[str, int]:
+    s = (spec or "").strip()
+    if not s:
+        raise ConfigError("empty host:port spec")
+    if ":" not in s:
+        return default_host, int(s)
+    host, _, port_s = s.rpartition(":")
+    host = host.strip("[]") or default_host
+    try:
+        port = int(port_s)
+    except ValueError as e:
+        raise ConfigError(f"invalid port in {spec!r}") from e
+    if not (0 <= port <= 65535):
+        raise ConfigError(f"port out of range in {spec!r}")
+    return host, port
+
+
+def check_secret_file(path: str, *, required: bool = True) -> str:
+    """Verify a secret file exists (if required) and is NOT world-readable/writable/executable."""
+    if not path:
+        if required:
+            raise ConfigError("secret file path is empty")
+        return ""
+    if not os.path.exists(path):
+        if required:
+            raise ConfigError(f"secret file not found: {path}")
+        return path
+    if not os.path.isfile(path):
+        raise ConfigError(f"secret path is not a regular file: {path}")
+    mode = stat.S_IMODE(os.stat(path).st_mode)
+    if mode & (stat.S_IROTH | stat.S_IWOTH | stat.S_IXOTH):
+        raise SecretPermissionError(
+            f"refusing secret file with world-accessible mode {oct(mode)}: {path}"
+        )
+    return path
+
+
+def load_secrets_env(path: str, *, required: bool = False) -> dict[str, str]:
+    """Parse KEY=VALUE pairs from secrets.env after verifying permissions."""
+    if not path or not os.path.exists(path):
+        if required:
+            raise ConfigError(f"secrets.env not found: {path}")
+        return {}
+    check_secret_file(path, required=True)
+    out: dict[str, str] = {}
+    with open(path, encoding="utf-8") as f:
+        for lineno, raw in enumerate(f, 1):
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith("export "):
+                line = line[7:].strip()
+            if "=" not in line:
+                raise ConfigError(f"invalid line {lineno} in {path}")
+            k, _, v = line.partition("=")
+            k = k.strip()
+            v = v.strip()
+            if len(v) >= 2 and ((v[0] == v[-1] == '"') or (v[0] == v[-1] == "'")):
+                v = v[1:-1]
+            if not k:
+                raise ConfigError(f"empty key on line {lineno} in {path}")
+            out[k] = v
+    return out
+
+
+def _resolve_path(base_dir: str, raw: str) -> str:
+    if not raw:
+        return ""
+    expanded = os.path.expanduser(raw)
+    if os.path.isabs(expanded):
+        return os.path.normpath(expanded)
+    return os.path.normpath(os.path.join(base_dir, expanded))
+
+
+def _walk_secret_files(obj: Any, section: str = "") -> list[tuple[str, str]]:
+    found: list[tuple[str, str]] = []
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            full_k = f"{section}.{k}" if section else k
+            if isinstance(v, dict):
+                found.extend(_walk_secret_files(v, full_k))
+            elif isinstance(v, str) and v.strip():
+                if k in _SECRET_FILE_KEYS or (section == "tls" and k == "key_file"):
+                    found.append((full_k, v.strip()))
+    return found
+
+
+@dataclass
+class ListenConfig:
+    mode: str = "mux"  # "mux" | "direct" | "roles"
+    mux: str = "0.0.0.0:8120"
+    direct: list[str] = field(
+        default_factory=lambda: ["0.0.0.0:443", "0.0.0.0:80", "0.0.0.0:8888", "0.0.0.0:8003"]
+    )
+    base_port: int = 18120
+    bind: str = "127.0.0.1"
+    h2_sni: list[str] = field(default_factory=lambda: ["jp-h2asr.ainirobot.com"])
+
+
+@dataclass
+class TlsConfig:
+    cert_file: str = ""
+    key_file: str = ""
+
+
+@dataclass
+class MediaConfig:
+    host: str = "192.168.50.10"
+    dir: str = DEFAULT_MEDIA_DIR
+
+
+@dataclass
+class DeviceConfig:
+    default_id: str = "bao-01"
+    locale: str = "zh-TW"
+
+
+@dataclass
+class SttConfig:
+    provider: str = "sensevoice_local"
+    canned_fallback: bool = False
+
+
+@dataclass
+class TtsConfig:
+    provider: str = "sherpa_local"
+    speed: float | None = None
+
+
+@dataclass
+class AgentConfig:
+    adapter: str = "rules"
+    rules_file: str = DEFAULT_RULES_PATH
+    hook_url: str = ""
+    deadline_ms: int = 4500
+    session_idle_s: int = 120
+
+
+@dataclass
+class LogConfig:
+    dir: str = "/var/log/baoserver"
+    file: str = ""
+    scrub: bool = True
+    transcripts: bool = False
+    raw_dir: str = ""
+
+
+@dataclass
+class HealthConfig:
+    enabled: bool = True
+    bind: str = "127.0.0.1"
+    port: int = 8121
+    probe_interval_s: int = 300
+    probe_max_age_s: int = 600
+    cert_warn_days: int = 30
+
+
+@dataclass
+class BaoConfig:
+    config_path: str = ""
+    listen: ListenConfig = field(default_factory=ListenConfig)
+    tls: TlsConfig = field(default_factory=TlsConfig)
+    media: MediaConfig = field(default_factory=MediaConfig)
+    device: DeviceConfig = field(default_factory=DeviceConfig)
+    stt: SttConfig = field(default_factory=SttConfig)
+    tts: TtsConfig = field(default_factory=TtsConfig)
+    agent: AgentConfig = field(default_factory=AgentConfig)
+    log: LogConfig = field(default_factory=LogConfig)
+    health: HealthConfig = field(default_factory=HealthConfig)
+    secrets: dict[str, str] = field(default_factory=dict, repr=False)
+    secret_files: dict[str, str] = field(default_factory=dict)
+    raw: dict[str, Any] = field(default_factory=dict)
+
+
+def load_config(config_path: str | None = None, *, require_config: bool = True) -> BaoConfig:
+    """Load TOML config and validate/load companion secrets."""
+    path = config_path or os.environ.get("BAOSERVER_CONFIG") or DEFAULT_CONFIG_PATH
+    path = os.path.abspath(os.path.expanduser(path))
+    data: dict[str, Any] = {}
+    if os.path.exists(path):
+        with open(path, "rb") as f:
+            data = tomllib.load(f)
+        base_dir = os.path.dirname(path)
+    else:
+        if require_config:
+            raise ConfigError(f"config file not found: {path}")
+        base_dir = os.getcwd()
+
+    cfg = BaoConfig(config_path=path if os.path.exists(path) else "", raw=data)
+
+    lsec = data.get("listen") or {}
+    if "mode" in lsec:
+        cfg.listen.mode = str(lsec["mode"]).strip()
+    if cfg.listen.mode not in ("mux", "direct", "roles"):
+        raise ConfigError(f"invalid listen.mode: {cfg.listen.mode!r}")
+    if "mux" in lsec:
+        cfg.listen.mux = str(lsec["mux"]).strip()
+    if "direct" in lsec:
+        cfg.listen.direct = [str(x).strip() for x in lsec["direct"]]
+    if "base_port" in lsec:
+        cfg.listen.base_port = int(lsec["base_port"])
+    if "bind" in lsec:
+        cfg.listen.bind = str(lsec["bind"]).strip()
+    if "h2_sni" in lsec:
+        cfg.listen.h2_sni = [str(x).strip().lower() for x in lsec["h2_sni"]]
+
+    tsec = data.get("tls") or {}
+    if tsec.get("cert_file"):
+        cfg.tls.cert_file = _resolve_path(base_dir, str(tsec["cert_file"]))
+    if tsec.get("key_file"):
+        cfg.tls.key_file = _resolve_path(base_dir, str(tsec["key_file"]))
+
+    msec = data.get("media") or {}
+    if msec.get("host"):
+        cfg.media.host = str(msec["host"]).strip()
+    if msec.get("dir"):
+        cfg.media.dir = _resolve_path(base_dir, str(msec["dir"]))
+
+    dsec = data.get("device") or {}
+    if dsec.get("default_id"):
+        cfg.device.default_id = str(dsec["default_id"]).strip()
+    if dsec.get("locale"):
+        cfg.device.locale = str(dsec["locale"]).strip()
+
+    sttsec = data.get("stt") or {}
+    if sttsec.get("provider"):
+        cfg.stt.provider = str(sttsec["provider"]).strip()
+    if "canned_fallback" in sttsec:
+        cfg.stt.canned_fallback = bool(sttsec["canned_fallback"])
+
+    ttssec = data.get("tts") or {}
+    if ttssec.get("provider"):
+        cfg.tts.provider = str(ttssec["provider"]).strip()
+    if ttssec.get("speed") is not None:
+        cfg.tts.speed = float(ttssec["speed"])
+
+    asec = data.get("agent") or {}
+    if asec.get("adapter"):
+        cfg.agent.adapter = str(asec["adapter"]).strip()
+    if asec.get("rules_file"):
+        cfg.agent.rules_file = _resolve_path(base_dir, str(asec["rules_file"]))
+    if asec.get("hook_url"):
+        cfg.agent.hook_url = str(asec["hook_url"]).strip()
+    if "deadline_ms" in asec:
+        cfg.agent.deadline_ms = int(asec["deadline_ms"])
+    if "session_idle_s" in asec:
+        cfg.agent.session_idle_s = int(asec["session_idle_s"])
+
+    logsec = data.get("log") or {}
+    if "dir" in logsec:
+        cfg.log.dir = _resolve_path(base_dir, str(logsec["dir"])) if logsec["dir"] else ""
+    if logsec.get("file"):
+        cfg.log.file = _resolve_path(base_dir, str(logsec["file"]))
+    if "scrub" in logsec:
+        cfg.log.scrub = bool(logsec["scrub"])
+    if "transcripts" in logsec:
+        cfg.log.transcripts = bool(logsec["transcripts"])
+    if logsec.get("raw_dir"):
+        cfg.log.raw_dir = _resolve_path(base_dir, str(logsec["raw_dir"]))
+
+    hsec = data.get("health") or {}
+    if "enabled" in hsec:
+        cfg.health.enabled = bool(hsec["enabled"])
+    if hsec.get("bind"):
+        cfg.health.bind = str(hsec["bind"]).strip()
+    if "port" in hsec:
+        cfg.health.port = int(hsec["port"])
+    if "probe_interval_s" in hsec:
+        cfg.health.probe_interval_s = int(hsec["probe_interval_s"])
+    if "probe_max_age_s" in hsec:
+        cfg.health.probe_max_age_s = int(hsec["probe_max_age_s"])
+    if "cert_warn_days" in hsec:
+        cfg.health.cert_warn_days = int(hsec["cert_warn_days"])
+
+    # Load and permission-check secrets.env
+    sec_cfg = data.get("secrets") or {}
+    explicit_env = sec_cfg.get("env_file")
+    if explicit_env:
+        env_path = _resolve_path(base_dir, str(explicit_env))
+        cfg.secrets = load_secrets_env(env_path, required=True)
+    else:
+        default_env = os.path.join(base_dir, "secrets.env")
+        if os.path.exists(default_env):
+            cfg.secrets = load_secrets_env(default_env, required=True)
+
+    # Permission-check any configured *_file secret paths
+    for key_name, raw_val in _walk_secret_files(data):
+        resolved = _resolve_path(base_dir, raw_val)
+        required_here = key_name == "tls.key_file" or key_name.startswith(f"agent.{cfg.agent.adapter}.")
+        check_secret_file(resolved, required=required_here)
+        if os.path.exists(resolved):
+            cfg.secret_files[key_name] = resolved
+
+    return cfg
