@@ -29,12 +29,14 @@ from baoserver.core.config import (
     check_secret_file,
 )
 from baoserver.core.mapper import FREEFORM_DOMAIN, FREEFORM_INTENT
+from baoserver.core.media_queue import MediaQueueManager
 from baoserver.core.turns import (
     CommandAction,
     MAX_SPEAK_TEXT_CHARS,
     TurnReply,
     TurnRequest,
 )
+from baoserver.providers.media.ytlite import YtliteClient, YtliteError
 from baoserver.providers.vertex_transport import (
     ALLOWED_LOCATIONS,
     DEFAULT_AUTH_MODE,
@@ -76,6 +78,10 @@ DEFAULT_SYSTEM_PROMPT_NO_WEATHER = (
     + "控制音量、藍牙或播放時必須呼叫對應裝置工具。"
     + "除非使用者明確要求調整音量、藍牙或播放，嚴禁呼叫 set_volume、adjust_volume、set_mute、bluetooth_control 或 media_control。"
     + "嚴禁假裝已執行不支援的裝置操作（例如鬧鐘、計時器、提醒事項、智慧家電控制），請誠實告訴使用者目前尚不支援該功能。"
+)
+YTLITE_PROMPT_INSTRUCTION = (
+    "只有在使用者明確要求播放歌曲、音樂、Podcast、有聲書或音訊節目時才可呼叫 play_audio_program 工具；"
+    "一般知識問答、閒聊或非點播請求嚴禁呼叫 play_audio_program。"
 )
 
 TAIPEI_TZ = ZoneInfo("Asia/Taipei")
@@ -192,6 +198,24 @@ END_CONVERSATION_DECLARATION: dict[str, Any] = {
     "parameters": {
         "type": "object",
         "properties": {},
+    },
+}
+
+PLAY_AUDIO_PROGRAM_DECLARATION: dict[str, Any] = {
+    "name": "play_audio_program",
+    "description": (
+        "搜尋並播放歌曲、音樂、Podcast 或音訊節目。"
+        "僅在使用者明確要求播放特定歌曲、音樂、節目、Podcast 或音訊內容時呼叫；一般問答嚴禁呼叫。"
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "query": {
+                "type": "string",
+                "description": "要搜尋並播放的歌曲名稱、歌手或節目關鍵字",
+            }
+        },
+        "required": ["query"],
     },
 }
 
@@ -472,6 +496,9 @@ class LlmDirectAgent(BaseAgent):
         rules_engine: RuleTableHook | None = None,
         rules_path: str = DEFAULT_RULES_PATH,
         media_base: str = "",
+        ytlite_client: YtliteClient | None = None,
+        media_queue: MediaQueueManager | None = None,
+        ytlite_public_base_url: str = "http://192.168.50.12",
     ):
         norm_api = (api or "").strip().lower()
         if norm_api not in ALLOWED_APIS:
@@ -585,6 +612,10 @@ class LlmDirectAgent(BaseAgent):
             rules_path=rules_path,
             media_base=media_base,
         )
+        self._ytlite_client = ytlite_client
+        self._media_queue = media_queue
+        self.ytlite_public_base_url = (ytlite_public_base_url or "http://192.168.50.12").strip().rstrip("/")
+        self.ytlite_enabled = ytlite_client is not None and media_queue is not None
 
     @property
     def rules_engine(self) -> RuleTableHook:
@@ -655,6 +686,59 @@ class LlmDirectAgent(BaseAgent):
             raise AgentError(f"weather_{e.code}", str(e), adapter=self.name) from e
         return res.to_dict()
 
+    def _execute_play_audio_program(self, args: dict[str, Any], *, device_id: str) -> TurnReply:
+        if not self.ytlite_enabled or self._ytlite_client is None or self._media_queue is None:
+            return TurnReply(
+                speak_text="抱歉，音樂串流服務目前未啟用。",
+                commands=[],
+                session="end_session",
+                domain=FREEFORM_DOMAIN,
+                intent=FREEFORM_INTENT,
+            )
+        query = str(args.get("query") or "").strip()
+        if not query:
+            return TurnReply(
+                speak_text="請告訴我想播放的歌曲或節目名稱。",
+                commands=[],
+                session="end_session",
+                domain=FREEFORM_DOMAIN,
+                intent=FREEFORM_INTENT,
+            )
+        try:
+            tracks = self._ytlite_client.search(query)
+        except YtliteError as exc:
+            if exc.code == "live_only":
+                spoken = f"抱歉，目前「{query}」只有直播串流，暫時不支援播放。"
+            else:
+                spoken = "抱歉，音樂串流服務暫時無法使用，請稍後再試。"
+            return TurnReply(
+                speak_text=spoken,
+                commands=[],
+                session="end_session",
+                domain=FREEFORM_DOMAIN,
+                intent=FREEFORM_INTENT,
+            )
+        if not tracks:
+            return TurnReply(
+                speak_text=f"抱歉，找不到「{query}」相關的歌曲或節目。",
+                commands=[],
+                session="end_session",
+                domain=FREEFORM_DOMAIN,
+                intent=FREEFORM_INTENT,
+            )
+        track, token, has_next = self._media_queue.set_queue(device_id, tracks)
+        audio_url = f"{self.ytlite_public_base_url}/ainirobot/yt/{token}.m4a"
+        spoken = _clean_spoken_text(f"為您播放{track.title}") or "為您播放音樂"
+        return TurnReply(
+            speak_text=spoken,
+            commands=[],
+            session="end_session",
+            audio_url=audio_url,
+            domain="music",
+            intent="play_audio",
+            has_next=has_next,
+        )
+
     def _resolve_turn_policy(self, request: TurnRequest) -> Any:
         return getattr(request, "_runtime_policy", None)
 
@@ -665,7 +749,10 @@ class LlmDirectAgent(BaseAgent):
             override = policy.system_prompt.strip()
             if override:
                 base_prompt = override
-        parts = [base_prompt, _format_taipei_clock_context(self._now_fn())]
+        parts = [base_prompt]
+        if self.ytlite_enabled and "play_audio_program" not in base_prompt:
+            parts.append(YTLITE_PROMPT_INSTRUCTION)
+        parts.append(_format_taipei_clock_context(self._now_fn()))
         if policy is not None and getattr(policy, "default_county", ""):
             parts.append(f"預設查詢天氣縣市：{policy.default_county}（若使用者未指定縣市，請使用此縣市）")
         if request.device.locale:
@@ -711,12 +798,17 @@ class LlmDirectAgent(BaseAgent):
         return content, texts, calls
 
     def _vertex_function_declarations(self) -> list[dict[str, Any]]:
-        if self.weather_enabled:
-            return list(VERTEX_FUNCTION_DECLARATIONS)
-        return [d for d in VERTEX_FUNCTION_DECLARATIONS if d.get("name") != "get_weather"]
+        decls = (
+            list(VERTEX_FUNCTION_DECLARATIONS)
+            if self.weather_enabled
+            else [d for d in VERTEX_FUNCTION_DECLARATIONS if d.get("name") != "get_weather"]
+        )
+        if self.ytlite_enabled:
+            decls.append(PLAY_AUDIO_PROGRAM_DECLARATION)
+        return decls
 
     def _openai_tool_definitions(self) -> list[dict[str, Any]]:
-        if self.weather_enabled:
+        if self.weather_enabled and not self.ytlite_enabled:
             return OPENAI_TOOL_DEFINITIONS
         return [{"type": "function", "function": d} for d in self._vertex_function_declarations()]
 
@@ -780,6 +872,8 @@ class LlmDirectAgent(BaseAgent):
         for fc in calls1:
             cname = fc["name"]
             cargs = fc["args"]
+            if cname == "play_audio_program":
+                return self._execute_play_audio_program(cargs, device_id=request.device.id)
             if cname == "get_weather":
                 needs_followup = True
                 wdata = self._execute_get_weather(cargs, default_county=default_county)
@@ -1000,6 +1094,8 @@ class LlmDirectAgent(BaseAgent):
             else:
                 raise AgentError("invalid_tool_args", f"unexpected tool args type: {type(raw_args).__name__}", adapter=self.name)
             tc_id = str(tc.get("id") or f"call_{idx}")
+            if cname == "play_audio_program":
+                return self._execute_play_audio_program(cargs, device_id=request.device.id)
             if cname == "get_weather":
                 needs_followup = True
                 wdata = self._execute_get_weather(cargs, default_county=default_county)
@@ -1099,7 +1195,9 @@ __all__ = [
     "LlmDirectAgent",
     "MEDIA_CONTROL_DECLARATION",
     "OPENAI_TOOL_DEFINITIONS",
+    "PLAY_AUDIO_PROGRAM_DECLARATION",
     "SET_MUTE_DECLARATION",
     "SET_VOLUME_DECLARATION",
     "VERTEX_FUNCTION_DECLARATIONS",
+    "YTLITE_PROMPT_INSTRUCTION",
 ]

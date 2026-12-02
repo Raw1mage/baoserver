@@ -285,6 +285,17 @@ class PortalConfig:
 
 
 @dataclass
+class YtliteConfig:
+    enabled: bool = False
+    base_url: str = "http://192.168.50.41:1214"
+    token_file: str = ""
+    public_base_url: str = "http://192.168.50.12"
+    timeout_s: float = 10.0
+    search_limit: int = 5
+    queue_ttl_s: int = 7200
+
+
+@dataclass
 class BaoConfig:
     config_path: str = ""
     listen: ListenConfig = field(default_factory=ListenConfig)
@@ -301,6 +312,7 @@ class BaoConfig:
     log: LogConfig = field(default_factory=LogConfig)
     health: HealthConfig = field(default_factory=HealthConfig)
     portal: PortalConfig = field(default_factory=PortalConfig)
+    ytlite: YtliteConfig = field(default_factory=YtliteConfig)
     secrets: dict[str, str] = field(default_factory=dict, repr=False)
     secret_files: dict[str, str] = field(default_factory=dict)
     raw: dict[str, Any] = field(default_factory=dict)
@@ -573,6 +585,29 @@ def load_config(config_path: str | None = None, *, require_config: bool = True) 
     if psec.get("tls_key_file"):
         cfg.portal.tls_key_file = _resolve_path(base_dir, str(psec["tls_key_file"]))
 
+    ysec = data.get("ytlite") or {}
+    if "enabled" in ysec:
+        cfg.ytlite.enabled = bool(ysec["enabled"])
+    if "base_url" in ysec and ysec["base_url"] is not None:
+        cfg.ytlite.base_url = str(ysec["base_url"]).strip().rstrip("/")
+    if "token_file" in ysec and ysec["token_file"] is not None:
+        raw_ytok = str(ysec["token_file"]).strip()
+        cfg.ytlite.token_file = _resolve_path(base_dir, raw_ytok) if raw_ytok else ""
+    if "public_base_url" in ysec and ysec["public_base_url"] is not None:
+        cfg.ytlite.public_base_url = str(ysec["public_base_url"]).strip().rstrip("/")
+    if "timeout_s" in ysec and ysec["timeout_s"] is not None:
+        cfg.ytlite.timeout_s = float(ysec["timeout_s"])
+        if cfg.ytlite.timeout_s <= 0:
+            raise ConfigError(f"invalid ytlite.timeout_s: {cfg.ytlite.timeout_s}")
+    if "search_limit" in ysec and ysec["search_limit"] is not None:
+        cfg.ytlite.search_limit = int(ysec["search_limit"])
+        if cfg.ytlite.search_limit < 1:
+            raise ConfigError(f"invalid ytlite.search_limit: {cfg.ytlite.search_limit}")
+    if "queue_ttl_s" in ysec and ysec["queue_ttl_s"] is not None:
+        cfg.ytlite.queue_ttl_s = int(ysec["queue_ttl_s"])
+        if cfg.ytlite.queue_ttl_s < 1:
+            raise ConfigError(f"invalid ytlite.queue_ttl_s: {cfg.ytlite.queue_ttl_s}")
+
     # Load and permission-check secrets.env
     sec_cfg = data.get("secrets") or {}
     explicit_env = sec_cfg.get("env_file")
@@ -590,10 +625,15 @@ def load_config(config_path: str | None = None, *, require_config: bool = True) 
         required_here = (
             key_name == "tls.key_file"
             or (key_name == "portal.tls_key_file" and cfg.portal.enabled)
+            or (key_name == "ytlite.token_file" and cfg.ytlite.enabled)
             or key_name.startswith(f"agent.{cfg.agent.adapter}.")
         )
         check_secret_file(resolved, required=required_here)
         if os.path.exists(resolved):
             cfg.secret_files[key_name] = resolved
+
+    if cfg.ytlite.enabled:
+        resolved_ytok = check_secret_file(cfg.ytlite.token_file, required=True)
+        cfg.secret_files["ytlite.token_file"] = resolved_ytok
 
     return cfg

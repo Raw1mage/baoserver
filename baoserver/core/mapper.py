@@ -110,6 +110,7 @@ def legacy_dict_to_turn_reply(reply: dict[str, Any]) -> TurnReply:
             audio_url=reply.get("audio_url"),
             domain=dom or "music",
             intent=intent.strip() or "play_audio",
+            has_next=bool(reply.get("has_next", False)),
         )
     if kind == "speak":
         return TurnReply(
@@ -183,6 +184,8 @@ class ReplyMapper:
                 "text": tr.speak_text,
                 "needHistoryReport": False,
             }
+            if tr.has_next:
+                ip["data"] = {"next": True}
             return MappedProtocol(intent_protocol=ip, reply_kind="play")
 
         if tr.speak_text:
@@ -226,13 +229,16 @@ def turn_reply_to_legacy_dict(reply: TurnReply) -> dict[str, Any]:
             "text": reply.speak_text,
         }
     if reply.audio_url:
-        return {
+        out = {
             "kind": "play",
             "audio_url": reply.audio_url,
             "text": reply.speak_text,
             "domain": (reply.domain or "").strip() or "music",
             "intent": (reply.intent or "").strip() or "play_audio",
         }
+        if reply.has_next:
+            out["has_next"] = True
+        return out
     if reply.speak_text:
         return {
             "kind": "speak",

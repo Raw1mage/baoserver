@@ -30,12 +30,14 @@ from baoserver.core.config import (
 )
 from baoserver.core.conversation import ConversationManager
 from baoserver.core.mapper import DEFAULT_MAPPER
+from baoserver.core.media_queue import MediaQueueManager
 from baoserver.core.turns import TurnStore
 from baoserver.edge import h2asr, h2tts, http1, mux, nlu, stubs  # noqa: F401 (registers routes)
 from baoserver.edge.http1 import JsonlLog, Response, json_resp, route
 from baoserver.ops.health import HealthTracker, serve_health
 from baoserver.portal.runtime import PortalRuntime
 from baoserver.portal.web_app import serve_portal
+from baoserver.providers.media.ytlite import YtliteClient, YtliteError
 from baoserver.providers.speech import LocalSpeechBackend
 from baoserver.providers.tts import build_tts_provider
 
@@ -46,6 +48,63 @@ MIME = {
     ".m4a": "audio/mp4",
 }
 MEDIA_DIR = DEFAULT_MEDIA_DIR
+YTLITE_CLIENT: YtliteClient | None = None
+MEDIA_QUEUE: MediaQueueManager | None = None
+
+
+@route("media", "GET", r"/ainirobot/yt/[A-Za-z0-9_-]+\.m4a")
+def ytlite_media_proxy(req):
+    if YTLITE_CLIENT is None or MEDIA_QUEUE is None:
+        return json_resp({"code": "503", "desc": "ytlite media proxy disabled"}, 503)
+    token = req.path[len("/ainirobot/yt/") : -len(".m4a")]
+    video_id = MEDIA_QUEUE.resolve_token(token)
+    if not video_id:
+        return json_resp({"code": "404", "desc": "media token not found or expired"}, 404)
+    rng = req.headers.get("Range", "")
+    req.note["range"] = rng or None
+    try:
+        stream = YTLITE_CLIENT.open_audio_stream(
+            video_id,
+            method=req.method,
+            range_header=rng or None,
+        )
+    except YtliteError as exc:
+        status = exc.http_status or 502
+        return json_resp({"code": str(status), "error": exc.code, "desc": exc.message}, status)
+
+    hdrs = stream.response_headers()
+    if stream.status not in (200, 206):
+        try:
+            err_body = b"" if req.method == "HEAD" else stream._resp.read(65536)
+        finally:
+            stream.close()
+        return Response(
+            stream.status,
+            err_body,
+            stream.content_type,
+            hdrs,
+            content_length=stream.content_length if req.method == "HEAD" else None,
+        )
+
+    if req.method == "HEAD":
+        stream.close()
+        return Response(
+            stream.status,
+            b"",
+            stream.content_type,
+            hdrs,
+            content_length=stream.content_length,
+        )
+
+    return Response(
+        stream.status,
+        b"",
+        stream.content_type,
+        hdrs,
+        stream=stream.iter_chunks(),
+        content_length=stream.content_length,
+        on_close=stream.close,
+    )
 
 
 @route("media", "GET", r"/ainirobot/[A-Za-z0-9._-]+")
@@ -157,7 +216,7 @@ def _load_effective_config(args) -> BaoConfig:
 
 
 def start_server(cfg: BaoConfig):
-    global MEDIA_DIR
+    global MEDIA_DIR, YTLITE_CLIENT, MEDIA_QUEUE
     MEDIA_DIR = cfg.media.dir
 
     with open(DEFAULT_PORTS_PATH, encoding="utf-8") as f:
@@ -178,9 +237,31 @@ def start_server(cfg: BaoConfig):
     else:
         media_base = f"http://{cfg.media.host}/ainirobot"
 
+    ytlite_client = None
+    media_queue = None
+    ytlite_public_base = (cfg.ytlite.public_base_url or "").strip().rstrip("/")
+    if not ytlite_public_base:
+        ytlite_public_base = f"http://{cfg.media.host}:{role_ports['media']}" if cfg.listen.mode == "roles" else f"http://{cfg.media.host}"
+    if cfg.ytlite.enabled:
+        ytlite_client = YtliteClient(
+            base_url=cfg.ytlite.base_url,
+            token_file=cfg.ytlite.token_file,
+            timeout_s=cfg.ytlite.timeout_s,
+            search_limit=cfg.ytlite.search_limit,
+        )
+        media_queue = MediaQueueManager(ttl_s=float(cfg.ytlite.queue_ttl_s))
+    YTLITE_CLIENT = ytlite_client
+    MEDIA_QUEUE = media_queue
+
     rules_path = cfg.agent.rules_file or DEFAULT_RULES_PATH
     rt = RuleTableHook(path=rules_path, media_base=media_base)
-    agent = build_agent(cfg, rules_engine=rt, media_base=media_base)
+    agent = build_agent(
+        cfg,
+        rules_engine=rt,
+        media_base=media_base,
+        ytlite_client=ytlite_client,
+        media_queue=media_queue,
+    )
     turn_store = TurnStore(
         ttl_s=cfg.agent.turn_ttl_s,
         max_entries=cfg.agent.turn_max_entries,
@@ -202,6 +283,8 @@ def start_server(cfg: BaoConfig):
         deadline_ms=conversation.compute_deadline_ms(),
         device_id=cfg.device.default_id,
         locale=cfg.device.locale,
+        media_queue=media_queue,
+        ytlite_public_base_url=ytlite_public_base,
     )
 
     backend = LocalSpeechBackend(

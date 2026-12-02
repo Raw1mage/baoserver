@@ -133,17 +133,24 @@ class Response:
         body=b"",
         ctype="application/json; charset=utf-8",
         headers=None,
+        stream=None,
+        content_length=None,
+        on_close=None,
     ):
-        if isinstance(body, (dict, list)):
-            body = json.dumps(body, ensure_ascii=False).encode("utf-8")
-        elif isinstance(body, str):
-            body = body.encode("utf-8")
+        if stream is None:
+            if isinstance(body, (dict, list)):
+                body = json.dumps(body, ensure_ascii=False).encode("utf-8")
+            elif isinstance(body, str):
+                body = body.encode("utf-8")
         self.status, self.body, self.ctype, self.headers = (
             status,
             body,
             ctype,
             headers or {},
         )
+        self.stream = stream
+        self.content_length = content_length
+        self.on_close = on_close
 
 
 def json_resp(obj, status=200):
@@ -192,16 +199,41 @@ class Handler(BaseHTTPRequestHandler):
                 break
         if resp is None:
             resp = json_resp({"code": "404", "desc": "replica: no route"}, 404)
-        self.send_response(resp.status)
-        self.send_header("Content-Type", resp.ctype)
-        self.send_header("Content-Length", str(len(resp.body)))
-        for k, v in resp.headers.items():
-            self.send_header(k, v)
-        self.end_headers()
-        if method != "HEAD":
-            self.wfile.write(resp.body)
+        sent_bytes = 0
+        try:
+            self.send_response(resp.status)
+            self.send_header("Content-Type", resp.ctype)
+            cl = resp.content_length
+            if cl is None and resp.stream is None:
+                cl = len(resp.body)
+            if cl is not None:
+                self.send_header("Content-Length", str(cl))
+            elif method != "HEAD":
+                self.send_header("Connection", "close")
+                self.close_connection = True
+            for k, v in resp.headers.items():
+                self.send_header(k, v)
+            self.end_headers()
+            if method != "HEAD":
+                if resp.stream is not None:
+                    try:
+                        for chunk in resp.stream:
+                            if chunk:
+                                self.wfile.write(chunk)
+                                sent_bytes += len(chunk)
+                    except (BrokenPipeError, ConnectionResetError):
+                        pass
+                else:
+                    self.wfile.write(resp.body)
+                    sent_bytes = len(resp.body)
+        finally:
+            if resp.on_close is not None:
+                try:
+                    resp.on_close()
+                except Exception:
+                    pass
         rb = None
-        if resp.ctype.startswith("application/json"):
+        if resp.stream is None and resp.ctype.startswith("application/json"):
             try:
                 rb = shape(json.loads(resp.body))
             except Exception:
@@ -217,7 +249,7 @@ class Handler(BaseHTTPRequestHandler):
                 "form_keys": sorted(form),
                 "req_bytes": len(body),
                 "status": resp.status,
-                "resp_bytes": len(resp.body),
+                "resp_bytes": sent_bytes if resp.stream is not None else len(resp.body),
                 "resp_shape": rb,
                 **req.note,
             }

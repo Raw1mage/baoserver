@@ -289,6 +289,7 @@ class TurnReply:
     audio_url: str | None = None
     domain: str = ""
     intent: str = ""
+    has_next: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.speak_text, str):
@@ -313,6 +314,7 @@ class TurnReply:
                 self.audio_url = None
             else:
                 self.audio_url = self.audio_url.strip()
+        self.has_next = bool(self.has_next)
 
     @property
     def is_empty(self) -> bool:
@@ -326,6 +328,8 @@ class TurnReply:
         }
         if self.audio_url is not None:
             out["audio_url"] = self.audio_url
+        if self.has_next:
+            out["has_next"] = True
         return out
 
     @classmethod
@@ -344,6 +348,7 @@ class TurnReply:
             audio_url=data.get("audio_url"),
             domain=str(data.get("domain") or ""),
             intent=str(data.get("intent") or ""),
+            has_next=bool(data.get("has_next", False)),
         )
 
 

@@ -15,6 +15,7 @@ from baoserver.core.mapper import (
     FREEFORM_INTENT,
     ReplyMapper,
 )
+from baoserver.core.media_queue import MediaQueueManager
 from baoserver.core.rules import parse_device_command, parse_volume_command
 from baoserver.core.turns import TurnReply, TurnRequest, TurnStore
 from baoserver.edge import http1, stubs
@@ -30,11 +31,21 @@ AGENT_DEADLINE_MS: int = 4500
 DEVICE_ID: str = "bao-01"
 DEVICE_LOCALE: str = "zh-TW"
 PORTAL: Any = None
+MEDIA_QUEUE: MediaQueueManager | None = None
+YTLITE_PUBLIC_BASE_URL: str = "http://192.168.50.12"
 HOLD_LINE_TEXT = DEFAULT_FILLER_TEXT
 PROVIDER_ERROR_LINE_TEXT = "語音服務暫時有問題"
 _FALLBACK_TURN_STORE = TurnStore()
 
 LABEL_RX = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,40}$")
+_QUEUE_EDGE_STRIP_RX = re.compile(r"^[\s,，.。!！?？、~～]+|[\s,，.。!！?？、~～]+$")
+_QUEUE_NEXT_RX = re.compile(
+    r"^(?:请|請|帮我|幫我|麻煩|麻烦)?(?:播放|听|聽|跳到|切到|换|換)?下一(?:首|曲|[个個])(?:歌|曲|[节節]目)?$|"
+    r"^(?:请|請|帮我|幫我|麻煩|麻烦)?(?:切歌|换一?首歌?|換一?首歌?)$"
+)
+_QUEUE_PREV_RX = re.compile(
+    r"^(?:请|請|帮我|幫我|麻煩|麻烦)?(?:播放|听|聽|回到|跳到|切到|换|換)?(?:上一(?:首|曲|[个個])(?:歌|曲|[节節]目)?|前一首(?:歌)?)$"
+)
 
 
 class AgentHookBridge:
@@ -116,13 +127,18 @@ def configure(
     device_id: str = "bao-01",
     locale: str = "zh-TW",
     portal: Any = None,
+    media_queue: MediaQueueManager | None = None,
+    ytlite_public_base_url: str = "http://192.168.50.12",
 ) -> None:
     global HOOK, AGENT, TURN_STORE, CONVERSATION, MAPPER, AGENT_DEADLINE_MS, DEVICE_ID, DEVICE_LOCALE, PORTAL
+    global MEDIA_QUEUE, YTLITE_PUBLIC_BASE_URL
     AGENT = agent
     TURN_STORE = turn_store
     CONVERSATION = conversation
     MAPPER = mapper or DEFAULT_MAPPER
     PORTAL = portal
+    MEDIA_QUEUE = media_queue
+    YTLITE_PUBLIC_BASE_URL = (ytlite_public_base_url or "http://192.168.50.12").strip().rstrip("/")
     if hook is not None:
         HOOK = hook
     elif agent is not None:
@@ -166,6 +182,68 @@ def _coerce_turn_reply(answer: Any) -> TurnReply:
     )
 
 
+def _is_auto_next_intent(intent_raw: str) -> bool:
+    if not intent_raw or "auto_next" not in intent_raw:
+        return False
+    try:
+        parsed = json.loads(intent_raw)
+    except Exception:
+        return False
+    if isinstance(parsed, list):
+        return any(isinstance(item, dict) and item.get("intent") == "auto_next" for item in parsed)
+    if isinstance(parsed, dict):
+        return parsed.get("intent") == "auto_next"
+    return False
+
+
+def _match_queue_nav(text: str) -> str | None:
+    clean = _QUEUE_EDGE_STRIP_RX.sub("", (text or "").strip())
+    if not clean:
+        return None
+    if _QUEUE_NEXT_RX.match(clean):
+        return "next"
+    if _QUEUE_PREV_RX.match(clean):
+        return "previous"
+    return None
+
+
+def _queue_nav_reply(device_id: str, action: str) -> TurnReply | None:
+    if MEDIA_QUEUE is None or not MEDIA_QUEUE.has_active_queue(device_id):
+        return None
+    if action == "next":
+        res = MEDIA_QUEUE.next_track(device_id)
+        if res is None:
+            return TurnReply(
+                speak_text="已經是最後一首了",
+                commands=[],
+                session="end_session",
+                domain=FREEFORM_DOMAIN,
+                intent=FREEFORM_INTENT,
+            )
+    elif action == "previous":
+        res = MEDIA_QUEUE.prev_track(device_id)
+        if res is None:
+            return TurnReply(
+                speak_text="已經是第一首了",
+                commands=[],
+                session="end_session",
+                domain=FREEFORM_DOMAIN,
+                intent=FREEFORM_INTENT,
+            )
+    else:
+        return None
+    track, token, has_next = res
+    return TurnReply(
+        speak_text=f"為您播放{track.title}",
+        commands=[],
+        session="end_session",
+        audio_url=f"{YTLITE_PUBLIC_BASE_URL}/ainirobot/yt/{token}.m4a",
+        domain="music",
+        intent="play_audio",
+        has_next=has_next,
+    )
+
+
 def dispatch_turn(
     *,
     sid: str,
@@ -178,6 +256,7 @@ def dispatch_turn(
     deadline_ms: int | None = None,
     device_id: str | None = None,
     stt_ms: int = 0,
+    intent_raw: str = "",
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Run one turn through BaseAgent + TurnStore + ConversationManager + ReplyMapper."""
     eff_device_id = (device_id or DEVICE_ID).strip() or DEVICE_ID
@@ -216,6 +295,47 @@ def dispatch_turn(
         raise AgentError("not_initialized", "neither AGENT nor HOOK is configured")
 
     clean_text = text or ""
+    if not clean_text.strip() and _is_auto_next_intent(intent_raw) and MEDIA_QUEUE is not None:
+        nxt = MEDIA_QUEUE.next_track(eff_device_id)
+        if nxt is not None:
+            track, token, has_next = nxt
+            auto_reply = TurnReply(
+                speak_text=f"為您播放{track.title}",
+                commands=[],
+                session="end_session",
+                audio_url=f"{YTLITE_PUBLIC_BASE_URL}/ainirobot/yt/{token}.m4a",
+                domain="music",
+                intent="play_audio",
+                has_next=has_next,
+            )
+        else:
+            auto_reply = TurnReply(speak_text="", commands=[], session="end_session")
+        mapped = MAPPER.map_with_meta(auto_reply, sid=sid, transcript="")
+        meta = {
+            "reply_kind": mapped.reply_kind,
+            "command_intent": mapped.command_intent,
+            "dropped_commands": list(mapped.dropped_commands),
+            "turn_id": None,
+            "turn_status": "auto_next",
+            "agent_adapter": "media_queue",
+        }
+        return mapped.intent_protocol, meta
+
+    nav_action = _match_queue_nav(clean_text)
+    if nav_action is not None:
+        nav_reply = _queue_nav_reply(eff_device_id, nav_action)
+        if nav_reply is not None:
+            mapped = MAPPER.map_with_meta(nav_reply, sid=sid, transcript=clean_text)
+            meta = {
+                "reply_kind": mapped.reply_kind,
+                "command_intent": mapped.command_intent,
+                "dropped_commands": list(mapped.dropped_commands),
+                "turn_id": None,
+                "turn_status": "media_queue",
+                "agent_adapter": "media_queue",
+            }
+            return mapped.intent_protocol, meta
+
     t_turn_start = time.monotonic()
     policy = PORTAL.before_turn(device_id=eff_device_id, sid=sid) if PORTAL is not None else None
 
@@ -492,6 +612,7 @@ def intent_invoke(req):
             text=None if bi else text,
             business_intent=bi,
             device_id=devid,
+            intent_raw=intent_raw,
         )
     except AgentError as exc:
         req.note["reply_kind"] = "agent_error"

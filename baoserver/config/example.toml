@@ -116,3 +116,12 @@ legacy_single_device = true
 public_base_url = ""
 # tls_cert_file = ""
 # tls_key_file = ""
+
+[ytlite]
+enabled = false
+base_url = "http://192.168.50.41:1214"
+token_file = ""
+public_base_url = "http://192.168.50.12"
+timeout_s = 10.0
+search_limit = 5
+queue_ttl_s = 7200

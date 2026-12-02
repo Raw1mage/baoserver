@@ -9,6 +9,8 @@ from baoserver.agent.hook import RuleTableHook
 from baoserver.agent.llm_direct import LlmDirectAgent
 from baoserver.agent.tools.weather import CwaWeatherTool
 from baoserver.core.config import BaoConfig, DEFAULT_RULES_PATH
+from baoserver.core.media_queue import MediaQueueManager
+from baoserver.providers.media.ytlite import YtliteClient, YtliteError
 from baoserver.providers.vertex_transport import PINNED_GCP_PROJECT, VertexGenerateContentClient, VertexTransportError
 
 AGENT_ADAPTERS: dict[str, type[BaseAgent]] = {
@@ -24,6 +26,8 @@ def build_agent(
     rules_engine: RuleTableHook | None = None,
     *,
     media_base: str = "",
+    ytlite_client: YtliteClient | None = None,
+    media_queue: MediaQueueManager | None = None,
 ) -> BaseAgent:
     """Instantiate the configured agent adapter without any automatic fallback."""
     adapter = (cfg.agent.adapter or "").strip().lower()
@@ -72,6 +76,21 @@ def build_agent(
                 cache_ttl_s=cfg.weather.cache_ttl_s,
             )
             effective_weather_key_file = weather_key_file
+        eff_ytlite_client = ytlite_client
+        eff_media_queue = media_queue
+        if cfg.ytlite.enabled:
+            if eff_ytlite_client is None:
+                try:
+                    eff_ytlite_client = YtliteClient(
+                        base_url=cfg.ytlite.base_url,
+                        token_file=cfg.ytlite.token_file,
+                        timeout_s=cfg.ytlite.timeout_s,
+                        search_limit=cfg.ytlite.search_limit,
+                    )
+                except YtliteError as exc:
+                    raise AgentError(exc.code, str(exc), adapter="llm_direct") from exc
+            if eff_media_queue is None:
+                eff_media_queue = MediaQueueManager(ttl_s=float(cfg.ytlite.queue_ttl_s))
         return LlmDirectAgent(
             api=api,
             cmsgw_base_url=cfg.cmsgw.base_url,
@@ -98,6 +117,9 @@ def build_agent(
             openai_base_url=cfg.llm_direct.openai_base_url,
             openai_api_key_file=cfg.llm_direct.openai_api_key_file,
             openai_model=cfg.llm_direct.openai_model,
+            ytlite_client=eff_ytlite_client,
+            media_queue=eff_media_queue,
+            ytlite_public_base_url=cfg.ytlite.public_base_url,
         )
     raise AgentError(
         "unknown_adapter",
