@@ -1,0 +1,42 @@
+[
+  {
+    "title": "Zero-ADB 6-Digit Voice Pairing (user_id <-> devid)",
+    "participants": ["Speaker", "h2asr / nlu", "PairingService", "Portal UI", "SQLite WAL"],
+    "messages": [
+      {"from": "Speaker", "to": "h2asr / nlu", "label": "POST /streaming-asr (devid + transcript='配對')"},
+      {"from": "h2asr / nlu", "to": "PairingService", "label": "issue_voice_code(devid)"},
+      {"from": "PairingService", "to": "SQLite WAL", "label": "INSERT pairing_codes(code_hmac, expires_at=+300s)"},
+      {"from": "PairingService", "to": "Speaker", "label": "TTS Reply: 您的裝置配對碼是 X-X-X-X-X-X"},
+      {"from": "Portal UI", "to": "PairingService", "label": "POST /api/portal/pair/claim (session, X-CSRF-Token, code)"},
+      {"from": "PairingService", "to": "SQLite WAL", "label": "BEGIN IMMEDIATE: check TTL/attempts & owner_user_id IS NULL"},
+      {"from": "SQLite WAL", "to": "PairingService", "label": "COMMIT devices(owner_user_id=user_id)"},
+      {"from": "PairingService", "to": "Portal UI", "label": "200 OK {devid, status='bound'}"}
+    ]
+  },
+  {
+    "title": "D-13 Isolated Voice Turn & Privacy-Aware History",
+    "participants": ["Speaker", "nlu / devices", "QuotaGuard", "LLM / TTS Adapter", "HistoryStore"],
+    "messages": [
+      {"from": "Speaker", "to": "nlu / devices", "label": "Voice utterance with user_semantics.deviceid"},
+      {"from": "nlu / devices", "to": "QuotaGuard", "label": "resolve_provider_credentials(devid)"},
+      {"from": "QuotaGuard", "to": "nlu / devices", "label": "Fail-closed QUOTA_BYOK_REQUIRED if public tenant lacks key"},
+      {"from": "nlu / devices", "to": "LLM / TTS Adapter", "label": "Dispatch turn with decrypted BYOK key + EffectiveDevicePolicy"},
+      {"from": "LLM / TTS Adapter", "to": "Speaker", "label": "IntentProtocol + Synthesized Opus Audio"},
+      {"from": "nlu / devices", "to": "HistoryStore", "label": "log_turn(devid, user_id, metrics, save_history)"},
+      {"from": "HistoryStore", "to": "nlu / devices", "label": "Skip text insert if save_history=false; update telemetry"}
+    ]
+  },
+  {
+    "title": "Layer B Revival Wizard & Layer A Outbound Companion Control",
+    "participants": ["Client Browser", "Revival Wizard", "Factory Speaker", "CompanionHub", "AlarmScheduler"],
+    "messages": [
+      {"from": "Revival Wizard", "to": "Factory Speaker", "label": "LAN scan :9876 -> preflight & golden backup"},
+      {"from": "Revival Wizard", "to": "Factory Speaker", "label": "Install CA, /etc/hosts, oem-iptables, bao-companion + device_token"},
+      {"from": "Factory Speaker", "to": "CompanionHub", "label": "Outbound WSS /control/ws (Bearer device_token across home NAT)"},
+      {"from": "Client Browser", "to": "CompanionHub", "label": "POST /api/portal/devices/{devid}/tts-push (session + CSRF)"},
+      {"from": "AlarmScheduler", "to": "CompanionHub", "label": "Trigger persistent alarm frame at scheduled epoch"},
+      {"from": "CompanionHub", "to": "Factory Speaker", "label": "WSS frame {cmd:'tts_push'|'alarm_fire'|'volume_set'}"},
+      {"from": "Factory Speaker", "to": "CompanionHub", "label": "WSS ACK {cmd_id, status:'ok', rssi, ipv4_ok}"}
+    ]
+  }
+]

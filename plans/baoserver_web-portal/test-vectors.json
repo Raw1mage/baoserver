@@ -1,0 +1,125 @@
+[
+  {
+    "id": "TV-1",
+    "description": "Tenant IDOR guard blocks User B from reading or modifying User A's device history or settings",
+    "input": {
+      "actor_user_id": "usr-b",
+      "target_devid": "000000000000001",
+      "device_owner_user_id": "usr-a",
+      "method": "GET",
+      "path": "/api/portal/devices/000000000000001/history"
+    },
+    "expected": {
+      "http_status": 403,
+      "error_code": "PORTAL_TENANT_FORBIDDEN",
+      "rows_returned": 0
+    }
+  },
+  {
+    "id": "TV-2",
+    "description": "CSRF guard rejects state-changing POST/PATCH/DELETE without valid X-CSRF-Token header",
+    "input": {
+      "session_valid": true,
+      "csrf_header": "wrong-token",
+      "method": "DELETE",
+      "path": "/api/portal/devices/000000000000001/history"
+    },
+    "expected": {
+      "http_status": 403,
+      "error_code": "PORTAL_CSRF_INVALID",
+      "db_rows_deleted": 0
+    }
+  },
+  {
+    "id": "TV-3",
+    "description": "Zero-ADB 6-digit voice pairing binds unbound devid atomically within 5m TTL",
+    "input": {
+      "devid": "000000000000001",
+      "initial_owner": null,
+      "voice_utterance": "配對",
+      "claim_user_id": "usr-a",
+      "claim_delay_s": 42,
+      "submitted_code_matches": true
+    },
+    "expected": {
+      "tts_spoken_digits": 6,
+      "claim_http_status": 200,
+      "new_owner_user_id": "usr-a",
+      "challenge_consumed": true
+    }
+  },
+  {
+    "id": "TV-4",
+    "description": "Anti-hijack guard blocks User B from claiming an already-bound speaker via pairing code",
+    "input": {
+      "devid": "000000000000001",
+      "initial_owner": "usr-a",
+      "claim_user_id": "usr-b",
+      "submitted_code_matches": true
+    },
+    "expected": {
+      "claim_http_status": 409,
+      "error_code": "PAIR_DEVICE_ALREADY_OWNED",
+      "owner_unchanged": "usr-a"
+    }
+  },
+  {
+    "id": "TV-5",
+    "description": "D-13 quota isolation rejects public tenant without BYOK key and never calls host cmsgw",
+    "input": {
+      "user_id": "usr-public-1",
+      "host_quota_entitled": false,
+      "devid": "dev-pub-99",
+      "byok_credentials_count": 0
+    },
+    "expected": {
+      "error_code": "QUOTA_BYOK_REQUIRED",
+      "cmsgw_calls": 0,
+      "tts_prompt_guides_portal": true
+    }
+  },
+  {
+    "id": "TV-6",
+    "description": "History opt-out toggle (save_history=false) prevents transcript/reply persistence while updating telemetry",
+    "input": {
+      "devid": "000000000000001",
+      "save_history": false,
+      "transcript": "秘密測試問題",
+      "reply_text": "秘密回答"
+    },
+    "expected": {
+      "turn_history_rows_inserted": 0,
+      "telemetry_last_turn_updated": true
+    }
+  },
+  {
+    "id": "TV-7",
+    "description": "Layer A outbound Companion WSS delivers browser push TTS across residential NAT without ADB",
+    "input": {
+      "devid": "000000000000001",
+      "companion_wss_connected": true,
+      "adb_reachable": false,
+      "push_text": "該吃晚餐了"
+    },
+    "expected": {
+      "http_status": 200,
+      "frame_kind": "tts_push",
+      "companion_ack_status": "ok"
+    }
+  },
+  {
+    "id": "TV-8",
+    "description": "Layer B Revival Wizard rolls back fail-closed if post-write verify fails",
+    "input": {
+      "speaker_ip": "192.168.50.64",
+      "golden_backup_verified": true,
+      "post_write_policy_probe_ok": false
+    },
+    "expected": {
+      "outcome": "rolled_back",
+      "error_code": "WIZARD_VERIFY_FAILED",
+      "hosts_restored_to_golden": true,
+      "system_remounted_ro": true
+    }
+  }
+]

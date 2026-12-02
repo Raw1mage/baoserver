@@ -1,0 +1,140 @@
+{
+  "schemas": [
+    {
+      "name": "users",
+      "kind": "table",
+      "notes": "Multi-user portal accounts. SQLite WAL schema kept ANSI/PostgreSQL-portable.",
+      "fields": [
+        {"name": "user_id", "type": "TEXT PRIMARY KEY", "notes": "UUIDv4"},
+        {"name": "username", "type": "TEXT UNIQUE NOT NULL", "notes": "Case-normalized login handle"},
+        {"name": "password_hash", "type": "TEXT NOT NULL", "notes": "Argon2id or scrypt PHC string"},
+        {"name": "role", "type": "TEXT NOT NULL", "notes": "owner | member"},
+        {"name": "host_quota_entitled", "type": "INTEGER NOT NULL DEFAULT 0", "notes": "1 only for explicitly authorized host accounts (D-13)"},
+        {"name": "created_at", "type": "TEXT NOT NULL", "notes": "UTC ISO-8601"},
+        {"name": "disabled_at", "type": "TEXT NULL", "notes": "Soft-disable timestamp"}
+      ]
+    },
+    {
+      "name": "sessions",
+      "kind": "table",
+      "notes": "Server-backed browser sessions stored hashed.",
+      "fields": [
+        {"name": "session_id_hash", "type": "TEXT PRIMARY KEY", "notes": "SHA-256 of 256-bit HttpOnly cookie token"},
+        {"name": "user_id", "type": "TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE", "notes": "Session owner"},
+        {"name": "csrf_token", "type": "TEXT NOT NULL", "notes": "CSPRNG CSRF secret paired with session"},
+        {"name": "expires_at", "type": "TEXT NOT NULL", "notes": "UTC sliding/absolute expiry"},
+        {"name": "created_ip", "type": "TEXT NOT NULL", "notes": "Redacted/hashed or subnet telemetry"},
+        {"name": "revoked_at", "type": "TEXT NULL", "notes": "Explicit logout/rotation timestamp"}
+      ]
+    },
+    {
+      "name": "devices",
+      "kind": "table",
+      "notes": "Physical speaker registry keyed by hardware devid (replaces hardcoded DEVICE_ID='bao-01').",
+      "fields": [
+        {"name": "devid", "type": "TEXT PRIMARY KEY", "notes": "Hardware deviceid from h2asr user_semantics"},
+        {"name": "owner_user_id", "type": "TEXT NULL REFERENCES users(user_id)", "notes": "Bound tenant user_id; NULL means unclaimed"},
+        {"name": "nickname", "type": "TEXT NOT NULL DEFAULT ''", "notes": "Friendly room/device name"},
+        {"name": "companion_token_hash", "type": "TEXT NULL", "notes": "SHA-256 of per-device Companion WSS credential"},
+        {"name": "legacy_mode", "type": "INTEGER NOT NULL DEFAULT 0", "notes": "1 if auto-mapped host LAN device in Phase 1"},
+        {"name": "last_seen_at", "type": "TEXT NULL", "notes": "Last voice turn or WSS heartbeat UTC"},
+        {"name": "last_turn_at", "type": "TEXT NULL", "notes": "Last voice utterance UTC"},
+        {"name": "companion_online", "type": "INTEGER NOT NULL DEFAULT 0", "notes": "1 when outbound WSS channel is connected"},
+        {"name": "bound_at", "type": "TEXT NULL", "notes": "Timestamp of user_id binding"}
+      ]
+    },
+    {
+      "name": "pairing_codes",
+      "kind": "table",
+      "notes": "Short-lived 6-digit TTS voice pairing challenges.",
+      "fields": [
+        {"name": "challenge_id", "type": "TEXT PRIMARY KEY", "notes": "UUIDv4"},
+        {"name": "devid", "type": "TEXT NOT NULL", "notes": "Speaker claiming pairing"},
+        {"name": "code_hmac", "type": "TEXT NOT NULL", "notes": "HMAC-SHA256 of 6-digit code with portal master subkey"},
+        {"name": "attempts", "type": "INTEGER NOT NULL DEFAULT 0", "notes": "Claim attempts; locked at >=5"},
+        {"name": "expires_at", "type": "TEXT NOT NULL", "notes": "Now + 300s"},
+        {"name": "consumed_at", "type": "TEXT NULL", "notes": "Set atomically on bind"}
+      ]
+    },
+    {
+      "name": "device_settings",
+      "kind": "table",
+      "notes": "Per-device runtime configuration resolving without TOML restarts.",
+      "fields": [
+        {"name": "devid", "type": "TEXT PRIMARY KEY REFERENCES devices(devid) ON DELETE CASCADE", "notes": "Target speaker"},
+        {"name": "tts_provider", "type": "TEXT NOT NULL DEFAULT 'vertex_gemini'", "notes": "vertex_gemini | sherpa_local | openai_tts"},
+        {"name": "tts_voice", "type": "TEXT NOT NULL DEFAULT 'Kore'", "notes": "Voice preset"},
+        {"name": "tts_speed", "type": "REAL NOT NULL DEFAULT 1.0", "notes": "0.5..2.0"},
+        {"name": "llm_provider", "type": "TEXT NOT NULL DEFAULT 'vertex_gemini'", "notes": "vertex_gemini | gemini_ai_studio | openai_compat"},
+        {"name": "llm_model", "type": "TEXT NOT NULL DEFAULT 'gemini-3-flash-preview'", "notes": "Model identifier"},
+        {"name": "system_prompt", "type": "TEXT NOT NULL DEFAULT ''", "notes": "Custom persona prompt override"},
+        {"name": "default_county", "type": "TEXT NOT NULL DEFAULT '臺北市'", "notes": "Default weather location"},
+        {"name": "save_history", "type": "INTEGER NOT NULL DEFAULT 1", "notes": "0 = opt-out (do not persist transcript/reply)"},
+        {"name": "updated_at", "type": "TEXT NOT NULL", "notes": "UTC timestamp"}
+      ]
+    },
+    {
+      "name": "provider_credentials",
+      "kind": "table",
+      "notes": "Envelope-encrypted BYOK secrets (AES-256-GCM bound to /etc/baoserver/portal-master.key).",
+      "fields": [
+        {"name": "cred_id", "type": "TEXT PRIMARY KEY", "notes": "UUIDv4"},
+        {"name": "user_id", "type": "TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE", "notes": "Tenant owner"},
+        {"name": "provider_kind", "type": "TEXT NOT NULL", "notes": "gemini_api | openai_compat | anthropic"},
+        {"name": "label", "type": "TEXT NOT NULL", "notes": "User label"},
+        {"name": "base_url", "type": "TEXT NOT NULL DEFAULT ''", "notes": "Optional custom endpoint"},
+        {"name": "nonce_b64", "type": "TEXT NOT NULL", "notes": "12-byte GCM nonce"},
+        {"name": "ciphertext_b64", "type": "TEXT NOT NULL", "notes": "AES-256-GCM ciphertext + tag (AAD=user_id:provider_kind)"},
+        {"name": "key_hint", "type": "TEXT NOT NULL", "notes": "Masked last-4 hint for UI display"},
+        {"name": "updated_at", "type": "TEXT NOT NULL", "notes": "UTC timestamp"}
+      ]
+    },
+    {
+      "name": "turn_history",
+      "kind": "table",
+      "notes": "Tenant-scoped conversation transcript, reply, tool calls, and latencies.",
+      "fields": [
+        {"name": "turn_id", "type": "TEXT PRIMARY KEY", "notes": "Matches TurnStore turn_id"},
+        {"name": "user_id", "type": "TEXT NOT NULL", "notes": "Owner user_id at turn execution"},
+        {"name": "devid", "type": "TEXT NOT NULL", "notes": "Hardware deviceid"},
+        {"name": "sid", "type": "TEXT NOT NULL", "notes": "ASR/NLU session id"},
+        {"name": "transcript", "type": "TEXT NOT NULL", "notes": "User utterance"},
+        {"name": "reply_text", "type": "TEXT NOT NULL", "notes": "Assistant spoken reply"},
+        {"name": "domain", "type": "TEXT NOT NULL", "notes": "NLU domain"},
+        {"name": "intent", "type": "TEXT NOT NULL", "notes": "NLU intent"},
+        {"name": "tool_calls_json", "type": "TEXT NOT NULL DEFAULT '[]'", "notes": "Sanitized tool execution summary"},
+        {"name": "stt_ms", "type": "INTEGER NOT NULL DEFAULT 0", "notes": "STT latency ms"},
+        {"name": "llm_ms", "type": "INTEGER NOT NULL DEFAULT 0", "notes": "LLM latency ms"},
+        {"name": "tts_ms", "type": "INTEGER NOT NULL DEFAULT 0", "notes": "TTS synthesis ms"},
+        {"name": "total_ms", "type": "INTEGER NOT NULL DEFAULT 0", "notes": "End-to-end latency ms"},
+        {"name": "created_at", "type": "TEXT NOT NULL", "notes": "UTC timestamp"}
+      ]
+    },
+    {
+      "name": "alarms",
+      "kind": "table",
+      "notes": "Server-persisted alarms/timers pushed to speaker over Layer A Companion WSS.",
+      "fields": [
+        {"name": "alarm_id", "type": "TEXT PRIMARY KEY", "notes": "UUIDv4"},
+        {"name": "user_id", "type": "TEXT NOT NULL", "notes": "Tenant owner"},
+        {"name": "devid", "type": "TEXT NOT NULL", "notes": "Target speaker"},
+        {"name": "fire_at", "type": "TEXT NOT NULL", "notes": "Next trigger UTC ISO-8601"},
+        {"name": "label", "type": "TEXT NOT NULL", "notes": "Spoken reminder message"},
+        {"name": "rrule", "type": "TEXT NOT NULL DEFAULT ''", "notes": "Optional recurrence rule"},
+        {"name": "status", "type": "TEXT NOT NULL", "notes": "armed | fired | cancelled"}
+      ]
+    },
+    {
+      "name": "CompanionControlFrame",
+      "kind": "message",
+      "notes": "Bidirectional TLS WebSocket JSON frame between CompanionHub and bao-companion.",
+      "fields": [
+        {"name": "frame_id", "type": "string", "notes": "UUIDv4 correlation id"},
+        {"name": "devid", "type": "string", "notes": "Authenticated speaker hardware id"},
+        {"name": "kind", "type": "string", "notes": "tts_push | volume_set | bt_toggle | alarm_fire | heartbeat | ack | error"},
+        {"name": "payload", "type": "object", "notes": "Command arguments or status telemetry (audio_url, text, level, rssi, ipv4_only_ok)"},
+        {"name": "issued_at", "type": "string", "notes": "UTC ISO-8601 timestamp"}
+      ]
+    }
+  ]
+}

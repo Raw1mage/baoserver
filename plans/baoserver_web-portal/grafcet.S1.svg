@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="635" height="840" viewBox="14.00 0.00 31.73 42.00" role="img">
+<style>
+.step{fill:#fff;stroke:#111;stroke-width:.14}.step-inner{fill:none;stroke:#111;stroke-width:.08}
+.action{fill:#fff;stroke:#111;stroke-width:.14}.action-inner{fill:none;stroke:#111;stroke-width:.08}.gate{stroke:#111;stroke-width:.16}
+.edge{fill:none;stroke:#111;stroke-width:.05;stroke-linecap:round;stroke-linejoin:round}.edge-arrow{marker-end:url(#arrow)}
+.flyover-mask{stroke:#fff;stroke-width:.12;stroke-linecap:round}
+.flyover{fill:none;stroke:#111;stroke-width:.05;stroke-linecap:round}
+.junction{fill:#111;stroke:#111;stroke-width:0}.branch-junction{fill:#fff;stroke:#111;stroke-width:.08}
+.assoc{stroke:#111;stroke-width:.05}.label-leader{fill:none;stroke:#111;stroke-width:.03;stroke-linecap:round}.label{font:bold .7px 'DFKai-SB', '標楷體', 'Noto Serif CJK TC', 'Noto Sans CJK TC', 'Times New Roman', serif;text-anchor:middle;dominant-baseline:middle}
+.action-label{font:.55px 'DFKai-SB', '標楷體', 'Noto Serif CJK TC', 'Noto Sans CJK TC', 'Times New Roman', serif;text-anchor:middle;dominant-baseline:middle}.gate-label{font:italic .55px 'DFKai-SB', '標楷體', 'Noto Serif CJK TC', 'Noto Sans CJK TC', 'Times New Roman', serif;text-anchor:start;dominant-baseline:middle}.gate-label-left{font:italic .55px 'DFKai-SB', '標楷體', 'Noto Serif CJK TC', 'Noto Sans CJK TC', 'Times New Roman', serif;text-anchor:end;dominant-baseline:middle}
+.gate-id{font:.36px Arial, Helvetica, sans-serif;fill:#555;text-anchor:start;dominant-baseline:middle}.gate-id-left{text-anchor:end}
+.flying-tag{font:italic .55px 'DFKai-SB', '標楷體', 'Noto Serif CJK TC', 'Noto Sans CJK TC', 'Times New Roman', serif;text-anchor:start;dominant-baseline:middle}.flying-tag-left{text-anchor:end}
+</style>
+<defs><marker id="arrow" markerWidth="0.4" markerHeight="0.4" refX="0.36" refY="0.2" orient="auto" markerUnits="userSpaceOnUse"><path d="M 0 0 L 0.4 0.2 L 0 0.4 z" fill="#111"/></marker></defs>
+<rect x="14.00" y="0.00" width="31.73" height="42.00" fill="white"/>
+<path class="edge edge-arrow" data-edge-id="edge:S10O1G1I1" data-segment-ids="S10O1G1I1:1S" d="M 20.00 7.00 L 20.00 9.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:G1O1S11I1" data-segment-ids="G1O1S11I1:1S" d="M 20.00 9.00 L 20.00 15.00"/>
+<path class="edge" data-edge-id="edge:G1O2G4I1" data-segment-ids="G1O2G4I1:1S" d="M 24.00 9.00 L 24.00 13.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:G1O2G4I1:flying-target" data-segment-ids="G1O2G4I1:flying-target:1S" d="M 39.73 31.00 L 39.73 33.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:S11O1G2I1" data-segment-ids="S11O1G2I1:1S" d="M 20.00 18.00 L 20.00 20.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:G2O1S12I1" data-segment-ids="G2O1S12I1:1S" d="M 20.00 20.00 L 20.00 24.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:G2O2G4I2" data-segment-ids="G2O2G4I2:1S G2O2G4I2:2E G2O2G4I2:3S" d="M 24.00 20.00 L 24.00 21.50 Q 24.00 22.00 24.50 22.00 L 35.23 22.00 Q 35.73 22.00 35.73 22.50 L 35.73 33.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:S12O1G3I1" data-segment-ids="S12O1G3I1:1S" d="M 20.00 27.00 L 20.00 29.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:G3O1S13I1" data-segment-ids="G3O1S13I1:1S" d="M 20.00 29.00 L 20.00 35.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:G3O2G4I3" data-segment-ids="G3O2G4I3:1S" d="M 31.73 29.00 L 31.73 33.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:G4O1S19I1" data-segment-ids="G4O1S19I1:1S" d="M 31.73 33.00 L 31.73 35.00"/>
+<rect class="step" x="18.00" y="4.00" width="4.00" height="3.00" rx="0.35" ry="0.35"/>
+<text class="label" x="17.55" y="4.45">*</text>
+<text class="label" x="20.00" y="5.50">10</text>
+<rect class="step" x="18.00" y="15.00" width="4.00" height="3.00" rx="0.35" ry="0.35"/>
+<text class="label" x="20.00" y="16.50">11</text>
+<rect class="step" x="18.00" y="24.00" width="4.00" height="3.00" rx="0.35" ry="0.35"/>
+<text class="label" x="20.00" y="25.50">12</text>
+<rect class="step" x="18.00" y="35.00" width="4.00" height="3.00" rx="0.35" ry="0.35"/>
+<text class="label" x="20.00" y="36.50">13</text>
+<rect class="step" x="29.73" y="35.00" width="4.00" height="3.00" rx="0.35" ry="0.35"/>
+<text class="label" x="31.73" y="36.50">19</text>
+<line class="assoc" x1="22.00" y1="5.50" x2="23.00" y2="5.50"/>
+<rect class="action" x="23.00" y="4.07" width="5.73" height="2.86"/>
+<text class="action-label" x="25.86" y="4.68"><tspan x="25.86" dy="0">Discover LAN :</tspan><tspan x="25.86" dy="0.82">9876 speaker &amp;</tspan><tspan x="25.86" dy="0.82">take golden backup</tspan></text>
+<line class="assoc" x1="22.00" y1="16.50" x2="23.00" y2="16.50"/>
+<rect class="action" x="23.00" y="15.07" width="5.73" height="2.86"/>
+<text class="action-label" x="25.86" y="15.68"><tspan x="25.86" dy="0">Install CA, hosts,</tspan><tspan x="25.86" dy="0.82">oem-iptables &amp;</tspan><tspan x="25.86" dy="0.82">Companion Daemon</tspan></text>
+<line class="assoc" x1="22.00" y1="25.50" x2="23.00" y2="25.50"/>
+<rect class="action" x="23.00" y="24.07" width="5.73" height="2.86"/>
+<text class="action-label" x="25.86" y="24.68"><tspan x="25.86" dy="0">Speak 6-digit TTS</tspan><tspan x="25.86" dy="0.82">code (5m TTL) &amp;</tspan><tspan x="25.86" dy="0.82">commit Web claim</tspan></text>
+<line class="assoc" x1="22.00" y1="36.50" x2="23.00" y2="36.50"/>
+<rect class="action" x="23.00" y="35.07" width="5.73" height="2.86"/>
+<text class="action-label" x="25.86" y="36.50"><tspan x="25.86" dy="0">Pairing Completed</tspan></text>
+<line class="assoc" x1="33.73" y1="36.50" x2="34.73" y2="36.50"/>
+<rect class="action" x="34.73" y="35.07" width="5.73" height="2.86"/>
+<text class="action-label" x="37.59" y="36.09"><tspan x="37.59" dy="0">Onboarding /</tspan><tspan x="37.59" dy="0.82">Pairing Rejected</tspan></text>
+<line class="gate" x1="18.00" y1="9.00" x2="26.00" y2="9.00"/>
+<line class="gate" x1="18.00" y1="20.00" x2="26.00" y2="20.00"/>
+<line class="gate" x1="18.00" y1="29.00" x2="33.73" y2="29.00"/>
+<line class="gate" x1="29.73" y1="33.00" x2="41.73" y2="33.00"/>
+<line class="gate" x1="19.00" y1="11.00" x2="21.00" y2="11.00" data-label-kind="condition-stub" data-edge-id="edge:G1O1S11I1" data-arrow-id="condition_stub:T1" data-transition-id="T1" data-condition-stub-id="condition_stub:T1"/>
+<text class="gate-label-left" x="18.60" y="10.32" data-label-kind="condition-stub" data-edge-id="edge:G1O1S11I1" data-arrow-id="condition_stub:T1" data-transition-id="T1" data-condition-stub-id="condition_stub:T1"><tspan x="18.60" dy="0">Backup</tspan><tspan x="18.60" dy="0.68">hash</tspan><tspan x="18.60" dy="0.68">verified</tspan></text>
+<line class="gate" x1="23.00" y1="11.00" x2="25.00" y2="11.00" data-label-kind="condition-stub" data-edge-id="edge:G1O2G4I1" data-arrow-id="condition_stub:T2" data-transition-id="T2" data-condition-stub-id="condition_stub:T2"/>
+<text class="gate-label" x="25.40" y="11.00" data-label-kind="condition-stub" data-edge-id="edge:G1O2G4I1" data-arrow-id="condition_stub:T2" data-transition-id="T2" data-condition-stub-id="condition_stub:T2"><tspan x="25.40" dy="0">Unreachable or preflight error</tspan></text>
+<line class="gate" x1="19.00" y1="22.00" x2="21.00" y2="22.00" data-label-kind="condition-stub" data-edge-id="edge:G2O1S12I1" data-arrow-id="condition_stub:T3" data-transition-id="T3" data-condition-stub-id="condition_stub:T3"/>
+<text class="gate-label" x="21.40" y="22.68" data-label-kind="condition-stub" data-edge-id="edge:G2O1S12I1" data-arrow-id="condition_stub:T3" data-transition-id="T3" data-condition-stub-id="condition_stub:T3"><tspan x="21.40" dy="0">Outbound WSS + /policy OK</tspan></text>
+<line class="gate" x1="34.73" y1="27.00" x2="36.73" y2="27.00" data-label-kind="condition-stub" data-edge-id="edge:G2O2G4I2" data-arrow-id="condition_stub:T4" data-transition-id="T4" data-condition-stub-id="condition_stub:T4"/>
+<text class="gate-label" x="37.13" y="27.00" data-label-kind="condition-stub" data-edge-id="edge:G2O2G4I2" data-arrow-id="condition_stub:T4" data-transition-id="T4" data-condition-stub-id="condition_stub:T4"><tspan x="37.13" dy="0">Provision fail-closed rollback</tspan></text>
+<line class="gate" x1="19.00" y1="31.00" x2="21.00" y2="31.00" data-label-kind="condition-stub" data-edge-id="edge:G3O1S13I1" data-arrow-id="condition_stub:T5" data-transition-id="T5" data-condition-stub-id="condition_stub:T5"/>
+<text class="gate-label" x="21.40" y="31.00" data-label-kind="condition-stub" data-edge-id="edge:G3O1S13I1" data-arrow-id="condition_stub:T5" data-transition-id="T5" data-condition-stub-id="condition_stub:T5"><tspan x="21.40" dy="0">Atomic user_id &lt;-&gt; devid saved</tspan></text>
+<line class="gate" x1="30.73" y1="31.00" x2="32.73" y2="31.00" data-label-kind="condition-stub" data-edge-id="edge:G3O2G4I3" data-arrow-id="condition_stub:T6" data-transition-id="T6" data-condition-stub-id="condition_stub:T6"/>
+<text class="gate-label-left" x="30.33" y="30.32" data-label-kind="condition-stub" data-edge-id="edge:G3O2G4I3" data-arrow-id="condition_stub:T6" data-transition-id="T6" data-condition-stub-id="condition_stub:T6"><tspan x="30.33" dy="0">Expired, rate-</tspan><tspan x="30.33" dy="0.68">limit, or</tspan><tspan x="30.33" dy="0.68">hijack guard</tspan></text>
+<text class="gate-id gate-id-left" x="17.80" y="9.00" data-label-kind="gate-id" data-gate-id="gate:G1" data-gate-id-side="left">G1</text>
+<text class="gate-id gate-id-left" x="17.80" y="20.00" data-label-kind="gate-id" data-gate-id="gate:G2" data-gate-id-side="left">G2</text>
+<text class="gate-id gate-id-left" x="17.80" y="29.00" data-label-kind="gate-id" data-gate-id="gate:G3" data-gate-id-side="left">G3</text>
+<text class="gate-id gate-id-left" x="29.53" y="33.00" data-label-kind="gate-id" data-gate-id="gate:G4" data-gate-id-side="left">G4</text>
+<text class="flying-tag" x="24.36" y="13.00" data-label-kind="flying-tag" data-edge-id="edge:G1O2G4I1" data-flying-end="source" data-flying-leg-id="G1O2G4I1"><tspan x="24.36" dy="0">G1→G4</tspan></text>
+<text class="flying-tag" x="40.09" y="31.00" data-label-kind="flying-tag" data-edge-id="edge:G1O2G4I1:flying-target" data-flying-end="target" data-flying-leg-id="G1O2G4I1"><tspan x="40.09" dy="0">G1→G4</tspan></text>
+</svg>

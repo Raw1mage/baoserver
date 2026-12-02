@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="638" height="700" viewBox="14.00 0.00 31.91 35.00" role="img">
+<style>
+.step{fill:#fff;stroke:#111;stroke-width:.14}.step-inner{fill:none;stroke:#111;stroke-width:.08}
+.action{fill:#fff;stroke:#111;stroke-width:.14}.action-inner{fill:none;stroke:#111;stroke-width:.08}.gate{stroke:#111;stroke-width:.16}
+.edge{fill:none;stroke:#111;stroke-width:.05;stroke-linecap:round;stroke-linejoin:round}.edge-arrow{marker-end:url(#arrow)}
+.flyover-mask{stroke:#fff;stroke-width:.12;stroke-linecap:round}
+.flyover{fill:none;stroke:#111;stroke-width:.05;stroke-linecap:round}
+.junction{fill:#111;stroke:#111;stroke-width:0}.branch-junction{fill:#fff;stroke:#111;stroke-width:.08}
+.assoc{stroke:#111;stroke-width:.05}.label-leader{fill:none;stroke:#111;stroke-width:.03;stroke-linecap:round}.label{font:bold .7px 'DFKai-SB', '標楷體', 'Noto Serif CJK TC', 'Noto Sans CJK TC', 'Times New Roman', serif;text-anchor:middle;dominant-baseline:middle}
+.action-label{font:.55px 'DFKai-SB', '標楷體', 'Noto Serif CJK TC', 'Noto Sans CJK TC', 'Times New Roman', serif;text-anchor:middle;dominant-baseline:middle}.gate-label{font:italic .55px 'DFKai-SB', '標楷體', 'Noto Serif CJK TC', 'Noto Sans CJK TC', 'Times New Roman', serif;text-anchor:start;dominant-baseline:middle}.gate-label-left{font:italic .55px 'DFKai-SB', '標楷體', 'Noto Serif CJK TC', 'Noto Sans CJK TC', 'Times New Roman', serif;text-anchor:end;dominant-baseline:middle}
+.gate-id{font:.36px Arial, Helvetica, sans-serif;fill:#555;text-anchor:start;dominant-baseline:middle}.gate-id-left{text-anchor:end}
+</style>
+<defs><marker id="arrow" markerWidth="0.4" markerHeight="0.4" refX="0.36" refY="0.2" orient="auto" markerUnits="userSpaceOnUse"><path d="M 0 0 L 0.4 0.2 L 0 0.4 z" fill="#111"/></marker></defs>
+<rect x="14.00" y="0.00" width="31.91" height="35.00" fill="white"/>
+<path class="edge edge-arrow" data-edge-id="edge:S0O1G1I1" data-segment-ids="S0O1G1I1:1S" d="M 20.00 7.00 L 20.00 9.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:G1O1S1I1" data-segment-ids="G1O1S1I1:1S" d="M 20.00 9.00 L 20.00 13.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:G1O2S2I1" data-segment-ids="G1O2S2I1:1S" d="M 32.45 9.00 L 32.45 13.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:S1O1G2I1" data-segment-ids="S1O1G2I1:1S" d="M 20.00 16.00 L 20.00 18.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:G2O1G4I1" data-segment-ids="G2O1G4I1:1S" d="M 20.00 18.00 L 20.00 26.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:G2O2G5I1" data-segment-ids="G2O2G5I1:1S G2O2G5I1:2E G2O2G5I1:3S" d="M 24.00 18.00 L 24.00 19.50 Q 24.00 20.00 24.50 20.00 L 31.95 20.00 Q 32.45 20.00 32.45 20.50 L 32.45 26.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:S2O1G3I1" data-segment-ids="S2O1G3I1:1S" d="M 32.45 16.00 L 32.45 18.00"/>
+<path class="edge" data-edge-id="edge:G3O1G4I2" data-segment-ids="G3O1G4I2:1S" d="M 32.45 18.00 L 32.45 20.00"/>
+<path class="edge" data-edge-id="edge:G3O1G4I2" data-segment-ids="G3O1G4I2:2W" d="M 32.45 22.00 L 24.00 22.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:G3O1G4I2" data-segment-ids="G3O1G4I2:3S" d="M 24.00 22.00 L 24.00 26.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:G3O2G5I2" data-segment-ids="G3O2G5I2:1S" d="M 36.45 18.00 L 36.45 26.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:G4O1S3I1" data-segment-ids="G4O1S3I1:1S" d="M 20.00 26.00 L 20.00 28.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:G5O1S99I1" data-segment-ids="G5O1S99I1:1S" d="M 32.45 26.00 L 32.45 28.00"/>
+<rect class="step" x="18.00" y="4.00" width="4.00" height="3.00" rx="0.35" ry="0.35"/>
+<rect class="step-inner" x="18.25" y="4.25" width="3.50" height="2.50" rx="0.22" ry="0.22"/>
+<text class="label" x="20.00" y="5.50">0</text>
+<rect class="step" x="18.00" y="13.00" width="4.00" height="3.00" rx="0.35" ry="0.35"/>
+<text class="label" x="20.00" y="14.50">1</text>
+<rect class="step" x="30.45" y="13.00" width="4.00" height="3.00" rx="0.35" ry="0.35"/>
+<text class="label" x="32.45" y="14.50">2</text>
+<rect class="step" x="18.00" y="28.00" width="4.00" height="3.00" rx="0.35" ry="0.35"/>
+<text class="label" x="20.00" y="29.50">3</text>
+<rect class="step" x="30.45" y="28.00" width="4.00" height="3.00" rx="0.35" ry="0.35"/>
+<text class="label" x="32.45" y="29.50">99</text>
+<line class="assoc" x1="22.00" y1="5.50" x2="23.00" y2="5.50"/>
+<rect class="action" x="23.00" y="4.07" width="6.45" height="2.86"/>
+<text class="action-label" x="26.23" y="5.09"><tspan x="26.23" dy="0">Portal, Pairing</tspan><tspan x="26.23" dy="0.82">&amp; Control Idle</tspan></text>
+<line class="assoc" x1="22.00" y1="14.50" x2="23.00" y2="14.50"/>
+<rect class="action" x="23.00" y="13.07" width="6.45" height="2.86"/>
+<line class="action-side" x1="23.25" y1="13.07" x2="23.25" y2="15.93" stroke="#111" stroke-width=".08"/>
+<line class="action-side" x1="29.20" y1="13.07" x2="29.20" y2="15.93" stroke="#111" stroke-width=".08"/>
+<text class="action-label" x="26.23" y="13.68"><tspan x="26.23" dy="0">LAN Revival Wizard</tspan><tspan x="26.23" dy="0.82">&amp; Zero-ADB 6-Digit</tspan><tspan x="26.23" dy="0.82">Voice Pairing</tspan></text>
+<line class="assoc" x1="34.45" y1="14.50" x2="35.45" y2="14.50"/>
+<rect class="action" x="35.45" y="13.07" width="6.45" height="2.86"/>
+<line class="action-side" x1="35.70" y1="13.07" x2="35.70" y2="15.93" stroke="#111" stroke-width=".08"/>
+<line class="action-side" x1="41.66" y1="13.07" x2="41.66" y2="15.93" stroke="#111" stroke-width=".08"/>
+<text class="action-label" x="38.68" y="13.68"><tspan x="38.68" dy="0">Tenant Auth, Isolated</tspan><tspan x="38.68" dy="0.82">Voice Turn &amp;</tspan><tspan x="38.68" dy="0.82">Companion Control</tspan></text>
+<line class="assoc" x1="22.00" y1="29.50" x2="23.00" y2="29.50"/>
+<rect class="action" x="23.00" y="28.07" width="6.45" height="2.86"/>
+<text class="action-label" x="26.23" y="28.68"><tspan x="26.23" dy="0">Serve Updated</tspan><tspan x="26.23" dy="0.82">Dashboard, Settings</tspan><tspan x="26.23" dy="0.82">&amp; History View</tspan></text>
+<line class="assoc" x1="34.45" y1="29.50" x2="35.45" y2="29.50"/>
+<rect class="action" x="35.45" y="28.07" width="6.45" height="2.86"/>
+<text class="action-label" x="38.68" y="28.68"><tspan x="38.68" dy="0">Typed Fail-Closed</tspan><tspan x="38.68" dy="0.82">Reject &amp; Structured</tspan><tspan x="38.68" dy="0.82">Audit Event</tspan></text>
+<line class="gate" x1="18.00" y1="9.00" x2="34.45" y2="9.00"/>
+<line class="gate" x1="18.00" y1="18.00" x2="26.00" y2="18.00"/>
+<line class="gate" x1="30.45" y1="18.00" x2="38.45" y2="18.00"/>
+<line class="gate" x1="18.00" y1="26.00" x2="26.00" y2="26.00"/>
+<line class="gate" x1="30.45" y1="26.00" x2="38.45" y2="26.00"/>
+<line class="gate" x1="19.00" y1="11.00" x2="21.00" y2="11.00" data-label-kind="condition-stub" data-edge-id="edge:G1O1S1I1" data-arrow-id="condition_stub:T1" data-transition-id="T1" data-condition-stub-id="condition_stub:T1"/>
+<text class="gate-label" x="21.40" y="10.32" data-label-kind="condition-stub" data-edge-id="edge:G1O1S1I1" data-arrow-id="condition_stub:T1" data-transition-id="T1" data-condition-stub-id="condition_stub:T1"><tspan x="21.40" dy="0">Onboarding wizard</tspan><tspan x="21.40" dy="0.68">or speaker voice</tspan><tspan x="21.40" dy="0.68">pairing requested</tspan></text>
+<line class="gate" x1="31.45" y1="11.00" x2="33.45" y2="11.00" data-label-kind="condition-stub" data-edge-id="edge:G1O2S2I1" data-arrow-id="condition_stub:T2" data-transition-id="T2" data-condition-stub-id="condition_stub:T2"/>
+<text class="gate-label" x="33.85" y="10.32" data-label-kind="condition-stub" data-edge-id="edge:G1O2S2I1" data-arrow-id="condition_stub:T2" data-transition-id="T2" data-condition-stub-id="condition_stub:T2"><tspan x="33.85" dy="0">Authenticated Web</tspan><tspan x="33.85" dy="0.68">session, voice turn,</tspan><tspan x="33.85" dy="0.68">or remote control</tspan></text>
+<line class="gate" x1="19.00" y1="20.00" x2="21.00" y2="20.00" data-label-kind="condition-stub" data-edge-id="edge:G2O1G4I1" data-arrow-id="condition_stub:T3" data-transition-id="T3" data-condition-stub-id="condition_stub:T3"/>
+<text class="gate-label-left" x="18.60" y="19.32" data-label-kind="condition-stub" data-edge-id="edge:G2O1G4I1" data-arrow-id="condition_stub:T3" data-transition-id="T3" data-condition-stub-id="condition_stub:T3"><tspan x="18.60" dy="0">Device onboarded</tspan><tspan x="18.60" dy="0.68">(ADB retired) &amp;</tspan><tspan x="18.60" dy="0.68">bound to user_id</tspan></text>
+<line class="gate" x1="35.45" y1="20.00" x2="37.45" y2="20.00" data-label-kind="condition-stub" data-edge-id="edge:G3O2G5I2" data-arrow-id="condition_stub:T6" data-transition-id="T6" data-condition-stub-id="condition_stub:T6"/>
+<text class="gate-label" x="37.85" y="19.32" data-label-kind="condition-stub" data-edge-id="edge:G3O2G5I2" data-arrow-id="condition_stub:T6" data-transition-id="T6" data-condition-stub-id="condition_stub:T6"><tspan x="37.85" dy="0">Auth/CSRF invalid,</tspan><tspan x="37.85" dy="0.68">D-13 quota denied,</tspan><tspan x="37.85" dy="0.68">or speaker offline</tspan></text>
+<line class="gate" x1="23.00" y1="24.00" x2="25.00" y2="24.00" data-label-kind="condition-stub" data-edge-id="edge:G3O1G4I2" data-arrow-id="condition_stub:T5" data-transition-id="T5" data-condition-stub-id="condition_stub:T5"/>
+<path class="label-leader" d="M 23.00 24.00 C 15.89 24.00 15.89 24.68 8.78 24.68" data-label-kind="condition-stub" data-edge-id="edge:G3O1G4I2" data-arrow-id="condition_stub:T5" data-transition-id="T5" data-condition-stub-id="condition_stub:T5"/>
+<text class="gate-label-left" x="8.60" y="24.68" data-label-kind="condition-stub" data-edge-id="edge:G3O1G4I2" data-arrow-id="condition_stub:T5" data-transition-id="T5" data-condition-stub-id="condition_stub:T5"><tspan x="8.60" dy="0">Turn history saved (unless opt-out) or Companion ACK received</tspan></text>
+<line class="gate" x1="31.45" y1="24.00" x2="33.45" y2="24.00" data-label-kind="condition-stub" data-edge-id="edge:G2O2G5I1" data-arrow-id="condition_stub:T4" data-transition-id="T4" data-condition-stub-id="condition_stub:T4"/>
+<text class="gate-label-left" x="31.05" y="23.32" data-label-kind="condition-stub" data-edge-id="edge:G2O2G5I1" data-arrow-id="condition_stub:T4" data-transition-id="T4" data-condition-stub-id="condition_stub:T4"><tspan x="31.05" dy="0">Onboarding failed</tspan><tspan x="31.05" dy="0.68">or pairing code</tspan><tspan x="31.05" dy="0.68">rejected/expired</tspan></text>
+<text class="gate-id gate-id-left" x="17.80" y="9.00" data-label-kind="gate-id" data-gate-id="gate:G1" data-gate-id-side="left">G1</text>
+<text class="gate-id gate-id-left" x="17.80" y="18.00" data-label-kind="gate-id" data-gate-id="gate:G2" data-gate-id-side="left">G2</text>
+<text class="gate-id gate-id-left" x="30.25" y="18.00" data-label-kind="gate-id" data-gate-id="gate:G3" data-gate-id-side="left">G3</text>
+<text class="gate-id gate-id-left" x="17.80" y="26.00" data-label-kind="gate-id" data-gate-id="gate:G4" data-gate-id-side="left">G4</text>
+<text class="gate-id gate-id-left" x="30.25" y="26.00" data-label-kind="gate-id" data-gate-id="gate:G5" data-gate-id-side="left">G5</text>
+</svg>

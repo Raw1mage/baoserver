@@ -1,0 +1,193 @@
+[
+  {
+    "StepNumber": 0,
+    "ModuleRef": "A1",
+    "StepType": "initial",
+    "StepAction": "Portal, Pairing & Control Idle",
+    "LinkInputType": [],
+    "LinkInputNumber": [],
+    "LinkOutputNumber": [1, 2],
+    "LinkOutputType": "divergence_or",
+    "Condition": [
+      "Onboarding wizard or speaker voice pairing requested",
+      "Authenticated Web session, voice turn, or remote control"
+    ],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 1,
+    "ModuleRef": "A6",
+    "StepType": "sub_grafcet",
+    "StepAction": "LAN Revival Wizard & Zero-ADB 6-Digit Voice Pairing",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [0],
+    "LinkOutputNumber": [3, 99],
+    "LinkOutputType": "divergence_or",
+    "Condition": [
+      "Device onboarded (ADB retired) & bound to user_id",
+      "Onboarding failed or pairing code rejected/expired"
+    ],
+    "SubGrafcet": [
+      {
+        "StepNumber": 10,
+        "ModuleRef": "A6",
+        "StepType": "initial",
+        "StepAction": "Discover LAN :9876 speaker & take golden backup",
+        "LinkInputType": [],
+        "LinkInputNumber": [],
+        "LinkOutputNumber": [11, 19],
+        "LinkOutputType": "divergence_or",
+        "Condition": ["Backup hash verified", "Unreachable or preflight error"],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 11,
+        "ModuleRef": "A6",
+        "StepType": "normal",
+        "StepAction": "Install CA, hosts, oem-iptables & Companion Daemon",
+        "LinkInputType": ["track"],
+        "LinkInputNumber": [10],
+        "LinkOutputNumber": [12, 19],
+        "LinkOutputType": "divergence_or",
+        "Condition": ["Outbound WSS + /policy OK", "Provision fail-closed rollback"],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 12,
+        "ModuleRef": "A2",
+        "StepType": "normal",
+        "StepAction": "Speak 6-digit TTS code (5m TTL) & commit Web claim",
+        "LinkInputType": ["track"],
+        "LinkInputNumber": [11],
+        "LinkOutputNumber": [13, 19],
+        "LinkOutputType": "divergence_or",
+        "Condition": ["Atomic user_id <-> devid saved", "Expired, rate-limit, or hijack guard"],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 13,
+        "ModuleRef": "A2",
+        "StepType": "normal",
+        "StepAction": "Pairing Completed",
+        "LinkInputType": ["track"],
+        "LinkInputNumber": [12],
+        "LinkOutputNumber": [],
+        "LinkOutputType": "track",
+        "Condition": [],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 19,
+        "ModuleRef": "A6",
+        "StepType": "normal",
+        "StepAction": "Onboarding / Pairing Rejected",
+        "LinkInputType": ["convergence_or", "convergence_or", "convergence_or"],
+        "LinkInputNumber": [10, 11, 12],
+        "LinkOutputNumber": [],
+        "LinkOutputType": "track",
+        "Condition": [],
+        "SubGrafcet": []
+      }
+    ]
+  },
+  {
+    "StepNumber": 2,
+    "ModuleRef": "A3",
+    "StepType": "sub_grafcet",
+    "StepAction": "Tenant Auth, Isolated Voice Turn & Companion Control",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [0],
+    "LinkOutputNumber": [3, 99],
+    "LinkOutputType": "divergence_or",
+    "Condition": [
+      "Turn history saved (unless opt-out) or Companion ACK received",
+      "Auth/CSRF invalid, D-13 quota denied, or speaker offline"
+    ],
+    "SubGrafcet": [
+      {
+        "StepNumber": 20,
+        "ModuleRef": "A1",
+        "StepType": "initial",
+        "StepAction": "Verify Argon2id/scrypt session, CSRF & tenant scope",
+        "LinkInputType": [],
+        "LinkInputNumber": [],
+        "LinkOutputNumber": [21, 29],
+        "LinkOutputType": "divergence_or",
+        "Condition": ["Authorized tenant context", "Auth or CSRF failed"],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 21,
+        "ModuleRef": "A3",
+        "StepType": "normal",
+        "StepAction": "Resolve encrypted BYOK key, D-13 quota & effective policy",
+        "LinkInputType": ["track"],
+        "LinkInputNumber": [20],
+        "LinkOutputNumber": [22, 29],
+        "LinkOutputType": "divergence_or",
+        "Condition": ["Isolated provider policy ready", "Unbound or unentitled quota"],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 22,
+        "ModuleRef": "A5",
+        "StepType": "normal",
+        "StepAction": "Execute STT/LLM/TTS + SQLite log OR push Companion WSS cmd",
+        "LinkInputType": ["track"],
+        "LinkInputNumber": [21],
+        "LinkOutputNumber": [23, 29],
+        "LinkOutputType": "divergence_or",
+        "Condition": ["Reply/ACK committed", "Provider error or offline"],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 23,
+        "ModuleRef": "A4",
+        "StepType": "normal",
+        "StepAction": "Turn / Command Completed",
+        "LinkInputType": ["track"],
+        "LinkInputNumber": [22],
+        "LinkOutputNumber": [],
+        "LinkOutputType": "track",
+        "Condition": [],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 29,
+        "ModuleRef": "A3",
+        "StepType": "normal",
+        "StepAction": "Fail-Closed Tenant/Quota Reject",
+        "LinkInputType": ["convergence_or", "convergence_or", "convergence_or"],
+        "LinkInputNumber": [20, 21, 22],
+        "LinkOutputNumber": [],
+        "LinkOutputType": "track",
+        "Condition": [],
+        "SubGrafcet": []
+      }
+    ]
+  },
+  {
+    "StepNumber": 3,
+    "ModuleRef": "A4",
+    "StepType": "normal",
+    "StepAction": "Serve Updated Dashboard, Settings & History View",
+    "LinkInputType": ["convergence_or", "convergence_or"],
+    "LinkInputNumber": [1, 2],
+    "LinkOutputNumber": [],
+    "LinkOutputType": "track",
+    "Condition": [],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 99,
+    "ModuleRef": "A1",
+    "StepType": "normal",
+    "StepAction": "Typed Fail-Closed Reject & Structured Audit Event",
+    "LinkInputType": ["convergence_or", "convergence_or"],
+    "LinkInputNumber": [1, 2],
+    "LinkOutputNumber": [],
+    "LinkOutputType": "track",
+    "Condition": [],
+    "SubGrafcet": []
+  }
+]

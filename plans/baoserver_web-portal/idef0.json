@@ -1,0 +1,172 @@
+{
+  "diagram_title": "baoserver Web Portal, Multi-User Pairing & Zero-ADB Control",
+  "node_reference": "A0",
+  "activities": [
+    {
+      "id": "A1",
+      "title": "Web Auth & Tenant Portal",
+      "description": "Authenticate portal users with Argon2id/scrypt passwords, manage HttpOnly+SameSite+Secure sessions and CSRF tokens, serve the responsive management UI, and enforce strict user_id tenant isolation across every API route.",
+      "decomposition": null,
+      "modules": [
+        {
+          "path": "baoserver/portal/auth.py",
+          "responsibility": "Password hashing (Argon2id/scrypt), login/registration rate limiting, and timing-safe credential verification.",
+          "exports": ["hash_password", "verify_password", "AuthService"]
+        },
+        {
+          "path": "baoserver/portal/sessions.py",
+          "responsibility": "Server-backed HttpOnly+SameSite+Secure cookie sessions, CSRF token issuance/verification, and tenant context extraction.",
+          "exports": ["SessionStore", "require_session", "verify_csrf"]
+        },
+        {
+          "path": "baoserver/portal/web_app.py",
+          "responsibility": "HTTP/1.1 & JSON API router for /portal/* and static UI serving on mux/direct reverse proxy.",
+          "exports": ["PortalRouter", "register_portal_routes"]
+        }
+      ]
+    },
+    {
+      "id": "A2",
+      "title": "Voice Pairing & Device Registry",
+      "description": "Extract hardware devid from speaker requests, manage user_id-to-devid ownership bindings, issue short-lived 6-digit TTS voice pairing codes, and enforce atomic hijack-safe claiming, renaming, and unbinding.",
+      "decomposition": null,
+      "modules": [
+        {
+          "path": "baoserver/portal/devices.py",
+          "responsibility": "Hardware devid extraction from h2asr/nlu/companion requests, device registry CRUD, and active tenant resolution.",
+          "exports": ["extract_device_id", "DeviceRegistry", "DeviceRecord"]
+        },
+        {
+          "path": "baoserver/portal/pairing.py",
+          "responsibility": "6-digit voice pairing code generation (5 min TTL), attempt-capped atomic claim, anti-hijack lock, and unbind.",
+          "exports": ["PairingService", "issue_voice_code", "claim_device_code"]
+        }
+      ]
+    },
+    {
+      "id": "A3",
+      "title": "Settings, BYOK & Quota Isolation",
+      "description": "Manage per-user and per-device voice, prompt, weather, and provider settings; envelope-encrypt BYOK API keys at rest; and isolate public tenants from host personal cmsgw/Vertex quotas (D-13).",
+      "decomposition": null,
+      "modules": [
+        {
+          "path": "baoserver/portal/crypto.py",
+          "responsibility": "Envelope encryption (AES-256-GCM + host master key) for stored BYOK LLM/TTS keys and device credentials.",
+          "exports": ["SecretCipher", "encrypt_secret", "decrypt_secret"]
+        },
+        {
+          "path": "baoserver/portal/settings.py",
+          "responsibility": "Per-user and per-device configuration store (TTS voice/speed, system prompt, weather county, privacy flags).",
+          "exports": ["SettingsStore", "EffectiveDevicePolicy"]
+        },
+        {
+          "path": "baoserver/portal/quota.py",
+          "responsibility": "Runtime credential resolution and strict D-13 boundary blocking unentitled tenants from host cmsgw quota.",
+          "exports": ["QuotaGuard", "resolve_provider_credentials"]
+        }
+      ]
+    },
+    {
+      "id": "A4",
+      "title": "History Store & Telemetry",
+      "description": "Persist tenant-scoped conversation transcripts, replies, tool calls, and latencies in SQLite (WAL, PostgreSQL-portable SQL), support search/delete/opt-out, and expose device health metrics for the dashboard.",
+      "decomposition": null,
+      "modules": [
+        {
+          "path": "baoserver/portal/db.py",
+          "responsibility": "SQLite WAL connection pool, schema migrations, and parameterized Repository base ready for PostgreSQL migration.",
+          "exports": ["PortalDatabase", "run_migrations"]
+        },
+        {
+          "path": "baoserver/portal/history.py",
+          "responsibility": "Privacy-aware turn logging (respects opt-out toggle), tenant-scoped search, single-turn delete, and full clear.",
+          "exports": ["HistoryStore", "TurnHistoryRow"]
+        },
+        {
+          "path": "baoserver/portal/telemetry.py",
+          "responsibility": "Per-device online heartbeat aggregation, last wake/turn timestamps, and rolling P50/P95 latency snapshots.",
+          "exports": ["DeviceTelemetry", "get_device_dashboard"]
+        }
+      ]
+    },
+    {
+      "id": "A5",
+      "title": "Zero-ADB Control Channel (Layer A)",
+      "description": "Deliver NAT-traversing remote device control without ADB via outbound TLS WebSocket/long-poll from speaker Companion Daemon for Web TTS push, volume/Bluetooth toggles, real alarms, and health heartbeats.",
+      "decomposition": null,
+      "modules": [
+        {
+          "path": "baoserver/control/ws_hub.py",
+          "responsibility": "Authenticated outbound Companion Daemon WebSocket/long-poll hub, command dispatch, and ACK tracking.",
+          "exports": ["CompanionHub", "dispatch_remote_command"]
+        },
+        {
+          "path": "baoserver/control/alarms.py",
+          "responsibility": "Persistent server-backed alarm and timer scheduler pushing trigger events through CompanionHub.",
+          "exports": ["AlarmScheduler", "AlarmJob"]
+        },
+        {
+          "path": "device/companion/bao_companion.py",
+          "responsibility": "Lightweight Android/Linux speaker daemon maintaining outbound TLS control session and local audio/system execution.",
+          "exports": ["CompanionClient", "execute_control_frame"]
+        }
+      ]
+    },
+    {
+      "id": "A6",
+      "title": "Client-Home Onboarding Wizard (Layer B)",
+      "description": "Discover new speakers via one-time LAN TCP ADB (:9876), perform golden backups, install replica CA/hosts/oem-iptables/Companion Daemon/policy stub, trigger voice pairing, and retire ADB permanently.",
+      "decomposition": null,
+      "modules": [
+        {
+          "path": "onboarding/wizard/discover.py",
+          "responsibility": "LAN subnet mDNS/TCP-9876 speaker discovery and preflight compatibility inspection.",
+          "exports": ["discover_speakers", "preflight_speaker"]
+        },
+        {
+          "path": "onboarding/wizard/provision.py",
+          "responsibility": "Fail-closed one-click provisioning: golden backup, CA + hosts redirect, oem-iptables, companion bootstrap, and pairing trigger.",
+          "exports": ["provision_speaker", "ProvisionReceipt"]
+        },
+        {
+          "path": "baoserver/edge/policy_stub.py",
+          "responsibility": "Self-hosted ts.asr.ainirobot.com:8003 /asr/api/v1/policy stub insulating public speakers from vendor cloud shutdown.",
+          "exports": ["asr_policy_handler"]
+        }
+      ]
+    }
+  ],
+  "arrows": [
+    {"id": "AR1", "source": "EXTERNAL", "target": "A1:input", "type": "input", "label": "Web Login & API Requests"},
+    {"id": "AR2", "source": "EXTERNAL", "target": "A1:control", "type": "control", "label": "Session, CSRF & CSP Rules"},
+    {"id": "AR3", "source": "EXTERNAL", "target": "A1:mechanism", "type": "mechanism", "label": "PortalRouter & UI"},
+    {"id": "AR4", "source": "A1:output", "target": "A2:control", "type": "control", "label": "Verified user_id"},
+    {"id": "AR5", "source": "A1:output", "target": "A3:control", "type": "control", "label": "Owner Scope"},
+    {"id": "AR6", "source": "A1:output", "target": "A4:control", "type": "control", "label": "Tenant Scope"},
+    {"id": "AR7", "source": "EXTERNAL", "target": "A2:input", "type": "input", "label": "Speaker devid & Claim Code"},
+    {"id": "AR8", "source": "EXTERNAL", "target": "A2:mechanism", "type": "mechanism", "label": "PairingService & h2asr"},
+    {"id": "AR9", "source": "A2:output", "target": "A3:input", "type": "input", "label": "Bound devid"},
+    {"id": "AR10", "source": "A2:output", "target": "A4:input", "type": "input", "label": "Device Identity"},
+    {"id": "AR11", "source": "A2:output", "target": "A5:control", "type": "control", "label": "Device Credential"},
+    {"id": "AR12", "source": "A2:output", "target": "EXTERNAL", "type": "output", "label": "Spoken 6-Digit TTS Code"},
+    {"id": "AR13", "source": "EXTERNAL", "target": "A3:input", "type": "input", "label": "Settings & BYOK Keys"},
+    {"id": "AR14", "source": "EXTERNAL", "target": "A3:control", "type": "control", "label": "D-13 Isolation & Master Key"},
+    {"id": "AR15", "source": "EXTERNAL", "target": "A3:mechanism", "type": "mechanism", "label": "SecretCipher & QuotaGuard"},
+    {"id": "AR16", "source": "A3:output", "target": "A4:control", "type": "control", "label": "Privacy Opt-Out"},
+    {"id": "AR17", "source": "A3:output", "target": "EXTERNAL", "type": "output", "label": "Isolated LLM/TTS Policy"},
+    {"id": "AR18", "source": "EXTERNAL", "target": "A4:input", "type": "input", "label": "Turn Transcripts & Latencies"},
+    {"id": "AR19", "source": "EXTERNAL", "target": "A4:mechanism", "type": "mechanism", "label": "SQLite WAL DB"},
+    {"id": "AR20", "source": "A4:output", "target": "A1:input", "type": "input", "label": "Dashboard Views"},
+    {"id": "AR21", "source": "A4:output", "target": "EXTERNAL", "type": "output", "label": "Portal History & Metrics"},
+    {"id": "AR22", "source": "EXTERNAL", "target": "A5:input", "type": "input", "label": "Push TTS, Volume & Alarms"},
+    {"id": "AR23", "source": "EXTERNAL", "target": "A5:mechanism", "type": "mechanism", "label": "CompanionHub & Daemon"},
+    {"id": "AR24", "source": "A5:output", "target": "A4:input", "type": "input", "label": "Heartbeats & ACKs"},
+    {"id": "AR25", "source": "A5:output", "target": "EXTERNAL", "type": "output", "label": "Speaker Audio & Control"},
+    {"id": "AR26", "source": "EXTERNAL", "target": "A6:input", "type": "input", "label": "LAN Speaker (:9876)"},
+    {"id": "AR27", "source": "EXTERNAL", "target": "A6:control", "type": "control", "label": "CA, Backup & Failsafe Rules"},
+    {"id": "AR28", "source": "EXTERNAL", "target": "A6:mechanism", "type": "mechanism", "label": "Revival Wizard & Stub"},
+    {"id": "AR29", "source": "A6:output", "target": "A2:input", "type": "input", "label": "Onboarded devid"},
+    {"id": "AR30", "source": "A6:output", "target": "A5:input", "type": "input", "label": "Companion Endpoint"},
+    {"id": "AR31", "source": "A6:output", "target": "EXTERNAL", "type": "output", "label": "Revived Zero-ADB Speaker"}
+  ]
+}
