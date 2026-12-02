@@ -278,14 +278,21 @@ class VertexGeminiTtsTest(unittest.TestCase):
             self.assertTrue(res.ok)
             self.assertEqual(call_count["tts"], 2)
 
-    def test_vertex_gemini_cmsgw_relay_mode_no_sa_or_cryptography_needed(self):
+    def test_vertex_gemini_cmsgw_relay_mode_ed25519_and_openssl_signing(self):
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
         from baoserver.providers.vertex_transport import VertexGenerateContentClient
 
         with tempfile.TemporaryDirectory() as td:
-            tok_path = os.path.join(td, "cmsgw.token")
-            with open(tok_path, "w", encoding="utf-8") as f:
-                f.write("cmsgw-tts-token-001\n")
-            os.chmod(tok_path, 0o600)
+            priv = Ed25519PrivateKey.generate()
+            pem = priv.private_bytes(
+                encoding=serialization.Encoding.PEM,
+                format=serialization.PrivateFormat.PKCS8,
+                encryption_algorithm=serialization.NoEncryption(),
+            )
+            key_path = os.path.join(td, "cmsgw-ed25519.key")
+            with open(key_path, "wb") as f:
+                f.write(pem)
+            os.chmod(key_path, 0o600)
 
             pcm24 = _make_sine_pcm(24000, duration_s=0.30, freq=587.33)
             b64_pcm = base64.b64encode(pcm24).decode("ascii")
@@ -314,15 +321,17 @@ class VertexGeminiTtsTest(unittest.TestCase):
 
             client = VertexGenerateContentClient(
                 mode="cmsgw_relay",
-                base_url="https://cmsgw.local:8443",
-                token_file=tok_path,
+                base_url="http://cmsgw.local:1080",
+                client_id="baoserver",
+                auth_mode="ed25519",
+                ed25519_key_file=key_path,
                 location="us-central1",
                 model="gemini-2.5-flash-preview-tts",
                 timeout_s=15.0,
                 http_post=fake_relay_post,
             )
 
-            # Force cryptography unavailable to prove cmsgw_relay never touches RS256/cryptography or gcp_sa_file
+            # Force cryptography unavailable to prove cmsgw_relay works via openssl pkeyutl without RS256/gcp_sa_file
             with mock.patch.dict("sys.modules", {"cryptography": None}):
                 prov = VertexGeminiTtsProvider(
                     transport="cmsgw_relay",
@@ -333,14 +342,22 @@ class VertexGeminiTtsTest(unittest.TestCase):
                     gcp_sa_file="/nonexistent/gcp-sa.json",
                     vertex_client=client,
                 )
+                self.assertEqual(prov.probe(), (True, None))
                 blob, meta = prov.synthesize_tts("今天天氣很好", {"aue": "2"})
 
             self.assertEqual(len(calls), 1)
             self.assertEqual(
                 calls[0][0],
-                "https://cmsgw.local:8443/v1/vertex/locations/us-central1/models/gemini-2.5-flash-preview-tts:generateContent",
+                "http://cmsgw.local:1080/api/v2/ext/baoserver/model/generateContent",
             )
-            self.assertEqual(calls[0][2]["Authorization"], "Bearer cmsgw-tts-token-001")
+            self.assertEqual(calls[0][2]["X-Ext-Client"], "baoserver")
+            self.assertIn("X-Ext-Sig", calls[0][2])
+            self.assertNotIn("Authorization", calls[0][2])
+            self.assertNotIn("Cookie", calls[0][2])
+            sent_env = json.loads(calls[0][1].decode("utf-8"))
+            self.assertEqual(sent_env["model"], "gemini-2.5-flash-preview-tts")
+            self.assertEqual(sent_env["location"], "us-central1")
+            self.assertEqual(sent_env["body"]["generationConfig"]["responseModalities"], ["AUDIO"])
             self.assertEqual(blob[:4], KRATOS_HEADER)
             frames = parse_kratos_frames(blob)
             self.assertTrue(all(1 <= plen <= MAX_TTS_PACKET_BYTES for plen, _, _ in frames))
@@ -350,12 +367,12 @@ class VertexGeminiTtsTest(unittest.TestCase):
             # Verify cmsgw_relay error maps cleanly to TtsProviderError with no fallback
             def failing_relay_post(url, body, headers, timeout_s, max_bytes):
                 del url, body, headers, timeout_s, max_bytes
-                return 429, b'{"error":"rate_limited"}'
+                return 429, b'{"error":"rate_limited"}', {"Retry-After": "5"}
 
             bad_client = VertexGenerateContentClient(
                 mode="cmsgw_relay",
-                base_url="https://cmsgw.local:8443",
-                token_file=tok_path,
+                base_url="http://cmsgw.local:1080",
+                ed25519_key_file=key_path,
                 location="global",
                 model="gemini-2.5-pro-preview-tts",
                 http_post=failing_relay_post,
@@ -372,17 +389,28 @@ class VertexGeminiTtsTest(unittest.TestCase):
             self.assertEqual(ctx_429.exception.code, "http_429")
             self.assertEqual(ctx_429.exception.http_status, 429)
 
-            # Verify registry wiring builds cmsgw_relay mode from BaoConfig
+            # Verify registry wiring builds cmsgw_relay Ed25519 mode from BaoConfig and probe() passes
             cfg = BaoConfig()
             cfg.tts.provider = "vertex_gemini"
             cfg.tts.transport = "cmsgw_relay"
             cfg.tts.gcp_sa_file = "/nonexistent/gcp-sa.json"
-            cfg.cmsgw.base_url = "https://cmsgw.local:8443"
-            cfg.cmsgw.token_file = tok_path
+            cfg.cmsgw.base_url = "http://cmsgw.local:1080"
+            cfg.cmsgw.client_id = "baoserver"
+            cfg.cmsgw.auth_mode = "ed25519"
+            cfg.cmsgw.ed25519_key_file = key_path
             p_cfg = build_tts_provider(cfg)
             self.assertIsInstance(p_cfg, VertexGeminiTtsProvider)
             self.assertEqual(p_cfg.transport, "cmsgw_relay")
-            self.assertIn("cmsgw.local:8443", p_cfg.endpoint_url())
+            self.assertEqual(p_cfg.cmsgw_auth_mode, "ed25519")
+            self.assertEqual(p_cfg.endpoint_url(), "http://cmsgw.local:1080/api/v2/ext/baoserver/model/generateContent")
+            self.assertEqual(p_cfg.probe(), (True, None))
+
+            # Missing Ed25519 key causes probe() to report not ready
+            cfg.cmsgw.ed25519_key_file = os.path.join(td, "missing.key")
+            p_missing_key = build_tts_provider(cfg)
+            ok_probe, err_probe = p_missing_key.probe()
+            self.assertFalse(ok_probe)
+            self.assertIn("not found", err_probe)
 
 
 class SherpaVitsAndRegistryTest(unittest.TestCase):

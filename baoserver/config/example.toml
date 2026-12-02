@@ -31,10 +31,13 @@ max_history_turns = 6
 
 [cmsgw]
 base_url = ""
-token_file = "/etc/baoserver/cmsgw.token"
-endpoint_template = "{base_url}/v1/vertex/locations/{location}/models/{model}:generateContent"
+client_id = "baoserver"
+auth_mode = "ed25519"
+ed25519_key_file = "/etc/baoserver/cmsgw-ed25519.key"
+# token_file = "/etc/baoserver/cmsgw.token"  # optional, used only when auth_mode = "bearer"
+endpoint_template = "{base_url}/api/v2/ext/{client_id}/model/generateContent"
 pinned_account_id = "gemini-cli-subscription-raw-sob-com-tw--b0b"
-timeout_s = 30.0
+timeout_s = 60.0
 max_response_bytes = 16777216
 
 [weather]

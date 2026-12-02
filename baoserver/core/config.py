@@ -22,6 +22,7 @@ DEFAULT_MEDIA_DIR = os.path.join(REPO_ROOT, "work", "replica", "media")
 _SECRET_FILE_KEYS = {
     "token_file",
     "key_file",
+    "ed25519_key_file",
     "sa_file",
     "gcp_sa_file",
     "credentials_file",
@@ -164,10 +165,13 @@ class DeviceConfig:
 @dataclass
 class CmsgwConfig:
     base_url: str = ""
+    client_id: str = "baoserver"
+    auth_mode: str = "ed25519"  # "ed25519" | "bearer"
+    ed25519_key_file: str = "/etc/baoserver/cmsgw-ed25519.key"
     token_file: str = "/etc/baoserver/cmsgw.token"
-    endpoint_template: str = "{base_url}/v1/vertex/locations/{location}/models/{model}:generateContent"
+    endpoint_template: str = "{base_url}/api/v2/ext/{client_id}/model/generateContent"
     pinned_account_id: str = "gemini-cli-subscription-raw-sob-com-tw--b0b"
-    timeout_s: float = 30.0
+    timeout_s: float = 60.0
     max_response_bytes: int = 16 * 1024 * 1024
 
 
@@ -344,6 +348,14 @@ def load_config(config_path: str | None = None, *, require_config: bool = True) 
     csec = data.get("cmsgw") or {}
     if csec.get("base_url") is not None:
         cfg.cmsgw.base_url = str(csec["base_url"]).strip()
+    if csec.get("client_id"):
+        cfg.cmsgw.client_id = str(csec["client_id"]).strip()
+    if csec.get("auth_mode"):
+        cfg.cmsgw.auth_mode = str(csec["auth_mode"]).strip().lower()
+    if cfg.cmsgw.auth_mode not in ("ed25519", "bearer"):
+        raise ConfigError(f"invalid cmsgw.auth_mode: {cfg.cmsgw.auth_mode!r}")
+    if csec.get("ed25519_key_file"):
+        cfg.cmsgw.ed25519_key_file = _resolve_path(base_dir, str(csec["ed25519_key_file"]))
     if csec.get("token_file"):
         cfg.cmsgw.token_file = _resolve_path(base_dir, str(csec["token_file"]))
     if csec.get("endpoint_template"):

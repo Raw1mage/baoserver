@@ -9,6 +9,9 @@ import threading
 import time
 import unittest
 
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
 from baoserver.agent import AgentError, LlmDirectAgent, build_agent
 from baoserver.agent.tools.weather import CwaWeatherTool
 from baoserver.core.config import BaoConfig
@@ -25,6 +28,20 @@ def _write_secret(directory: str, name: str, value: str, mode: int = 0o600) -> s
     path = os.path.join(directory, name)
     with open(path, "w", encoding="utf-8") as f:
         f.write(value + "\n")
+    os.chmod(path, mode)
+    return path
+
+
+def _write_ed25519_key(directory: str, name: str = "cmsgw-ed25519.key", mode: int = 0o600) -> str:
+    priv = Ed25519PrivateKey.generate()
+    pem = priv.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.PKCS8,
+        encryption_algorithm=serialization.NoEncryption(),
+    )
+    path = os.path.join(directory, name)
+    with open(path, "wb") as f:
+        f.write(pem)
     os.chmod(path, mode)
     return path
 
@@ -106,11 +123,13 @@ def _sample_36h_payload(location: str = "臺北市") -> dict:
 
 class LlmDirectAgentTest(unittest.TestCase):
     def _make_vertex_client(self, td: str, post_fn):
-        tok_path = _write_secret(td, "cmsgw.token", "cmsgw-test-token-p3")
+        key_path = _write_ed25519_key(td)
         return VertexGenerateContentClient(
             mode="cmsgw_relay",
-            base_url="https://cmsgw.local:8443",
-            token_file=tok_path,
+            base_url="http://cmsgw.local:1080",
+            client_id="baoserver",
+            auth_mode="ed25519",
+            ed25519_key_file=key_path,
             location="global",
             model="gemini-3-flash-preview",
             http_post=post_fn,
@@ -145,8 +164,11 @@ class LlmDirectAgentTest(unittest.TestCase):
             self.assertEqual(reply.domain, FREEFORM_DOMAIN)
             self.assertEqual(reply.intent, FREEFORM_INTENT)
 
-            # Verify Vertex functionDeclarations sent cleanly
-            sent_decls = calls[0][1]["tools"][0]["functionDeclarations"]
+            # Verify Wave 1A envelope + Vertex functionDeclarations sent cleanly
+            sent_env = calls[0][1]
+            self.assertEqual(sent_env["model"], "gemini-3-flash-preview")
+            self.assertEqual(sent_env["location"], "global")
+            sent_decls = sent_env["body"]["tools"][0]["functionDeclarations"]
             decl_names = {d["name"] for d in sent_decls}
             self.assertIn("get_weather", decl_names)
             self.assertIn("set_volume", decl_names)
@@ -183,7 +205,7 @@ class LlmDirectAgentTest(unittest.TestCase):
 
             def fake_vertex_post(url, body, headers, timeout_s, max_bytes):
                 del url, headers, timeout_s, max_bytes
-                payload = json.loads(body.decode("utf-8"))
+                payload = json.loads(body.decode("utf-8"))["body"]
                 vertex_calls.append(payload)
                 idx = len(vertex_calls)
                 if idx == 1:
@@ -374,7 +396,7 @@ class LlmDirectAgentTest(unittest.TestCase):
 
     def test_d2_conversation_manager_slow_filler_replay_and_registry(self):
         with tempfile.TemporaryDirectory() as td:
-            tok_path = _write_secret(td, "cmsgw.token", "cmsgw-test-tok")
+            key_path = _write_ed25519_key(td)
             cwa_path = _write_secret(td, "weather.key", "cwa-test-key")
             rules_path = os.path.join(td, "rules.json")
             with open(rules_path, "w", encoding="utf-8") as f:
@@ -383,8 +405,8 @@ class LlmDirectAgentTest(unittest.TestCase):
             cfg = BaoConfig()
             cfg.agent.adapter = "llm_direct"
             cfg.agent.rules_file = rules_path
-            cfg.cmsgw.base_url = "https://cmsgw.local:8443"
-            cfg.cmsgw.token_file = tok_path
+            cfg.cmsgw.base_url = "http://cmsgw.local:1080"
+            cfg.cmsgw.ed25519_key_file = key_path
             cfg.weather.api_key_file = cwa_path
             cfg.llm_direct.api = "vertex"
             cfg.llm_direct.model = "gemini-3-flash-preview"
@@ -392,13 +414,14 @@ class LlmDirectAgentTest(unittest.TestCase):
 
             built = build_agent(cfg)
             self.assertIsInstance(built, LlmDirectAgent)
+            self.assertEqual(built.probe(), (True, None))
 
             gate = threading.Event()
             seen_histories = []
 
             def slow_then_fast_post(url, body, headers, timeout_s, max_bytes):
                 del url, headers, timeout_s, max_bytes
-                payload = json.loads(body.decode("utf-8"))
+                payload = json.loads(body.decode("utf-8"))["body"]
                 seen_histories.append(payload["contents"])
                 if len(seen_histories) == 1:
                     gate.wait(timeout=2.0)

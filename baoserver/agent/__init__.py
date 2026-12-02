@@ -48,6 +48,9 @@ def build_agent(
                     mode="cmsgw_relay",
                     base_url=cfg.cmsgw.base_url,
                     endpoint_template=cfg.cmsgw.endpoint_template,
+                    client_id=cfg.cmsgw.client_id,
+                    auth_mode=cfg.cmsgw.auth_mode,
+                    ed25519_key_file=cfg.cmsgw.ed25519_key_file,
                     token_file=cfg.cmsgw.token_file,
                     project=PINNED_GCP_PROJECT,
                     location=cfg.llm_direct.location or "global",
@@ -64,6 +67,13 @@ def build_agent(
         )
         return LlmDirectAgent(
             api=api,
+            cmsgw_base_url=cfg.cmsgw.base_url,
+            cmsgw_client_id=cfg.cmsgw.client_id,
+            cmsgw_auth_mode=cfg.cmsgw.auth_mode,
+            cmsgw_ed25519_key_file=cfg.cmsgw.ed25519_key_file,
+            cmsgw_token_file=cfg.cmsgw.token_file,
+            cmsgw_endpoint_template=cfg.cmsgw.endpoint_template,
+            cmsgw_max_response_bytes=cfg.cmsgw.max_response_bytes,
             vertex_client=vertex_client,
             location=cfg.llm_direct.location or "global",
             model=cfg.llm_direct.model or "gemini-3-flash-preview",

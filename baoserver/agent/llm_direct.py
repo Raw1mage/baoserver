@@ -35,7 +35,10 @@ from baoserver.core.turns import (
 )
 from baoserver.providers.vertex_transport import (
     ALLOWED_LOCATIONS,
+    DEFAULT_AUTH_MODE,
+    DEFAULT_CLIENT_ID,
     DEFAULT_CMSGW_TOKEN_FILE,
+    DEFAULT_ED25519_KEY_FILE,
     DEFAULT_ENDPOINT_TEMPLATE,
     DEFAULT_MAX_RESPONSE_BYTES,
     FORBIDDEN_MODELS,
@@ -329,6 +332,9 @@ class LlmDirectAgent(BaseAgent):
         timeout_s: float = 30.0,
         fast_path_rules: bool = False,
         cmsgw_base_url: str = "",
+        cmsgw_client_id: str = DEFAULT_CLIENT_ID,
+        cmsgw_auth_mode: str = DEFAULT_AUTH_MODE,
+        cmsgw_ed25519_key_file: str = DEFAULT_ED25519_KEY_FILE,
         cmsgw_token_file: str = DEFAULT_CMSGW_TOKEN_FILE,
         cmsgw_endpoint_template: str = DEFAULT_ENDPOINT_TEMPLATE,
         cmsgw_max_response_bytes: int = DEFAULT_MAX_RESPONSE_BYTES,
@@ -390,6 +396,9 @@ class LlmDirectAgent(BaseAgent):
                 )
 
         self.cmsgw_base_url = (cmsgw_base_url or "").strip()
+        self.cmsgw_client_id = (cmsgw_client_id or "").strip() or DEFAULT_CLIENT_ID
+        self.cmsgw_auth_mode = (cmsgw_auth_mode or "").strip().lower() or DEFAULT_AUTH_MODE
+        self.cmsgw_ed25519_key_file = (cmsgw_ed25519_key_file or "").strip() or DEFAULT_ED25519_KEY_FILE
         self.cmsgw_token_file = (cmsgw_token_file or "").strip() or DEFAULT_CMSGW_TOKEN_FILE
         self.cmsgw_endpoint_template = (cmsgw_endpoint_template or DEFAULT_ENDPOINT_TEMPLATE).strip()
         self.cmsgw_max_response_bytes = int(cmsgw_max_response_bytes)
@@ -430,6 +439,9 @@ class LlmDirectAgent(BaseAgent):
                 mode="cmsgw_relay",
                 base_url=self.cmsgw_base_url,
                 endpoint_template=self.cmsgw_endpoint_template,
+                client_id=self.cmsgw_client_id,
+                auth_mode=self.cmsgw_auth_mode,
+                ed25519_key_file=self.cmsgw_ed25519_key_file,
                 token_file=self.cmsgw_token_file,
                 project=self.project,
                 location=self.location,
@@ -841,13 +853,12 @@ class LlmDirectAgent(BaseAgent):
         ok, err = self.rules_agent.probe()
         if not ok:
             return ok, err
-        if self.api == "vertex" and self._vertex_client is None:
-            if not self.cmsgw_base_url:
-                return False, "cmsgw.base_url not configured"
+        if self.api == "vertex":
             try:
-                check_secret_file(self.cmsgw_token_file, required=True)
+                client = self._get_vertex_client()
             except Exception as e:
                 return False, str(e)
+            return client.probe()
         return True, None
 
 

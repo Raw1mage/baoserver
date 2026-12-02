@@ -25,7 +25,10 @@ from baoserver.codec.kratos_opus import FRAME_SAMPLES, SAMPLE_RATE
 from baoserver.core.config import ConfigError, SecretPermissionError, check_secret_file
 from baoserver.providers.tts.base import BaseTtsProvider, TtsProviderError, TtsResult
 from baoserver.providers.vertex_transport import (
+    DEFAULT_AUTH_MODE,
+    DEFAULT_CLIENT_ID,
     DEFAULT_CMSGW_TOKEN_FILE,
+    DEFAULT_ED25519_KEY_FILE,
     DEFAULT_ENDPOINT_TEMPLATE,
     DEFAULT_MAX_RESPONSE_BYTES,
     PINNED_GCP_PROJECT,
@@ -321,6 +324,9 @@ class VertexGeminiTtsProvider(BaseTtsProvider):
         timeout_s: float = 8.0,
         gcp_sa_file: str = DEFAULT_GCP_SA_FILE,
         cmsgw_base_url: str = "",
+        cmsgw_client_id: str = DEFAULT_CLIENT_ID,
+        cmsgw_auth_mode: str = DEFAULT_AUTH_MODE,
+        cmsgw_ed25519_key_file: str = DEFAULT_ED25519_KEY_FILE,
         cmsgw_token_file: str = DEFAULT_CMSGW_TOKEN_FILE,
         cmsgw_endpoint_template: str = DEFAULT_ENDPOINT_TEMPLATE,
         cmsgw_max_response_bytes: int = DEFAULT_MAX_RESPONSE_BYTES,
@@ -349,6 +355,9 @@ class VertexGeminiTtsProvider(BaseTtsProvider):
         self.timeout_s = float(timeout_s)
         self.gcp_sa_file = (gcp_sa_file or "").strip() or DEFAULT_GCP_SA_FILE
         self.cmsgw_base_url = (cmsgw_base_url or "").strip()
+        self.cmsgw_client_id = (cmsgw_client_id or "").strip() or DEFAULT_CLIENT_ID
+        self.cmsgw_auth_mode = (cmsgw_auth_mode or "").strip().lower() or DEFAULT_AUTH_MODE
+        self.cmsgw_ed25519_key_file = (cmsgw_ed25519_key_file or "").strip() or DEFAULT_ED25519_KEY_FILE
         self.cmsgw_token_file = (cmsgw_token_file or "").strip() or DEFAULT_CMSGW_TOKEN_FILE
         self.cmsgw_endpoint_template = (cmsgw_endpoint_template or DEFAULT_ENDPOINT_TEMPLATE).strip()
         self.cmsgw_max_response_bytes = int(cmsgw_max_response_bytes)
@@ -373,6 +382,9 @@ class VertexGeminiTtsProvider(BaseTtsProvider):
                 mode="cmsgw_relay",
                 base_url=self.cmsgw_base_url,
                 endpoint_template=self.cmsgw_endpoint_template,
+                client_id=self.cmsgw_client_id,
+                auth_mode=self.cmsgw_auth_mode,
+                ed25519_key_file=self.cmsgw_ed25519_key_file,
                 token_file=self.cmsgw_token_file,
                 project=self.project,
                 location=self.location,
@@ -389,6 +401,16 @@ class VertexGeminiTtsProvider(BaseTtsProvider):
             ) from e
         self._vertex_client = client
         return client
+
+    def probe(self) -> tuple[bool, str | None]:
+        """Verify local TTS provider configuration and auth key/SA readiness without network I/O."""
+        try:
+            if self.transport == "cmsgw_relay":
+                return self._get_vertex_client().probe()
+            self._load_service_account()
+            return True, None
+        except Exception as e:
+            return False, str(e)
 
     def endpoint_url(self) -> str:
         if self.transport == "cmsgw_relay":
