@@ -109,7 +109,7 @@ def legacy_dict_to_turn_reply(reply: dict[str, Any]) -> TurnReply:
             session="end_session",
             audio_url=reply.get("audio_url"),
             domain=dom or "music",
-            intent=intent or "play",
+            intent=intent.strip() or "play_audio",
         )
     if kind == "speak":
         return TurnReply(
@@ -171,13 +171,14 @@ class ReplyMapper:
             )
 
         if tr.audio_url:
-            dom = tr.domain or "music"
-            intent = tr.intent or "play"
+            dom = (tr.domain or "").strip() or "music"
+            intent = (tr.intent or "").strip() or "play_audio"
             ip["english_domain"] = dom
             ip["domain"] = dom
             ip["intent"] = intent
+            answer_type = "TA" if (tr.speak_text or "").strip() else "A"
             ip["answer"] = {
-                "type": "A",
+                "type": answer_type,
                 "audio": tr.audio_url,
                 "text": tr.speak_text,
                 "needHistoryReport": False,
@@ -229,8 +230,8 @@ def turn_reply_to_legacy_dict(reply: TurnReply) -> dict[str, Any]:
             "kind": "play",
             "audio_url": reply.audio_url,
             "text": reply.speak_text,
-            "domain": reply.domain or "music",
-            "intent": reply.intent or "play",
+            "domain": (reply.domain or "").strip() or "music",
+            "intent": (reply.intent or "").strip() or "play_audio",
         }
     if reply.speak_text:
         return {
