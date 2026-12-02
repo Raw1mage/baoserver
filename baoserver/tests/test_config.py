@@ -139,6 +139,14 @@ class ConfigLoaderTest(unittest.TestCase):
             self.assertEqual(cfg.secret_files.get("cmsgw.ed25519_key_file"), key_path)
             self.assertEqual(cfg.cmsgw.auth_mode, "ed25519")
 
+    def test_empty_weather_api_key_file_clears_default(self):
+        with tempfile.TemporaryDirectory() as td:
+            toml_path = os.path.join(td, "baoserver.toml")
+            with open(toml_path, "w", encoding="utf-8") as f:
+                f.write('[weather]\napi_key_file = ""\n')
+            cfg = load_config(toml_path, require_config=True)
+            self.assertEqual(cfg.weather.api_key_file, "")
+
     def test_parse_host_port(self):
         self.assertEqual(parse_host_port("0.0.0.0:8120"), ("0.0.0.0", 8120))
         self.assertEqual(parse_host_port("443"), ("0.0.0.0", 443))

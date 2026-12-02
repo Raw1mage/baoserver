@@ -59,10 +59,17 @@ FORBIDDEN_VERTEX_LLM_MODELS: frozenset[str] = frozenset(FORBIDDEN_MODELS) | froz
     }
 )
 
-DEFAULT_SYSTEM_PROMPT = (
+DEFAULT_SYSTEM_PROMPT_BASE = (
     "你是小豹語音助理，使用自然口語繁體中文回答。"
     "回答簡短直接（通常不超過120字，除非使用者要求詳細說明），不要使用 Markdown 符號、項目符號或表情符號。"
-    "查詢台灣天氣時必須呼叫 get_weather 工具；控制音量、藍牙或播放時必須呼叫對應裝置工具。"
+)
+DEFAULT_SYSTEM_PROMPT = (
+    DEFAULT_SYSTEM_PROMPT_BASE
+    + "查詢台灣天氣時必須呼叫 get_weather 工具；控制音量、藍牙或播放時必須呼叫對應裝置工具。"
+)
+DEFAULT_SYSTEM_PROMPT_NO_WEATHER = (
+    DEFAULT_SYSTEM_PROMPT_BASE
+    + "控制音量、藍牙或播放時必須呼叫對應裝置工具。"
 )
 
 SET_VOLUME_DECLARATION: dict[str, Any] = {
@@ -340,7 +347,7 @@ class LlmDirectAgent(BaseAgent):
         cmsgw_max_response_bytes: int = DEFAULT_MAX_RESPONSE_BYTES,
         vertex_client: VertexGenerateContentClient | None = None,
         weather_tool: CwaWeatherTool | None = None,
-        weather_key_file: str = DEFAULT_WEATHER_KEY_FILE,
+        weather_key_file: str | None = DEFAULT_WEATHER_KEY_FILE,
         weather_cache_ttl_s: float = 900.0,
         weather_timeout_s: float = 8.0,
         openai_base_url: str = "",
@@ -362,7 +369,7 @@ class LlmDirectAgent(BaseAgent):
         self.model = (model or "").strip() or "gemini-3-flash-preview"
         self.location = (location or "").strip() or "global"
         self.project = (project or "").strip() or PINNED_GCP_PROJECT
-        self.system_prompt = (system_prompt or "").strip() or DEFAULT_SYSTEM_PROMPT
+        self.system_prompt = (system_prompt or "").strip()
         self.max_tool_rounds = max(0, int(max_tool_rounds))
         if float(timeout_s) <= 0:
             raise AgentError("invalid_config", f"timeout_s must be > 0, got {timeout_s}", adapter=self.name)
@@ -405,7 +412,19 @@ class LlmDirectAgent(BaseAgent):
         self._vertex_client = vertex_client
 
         self._weather_tool = weather_tool
-        self.weather_key_file = (weather_key_file or "").strip() or DEFAULT_WEATHER_KEY_FILE
+        if weather_tool is not None:
+            self.weather_key_file = weather_tool.key_file
+            self.weather_enabled = True
+        elif weather_key_file is None or not str(weather_key_file).strip():
+            self.weather_key_file = ""
+            self.weather_enabled = False
+        else:
+            self.weather_key_file = str(weather_key_file).strip()
+            self.weather_enabled = True
+        if not self.system_prompt:
+            self.system_prompt = (
+                DEFAULT_SYSTEM_PROMPT if self.weather_enabled else DEFAULT_SYSTEM_PROMPT_NO_WEATHER
+            )
         self.weather_cache_ttl_s = float(weather_cache_ttl_s)
         self.weather_timeout_s = float(weather_timeout_s)
 
@@ -469,6 +488,12 @@ class LlmDirectAgent(BaseAgent):
         return tool
 
     def _execute_get_weather(self, args: dict[str, Any]) -> dict[str, Any]:
+        if not self.weather_enabled:
+            raise AgentError(
+                "weather_disabled",
+                "get_weather is disabled (weather.api_key_file not configured)",
+                adapter=self.name,
+            )
         location = str(args.get("location") or "").strip()
         if not location:
             raise AgentError("invalid_tool_args", "get_weather requires non-empty location", adapter=self.name)
@@ -525,6 +550,16 @@ class LlmDirectAgent(BaseAgent):
                 )
         return content, texts, calls
 
+    def _vertex_function_declarations(self) -> list[dict[str, Any]]:
+        if self.weather_enabled:
+            return list(VERTEX_FUNCTION_DECLARATIONS)
+        return [d for d in VERTEX_FUNCTION_DECLARATIONS if d.get("name") != "get_weather"]
+
+    def _openai_tool_definitions(self) -> list[dict[str, Any]]:
+        if self.weather_enabled:
+            return OPENAI_TOOL_DEFINITIONS
+        return [{"type": "function", "function": d} for d in self._vertex_function_declarations()]
+
     def _handle_vertex(self, request: TurnRequest) -> TurnReply:
         client = self._get_vertex_client()
         contents: list[dict[str, Any]] = []
@@ -536,7 +571,7 @@ class LlmDirectAgent(BaseAgent):
         base_payload: dict[str, Any] = {
             "systemInstruction": {"parts": [{"text": self._build_system_prompt(request)}]},
             "contents": contents,
-            "tools": [{"functionDeclarations": list(VERTEX_FUNCTION_DECLARATIONS)}],
+            "tools": [{"functionDeclarations": self._vertex_function_declarations()}],
         }
 
         try:
@@ -744,7 +779,7 @@ class LlmDirectAgent(BaseAgent):
             {
                 "model": self.openai_model,
                 "messages": messages,
-                "tools": OPENAI_TOOL_DEFINITIONS,
+                "tools": self._openai_tool_definitions(),
             },
         )
         msg1 = (resp1["choices"][0] or {}).get("message") or {}
@@ -816,7 +851,7 @@ class LlmDirectAgent(BaseAgent):
             {
                 "model": self.openai_model,
                 "messages": [*messages, msg1, *tool_msgs],
-                "tools": OPENAI_TOOL_DEFINITIONS,
+                "tools": self._openai_tool_definitions(),
             },
         )
         msg2 = (resp2["choices"][0] or {}).get("message") or {}
@@ -859,6 +894,11 @@ class LlmDirectAgent(BaseAgent):
             except Exception as e:
                 return False, str(e)
             return client.probe()
+        try:
+            self._openai_endpoint_url()
+            self._load_openai_key()
+        except Exception as e:
+            return False, str(e)
         return True, None
 
 

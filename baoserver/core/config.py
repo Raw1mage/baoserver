@@ -368,10 +368,12 @@ def load_config(config_path: str | None = None, *, require_config: bool = True) 
         cfg.cmsgw.max_response_bytes = int(csec["max_response_bytes"])
 
     wsec = data.get("weather") or {}
-    if wsec.get("api_key_file"):
-        cfg.weather.api_key_file = _resolve_path(base_dir, str(wsec["api_key_file"]))
-    elif wsec.get("key_file"):
-        cfg.weather.api_key_file = _resolve_path(base_dir, str(wsec["key_file"]))
+    if "api_key_file" in wsec and wsec["api_key_file"] is not None:
+        raw_wkey = str(wsec["api_key_file"]).strip()
+        cfg.weather.api_key_file = _resolve_path(base_dir, raw_wkey) if raw_wkey else ""
+    elif "key_file" in wsec and wsec["key_file"] is not None:
+        raw_wkey = str(wsec["key_file"]).strip()
+        cfg.weather.api_key_file = _resolve_path(base_dir, raw_wkey) if raw_wkey else ""
     if wsec.get("cache_ttl_s") is not None:
         cfg.weather.cache_ttl_s = float(wsec["cache_ttl_s"])
     if wsec.get("timeout_s") is not None:

@@ -1,6 +1,8 @@
 """Agent adapter registry (design §5.1, §5.4, D-4/D-12)."""
 from __future__ import annotations
 
+import os
+
 from baoserver.agent.base import AgentError, BaseAgent, HttpAgent, RulesAgent
 from baoserver.agent.echo import EchoAgent
 from baoserver.agent.hook import RuleTableHook
@@ -60,11 +62,16 @@ def build_agent(
                 )
             except VertexTransportError as exc:
                 raise AgentError(exc.code, str(exc), adapter="llm_direct") from exc
-        weather_tool = CwaWeatherTool(
-            key_file=cfg.weather.api_key_file,
-            timeout_s=cfg.weather.timeout_s,
-            cache_ttl_s=cfg.weather.cache_ttl_s,
-        )
+        weather_key_file = (cfg.weather.api_key_file or "").strip()
+        weather_tool = None
+        effective_weather_key_file = ""
+        if weather_key_file and os.path.isfile(weather_key_file):
+            weather_tool = CwaWeatherTool(
+                key_file=weather_key_file,
+                timeout_s=cfg.weather.timeout_s,
+                cache_ttl_s=cfg.weather.cache_ttl_s,
+            )
+            effective_weather_key_file = weather_key_file
         return LlmDirectAgent(
             api=api,
             cmsgw_base_url=cfg.cmsgw.base_url,
@@ -85,6 +92,7 @@ def build_agent(
             rules_path=rules_path,
             media_base=media_base,
             weather_tool=weather_tool,
+            weather_key_file=effective_weather_key_file,
             openai_base_url=cfg.llm_direct.openai_base_url,
             openai_api_key_file=cfg.llm_direct.openai_api_key_file,
             openai_model=cfg.llm_direct.openai_model,

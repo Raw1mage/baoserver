@@ -394,6 +394,100 @@ class LlmDirectAgentTest(unittest.TestCase):
                 bad_vtx.handle(TurnRequest.new(text="你好", session_id="sid-v-err"))
             self.assertEqual(ctx_v.exception.code, "http_429")
 
+    def test_openai_tool_calls_and_weather_disabled_when_key_empty_or_missing(self):
+        with tempfile.TemporaryDirectory() as td:
+            key_path = _write_secret(td, "rainpc-llm.token", "tok-rainpc-001")
+            rules_path = os.path.join(td, "rules.json")
+            with open(rules_path, "w", encoding="utf-8") as f:
+                json.dump({"business": {}, "utterances": [], "asr_default": {"kind": "none"}}, f)
+
+            # Empty or missing weather.api_key_file omits get_weather cleanly and probe() stays green
+            for raw_weather_key in ("", os.path.join(td, "missing-weather.key")):
+                cfg = BaoConfig()
+                cfg.agent.adapter = "llm_direct"
+                cfg.agent.rules_file = rules_path
+                cfg.weather.api_key_file = raw_weather_key
+                cfg.llm_direct.api = "openai"
+                cfg.llm_direct.model = "gemma-4-12b-it"
+                cfg.llm_direct.openai_base_url = "http://127.0.0.1:8202"
+                cfg.llm_direct.openai_api_key_file = key_path
+                cfg.llm_direct.fast_path_rules = True
+
+                built = build_agent(cfg)
+                self.assertIsInstance(built, LlmDirectAgent)
+                self.assertFalse(built.weather_enabled)
+                self.assertEqual(built.openai_model, "gemma-4-12b-it")
+                self.assertEqual(built.probe(), (True, None))
+                tool_names = [t["function"]["name"] for t in built._openai_tool_definitions()]
+                self.assertNotIn("get_weather", tool_names)
+                self.assertIn("set_volume", tool_names)
+
+            # Verify OpenAI tool_calls -> W1a CommandAction mapping + http://127.0.0.1:8202 URL join
+            calls = []
+
+            def fake_tool_post(url, body, headers, timeout_s):
+                del timeout_s
+                payload = json.loads(body.decode("utf-8"))
+                calls.append((url, payload, headers))
+                return 200, json.dumps(
+                    {
+                        "choices": [
+                            {
+                                "message": {
+                                    "role": "assistant",
+                                    "content": None,
+                                    "tool_calls": [
+                                        {
+                                            "id": "call_vol5",
+                                            "type": "function",
+                                            "function": {
+                                                "name": "set_volume",
+                                                "arguments": '{"level":5}',
+                                            },
+                                        }
+                                    ],
+                                }
+                            }
+                        ]
+                    }
+                ).encode("utf-8")
+
+            agent = LlmDirectAgent(
+                api="openai",
+                model="gemma-4-12b-it",
+                openai_base_url="http://127.0.0.1:8202",
+                openai_api_key_file=key_path,
+                weather_key_file="",
+                fast_path_rules=True,
+                rules_path=rules_path,
+                openai_http_post=fake_tool_post,
+            )
+            self.assertEqual(agent.probe(), (True, None))
+            rep_tool = agent.handle(TurnRequest.new(text="麻煩幫我把聲音調成五格", session_id="sid-oa-tool"))
+            self.assertEqual(rep_tool.commands, [CommandAction("volume_set", 5)])
+            self.assertEqual(rep_tool.speak_text, "音量調到五")
+            self.assertEqual(calls[0][0], "http://127.0.0.1:8202/v1/chat/completions")
+            self.assertEqual(calls[0][1]["model"], "gemma-4-12b-it")
+            self.assertNotIn("get_weather", [t["function"]["name"] for t in calls[0][1]["tools"]])
+
+            # fast_path_rules handles deterministic W1a utterances without calling OpenAI
+            rep_fast = agent.handle(TurnRequest.new(text="音量調到四", session_id="sid-fast"))
+            self.assertEqual(rep_fast.commands, [CommandAction("volume_set", 4)])
+            self.assertEqual(len(calls), 1)
+
+            # Missing OpenAI key fails probe() cleanly
+            bad_agent = LlmDirectAgent(
+                api="openai",
+                model="gemma-4-12b-it",
+                openai_base_url="http://127.0.0.1:8202",
+                openai_api_key_file=os.path.join(td, "missing-llm.token"),
+                weather_key_file="",
+                rules_path=rules_path,
+            )
+            ok_bad, err_bad = bad_agent.probe()
+            self.assertFalse(ok_bad)
+            self.assertIn("missing-llm.token", err_bad or "")
+
     def test_d2_conversation_manager_slow_filler_replay_and_registry(self):
         with tempfile.TemporaryDirectory() as td:
             key_path = _write_ed25519_key(td)
