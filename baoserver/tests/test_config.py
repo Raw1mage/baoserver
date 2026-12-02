@@ -6,6 +6,7 @@ import tempfile
 import unittest
 
 from baoserver.core.config import (
+    BaoConfig,
     ConfigError,
     SecretPermissionError,
     load_config,
@@ -33,6 +34,10 @@ class ConfigLoaderTest(unittest.TestCase):
         self.assertEqual(cfg.tts.model, "gemini-2.5-flash-preview-tts")
         self.assertEqual(cfg.tts.voice, "Kore")
         self.assertTrue(cfg.tts.header_per_chunk)
+        self.assertEqual(cfg.tts.chunk_max_chars, 60)
+        self.assertEqual(cfg.tts.first_chunk_max_chars, 60)
+        self.assertEqual(cfg.tts.single_chunk_max_chars, 35)
+        self.assertEqual(BaoConfig().tts.first_chunk_max_chars, 28)
         self.assertTrue(os.path.basename(cfg.agent.rules_file) == "rules.json")
         self.assertEqual(cfg.agent.adapter, "rules")
         self.assertEqual(cfg.agent.echo_prefix, "")
@@ -55,6 +60,7 @@ class ConfigLoaderTest(unittest.TestCase):
         self.assertEqual(cfg.llm_direct.api, "vertex")
         self.assertEqual(cfg.llm_direct.model, "gemini-3-flash-preview")
         self.assertEqual(cfg.llm_direct.location, "global")
+        self.assertEqual(cfg.llm_direct.thinking_level, "minimal")
 
     def test_missing_required_config_raises(self):
         with self.assertRaises(ConfigError):

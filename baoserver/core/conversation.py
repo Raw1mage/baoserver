@@ -4,7 +4,7 @@ Implements design §4.3, §5.4, and §9:
 - Computes `agent_deadline_ms = max(500, final_time_out_ms - send_margin_ms - elapsed_ms)`.
 - Executes a callable or Future within `agent_deadline_ms`:
   - On timely completion: appends to per-device rolling multi-turn history and returns the real answer.
-  - On deadline expiry: immediately returns filler `"稍等"`, keeps capturing the background result
+  - On deadline expiry: immediately returns filler `"這題我想一下，過幾秒你可以問我剛剛呢"`, keeps capturing the background result
     for up to `late_capture_timeout_s` (default 30 s), and stores the late reply for `late_ttl_s = 600` (10 min).
 - Handles replay triggers (`"剛剛呢"`, `"剛剛說什麼"`, `"剛才呢"`, `"重說一次"`): consumes and returns
   the stored non-expired late answer, or returns a polite notice if pending/expired/absent.
@@ -28,7 +28,7 @@ DEFAULT_LATE_TTL_S = 600.0
 DEFAULT_MAX_HISTORY_TURNS = 6
 DEFAULT_SESSION_IDLE_S = 600.0
 
-DEFAULT_FILLER_TEXT = "稍等"
+DEFAULT_FILLER_TEXT = "這題我想一下，過幾秒你可以問我剛剛呢"
 DEFAULT_PENDING_NOTICE_TEXT = "還在處理中，請等一下再問我剛剛呢。"
 DEFAULT_EXPIRED_NOTICE_TEXT = "剛才的回覆已經超過保留時間，請再問一次。"
 DEFAULT_EMPTY_NOTICE_TEXT = "目前沒有還沒說完的回覆。"

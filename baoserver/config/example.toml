@@ -66,6 +66,9 @@ cache_enabled = true
 cache_max_entries = 128
 cache_max_chars = 40
 header_per_chunk = true
+chunk_max_chars = 60
+first_chunk_max_chars = 60  # keep 60 in example/vector profile (TV-21); set 28 in production for faster TTFA
+single_chunk_max_chars = 35
 
 [agent]
 adapter = "rules"        # "rules" | "echo" | "llm_direct"
@@ -84,6 +87,7 @@ system_prompt = ""
 max_tool_rounds = 1
 timeout_s = 30.0
 fast_path_rules = false
+thinking_level = "minimal"
 openai_base_url = ""
 openai_api_key_file = "/etc/baoserver/llm.key"
 

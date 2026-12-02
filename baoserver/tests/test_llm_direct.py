@@ -15,7 +15,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from baoserver.agent import AgentError, LlmDirectAgent, build_agent
 from baoserver.agent.tools.weather import CwaWeatherTool
 from baoserver.core.config import BaoConfig
-from baoserver.core.conversation import ConversationManager
+from baoserver.core.conversation import ConversationManager, DEFAULT_FILLER_TEXT
 from baoserver.core.mapper import FREEFORM_DOMAIN, FREEFORM_INTENT
 from baoserver.core.turns import CommandAction, TurnRequest, TurnStore
 from baoserver.edge import h2asr, http1, nlu
@@ -543,13 +543,13 @@ class LlmDirectAgentTest(unittest.TestCase):
             try:
                 nlu.configure(agent=agent, turn_store=store, conversation=conv, deadline_ms=500)
 
-                # Turn 1 exceeds 500 ms deadline -> immediate filler "稍等"
+                # Turn 1 exceeds 500 ms deadline -> immediate filler
                 ip1, meta1 = nlu.dispatch_turn(sid="sid-d2-1", source="asr", text="請詳細解釋量子力學", deadline_ms=500)
                 self.assertEqual(meta1["turn_status"], "timed_out")
                 self.assertTrue(meta1["agent_deadline"])
                 self.assertEqual(ip1["domain"], FREEFORM_DOMAIN)
                 self.assertEqual(ip1["intent"], FREEFORM_INTENT)
-                self.assertEqual(ip1["answer"]["text"], "稍等")
+                self.assertEqual(ip1["answer"]["text"], DEFAULT_FILLER_TEXT)
 
                 # Release background LLM turn and wait for late capture
                 gate.set()
@@ -581,6 +581,82 @@ class LlmDirectAgentTest(unittest.TestCase):
                     deadline_ms=old_deadline,
                 )
                 http1.LOG = old_log
+
+    def test_taipei_clock_injection_antihallucination_thinking_and_time_fastpath(self):
+        with tempfile.TemporaryDirectory() as td:
+            calls = []
+
+            def fake_post(url, body, headers, timeout_s, max_bytes):
+                del url, headers, timeout_s, max_bytes
+                calls.append(json.loads(body.decode("utf-8")))
+                return 200, json.dumps(
+                    {
+                        "candidates": [
+                            {
+                                "content": {
+                                    "role": "model",
+                                    "parts": [{"text": "不好意思，目前不支援設定鬧鐘功能。"}],
+                                }
+                            }
+                        ]
+                    }
+                ).encode("utf-8")
+
+            fixed_dt = datetime(2026, 12, 3, 14, 5, tzinfo=TAIPEI_TZ)
+            client = self._make_vertex_client(td, fake_post)
+            agent = LlmDirectAgent(
+                api="vertex",
+                model="gemini-3-flash-preview",
+                vertex_client=client,
+                weather_key_file="",
+                fast_path_rules=True,
+                now_fn=lambda: fixed_dt,
+            )
+
+            # Time/date/weekday queries hit zero-latency fast-path without calling LLM
+            for q, expected_sub in [
+                ("現在幾點？", "下午2點零5分"),
+                ("现在几点了", "下午2點零5分"),
+                ("現在時間", "下午2點零5分"),
+                ("今天星期幾？", "星期四"),
+                ("今天禮拜幾", "星期四"),
+                ("今天幾號？", "2026年12月3日星期四"),
+            ]:
+                rep_t = agent.handle(TurnRequest.new(text=q, session_id="sid-time"))
+                self.assertEqual(rep_t.domain, FREEFORM_DOMAIN, q)
+                self.assertEqual(rep_t.intent, FREEFORM_INTENT, q)
+                self.assertEqual(rep_t.commands, [], q)
+                self.assertIn(expected_sub, rep_t.speak_text, q)
+            self.assertEqual(len(calls), 0)
+
+            # Non-time LLM prompt gets Taiwan local time, anti-hallucination prompt, and thinkingLevel=MINIMAL
+            rep_alarm = agent.handle(TurnRequest.new(text="設定五點的鬧鐘", session_id="sid-alarm"))
+            self.assertIn("不支援", rep_alarm.speak_text)
+            self.assertEqual(len(calls), 1)
+            sent_body = calls[0]["body"]
+            sys_txt = sent_body["systemInstruction"]["parts"][0]["text"]
+            self.assertIn("現在台灣時間：2026年12月3日（星期四）14:05", sys_txt)
+            self.assertIn("嚴禁呼叫 set_volume", sys_txt)
+            self.assertIn("嚴禁假裝已執行不支援的裝置操作", sys_txt)
+            self.assertEqual(sent_body["generationConfig"], {"thinkingConfig": {"thinkingLevel": "MINIMAL"}})
+
+            # Explicit thinking_level="off" disables thinkingConfig, thinking_budget=0 sends thinkingBudget
+            agent_off = LlmDirectAgent(
+                api="vertex",
+                model="gemini-3-flash-preview",
+                vertex_client=client,
+                thinking_level="off",
+                now_fn=lambda: fixed_dt,
+            )
+            self.assertIsNone(agent_off._vertex_generation_config())
+            agent_b0 = LlmDirectAgent(
+                api="vertex",
+                model="gemini-3-flash-preview",
+                vertex_client=client,
+                thinking_budget=0,
+                now_fn=lambda: fixed_dt,
+            )
+            self.assertEqual(agent_b0._vertex_generation_config(), {"thinkingConfig": {"thinkingBudget": 0}})
 
 
 if __name__ == "__main__":

@@ -22,6 +22,8 @@ _COD_CHARSET = {"0": "gb18030", "1": "big5", "2": "utf-8"}
 
 MAX_GBK_BYTES = 6144
 DEFAULT_CHUNK_MAX_CHARS = 60
+DEFAULT_FIRST_CHUNK_MAX_CHARS = 28
+DEFAULT_SINGLE_CHUNK_MAX_CHARS = 35
 DEFAULT_CHUNK_LATE_S = 8.0
 DEFAULT_SESSION_TTL_S = 120.0
 
@@ -63,6 +65,8 @@ def _split_clauses(text: str) -> list[str]:
 
 HEADER_PER_CHUNK = True
 CHUNK_MAX_CHARS = DEFAULT_CHUNK_MAX_CHARS
+FIRST_CHUNK_MAX_CHARS = DEFAULT_FIRST_CHUNK_MAX_CHARS
+SINGLE_CHUNK_MAX_CHARS = DEFAULT_SINGLE_CHUNK_MAX_CHARS
 CHUNK_LATE_S = DEFAULT_CHUNK_LATE_S
 SESSION_TTL_S = DEFAULT_SESSION_TTL_S
 
@@ -89,13 +93,23 @@ def configure(
     *,
     header_per_chunk: bool = True,
     chunk_max_chars: int = DEFAULT_CHUNK_MAX_CHARS,
+    first_chunk_max_chars: int | None = None,
+    single_chunk_max_chars: int | None = None,
     chunk_late_s: float = DEFAULT_CHUNK_LATE_S,
     session_ttl_s: float = DEFAULT_SESSION_TTL_S,
 ) -> None:
-    global BACKEND, HEADER_PER_CHUNK, CHUNK_MAX_CHARS, CHUNK_LATE_S, SESSION_TTL_S
+    global BACKEND, HEADER_PER_CHUNK, CHUNK_MAX_CHARS, FIRST_CHUNK_MAX_CHARS, SINGLE_CHUNK_MAX_CHARS, CHUNK_LATE_S, SESSION_TTL_S
     BACKEND = backend
     HEADER_PER_CHUNK = bool(header_per_chunk)
     CHUNK_MAX_CHARS = max(10, int(chunk_max_chars))
+    if first_chunk_max_chars is None:
+        FIRST_CHUNK_MAX_CHARS = min(DEFAULT_FIRST_CHUNK_MAX_CHARS, CHUNK_MAX_CHARS)
+    else:
+        FIRST_CHUNK_MAX_CHARS = max(10, min(int(first_chunk_max_chars), CHUNK_MAX_CHARS))
+    if single_chunk_max_chars is None:
+        SINGLE_CHUNK_MAX_CHARS = DEFAULT_SINGLE_CHUNK_MAX_CHARS if CHUNK_MAX_CHARS >= DEFAULT_SINGLE_CHUNK_MAX_CHARS else 0
+    else:
+        SINGLE_CHUNK_MAX_CHARS = max(0, int(single_chunk_max_chars))
     CHUNK_LATE_S = max(0.05, float(chunk_late_s))
     SESSION_TTL_S = max(1.0, float(session_ttl_s))
     clear_sessions()
@@ -149,12 +163,29 @@ def _hard_split(text: str, max_chars: int) -> list[str]:
     return out
 
 
-def split_tts_chunks(text: str, max_chars: int | None = None) -> list[str]:
-    """Split text into sentence-aligned chunks targeting <= max_chars (design §8)."""
+def split_tts_chunks(
+    text: str,
+    max_chars: int | None = None,
+    *,
+    first_max_chars: int | None = None,
+    single_max_chars: int | None = None,
+) -> list[str]:
+    """Split text into sentence-aligned chunks targeting <= first_max_chars then <= max_chars (design §8)."""
     limit = max(10, int(CHUNK_MAX_CHARS if max_chars is None else max_chars))
+    if first_max_chars is None:
+        first_limit = FIRST_CHUNK_MAX_CHARS if max_chars is None else limit
+    else:
+        first_limit = max(10, min(int(first_max_chars), limit))
+    if single_max_chars is None:
+        single_limit = SINGLE_CHUNK_MAX_CHARS if max_chars is None else 0
+    else:
+        single_limit = max(0, int(single_max_chars))
+
     cleaned = (text or "").strip()
     if not cleaned:
         return []
+    if single_limit > 0 and len(cleaned) <= single_limit:
+        return [cleaned]
 
     raw_clauses = _split_clauses(cleaned)
     if not raw_clauses:
@@ -183,11 +214,13 @@ def split_tts_chunks(text: str, max_chars: int | None = None) -> list[str]:
     chunks: list[str] = []
     buf = ""
     for cl in clauses:
-        if len(cl) > limit:
+        cur_limit = first_limit if not chunks else limit
+        if len(cl) > cur_limit:
             if buf:
                 chunks.append(buf)
                 buf = ""
-            for piece in _hard_split(cl, limit):
+                cur_limit = limit
+            for piece in _hard_split(cl, cur_limit):
                 if _has_speakable(piece):
                     chunks.append(piece)
                 elif chunks:
@@ -195,7 +228,7 @@ def split_tts_chunks(text: str, max_chars: int | None = None) -> list[str]:
             continue
         if not buf:
             buf = cl
-        elif len(buf) + len(cl) <= limit:
+        elif len(buf) + len(cl) <= cur_limit:
             buf += cl
         else:
             chunks.append(buf)
@@ -306,7 +339,7 @@ def text2audio(req):
             req.note.update(err_no=ERR_TEXT_TOO_LONG, tts_error="text_too_long")
             return _tts_json_error(ERR_TEXT_TOO_LONG, f"tex exceeds {MAX_GBK_BYTES} GBK bytes ({gbk_bytes})")
 
-        chunks = split_tts_chunks(tex, max_chars=CHUNK_MAX_CHARS)
+        chunks = split_tts_chunks(tex)
         if not chunks:
             req.note.update(err_no=ERR_EMPTY_TEXT, tts_error="empty_chunks")
             return _tts_json_error(ERR_EMPTY_TEXT, "empty tex")

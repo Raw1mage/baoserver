@@ -7,7 +7,7 @@ from typing import Any
 
 from baoserver.agent.base import AgentError, BaseAgent
 from baoserver.agent.hook import utterance
-from baoserver.core.conversation import ConversationManager, is_replay_trigger
+from baoserver.core.conversation import ConversationManager, DEFAULT_FILLER_TEXT, is_replay_trigger
 from baoserver.core.mapper import (
     DEFAULT_MAPPER,
     FREEFORM_DOMAIN,
@@ -27,7 +27,7 @@ MAPPER: ReplyMapper = DEFAULT_MAPPER
 AGENT_DEADLINE_MS: int = 4500
 DEVICE_ID: str = "bao-01"
 DEVICE_LOCALE: str = "zh-TW"
-HOLD_LINE_TEXT = "稍等，我想一下。等一下問我「剛剛呢」。"
+HOLD_LINE_TEXT = DEFAULT_FILLER_TEXT
 PROVIDER_ERROR_LINE_TEXT = "語音服務暫時有問題"
 _FALLBACK_TURN_STORE = TurnStore()
 

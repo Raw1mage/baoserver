@@ -82,6 +82,35 @@ class H2TtsMultiChunkTest(unittest.TestCase):
         joined = "".join(chunks)
         self.assertIn("23.5度", joined)
 
+    def test_first_chunk_max_chars_and_single_chunk_threshold(self):
+        backend = _MockTtsBackend()
+        h2tts.configure(
+            backend,
+            header_per_chunk=True,
+            chunk_max_chars=60,
+            first_chunk_max_chars=28,
+            single_chunk_max_chars=35,
+        )
+        # <= 35 chars stays single chunk (idx=-1)
+        short_35 = "今天台灣天氣晴朗舒適，適合出門散步走走，記得多喝水。"
+        self.assertLessEqual(len(short_35), 35)
+        self.assertEqual(h2tts.split_tts_chunks(short_35), [short_35])
+        r_short, _ = _post_tts({"sn": "sn-s35", "idx": "1", "tex": short_35, "cod": "2", "aue": "2"})
+        m_short, _ = _parse_audio_resp(r_short)
+        self.assertEqual(m_short["idx"], -1)
+
+        # Long story splits chunk 1 at <= 28 on sentence/clause boundary, subsequent chunks <= 60
+        long_story = (
+            "從前有一隻小松鼠，牠住在大樹洞裡。"
+            "每天清晨牠都會出門尋找松果，並且把最飽滿的果實仔細收進倉庫裡準備過冬。"
+            "有一天森林裡下起一場溫柔的春雨，所有動物都開心地出來迎接新的季節。"
+        )
+        chunks = h2tts.split_tts_chunks(long_story)
+        self.assertGreaterEqual(len(chunks), 2)
+        self.assertLessEqual(len(chunks[0]), 28)
+        self.assertTrue(all(len(c) <= 60 for c in chunks[1:]))
+        self.assertEqual("".join(chunks), long_story)
+
     def test_single_chunk_returns_minus_one_and_no_session_leak(self):
         backend = _MockTtsBackend()
         h2tts.configure(backend, header_per_chunk=True, chunk_max_chars=60)

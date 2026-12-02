@@ -5,6 +5,7 @@ import gzip
 import json
 import math
 import os
+import re
 import socket
 import ssl
 import struct
@@ -22,6 +23,32 @@ BOUND = b"--DD**ASR**LIB"
 PKT_END = b"\r\n--DD**ASR**LIB--\r\n"
 MIN_AUDIO_BYTES = int(os.environ.get("REPLICA_ASR_MIN_BYTES", "640"))
 MIN_OPUS_RMS = float(os.environ.get("REPLICA_ASR_MIN_RMS", "30.0"))
+MAX_FILLER_AUDIO_BYTES = int(os.environ.get("BAOSERVER_MAX_FILLER_AUDIO_BYTES", "6000"))
+_FILLER_STRIP_RX = re.compile(r"[\s,，.。!！?？、~～…·\-—'\"「」『』]+")
+_GHOST_FILLER_WORDS = frozenset(
+    {
+        "嗯",
+        "啊",
+        "呃",
+        "哦",
+        "喔",
+        "唉",
+        "欸",
+        "喂",
+        "嗯嗯",
+        "uh",
+        "um",
+        "hm",
+        "hmm",
+    }
+)
+
+
+def is_post_wakeup_ghost_filler(text: str | None, audio_bytes: int, max_audio_bytes: int = MAX_FILLER_AUDIO_BYTES) -> bool:
+    if not text or audio_bytes > max_audio_bytes:
+        return False
+    norm = _FILLER_STRIP_RX.sub("", text).strip().lower()
+    return norm in _GHOST_FILLER_WORDS
 PREFACE = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
 
 
@@ -192,7 +219,10 @@ def respond_packets(pk, backend=None, min_bytes=MIN_AUDIO_BYTES, min_rms=MIN_OPU
             text = None
         recognized = bool(asr_meta.get("recognized"))
         canned = bool(asr_meta.get("canned_asr"))
-        if text:
+        if text and is_post_wakeup_ghost_filler(text, ast["audio_bytes"]):
+            ip, text, rkind = None, "", "filler_filtered"
+            recognized = False
+        elif text:
             audio_ms = int(round(float(opus.get("audio_duration_s") or 0.0) * 1000)) if opus else 0
             stt_prov = str(asr_meta.get("asr_engine") or "")
             try:

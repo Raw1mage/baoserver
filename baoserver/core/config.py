@@ -191,6 +191,8 @@ class LlmDirectConfig:
     max_tool_rounds: int = 1
     timeout_s: float = 30.0
     fast_path_rules: bool = False
+    thinking_level: str = ""
+    thinking_budget: int | None = None
     openai_base_url: str = ""
     openai_api_key_file: str = "/etc/baoserver/llm.key"
     openai_model: str = ""
@@ -229,6 +231,8 @@ class TtsConfig:
     cache_max_chars: int = 40
     header_per_chunk: bool = True
     chunk_max_chars: int = 60
+    first_chunk_max_chars: int = 28
+    single_chunk_max_chars: int = 35
     chunk_late_s: float = 8.0
     session_ttl_s: float = 120.0
 
@@ -436,6 +440,10 @@ def load_config(config_path: str | None = None, *, require_config: bool = True) 
         cfg.tts.header_per_chunk = bool(ttssec["header_per_chunk"])
     if ttssec.get("chunk_max_chars") is not None:
         cfg.tts.chunk_max_chars = int(ttssec["chunk_max_chars"])
+    if ttssec.get("first_chunk_max_chars") is not None:
+        cfg.tts.first_chunk_max_chars = int(ttssec["first_chunk_max_chars"])
+    if ttssec.get("single_chunk_max_chars") is not None:
+        cfg.tts.single_chunk_max_chars = int(ttssec["single_chunk_max_chars"])
     if ttssec.get("chunk_late_s") is not None:
         cfg.tts.chunk_late_s = float(ttssec["chunk_late_s"])
     if ttssec.get("session_ttl_s") is not None:
@@ -479,6 +487,10 @@ def load_config(config_path: str | None = None, *, require_config: bool = True) 
         cfg.llm_direct.timeout_s = float(llm_sec["timeout_s"])
     if "fast_path_rules" in llm_sec:
         cfg.llm_direct.fast_path_rules = bool(llm_sec["fast_path_rules"])
+    if llm_sec.get("thinking_level") is not None:
+        cfg.llm_direct.thinking_level = str(llm_sec["thinking_level"]).strip()
+    if llm_sec.get("thinking_budget") is not None:
+        cfg.llm_direct.thinking_budget = int(llm_sec["thinking_budget"])
     if llm_sec.get("openai_base_url"):
         cfg.llm_direct.openai_base_url = str(llm_sec["openai_base_url"]).strip()
     elif openai_sec.get("base_url"):

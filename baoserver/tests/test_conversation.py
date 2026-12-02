@@ -8,6 +8,7 @@ import unittest
 
 from baoserver.core.conversation import (
     ConversationManager,
+    DEFAULT_FILLER_TEXT,
     compute_agent_deadline_ms,
     is_replay_trigger,
 )
@@ -84,7 +85,7 @@ class ConversationManagerTest(unittest.TestCase):
         )
         self.assertEqual(out1.status, "deadline_filler")
         self.assertTrue(out1.timed_out)
-        self.assertEqual(out1.answer, "稍等")
+        self.assertEqual(out1.answer, DEFAULT_FILLER_TEXT)
         self.assertEqual(out1.deadline_ms, 500)
 
         # While still pending, replay trigger returns polite pending notice
@@ -148,7 +149,7 @@ class ConversationManagerTest(unittest.TestCase):
             deadline_ms=500,
         )
         self.assertEqual(out.status, "deadline_filler")
-        self.assertEqual(out.answer, "稍等")
+        self.assertEqual(out.answer, DEFAULT_FILLER_TEXT)
 
         # Complete the Future after deadline
         fut.set_result("查詢結果是正常的")

@@ -88,6 +88,8 @@ def build_agent(
             max_tool_rounds=cfg.llm_direct.max_tool_rounds,
             timeout_s=cfg.llm_direct.timeout_s,
             fast_path_rules=cfg.llm_direct.fast_path_rules,
+            thinking_level=cfg.llm_direct.thinking_level,
+            thinking_budget=cfg.llm_direct.thinking_budget,
             rules_engine=engine,
             rules_path=rules_path,
             media_base=media_base,

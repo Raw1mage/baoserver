@@ -217,6 +217,8 @@ def start_server(cfg: BaoConfig):
         tts_provider,
         header_per_chunk=cfg.tts.header_per_chunk,
         chunk_max_chars=cfg.tts.chunk_max_chars,
+        first_chunk_max_chars=cfg.tts.first_chunk_max_chars,
+        single_chunk_max_chars=cfg.tts.single_chunk_max_chars,
         chunk_late_s=cfg.tts.chunk_late_s,
         session_ttl_s=cfg.tts.session_ttl_s,
     )

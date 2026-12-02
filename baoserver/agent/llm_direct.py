@@ -1,6 +1,7 @@
 """LlmDirectAgent: Vertex Gemini (cmsgw Mode A) + OpenAI-compatible agent adapter (P3.1, D-11..D-13)."""
 from __future__ import annotations
 
+from datetime import datetime
 import http.client
 import json
 import os
@@ -11,6 +12,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from typing import Any, Callable
+from zoneinfo import ZoneInfo
 
 from baoserver.agent.base import AgentError, BaseAgent, RulesAgent
 from baoserver.agent.hook import RuleTableHook
@@ -61,16 +63,42 @@ FORBIDDEN_VERTEX_LLM_MODELS: frozenset[str] = frozenset(FORBIDDEN_MODELS) | froz
 
 DEFAULT_SYSTEM_PROMPT_BASE = (
     "你是小豹語音助理，使用自然口語繁體中文回答。"
-    "回答簡短直接（通常不超過120字，除非使用者要求詳細說明），不要使用 Markdown 符號、項目符號或表情符號。"
+    "回答簡短直接（預設兩到三句話，除非使用者明確要求講故事或詳細說明），不要使用 Markdown 符號、項目符號或表情符號。"
 )
 DEFAULT_SYSTEM_PROMPT = (
     DEFAULT_SYSTEM_PROMPT_BASE
     + "查詢台灣天氣時必須呼叫 get_weather 工具；控制音量、藍牙或播放時必須呼叫對應裝置工具。"
+    + "除非使用者明確要求調整音量、藍牙或播放，嚴禁呼叫 set_volume、adjust_volume、set_mute、bluetooth_control 或 media_control。"
+    + "嚴禁假裝已執行不支援的裝置操作（例如鬧鐘、計時器、提醒事項、智慧家電控制），請誠實告訴使用者目前尚不支援該功能。"
 )
 DEFAULT_SYSTEM_PROMPT_NO_WEATHER = (
     DEFAULT_SYSTEM_PROMPT_BASE
     + "控制音量、藍牙或播放時必須呼叫對應裝置工具。"
+    + "除非使用者明確要求調整音量、藍牙或播放，嚴禁呼叫 set_volume、adjust_volume、set_mute、bluetooth_control 或 media_control。"
+    + "嚴禁假裝已執行不支援的裝置操作（例如鬧鐘、計時器、提醒事項、智慧家電控制），請誠實告訴使用者目前尚不支援該功能。"
 )
+
+TAIPEI_TZ = ZoneInfo("Asia/Taipei")
+_WEEKDAY_ZH = ("星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日")
+_ALLOWED_THINKING_LEVELS = frozenset({"MINIMAL", "LOW", "MEDIUM", "HIGH"})
+
+_TIME_QUERY_RX = re.compile(
+    r"^(?:请问|請問|帮我查一下|幫我查一下|告訴我|告诉我|查一下)?\s*"
+    r"(?:现在|現在|目前)?(?:台灣|臺灣)?(?:的)?(?:时间|時間|[几幾][点點][钟鐘]?(?:[了啦呢呀嗎吗])?|"
+    r"现在[几幾][点點][钟鐘]?[了啦呢呀嗎吗]?|現在[几幾][点點][钟鐘]?[了啦呢呀嗎吗]?)$"
+)
+_DATE_QUERY_RX = re.compile(
+    r"^(?:请问|請問|帮我查一下|幫我查一下|告訴我|告诉我|查一下)?\s*"
+    r"(?:今天|今日)(?:是)?(?:(?:[几幾]月)?[几幾][号號日][了啦呢呀嗎吗]?|哪一天|什么日子|什麼日子|日期(?:是多少)?)$"
+)
+_WEEKDAY_QUERY_RX = re.compile(
+    r"^(?:请问|請問|帮我查一下|幫我查一下|告訴我|告诉我|查一下)?\s*"
+    r"(?:今天|今日)(?:是)?(?:星期[几幾]|礼拜[几幾]|禮拜[几幾]|[周週][几幾])[了啦呢呀嗎吗]?$"
+)
+_DATE_AND_TIME_RX = re.compile(
+    r"^(?:请问|請問)?(?:现在|現在)?(?:今天)?(?:几月几号|幾月幾號|幾號|几号|日期)(?:跟|和|與)?(?:时间|時間|[几幾][点點])$"
+)
+_TIME_STRIP_PUNCT_RX = re.compile(r"[\s,，.。!！?？、~～]+")
 
 SET_VOLUME_DECLARATION: dict[str, Any] = {
     "name": "set_volume",
@@ -247,6 +275,90 @@ def _default_openai_post(
         ) from e
 
 
+def _default_taipei_now() -> datetime:
+    return datetime.now(TAIPEI_TZ)
+
+
+def _format_taipei_clock_context(now: datetime) -> str:
+    local_dt = now.astimezone(TAIPEI_TZ) if now.tzinfo is not None else now.replace(tzinfo=TAIPEI_TZ)
+    weekday = _WEEKDAY_ZH[local_dt.weekday()]
+    return (
+        f"現在台灣時間：{local_dt.year}年{local_dt.month}月{local_dt.day}日"
+        f"（{weekday}）{local_dt.hour:02d}:{local_dt.minute:02d}"
+    )
+
+
+def _format_spoken_time(now: datetime) -> str:
+    local_dt = now.astimezone(TAIPEI_TZ) if now.tzinfo is not None else now.replace(tzinfo=TAIPEI_TZ)
+    h = local_dt.hour
+    m = local_dt.minute
+    if h < 6:
+        period = "凌晨"
+    elif h < 12:
+        period = "上午"
+    elif h == 12:
+        period = "中午"
+    elif h < 18:
+        period = "下午"
+    else:
+        period = "晚上"
+    h12 = h % 12 or 12
+    if m == 0:
+        return f"現在是台灣時間{period}{h12}點整。"
+    if m < 10:
+        return f"現在是台灣時間{period}{h12}點零{m}分。"
+    return f"現在是台灣時間{period}{h12}點{m}分。"
+
+
+def _format_spoken_date(now: datetime, *, include_weekday: bool = True) -> str:
+    local_dt = now.astimezone(TAIPEI_TZ) if now.tzinfo is not None else now.replace(tzinfo=TAIPEI_TZ)
+    weekday = _WEEKDAY_ZH[local_dt.weekday()]
+    if include_weekday:
+        return f"今天是{local_dt.year}年{local_dt.month}月{local_dt.day}日{weekday}。"
+    return f"今天是{local_dt.year}年{local_dt.month}月{local_dt.day}日。"
+
+
+def match_taipei_time_fast_path(text: str, now: datetime) -> TurnReply | None:
+    cleaned = _TIME_STRIP_PUNCT_RX.sub("", (text or "").strip())
+    if not cleaned:
+        return None
+    if _TIME_QUERY_RX.match(cleaned):
+        return TurnReply(
+            speak_text=_format_spoken_time(now),
+            commands=[],
+            session="continue",
+            domain=FREEFORM_DOMAIN,
+            intent=FREEFORM_INTENT,
+        )
+    if _WEEKDAY_QUERY_RX.match(cleaned):
+        local_dt = now.astimezone(TAIPEI_TZ) if now.tzinfo is not None else now.replace(tzinfo=TAIPEI_TZ)
+        weekday = _WEEKDAY_ZH[local_dt.weekday()]
+        return TurnReply(
+            speak_text=f"今天是{weekday}，{local_dt.month}月{local_dt.day}日。",
+            commands=[],
+            session="continue",
+            domain=FREEFORM_DOMAIN,
+            intent=FREEFORM_INTENT,
+        )
+    if _DATE_QUERY_RX.match(cleaned):
+        return TurnReply(
+            speak_text=_format_spoken_date(now, include_weekday=True),
+            commands=[],
+            session="continue",
+            domain=FREEFORM_DOMAIN,
+            intent=FREEFORM_INTENT,
+        )
+    if _DATE_AND_TIME_RX.match(cleaned):
+        return TurnReply(
+            speak_text=_format_spoken_date(now, include_weekday=True) + _format_spoken_time(now),
+            commands=[],
+            session="continue",
+            domain=FREEFORM_DOMAIN,
+            intent=FREEFORM_INTENT,
+        )
+    return None
+
+
 def _clean_spoken_text(text: str) -> str:
     s = _MD_STRIP_RX.sub("", text or "")
     s = re.sub(r"\s+", " ", s).strip()
@@ -338,6 +450,9 @@ class LlmDirectAgent(BaseAgent):
         max_tool_rounds: int = 1,
         timeout_s: float = 30.0,
         fast_path_rules: bool = False,
+        thinking_level: str = "",
+        thinking_budget: int | None = None,
+        now_fn: Callable[[], datetime] | None = None,
         cmsgw_base_url: str = "",
         cmsgw_client_id: str = DEFAULT_CLIENT_ID,
         cmsgw_auth_mode: str = DEFAULT_AUTH_MODE,
@@ -375,6 +490,35 @@ class LlmDirectAgent(BaseAgent):
             raise AgentError("invalid_config", f"timeout_s must be > 0, got {timeout_s}", adapter=self.name)
         self.timeout_s = float(timeout_s)
         self.fast_path_rules = bool(fast_path_rules)
+        self._now_fn = now_fn or _default_taipei_now
+
+        norm_level = (thinking_level or "").strip().upper()
+        if norm_level in ("OFF", "NONE", "DEFAULT"):
+            self.thinking_level = ""
+        elif norm_level:
+            if norm_level not in _ALLOWED_THINKING_LEVELS:
+                raise AgentError(
+                    "invalid_config",
+                    f"unsupported llm_direct.thinking_level {thinking_level!r}; expected one of {sorted(_ALLOWED_THINKING_LEVELS)}",
+                    adapter=self.name,
+                )
+            self.thinking_level = norm_level
+        elif (
+            self.api == "vertex"
+            and self.model == "gemini-3-flash-preview"
+            and thinking_budget is None
+        ):
+            self.thinking_level = "MINIMAL"
+        else:
+            self.thinking_level = ""
+
+        if thinking_budget is not None:
+            tb = int(thinking_budget)
+            if tb < 0:
+                raise AgentError("invalid_config", f"thinking_budget must be >= 0, got {thinking_budget}", adapter=self.name)
+            self.thinking_budget: int | None = tb
+        else:
+            self.thinking_budget = None
 
         if self.api == "vertex":
             if self.project != PINNED_GCP_PROJECT:
@@ -512,12 +656,17 @@ class LlmDirectAgent(BaseAgent):
         return res.to_dict()
 
     def _build_system_prompt(self, request: TurnRequest) -> str:
-        parts = [self.system_prompt]
-        if request.context.now:
-            parts.append(f"現在時間(UTC)：{request.context.now}")
+        parts = [self.system_prompt, _format_taipei_clock_context(self._now_fn())]
         if request.device.locale:
             parts.append(f"語系：{request.device.locale}")
         return "\n".join(parts)
+
+    def _vertex_generation_config(self) -> dict[str, Any] | None:
+        if self.thinking_level:
+            return {"thinkingConfig": {"thinkingLevel": self.thinking_level}}
+        if self.thinking_budget is not None:
+            return {"thinkingConfig": {"thinkingBudget": self.thinking_budget}}
+        return None
 
     def handle_business(self, business_intent: str) -> TurnReply:
         return self.rules_agent.handle_business(business_intent)
@@ -573,6 +722,9 @@ class LlmDirectAgent(BaseAgent):
             "contents": contents,
             "tools": [{"functionDeclarations": self._vertex_function_declarations()}],
         }
+        gen_cfg = self._vertex_generation_config()
+        if gen_cfg is not None:
+            base_payload["generationConfig"] = gen_cfg
 
         try:
             resp1 = client.generate_content(
@@ -664,6 +816,8 @@ class LlmDirectAgent(BaseAgent):
             ],
             "tools": base_payload["tools"],
         }
+        if gen_cfg is not None:
+            followup_payload["generationConfig"] = gen_cfg
         try:
             resp2 = client.generate_content(
                 followup_payload,
@@ -877,6 +1031,9 @@ class LlmDirectAgent(BaseAgent):
             matched = self.rules_agent.match_rules_only(request.transcript.text)
             if matched is not None:
                 return matched
+            time_reply = match_taipei_time_fast_path(request.transcript.text, self._now_fn())
+            if time_reply is not None:
+                return time_reply
         clean = (request.transcript.text or "").strip()
         if not clean:
             return TurnReply(speak_text="", commands=[], session="end_session")

@@ -317,6 +317,54 @@ class AgentRegistryAndEdgeWiringTest(unittest.TestCase):
         self.assertEqual(summ["reply_kind"], "agent_error")
         self.assertTrue(any(r.get("kind") == "provider_error" and r.get("role") == "agent" for r in self.log_records))
 
+    def test_post_wakeup_ghost_filler_filtered_but_short_commands_kept(self):
+        class _CountingAgent(BaseAgent):
+            name = "counting"
+
+            def __init__(self):
+                self.seen: list[str] = []
+
+            def handle(self, request: TurnRequest) -> TurnReply:
+                self.seen.append(request.transcript.text)
+                return TurnReply(speak_text="收到：" + request.transcript.text, commands=[], session="continue")
+
+        class _StaticStt:
+            def __init__(self, txt: str):
+                self.txt = txt
+
+            def recognize_with_meta(self, chunks, hdr):
+                del chunks, hdr
+                return self.txt, {"recognized": True, "asr_engine": "fake", "asr_ms": 4.0}
+
+        agent = _CountingAgent()
+        store = TurnStore()
+        nlu.configure(agent=agent, turn_store=store)
+
+        # Tiny post-wakeup breath tail (4756 B <= 6000 B) recognized as "嗯。" -> filtered, agent NOT invoked
+        for filler in ("嗯。", "啊！", "呃", "uh.", "hmm"):
+            pk = [{"header": {"sid": "sid-ghost", "idx": -1, "protocol": "309"}, "header_err": None, "audio_len": 4756, "audio": b"\x01" * 4756}]
+            res, summ = h2asr.respond_packets(pk, backend=_StaticStt(filler), min_bytes=640)
+            self.assertEqual(summ["reply_kind"], "filler_filtered", filler)
+            self.assertEqual(res["asr_content"]["nbest"], [], filler)
+            self.assertEqual(res["asr_content"]["resource"], "", filler)
+            self.assertFalse(summ["recognized"], filler)
+        self.assertEqual(agent.seen, [])
+
+        # Same text with larger audio (> 6000 B) or genuine short commands (<= 6000 B) are NOT filtered
+        for short_cmd in ("暫停", "停止", "靜音", "幾點"):
+            pk = [{"header": {"sid": "sid-cmd", "idx": -1, "protocol": "309"}, "header_err": None, "audio_len": 4756, "audio": b"\x01" * 4756}]
+            res, summ = h2asr.respond_packets(pk, backend=_StaticStt(short_cmd), min_bytes=640)
+            self.assertNotEqual(summ["reply_kind"], "filler_filtered", short_cmd)
+            self.assertEqual(res["asr_content"]["nbest"], [short_cmd], short_cmd)
+            self.assertTrue(summ["recognized"], short_cmd)
+        self.assertEqual(agent.seen, ["暫停", "停止", "靜音", "幾點"])
+
+        pk_big = [{"header": {"sid": "sid-big", "idx": -1, "protocol": "309"}, "header_err": None, "audio_len": 8000, "audio": b"\x01" * 8000}]
+        res_big, summ_big = h2asr.respond_packets(pk_big, backend=_StaticStt("嗯。"), min_bytes=640)
+        self.assertNotEqual(summ_big["reply_kind"], "filler_filtered")
+        self.assertEqual(res_big["asr_content"]["nbest"], ["嗯。"])
+        self.assertEqual(agent.seen[-1], "嗯。")
+
 
 if __name__ == "__main__":
     unittest.main()
