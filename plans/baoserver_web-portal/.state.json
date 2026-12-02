@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "state": "planned",
+  "state": "implementing",
   "profile": [],
   "history": [
     {
@@ -26,6 +26,14 @@
       "by": "pkcs12",
       "mode": "promote",
       "reason": "Phased tasks, sequence, schema, test-vectors, error codomain, observability, and handoff verified"
+    },
+    {
+      "from": "planned",
+      "to": "implementing",
+      "at": "2026-12-02T17:30:18.317Z",
+      "by": "pkcs12",
+      "mode": "promote",
+      "reason": "Phase 1 (0.1, 1.1-1.5) implemented locally"
     }
   ],
   "tasks_contract": {

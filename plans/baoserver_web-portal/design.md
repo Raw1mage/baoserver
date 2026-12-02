@@ -103,11 +103,11 @@ flowchart LR
   - **Phase 3 — Public Zero-ADB Control, Companion Daemon, Revival Wizard & Hardening**:
     - Speaker `bao-companion` + `CompanionHub` outbound WSS/long-poll (`ws_hub.py`) + persistent `AlarmScheduler` (`alarms.py`), Web push TTS + remote volume/BT toggles, One-Click Revival Wizard (`onboarding/wizard/`), self-hosted `/asr/api/v1/policy` (`policy_stub.py`), reverse-proxy rate-limiting/TLS automation, and optional PostgreSQL adapter cutover.
 
-- **DD-8: Open Questions Requiring User Alignment Before Phase 1 Coding**
-  1. **Reverse Proxy & Portal URL Exposure**: On CT 510, `baoserver` currently binds `0.0.0.0:{443,80,8888,8003}` directly for `*.ainirobot.com` speaker SNIs. Should the Web portal share port `443` via a separate portal SNI/hostname (e.g., `bao-admin.local` / `portal.<domain>`) OR sit behind a dedicated port/Caddy instance on CT 510 (e.g. `:8443` LAN / Caddy front-door reverse proxy)?
-  2. **Frontend Stack Complexity**: Should Phase 1 UI use **server-rendered HTML + vanilla ES modules / Pico/minimal CSS served directly by Python** (zero Node/npm build dependency on CT 510, instant deploy via git pull) or a **React/Vite SPA** built separately?
-  3. **User Registration & Default Quota Mode for Friends/Family vs Public**: Should Phase 2 registration default to **invite-code / admin-approval** first (e.g. friends & family), and should Phase 1–2 support `"scrypt"` zero-dependency hashing first or add `argon2-cffi` via `scan_dependencies`?
-  4. **Companion Daemon Packaging on Android 5.1.1 (Phase 3)**: Preference between a lightweight **static Go/Rust binary** launched by `baoserver` failover hook (tiny ~4–8 MB standalone binary, zero Python/JVM overhead on speaker) vs a **companion helper APK** installed once alongside `xiaobaoTWSpeaker.apk` (direct Android `AudioManager`/`MediaPlayer`/`BluetoothAdapter` APIs without shell `service call`)?
+- **DD-8: Architecture & Stack Decisions (Locked `2026-12-03`)**
+  1. **Reverse Proxy & Portal URL Exposure (`DD-8.1`)**: Dedicated port (`portal.port = 8443` configurable, or CT 510 Caddy reverse proxy on loopback `127.0.0.1:8443`) — strictly separated from `:443` `*.ainirobot.com` speaker SNI listeners. `[portal]` defaults to `enabled = false` for zero regression on voice-only configs.
+  2. **Frontend Stack (`DD-8.2`)**: Python server-rendered HTML + Vanilla ES Modules (`app.js`, `style.css`) — zero Node/npm build dependencies, zero inline `<script>`, instant `git pull` deploy, and strict CSP (`default-src 'self'; script-src 'self'; object-src 'none'`).
+  3. **User Registration & Password Hashing (`DD-8.3`)**: Phase 2 registration defaults to invite-code / admin-approval; Phase 1–2 password hashing uses Python stdlib `hashlib.scrypt(n=2**14, r=8, p=1)` with per-user CSPRNG salt and `hmac.compare_digest` (zero third-party dependency).
+  4. **Companion Daemon Packaging on Android 5.1.1 (`DD-8.4`)**: Phase 3 `bao-companion` ships as a lightweight standalone static Go/Rust binary (~4–8 MB, zero Python/JVM overhead on speaker) launched via existing boot hook.
 
 ## Risks / Trade-offs
 

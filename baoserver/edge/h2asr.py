@@ -18,6 +18,7 @@ from baoserver.agent.hook import utterance
 from baoserver.codec.kratos_opus import decode_opus_rms
 from baoserver.core.turns import TurnReply
 from baoserver.edge import http1, nlu
+from baoserver.portal.settings import extract_device_id
 
 BOUND = b"--DD**ASR**LIB"
 PKT_END = b"\r\n--DD**ASR**LIB--\r\n"
@@ -225,6 +226,8 @@ def respond_packets(pk, backend=None, min_bytes=MIN_AUDIO_BYTES, min_rms=MIN_OPU
         elif text:
             audio_ms = int(round(float(opus.get("audio_duration_s") or 0.0) * 1000)) if opus else 0
             stt_prov = str(asr_meta.get("asr_engine") or "")
+            stt_ms = int(round(float(asr_meta.get("asr_ms") or 0.0)))
+            devid = extract_device_id(hdr=hdr, default_id=nlu.DEVICE_ID)
             try:
                 elapsed_ms = int(round(max(0.0, (time.monotonic() - t_end) * 1000.0)))
                 ip, turn_meta = nlu.dispatch_turn(
@@ -234,6 +237,8 @@ def respond_packets(pk, backend=None, min_bytes=MIN_AUDIO_BYTES, min_rms=MIN_OPU
                     stt_provider=stt_prov,
                     audio_ms=audio_ms,
                     elapsed_ms=elapsed_ms,
+                    device_id=devid,
+                    stt_ms=stt_ms,
                 )
                 rkind = turn_meta.get("reply_kind")
                 turn_id = turn_meta.get("turn_id")

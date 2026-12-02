@@ -69,6 +69,7 @@ FIRST_CHUNK_MAX_CHARS = DEFAULT_FIRST_CHUNK_MAX_CHARS
 SINGLE_CHUNK_MAX_CHARS = DEFAULT_SINGLE_CHUNK_MAX_CHARS
 CHUNK_LATE_S = DEFAULT_CHUNK_LATE_S
 SESSION_TTL_S = DEFAULT_SESSION_TTL_S
+POLICY_RESOLVER: Any = None
 
 
 @dataclass
@@ -97,9 +98,11 @@ def configure(
     single_chunk_max_chars: int | None = None,
     chunk_late_s: float = DEFAULT_CHUNK_LATE_S,
     session_ttl_s: float = DEFAULT_SESSION_TTL_S,
+    policy_resolver: Any = None,
 ) -> None:
-    global BACKEND, HEADER_PER_CHUNK, CHUNK_MAX_CHARS, FIRST_CHUNK_MAX_CHARS, SINGLE_CHUNK_MAX_CHARS, CHUNK_LATE_S, SESSION_TTL_S
+    global BACKEND, HEADER_PER_CHUNK, CHUNK_MAX_CHARS, FIRST_CHUNK_MAX_CHARS, SINGLE_CHUNK_MAX_CHARS, CHUNK_LATE_S, SESSION_TTL_S, POLICY_RESOLVER
     BACKEND = backend
+    POLICY_RESOLVER = policy_resolver
     HEADER_PER_CHUNK = bool(header_per_chunk)
     CHUNK_MAX_CHARS = max(10, int(chunk_max_chars))
     if first_chunk_max_chars is None:
@@ -346,10 +349,20 @@ def text2audio(req):
 
         total = len(chunks)
         now = time.monotonic()
+        req_params = dict(f)
+        if POLICY_RESOLVER is not None:
+            try:
+                voice_ov, speed_ov = POLICY_RESOLVER(form=req_params)
+                if voice_ov and "_voice" not in req_params:
+                    req_params["_voice"] = voice_ov
+                if speed_ov is not None and "_speed" not in req_params:
+                    req_params["_speed"] = speed_ov
+            except Exception:
+                pass
         sess = TtsChunkSession(
             sn=sn,
             chunks=chunks,
-            params=dict(f),
+            params=req_params,
             created_at=now,
             last_access=now,
             events={i: threading.Event() for i in range(1, total + 1)},

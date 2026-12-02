@@ -22,6 +22,7 @@ DEFAULT_MEDIA_DIR = os.path.join(REPO_ROOT, "work", "replica", "media")
 _SECRET_FILE_KEYS = {
     "token_file",
     "key_file",
+    "tls_key_file",
     "ed25519_key_file",
     "sa_file",
     "gcp_sa_file",
@@ -269,6 +270,21 @@ class HealthConfig:
 
 
 @dataclass
+class PortalConfig:
+    enabled: bool = False
+    bind: str = "127.0.0.1"
+    port: int = 8443
+    db_path: str = "/var/lib/baoserver/portal.db"
+    session_ttl_s: int = 7 * 86400
+    session_idle_s: int = 86400
+    allow_insecure_http_dev: bool = False
+    legacy_single_device: bool = True
+    public_base_url: str = ""
+    tls_cert_file: str = ""
+    tls_key_file: str = ""
+
+
+@dataclass
 class BaoConfig:
     config_path: str = ""
     listen: ListenConfig = field(default_factory=ListenConfig)
@@ -284,6 +300,7 @@ class BaoConfig:
     llm_direct: LlmDirectConfig = field(default_factory=LlmDirectConfig)
     log: LogConfig = field(default_factory=LogConfig)
     health: HealthConfig = field(default_factory=HealthConfig)
+    portal: PortalConfig = field(default_factory=PortalConfig)
     secrets: dict[str, str] = field(default_factory=dict, repr=False)
     secret_files: dict[str, str] = field(default_factory=dict)
     raw: dict[str, Any] = field(default_factory=dict)
@@ -530,6 +547,32 @@ def load_config(config_path: str | None = None, *, require_config: bool = True) 
     if "cert_warn_days" in hsec:
         cfg.health.cert_warn_days = int(hsec["cert_warn_days"])
 
+    psec = data.get("portal") or {}
+    if "enabled" in psec:
+        cfg.portal.enabled = bool(psec["enabled"])
+    if psec.get("bind"):
+        cfg.portal.bind = str(psec["bind"]).strip()
+    if "port" in psec and psec["port"] is not None:
+        cfg.portal.port = int(psec["port"])
+        if not (1 <= cfg.portal.port <= 65535):
+            raise ConfigError(f"invalid portal.port: {cfg.portal.port}")
+    if psec.get("db_path"):
+        cfg.portal.db_path = _resolve_path(base_dir, str(psec["db_path"]))
+    if "session_ttl_s" in psec and psec["session_ttl_s"] is not None:
+        cfg.portal.session_ttl_s = max(60, int(psec["session_ttl_s"]))
+    if "session_idle_s" in psec and psec["session_idle_s"] is not None:
+        cfg.portal.session_idle_s = max(60, int(psec["session_idle_s"]))
+    if "allow_insecure_http_dev" in psec:
+        cfg.portal.allow_insecure_http_dev = bool(psec["allow_insecure_http_dev"])
+    if "legacy_single_device" in psec:
+        cfg.portal.legacy_single_device = bool(psec["legacy_single_device"])
+    if "public_base_url" in psec and psec["public_base_url"] is not None:
+        cfg.portal.public_base_url = str(psec["public_base_url"]).strip().rstrip("/")
+    if psec.get("tls_cert_file"):
+        cfg.portal.tls_cert_file = _resolve_path(base_dir, str(psec["tls_cert_file"]))
+    if psec.get("tls_key_file"):
+        cfg.portal.tls_key_file = _resolve_path(base_dir, str(psec["tls_key_file"]))
+
     # Load and permission-check secrets.env
     sec_cfg = data.get("secrets") or {}
     explicit_env = sec_cfg.get("env_file")
@@ -544,7 +587,11 @@ def load_config(config_path: str | None = None, *, require_config: bool = True) 
     # Permission-check any configured *_file secret paths
     for key_name, raw_val in _walk_secret_files(data):
         resolved = _resolve_path(base_dir, raw_val)
-        required_here = key_name == "tls.key_file" or key_name.startswith(f"agent.{cfg.agent.adapter}.")
+        required_here = (
+            key_name == "tls.key_file"
+            or (key_name == "portal.tls_key_file" and cfg.portal.enabled)
+            or key_name.startswith(f"agent.{cfg.agent.adapter}.")
+        )
         check_secret_file(resolved, required=required_here)
         if os.path.exists(resolved):
             cfg.secret_files[key_name] = resolved

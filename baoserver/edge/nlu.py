@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from typing import Any
 
 from baoserver.agent.base import AgentError, BaseAgent
@@ -18,6 +19,7 @@ from baoserver.core.rules import parse_device_command, parse_volume_command
 from baoserver.core.turns import TurnReply, TurnRequest, TurnStore
 from baoserver.edge import http1, stubs
 from baoserver.edge.http1 import json_resp, route, shape
+from baoserver.portal.settings import extract_device_id
 
 HOOK = None  # legacy RuleTableHook / AgentHookBridge (set by baoserver.main)
 AGENT: BaseAgent | None = None
@@ -27,6 +29,7 @@ MAPPER: ReplyMapper = DEFAULT_MAPPER
 AGENT_DEADLINE_MS: int = 4500
 DEVICE_ID: str = "bao-01"
 DEVICE_LOCALE: str = "zh-TW"
+PORTAL: Any = None
 HOLD_LINE_TEXT = DEFAULT_FILLER_TEXT
 PROVIDER_ERROR_LINE_TEXT = "語音服務暫時有問題"
 _FALLBACK_TURN_STORE = TurnStore()
@@ -112,12 +115,14 @@ def configure(
     deadline_ms: int | None = None,
     device_id: str = "bao-01",
     locale: str = "zh-TW",
+    portal: Any = None,
 ) -> None:
-    global HOOK, AGENT, TURN_STORE, CONVERSATION, MAPPER, AGENT_DEADLINE_MS, DEVICE_ID, DEVICE_LOCALE
+    global HOOK, AGENT, TURN_STORE, CONVERSATION, MAPPER, AGENT_DEADLINE_MS, DEVICE_ID, DEVICE_LOCALE, PORTAL
     AGENT = agent
     TURN_STORE = turn_store
     CONVERSATION = conversation
     MAPPER = mapper or DEFAULT_MAPPER
+    PORTAL = portal
     if hook is not None:
         HOOK = hook
     elif agent is not None:
@@ -171,9 +176,17 @@ def dispatch_turn(
     audio_ms: int = 0,
     elapsed_ms: int = 0,
     deadline_ms: int | None = None,
+    device_id: str | None = None,
+    stt_ms: int = 0,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Run one turn through BaseAgent + TurnStore + ConversationManager + ReplyMapper."""
+    eff_device_id = (device_id or DEVICE_ID).strip() or DEVICE_ID
     if business_intent:
+        if PORTAL is not None:
+            try:
+                PORTAL.record_business_heartbeat(device_id=eff_device_id)
+            except Exception:
+                pass
         if AGENT is not None:
             reply = AGENT.handle_business(business_intent)
             if reply is None:
@@ -203,17 +216,63 @@ def dispatch_turn(
         raise AgentError("not_initialized", "neither AGENT nor HOOK is configured")
 
     clean_text = text or ""
+    t_turn_start = time.monotonic()
+    policy = PORTAL.before_turn(device_id=eff_device_id, sid=sid) if PORTAL is not None else None
+
+    def _record_portal_ok(mapped_res: Any, tid: str | None, cmds: list[Any] | None = None) -> None:
+        if PORTAL is None or policy is None:
+            return
+        llm_ms = int(round(max(0.0, (time.monotonic() - t_turn_start) * 1000.0)))
+        ans = (mapped_res.intent_protocol.get("answer") or {}) if isinstance(mapped_res.intent_protocol, dict) else {}
+        reply_txt = str(ans.get("text") or "")
+        dom = str((mapped_res.intent_protocol or {}).get("domain") or "")
+        intent_name = str((mapped_res.intent_protocol or {}).get("intent") or "")
+        PORTAL.record_turn_result(
+            policy=policy,
+            turn_id=tid,
+            sid=sid,
+            transcript=clean_text,
+            reply_text=reply_txt,
+            domain=dom,
+            intent=intent_name,
+            tool_calls=[c.to_dict() if hasattr(c, "to_dict") else c for c in (cmds or [])],
+            stt_ms=max(0, int(stt_ms)),
+            llm_ms=llm_ms,
+            tts_ms=0,
+            total_ms=max(0, int(stt_ms)) + llm_ms,
+            is_error=False,
+        )
+
+    def _record_portal_err(exc: AgentError, tid: str | None) -> None:
+        if PORTAL is None or policy is None:
+            return
+        llm_ms = int(round(max(0.0, (time.monotonic() - t_turn_start) * 1000.0)))
+        PORTAL.record_turn_result(
+            policy=policy,
+            turn_id=tid,
+            sid=sid,
+            transcript=clean_text,
+            reply_text="",
+            stt_ms=max(0, int(stt_ms)),
+            llm_ms=llm_ms,
+            tts_ms=0,
+            total_ms=max(0, int(stt_ms)) + llm_ms,
+            is_error=True,
+            error_code=exc.code,
+        )
+
     if AGENT is not None:
         store = TURN_STORE or _FALLBACK_TURN_STORE
         conv = CONVERSATION
         if conv is not None and is_replay_trigger(clean_text, conv.replay_triggers):
             outcome = conv.consume_late_reply(
-                DEVICE_ID,
+                eff_device_id,
                 sid or None,
                 user_text=clean_text,
             )
             replay_reply = _coerce_turn_reply(outcome.answer)
             mapped = MAPPER.map_with_meta(replay_reply, sid=sid, transcript=clean_text)
+            _record_portal_ok(mapped, outcome.turn_id, replay_reply.commands)
             meta = {
                 "reply_kind": mapped.reply_kind,
                 "command_intent": mapped.command_intent,
@@ -226,7 +285,7 @@ def dispatch_turn(
             }
             return mapped.intent_protocol, meta
 
-        history = conv.get_context_history(DEVICE_ID) if conv is not None else []
+        history = conv.get_context_history(eff_device_id) if conv is not None else []
         if deadline_ms is not None:
             eff_deadline_ms = int(deadline_ms)
         elif conv is not None:
@@ -237,13 +296,15 @@ def dispatch_turn(
         turn_req = TurnRequest.new(
             text=clean_text,
             session_id=sid,
-            device_id=DEVICE_ID,
+            device_id=eff_device_id,
             locale=DEVICE_LOCALE,
             stt_provider=stt_provider,
             audio_ms=audio_ms,
             deadline_ms=eff_deadline_ms,
             history=history,
         )
+        if policy is not None:
+            setattr(turn_req, "_runtime_policy", policy)
         turn_id = AGENT.submit(turn_req, store)
 
         if conv is not None:
@@ -259,15 +320,19 @@ def dispatch_turn(
                     raise AgentError("turn_incomplete", f"turn {turn_id} ended without reply", adapter=AGENT.name)
                 return rec.reply
 
-            outcome = conv.execute_turn(
-                device_id=DEVICE_ID,
-                user_text=clean_text,
-                handler=_await_agent,
-                session_id=sid,
-                turn_id=turn_id,
-                elapsed_ms=elapsed_ms,
-                deadline_ms=eff_deadline_ms,
-            )
+            try:
+                outcome = conv.execute_turn(
+                    device_id=eff_device_id,
+                    user_text=clean_text,
+                    handler=_await_agent,
+                    session_id=sid,
+                    turn_id=turn_id,
+                    elapsed_ms=elapsed_ms,
+                    deadline_ms=eff_deadline_ms,
+                )
+            except AgentError as exc:
+                _record_portal_err(exc, turn_id)
+                raise
             if outcome.status == "deadline_filler":
                 store.mark_timed_out(turn_id)
                 hold_reply = TurnReply(
@@ -278,6 +343,7 @@ def dispatch_turn(
                     intent=FREEFORM_INTENT,
                 )
                 mapped = MAPPER.map_with_meta(hold_reply, sid=sid, transcript=clean_text)
+                _record_portal_ok(mapped, turn_id, hold_reply.commands)
                 meta = {
                     "reply_kind": mapped.reply_kind,
                     "command_intent": mapped.command_intent,
@@ -292,6 +358,7 @@ def dispatch_turn(
                 return mapped.intent_protocol, meta
             final_reply = _coerce_turn_reply(outcome.answer)
             mapped = MAPPER.map_with_meta(final_reply, sid=sid, transcript=clean_text)
+            _record_portal_ok(mapped, turn_id, final_reply.commands)
             if mapped.dropped_commands:
                 http1.LOG.write(
                     {
@@ -316,9 +383,13 @@ def dispatch_turn(
 
         rec = store.await_reply(turn_id, timeout_s=max(0.05, eff_deadline_ms / 1000.0))
         if rec is None:
-            raise AgentError("turn_missing", f"turn {turn_id} disappeared", adapter=AGENT.name)
+            exc = AgentError("turn_missing", f"turn {turn_id} disappeared", adapter=AGENT.name)
+            _record_portal_err(exc, turn_id)
+            raise exc
         if rec.status == "failed":
-            raise AgentError("turn_failed", rec.error or "agent execution failed", adapter=AGENT.name)
+            exc = AgentError("turn_failed", rec.error or "agent execution failed", adapter=AGENT.name)
+            _record_portal_err(exc, turn_id)
+            raise exc
         if rec.status == "pending" or rec.reply is None:
             store.mark_timed_out(turn_id)
             hold_reply = TurnReply(
@@ -329,6 +400,7 @@ def dispatch_turn(
                 intent=FREEFORM_INTENT,
             )
             mapped = MAPPER.map_with_meta(hold_reply, sid=sid, transcript=clean_text)
+            _record_portal_ok(mapped, turn_id, hold_reply.commands)
             meta = {
                 "reply_kind": mapped.reply_kind,
                 "command_intent": mapped.command_intent,
@@ -342,6 +414,7 @@ def dispatch_turn(
             return mapped.intent_protocol, meta
 
         mapped = MAPPER.map_with_meta(rec.reply, sid=sid, transcript=clean_text)
+        _record_portal_ok(mapped, turn_id, rec.reply.commands)
         if mapped.dropped_commands:
             http1.LOG.write(
                 {
@@ -366,6 +439,7 @@ def dispatch_turn(
     if HOOK is not None:
         raw_reply = HOOK.handle(utterance(sid, source, clean_text, None))
         mapped = MAPPER.map_with_meta(raw_reply, sid=sid, transcript=clean_text)
+        _record_portal_ok(mapped, None, None)
         meta = {
             "reply_kind": mapped.reply_kind,
             "command_intent": mapped.command_intent,
@@ -402,6 +476,7 @@ def intent_invoke(req):
         return stubs.speaker_api(req)
     f = req.form
     sid, text, intent_raw = f.get("sid", ""), f.get("text", ""), f.get("intent", "")
+    devid = extract_device_id(form=f, default_id=DEVICE_ID)
     bi = business_label(text, intent_raw)
     req.note.update(
         sign_present=bool(f.get("sign")),
@@ -416,6 +491,7 @@ def intent_invoke(req):
             source="invoke",
             text=None if bi else text,
             business_intent=bi,
+            device_id=devid,
         )
     except AgentError as exc:
         req.note["reply_kind"] = "agent_error"

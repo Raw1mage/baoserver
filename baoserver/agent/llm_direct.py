@@ -631,14 +631,14 @@ class LlmDirectAgent(BaseAgent):
         self._weather_tool = tool
         return tool
 
-    def _execute_get_weather(self, args: dict[str, Any]) -> dict[str, Any]:
+    def _execute_get_weather(self, args: dict[str, Any], *, default_county: str = "") -> dict[str, Any]:
         if not self.weather_enabled:
             raise AgentError(
                 "weather_disabled",
                 "get_weather is disabled (weather.api_key_file not configured)",
                 adapter=self.name,
             )
-        location = str(args.get("location") or "").strip()
+        location = str(args.get("location") or default_county or "").strip()
         if not location:
             raise AgentError("invalid_tool_args", "get_weather requires non-empty location", adapter=self.name)
         raw_offset = args.get("day_offset", 0)
@@ -655,8 +655,19 @@ class LlmDirectAgent(BaseAgent):
             raise AgentError(f"weather_{e.code}", str(e), adapter=self.name) from e
         return res.to_dict()
 
+    def _resolve_turn_policy(self, request: TurnRequest) -> Any:
+        return getattr(request, "_runtime_policy", None)
+
     def _build_system_prompt(self, request: TurnRequest) -> str:
-        parts = [self.system_prompt, _format_taipei_clock_context(self._now_fn())]
+        policy = self._resolve_turn_policy(request)
+        base_prompt = self.system_prompt
+        if policy is not None and isinstance(getattr(policy, "system_prompt", None), str):
+            override = policy.system_prompt.strip()
+            if override:
+                base_prompt = override
+        parts = [base_prompt, _format_taipei_clock_context(self._now_fn())]
+        if policy is not None and getattr(policy, "default_county", ""):
+            parts.append(f"預設查詢天氣縣市：{policy.default_county}（若使用者未指定縣市，請使用此縣市）")
         if request.device.locale:
             parts.append(f"語系：{request.device.locale}")
         return "\n".join(parts)
@@ -711,6 +722,17 @@ class LlmDirectAgent(BaseAgent):
 
     def _handle_vertex(self, request: TurnRequest) -> TurnReply:
         client = self._get_vertex_client()
+        policy = self._resolve_turn_policy(request)
+        eff_model = self.model
+        if policy is not None:
+            cand_model = str(getattr(policy, "llm_model", "") or "").strip()
+            if (
+                cand_model
+                and cand_model in ALLOWED_VERTEX_LLM_MODELS
+                and cand_model not in FORBIDDEN_VERTEX_LLM_MODELS
+            ):
+                eff_model = cand_model
+        default_county = str(getattr(policy, "default_county", "") or "").strip() if policy is not None else ""
         contents: list[dict[str, Any]] = []
         for item in request.context.history:
             role = "model" if item["role"] == "agent" else "user"
@@ -730,7 +752,7 @@ class LlmDirectAgent(BaseAgent):
             resp1 = client.generate_content(
                 base_payload,
                 location=self.location,
-                model=self.model,
+                model=eff_model,
                 timeout_s=self.timeout_s,
             )
         except VertexTransportError as e:
@@ -760,7 +782,7 @@ class LlmDirectAgent(BaseAgent):
             cargs = fc["args"]
             if cname == "get_weather":
                 needs_followup = True
-                wdata = self._execute_get_weather(cargs)
+                wdata = self._execute_get_weather(cargs, default_county=default_county)
                 tool_response_parts.append(
                     {
                         "functionResponse": {
@@ -822,7 +844,7 @@ class LlmDirectAgent(BaseAgent):
             resp2 = client.generate_content(
                 followup_payload,
                 location=self.location,
-                model=self.model,
+                model=eff_model,
                 timeout_s=self.timeout_s,
             )
         except VertexTransportError as e:
@@ -921,6 +943,13 @@ class LlmDirectAgent(BaseAgent):
     def _handle_openai(self, request: TurnRequest) -> TurnReply:
         url = self._openai_endpoint_url()
         key = self._load_openai_key()
+        policy = self._resolve_turn_policy(request)
+        eff_model = (
+            str(getattr(policy, "llm_model", "") or "").strip() or self.openai_model
+            if policy is not None
+            else self.openai_model
+        )
+        default_county = str(getattr(policy, "default_county", "") or "").strip() if policy is not None else ""
         messages: list[dict[str, Any]] = [{"role": "system", "content": self._build_system_prompt(request)}]
         for item in request.context.history:
             role = "assistant" if item["role"] == "agent" else "user"
@@ -931,7 +960,7 @@ class LlmDirectAgent(BaseAgent):
             url,
             key,
             {
-                "model": self.openai_model,
+                "model": eff_model,
                 "messages": messages,
                 "tools": self._openai_tool_definitions(),
             },
@@ -973,7 +1002,7 @@ class LlmDirectAgent(BaseAgent):
             tc_id = str(tc.get("id") or f"call_{idx}")
             if cname == "get_weather":
                 needs_followup = True
-                wdata = self._execute_get_weather(cargs)
+                wdata = self._execute_get_weather(cargs, default_county=default_county)
                 tool_msgs.append({"role": "tool", "tool_call_id": tc_id, "content": json.dumps(wdata, ensure_ascii=False)})
             elif cname == "end_conversation":
                 session_policy = "end_session"
@@ -1003,7 +1032,7 @@ class LlmDirectAgent(BaseAgent):
             url,
             key,
             {
-                "model": self.openai_model,
+                "model": eff_model,
                 "messages": [*messages, msg1, *tool_msgs],
                 "tools": self._openai_tool_definitions(),
             },

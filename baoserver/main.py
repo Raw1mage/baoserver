@@ -34,6 +34,8 @@ from baoserver.core.turns import TurnStore
 from baoserver.edge import h2asr, h2tts, http1, mux, nlu, stubs  # noqa: F401 (registers routes)
 from baoserver.edge.http1 import JsonlLog, Response, json_resp, route
 from baoserver.ops.health import HealthTracker, serve_health
+from baoserver.portal.runtime import PortalRuntime
+from baoserver.portal.web_app import serve_portal
 from baoserver.providers.speech import LocalSpeechBackend
 from baoserver.providers.tts import build_tts_provider
 
@@ -227,6 +229,13 @@ def start_server(cfg: BaoConfig):
     log = JsonlLog(log_file, error_path=error_file, on_record=tracker.record_log_event)
     http1.LOG = log
 
+    portal_runtime = None
+    portal_srv = None
+    if cfg.portal.enabled:
+        portal_runtime = PortalRuntime(cfg, log_fn=log.write)
+        nlu.PORTAL = portal_runtime
+        h2tts.POLICY_RESOLVER = portal_runtime.resolve_tts_overrides
+
     listeners = []
     raw_dir = cfg.log.raw_dir or os.environ.get("REPLICA_RAW_DIR")
     if cfg.listen.mode == "mux":
@@ -280,6 +289,16 @@ def start_server(cfg: BaoConfig):
         health_srv = serve_health(cfg.health.bind, cfg.health.port, tracker)
         tracker.start_prober()
 
+    if portal_runtime is not None:
+        portal_srv = serve_portal(
+            cfg.portal.bind,
+            cfg.portal.port,
+            portal_runtime,
+            certfile=cfg.portal.tls_cert_file,
+            keyfile=cfg.portal.tls_key_file,
+            log_fn=log.write,
+        )
+
     log.write(
         {
             "kind": "replica-start",
@@ -289,6 +308,11 @@ def start_server(cfg: BaoConfig):
             "h2asr": bool(cfg.tls.cert_file),
             "agent": agent.name,
             "health": f"http://{cfg.health.bind}:{cfg.health.port}" if health_srv else None,
+            "portal": (
+                f"{'https' if cfg.portal.tls_cert_file else 'http'}://{cfg.portal.bind}:{cfg.portal.port}/portal/"
+                if portal_srv
+                else None
+            ),
         }
     )
     return {
@@ -302,6 +326,8 @@ def start_server(cfg: BaoConfig):
         "tracker": tracker,
         "listeners": listeners,
         "health_srv": health_srv,
+        "portal_runtime": portal_runtime,
+        "portal_srv": portal_srv,
     }
 
 
@@ -316,6 +342,11 @@ def main(argv=None):
         ev.wait()
     finally:
         runtime["tracker"].stop_prober()
+        if runtime["portal_srv"]:
+            runtime["portal_srv"].shutdown()
+            runtime["portal_srv"].server_close()
+        if runtime["portal_runtime"]:
+            runtime["portal_runtime"].close()
         if runtime["health_srv"]:
             runtime["health_srv"].shutdown()
             runtime["health_srv"].server_close()

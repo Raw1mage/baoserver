@@ -1,0 +1,723 @@
+"""PortalRouter SSR HTML + secure JSON API HTTP server (A1)."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import html
+import json
+import os
+import re
+import secrets
+import ssl
+import threading
+from typing import Any, Mapping
+import urllib.parse
+
+from baoserver.agent.llm_direct import ALLOWED_VERTEX_LLM_MODELS
+from baoserver.agent.tools.weather import CANONICAL_LOCATIONS
+from baoserver.portal.auth import SlidingWindowRateLimiter
+from baoserver.portal.db import (
+    PortalAuthError,
+    PortalError,
+    PortalNotFoundError,
+    PortalValidationError,
+)
+from baoserver.portal.runtime import PortalRuntime
+from baoserver.portal.sessions import (
+    SessionContext,
+    format_clear_session_cookies,
+    format_pre_csrf_cookie,
+    format_session_cookie,
+    request_is_https,
+    require_session,
+    verify_csrf,
+    verify_pre_login_csrf,
+)
+
+MAX_JSON_BODY_BYTES = 65536
+_STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
+_ALLOWED_STATIC: dict[str, str] = {
+    "app.js": "application/javascript; charset=utf-8",
+    "style.css": "text/css; charset=utf-8",
+}
+_ALLOWED_METHODS = frozenset({"GET", "HEAD", "POST", "PATCH", "DELETE"})
+
+_DEV_STATUS_RX = re.compile(r"^/api/portal/devices/([^/]+)/status$")
+_DEV_SETTINGS_RX = re.compile(r"^/api/portal/devices/([^/]+)/settings$")
+_DEV_HISTORY_RX = re.compile(r"^/api/portal/devices/([^/]+)/history$")
+_DEV_HISTORY_TURN_RX = re.compile(r"^/api/portal/devices/([^/]+)/history/([^/]+)$")
+
+_CSP_HEADER = (
+    "default-src 'self'; "
+    "script-src 'self'; "
+    "style-src 'self'; "
+    "img-src 'self'; "
+    "connect-src 'self'; "
+    "object-src 'none'; "
+    "base-uri 'self'; "
+    "form-action 'self'; "
+    "frame-ancestors 'none'"
+)
+
+
+@dataclass
+class PortalHttpResponse:
+    status: int
+    body: bytes
+    content_type: str = "application/json; charset=utf-8"
+    headers: dict[str, str] | None = None
+    cookies: list[str] | None = None
+
+
+def _json_response(
+    status: int,
+    payload: dict[str, Any],
+    *,
+    headers: dict[str, str] | None = None,
+    cookies: list[str] | None = None,
+) -> PortalHttpResponse:
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    return PortalHttpResponse(
+        status=status,
+        body=body,
+        content_type="application/json; charset=utf-8",
+        headers=headers,
+        cookies=cookies,
+    )
+
+
+def _error_response(exc: PortalError) -> PortalHttpResponse:
+    hdrs: dict[str, str] = {}
+    if exc.retry_after is not None:
+        hdrs["Retry-After"] = str(exc.retry_after)
+    return _json_response(
+        exc.http_status,
+        {
+            "ok": False,
+            "error": {
+                "code": exc.code,
+                "message": exc.message,
+            },
+        },
+        headers=hdrs or None,
+    )
+
+
+def _html_response(
+    status: int,
+    html_text: str,
+    *,
+    headers: dict[str, str] | None = None,
+    cookies: list[str] | None = None,
+) -> PortalHttpResponse:
+    return PortalHttpResponse(
+        status=status,
+        body=html_text.encode("utf-8"),
+        content_type="text/html; charset=utf-8",
+        headers=headers,
+        cookies=cookies,
+    )
+
+
+def _redirect(location: str) -> PortalHttpResponse:
+    return PortalHttpResponse(
+        status=302,
+        body=b"",
+        content_type="text/plain; charset=utf-8",
+        headers={"Location": location},
+    )
+
+
+def _esc(val: Any) -> str:
+    return html.escape(str(val if val is not None else ""), quote=True)
+
+
+def _render_shell(
+    *,
+    title: str,
+    page: str,
+    body_html: str,
+    csrf_token: str = "",
+    username: str = "",
+    active_nav: str = "",
+) -> str:
+    nav_html = ""
+    if username:
+        links = [
+            ("dashboard", "/portal/", "裝置總覽"),
+            ("settings", "/portal/settings", "系統設定"),
+            ("history", "/portal/history", "對話紀錄"),
+        ]
+        items = []
+        for key, href, label in links:
+            cls = ' class="active"' if key == active_nav else ""
+            items.append(f'<a href="{href}"{cls}>{_esc(label)}</a>')
+        items.append(f'<span class="muted">{_esc(username)}</span>')
+        items.append('<button type="button" id="logout-btn" class="btn btn-sm">登出</button>')
+        nav_html = f'<nav class="nav">{"".join(items)}</nav>'
+    topbar = (
+        '<header class="topbar"><div class="topbar-inner">'
+        '<a class="brand" href="/portal/">小豹音箱管理後臺</a>'
+        f"{nav_html}</div></header>"
+    )
+    return (
+        "<!doctype html>\n"
+        '<html lang="zh-Hant">\n'
+        "<head>\n"
+        '  <meta charset="utf-8">\n'
+        '  <meta name="viewport" content="width=device-width, initial-scale=1">\n'
+        f'  <meta name="csrf-token" content="{_esc(csrf_token)}">\n'
+        f"  <title>{_esc(title)}</title>\n"
+        '  <link rel="stylesheet" href="/portal/static/style.css">\n'
+        "</head>\n"
+        f'<body data-page="{_esc(page)}">\n'
+        f"{topbar}\n"
+        f"{body_html}\n"
+        '<script type="module" src="/portal/static/app.js"></script>\n'
+        "</body>\n"
+        "</html>\n"
+    )
+
+
+def _get_header(headers: Mapping[str, str], target: str) -> str:
+    low = target.lower()
+    for k, v in headers.items():
+        if k.lower() == low:
+            return str(v or "")
+    return ""
+
+
+def _parse_json_body(body: bytes, headers: Mapping[str, str], *, required: bool = True) -> dict[str, Any]:
+    if not body:
+        if required:
+            raise PortalValidationError("PORTAL_EMPTY_BODY", "request body must be a JSON object")
+        return {}
+    if len(body) > MAX_JSON_BODY_BYTES:
+        raise PortalError("PORTAL_BODY_TOO_LARGE", "request body too large", http_status=413)
+    ctype = _get_header(headers, "Content-Type").split(";", 1)[0].strip().lower()
+    if ctype != "application/json":
+        raise PortalError(
+            "PORTAL_UNSUPPORTED_MEDIA_TYPE",
+            "Content-Type must be application/json",
+            http_status=415,
+        )
+    try:
+        parsed = json.loads(body.decode("utf-8"))
+    except Exception as exc:
+        raise PortalValidationError("PORTAL_INVALID_JSON", "malformed JSON request body") from exc
+    if not isinstance(parsed, dict):
+        raise PortalValidationError("PORTAL_INVALID_JSON", "JSON body must be an object")
+    return parsed
+
+
+class PortalRouter:
+    """Framework-free request dispatcher for Portal SSR UI and tenant-isolated JSON APIs."""
+
+    def __init__(
+        self,
+        runtime: PortalRuntime,
+        *,
+        api_rate_limiter: SlidingWindowRateLimiter | None = None,
+        log_fn=None,
+    ) -> None:
+        self.runtime = runtime
+        self.api_rate_limiter = api_rate_limiter or SlidingWindowRateLimiter(
+            max_attempts=240,
+            window_s=60.0,
+        )
+        self._log_fn = log_fn
+
+    def _cookie_secure(self, headers: Mapping[str, str], *, is_tls_conn: bool) -> bool:
+        if not self.runtime.cfg.portal.allow_insecure_http_dev:
+            return True
+        return request_is_https(headers, is_tls_conn=is_tls_conn)
+
+    def _device_select_html(
+        self,
+        *,
+        select_id: str,
+        devices: list[dict[str, Any]],
+        selected_devid: str,
+    ) -> str:
+        opts = []
+        for dev in devices:
+            did = dev["devid"]
+            label = f'{dev["nickname"]} ({did})' if dev.get("nickname") else did
+            sel = " selected" if did == selected_devid else ""
+            opts.append(f'<option value="{_esc(did)}"{sel}>{_esc(label)}</option>')
+        if not opts:
+            opts.append('<option value="">尚無已註冊裝置</option>')
+        return f'<select id="{_esc(select_id)}">{"".join(opts)}</select>'
+
+    def _render_login_page(self, headers: Mapping[str, str], *, is_tls_conn: bool) -> PortalHttpResponse:
+        pre_csrf = secrets.token_urlsafe(24)
+        sec = self._cookie_secure(headers, is_tls_conn=is_tls_conn)
+        cookie_hdr = format_pre_csrf_cookie(pre_csrf, secure=sec)
+        body_html = (
+            '<main class="login-wrap"><div class="card">'
+            "<h1>登入小豹管理後臺</h1>"
+            '<p class="muted">管理音箱語音參數、模型與對話紀錄。</p>'
+            '<div id="login-status" class="status-banner hidden"></div>'
+            '<form id="login-form">'
+            '<div class="field"><label for="username">帳號</label>'
+            '<input id="username" name="username" type="text" autocomplete="username" required></div>'
+            '<div class="field"><label for="password">密碼</label>'
+            '<input id="password" name="password" type="password" autocomplete="current-password" required></div>'
+            '<button type="submit" class="btn btn-primary">登入</button>'
+            "</form></div></main>"
+        )
+        return _html_response(
+            200,
+            _render_shell(title="登入 - 小豹音箱管理後臺", page="login", body_html=body_html, csrf_token=pre_csrf),
+            cookies=[cookie_hdr],
+        )
+
+    def _render_dashboard_page(self, ctx: SessionContext) -> PortalHttpResponse:
+        body_html = (
+            '<main class="container">'
+            "<h1>裝置總覽</h1>"
+            '<div id="dashboard-status" class="status-banner hidden"></div>'
+            '<div id="device-grid" class="grid"></div>'
+            "</main>"
+        )
+        return _html_response(
+            200,
+            _render_shell(
+                title="裝置總覽 - 小豹音箱管理後臺",
+                page="dashboard",
+                body_html=body_html,
+                csrf_token=ctx.csrf_token,
+                username=ctx.username,
+                active_nav="dashboard",
+            ),
+        )
+
+    def _render_settings_page(self, ctx: SessionContext, query_params: dict[str, list[str]]) -> PortalHttpResponse:
+        devices = [d.to_dict() for d in self.runtime.telemetry.list_devices_dashboard(user_id=ctx.user_id)]
+        requested_devid = (query_params.get("devid") or [""])[0].strip()
+        selected = requested_devid if any(d["devid"] == requested_devid for d in devices) else (
+            devices[0]["devid"] if devices else ""
+        )
+        county_opts = "".join(
+            f'<option value="{_esc(c)}">{_esc(c)}</option>' for c in CANONICAL_LOCATIONS
+        )
+        model_opts = "".join(
+            f'<option value="{_esc(m)}">{_esc(m)}</option>' for m in ALLOWED_VERTEX_LLM_MODELS
+        )
+        select_html = self._device_select_html(
+            select_id="device-select",
+            devices=devices,
+            selected_devid=selected,
+        )
+        body_html = (
+            '<main class="container">'
+            "<h1>音箱系統設定</h1>"
+            '<div id="settings-status" class="status-banner hidden"></div>'
+            '<div class="card">'
+            f'<div class="field"><label for="device-select">選擇裝置</label>{select_html}</div>'
+            '<form id="settings-form">'
+            '<div class="field"><label for="nickname">裝置暱稱</label>'
+            '<input id="nickname" type="text" maxlength="64" placeholder="例如：客廳小豹"></div>'
+            '<div class="field"><label for="tts_voice">TTS 語音音色</label>'
+            '<input id="tts_voice" type="text" maxlength="64" required></div>'
+            '<div class="field"><label for="tts_speed">語速倍率 (0.5 - 2.0)</label>'
+            '<input id="tts_speed" type="number" step="0.05" min="0.5" max="2.0" required></div>'
+            '<div class="field"><label for="llm_model">LLM 模型</label>'
+            f'<select id="llm_model">{model_opts}</select></div>'
+            '<div class="field"><label for="default_county">預設天氣縣市</label>'
+            f'<select id="default_county">{county_opts}</select></div>'
+            '<div class="field"><label for="system_prompt">自訂系統提示詞（留空則使用系統預設）</label>'
+            '<textarea id="system_prompt" maxlength="4000"></textarea></div>'
+            '<div class="checkbox-row">'
+            '<input id="save_history" type="checkbox">'
+            '<label for="save_history">儲存語音對話紀錄（關閉後不寫入逐字稿與回覆內容）</label>'
+            "</div>"
+            '<div class="actions"><button type="submit" class="btn btn-primary">儲存設定</button></div>'
+            "</form></div></main>"
+        )
+        return _html_response(
+            200,
+            _render_shell(
+                title="系統設定 - 小豹音箱管理後臺",
+                page="settings",
+                body_html=body_html,
+                csrf_token=ctx.csrf_token,
+                username=ctx.username,
+                active_nav="settings",
+            ),
+        )
+
+    def _render_history_page(self, ctx: SessionContext, query_params: dict[str, list[str]]) -> PortalHttpResponse:
+        devices = [d.to_dict() for d in self.runtime.telemetry.list_devices_dashboard(user_id=ctx.user_id)]
+        requested_devid = (query_params.get("devid") or [""])[0].strip()
+        selected = requested_devid if any(d["devid"] == requested_devid for d in devices) else (
+            devices[0]["devid"] if devices else ""
+        )
+        select_html = self._device_select_html(
+            select_id="history-device-select",
+            devices=devices,
+            selected_devid=selected,
+        )
+        body_html = (
+            '<main class="container">'
+            "<h1>對話紀錄</h1>"
+            '<div id="history-status" class="status-banner hidden"></div>'
+            '<div class="card"><div class="toolbar">'
+            f'<div class="field"><label for="history-device-select">裝置</label>{select_html}</div>'
+            '<form id="history-search-form" class="actions">'
+            '<input id="history-query" type="text" placeholder="搜尋關鍵字">'
+            '<button type="submit" class="btn btn-primary">搜尋</button>'
+            "</form>"
+            '<button type="button" id="clear-history-btn" class="btn btn-danger">清除全部紀錄</button>'
+            "</div>"
+            '<div id="history-list"></div>'
+            '<div class="actions">'
+            '<button type="button" id="prev-page-btn" class="btn btn-sm">上一頁</button>'
+            '<span id="page-info" class="muted"></span>'
+            '<button type="button" id="next-page-btn" class="btn btn-sm">下一頁</button>'
+            "</div></div></main>"
+        )
+        return _html_response(
+            200,
+            _render_shell(
+                title="對話紀錄 - 小豹音箱管理後臺",
+                page="history",
+                body_html=body_html,
+                csrf_token=ctx.csrf_token,
+                username=ctx.username,
+                active_nav="history",
+            ),
+        )
+
+    def _serve_static(self, rel_name: str) -> PortalHttpResponse:
+        if rel_name not in _ALLOWED_STATIC:
+            return _json_response(404, {"ok": False, "error": {"code": "PORTAL_NOT_FOUND", "message": "not found"}})
+        full = os.path.realpath(os.path.join(_STATIC_DIR, rel_name))
+        root_real = os.path.realpath(_STATIC_DIR)
+        if not full.startswith(root_real + os.sep) or not os.path.isfile(full):
+            return _json_response(404, {"ok": False, "error": {"code": "PORTAL_NOT_FOUND", "message": "not found"}})
+        with open(full, "rb") as f:
+            data = f.read()
+        return PortalHttpResponse(
+            status=200,
+            body=data,
+            content_type=_ALLOWED_STATIC[rel_name],
+            headers={"Cache-Control": "public, max-age=300"},
+        )
+
+    def handle(
+        self,
+        method: str,
+        raw_path: str,
+        headers: Mapping[str, str] | None = None,
+        body: bytes = b"",
+        *,
+        remote_ip: str = "127.0.0.1",
+        is_tls_conn: bool = False,
+    ) -> PortalHttpResponse:
+        """Dispatch one HTTP request and return PortalHttpResponse with security headers."""
+        hdrs = headers or {}
+        m = (method or "GET").upper()
+        if m not in _ALLOWED_METHODS:
+            return _json_response(
+                405,
+                {"ok": False, "error": {"code": "PORTAL_METHOD_NOT_ALLOWED", "message": "method not allowed"}},
+            )
+
+        split = urllib.parse.urlsplit(raw_path or "/")
+        path = split.path or "/"
+        qparams = urllib.parse.parse_qs(split.query, keep_blank_values=False)
+
+        if path.startswith("/portal/static/"):
+            if m not in ("GET", "HEAD"):
+                return _json_response(405, {"ok": False, "error": {"code": "PORTAL_METHOD_NOT_ALLOWED", "message": "method not allowed"}})
+            rel = path[len("/portal/static/") :]
+            return self._serve_static(rel)
+
+        try:
+            if path.startswith("/api/portal/"):
+                self.api_rate_limiter.consume(f"api:{remote_ip}")
+                return self._handle_api(m, path, qparams, hdrs, body, remote_ip=remote_ip, is_tls_conn=is_tls_conn)
+
+            # HTML routes
+            if m not in ("GET", "HEAD"):
+                return _json_response(405, {"ok": False, "error": {"code": "PORTAL_METHOD_NOT_ALLOWED", "message": "method not allowed"}})
+            if path == "/":
+                return _redirect("/portal/")
+            if path == "/portal/login":
+                return self._render_login_page(hdrs, is_tls_conn=is_tls_conn)
+
+            try:
+                ctx = require_session(self.runtime.sessions, hdrs)
+            except PortalAuthError:
+                return _redirect("/portal/login")
+
+            if path in ("/portal", "/portal/"):
+                return self._render_dashboard_page(ctx)
+            if path == "/portal/settings":
+                return self._render_settings_page(ctx, qparams)
+            if path == "/portal/history":
+                return self._render_history_page(ctx, qparams)
+            raise PortalNotFoundError("PORTAL_NOT_FOUND", "page not found")
+        except PortalError as exc:
+            return _error_response(exc)
+
+    def _handle_api(
+        self,
+        method: str,
+        path: str,
+        qparams: dict[str, list[str]],
+        headers: Mapping[str, str],
+        body: bytes,
+        *,
+        remote_ip: str,
+        is_tls_conn: bool,
+    ) -> PortalHttpResponse:
+        if path in ("/api/portal/auth/login", "/api/portal/login") and method == "POST":
+            verify_pre_login_csrf(
+                headers,
+                allow_insecure_http_dev=self.runtime.cfg.portal.allow_insecure_http_dev,
+            )
+            payload = _parse_json_body(body, headers, required=True)
+            username = str(payload.get("username") or "")
+            password = str(payload.get("password") or "")
+            user = self.runtime.auth.login(username, password, remote_ip=remote_ip)
+            raw_token, ctx = self.runtime.sessions.create_session(user.user_id, created_ip=remote_ip)
+            secure = self._cookie_secure(headers, is_tls_conn=is_tls_conn)
+            cookie_hdr = format_session_cookie(
+                raw_token,
+                ttl_s=self.runtime.cfg.portal.session_ttl_s,
+                secure=secure,
+            )
+            return _json_response(
+                200,
+                {
+                    "ok": True,
+                    "user": {
+                        "user_id": user.user_id,
+                        "username": user.username,
+                        "role": user.role,
+                        "host_quota_entitled": user.host_quota_entitled,
+                    },
+                    "csrf_token": ctx.csrf_token,
+                },
+                cookies=[cookie_hdr],
+            )
+
+        ctx = require_session(self.runtime.sessions, headers)
+        if method in ("POST", "PATCH", "DELETE"):
+            verify_csrf(ctx, headers, log_fn=self._log_fn, route=path)
+
+        if path in ("/api/portal/auth/logout", "/api/portal/logout") and method == "POST":
+            self.runtime.sessions.revoke_user_sessions(ctx.user_id)
+            secure = self._cookie_secure(headers, is_tls_conn=is_tls_conn)
+            return _json_response(
+                200,
+                {"ok": True},
+                cookies=format_clear_session_cookies(secure=secure),
+            )
+
+        if path in ("/api/portal/auth/me", "/api/portal/me") and method == "GET":
+            return _json_response(
+                200,
+                {
+                    "ok": True,
+                    "user": {
+                        "user_id": ctx.user_id,
+                        "username": ctx.username,
+                        "role": ctx.role,
+                        "host_quota_entitled": ctx.host_quota_entitled,
+                    },
+                    "csrf_token": ctx.csrf_token,
+                },
+            )
+
+        if path == "/api/portal/devices" and method == "GET":
+            items = [d.to_dict() for d in self.runtime.telemetry.list_devices_dashboard(user_id=ctx.user_id)]
+            return _json_response(200, {"ok": True, "devices": items})
+
+        m = _DEV_STATUS_RX.match(path)
+        if m and method == "GET":
+            devid = urllib.parse.unquote(m.group(1))
+            snap = self.runtime.telemetry.get_device_dashboard(user_id=ctx.user_id, devid=devid)
+            return _json_response(200, {"ok": True, "device": snap.to_dict()})
+
+        m = _DEV_SETTINGS_RX.match(path)
+        if m:
+            devid = urllib.parse.unquote(m.group(1))
+            if method == "GET":
+                pol = self.runtime.settings.get_settings_for_user(user_id=ctx.user_id, devid=devid)
+                return _json_response(
+                    200,
+                    {
+                        "ok": True,
+                        "devid": devid,
+                        "settings": pol.to_dict(),
+                        "options": {
+                            "counties": list(CANONICAL_LOCATIONS),
+                            "vertex_models": list(ALLOWED_VERTEX_LLM_MODELS),
+                        },
+                    },
+                )
+            if method in ("PATCH", "POST"):
+                payload = _parse_json_body(body, headers, required=True)
+                pol = self.runtime.settings.update_settings(
+                    user_id=ctx.user_id,
+                    devid=devid,
+                    updates=payload,
+                )
+                return _json_response(200, {"ok": True, "devid": devid, "settings": pol.to_dict()})
+
+        m = _DEV_HISTORY_TURN_RX.match(path)
+        if m and method == "DELETE":
+            devid = urllib.parse.unquote(m.group(1))
+            turn_id = urllib.parse.unquote(m.group(2))
+            deleted = self.runtime.history.delete_turn(user_id=ctx.user_id, devid=devid, turn_id=turn_id)
+            if not deleted:
+                raise PortalNotFoundError("PORTAL_TURN_NOT_FOUND", "turn record not found")
+            return _json_response(200, {"ok": True, "deleted": True, "turn_id": turn_id})
+
+        m = _DEV_HISTORY_RX.match(path)
+        if m:
+            devid = urllib.parse.unquote(m.group(1))
+            if method == "GET":
+                q = (qparams.get("q") or [""])[0]
+                try:
+                    limit = int((qparams.get("limit") or ["50"])[0])
+                    offset = int((qparams.get("offset") or ["0"])[0])
+                except ValueError as exc:
+                    raise PortalValidationError("PORTAL_INVALID_INPUT", "limit and offset must be integers") from exc
+                rows, total = self.runtime.history.search(
+                    user_id=ctx.user_id,
+                    devid=devid,
+                    query=q,
+                    limit=limit,
+                    offset=offset,
+                )
+                return _json_response(
+                    200,
+                    {
+                        "ok": True,
+                        "devid": devid,
+                        "total": total,
+                        "limit": max(1, min(100, limit)),
+                        "offset": max(0, offset),
+                        "items": [r.to_dict() for r in rows],
+                    },
+                )
+            if method == "DELETE":
+                cnt = self.runtime.history.clear_device(user_id=ctx.user_id, devid=devid)
+                return _json_response(200, {"ok": True, "devid": devid, "deleted_count": cnt})
+
+        raise PortalNotFoundError("PORTAL_NOT_FOUND", "endpoint not found")
+
+
+def register_portal_routes(router: PortalRouter) -> PortalRouter:
+    """Explicit registration hook exported per A1 module contract."""
+    return router
+
+
+def serve_portal(
+    host: str,
+    port: int,
+    runtime: PortalRuntime,
+    *,
+    certfile: str = "",
+    keyfile: str = "",
+    log_fn=None,
+) -> ThreadingHTTPServer:
+    """Start the dedicated Portal HTTP(S) server on host:port."""
+    router = PortalRouter(runtime, log_fn=log_fn)
+    has_tls = bool(certfile and keyfile)
+
+    class PortalHandler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        server_version = "baoserver-portal"
+
+        def log_message(self, *args):
+            pass
+
+        def _dispatch(self, method: str) -> None:
+            raw_len = self.headers.get("Content-Length")
+            body = b""
+            if raw_len:
+                try:
+                    n = int(raw_len)
+                except ValueError:
+                    n = -1
+                if n < 0 or n > MAX_JSON_BODY_BYTES + 1024:
+                    resp = _json_response(
+                        413,
+                        {"ok": False, "error": {"code": "PORTAL_BODY_TOO_LARGE", "message": "payload too large"}},
+                    )
+                    self._write_response(resp, head_only=(method == "HEAD"))
+                    return
+                if n > 0:
+                    body = self.rfile.read(n)
+            hdr_dict = {k: v for k, v in self.headers.items()}
+            remote_ip = self.client_address[0] if self.client_address else "127.0.0.1"
+            resp = router.handle(
+                method,
+                self.path,
+                hdr_dict,
+                body,
+                remote_ip=remote_ip,
+                is_tls_conn=has_tls,
+            )
+            self._write_response(resp, head_only=(method == "HEAD"))
+
+        def _write_response(self, resp: PortalHttpResponse, *, head_only: bool = False) -> None:
+            self.send_response(resp.status)
+            self.send_header("Content-Type", resp.content_type)
+            self.send_header("Content-Length", str(len(resp.body)))
+            self.send_header("Content-Security-Policy", _CSP_HEADER)
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+            extra = dict(resp.headers or {})
+            if "Cache-Control" not in extra:
+                self.send_header("Cache-Control", "no-store")
+            for k, v in extra.items():
+                self.send_header(k, v)
+            for c in resp.cookies or ():
+                self.send_header("Set-Cookie", c)
+            self.end_headers()
+            if not head_only and resp.body:
+                self.wfile.write(resp.body)
+
+        def do_GET(self):
+            self._dispatch("GET")
+
+        def do_HEAD(self):
+            self._dispatch("HEAD")
+
+        def do_POST(self):
+            self._dispatch("POST")
+
+        def do_PATCH(self):
+            self._dispatch("PATCH")
+
+        def do_DELETE(self):
+            self._dispatch("DELETE")
+
+        def do_PUT(self):
+            self._dispatch("PUT")
+
+        def do_OPTIONS(self):
+            self._dispatch("OPTIONS")
+
+        def do_TRACE(self):
+            self._dispatch("TRACE")
+
+    srv = ThreadingHTTPServer((host, port), PortalHandler)
+    srv.daemon_threads = True
+    if has_tls:
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        ctx.load_cert_chain(certfile, keyfile)
+        srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+    srv.portal_router = router  # type: ignore[attr-defined]
+    t = threading.Thread(target=srv.serve_forever, name="baoserver-portal", daemon=True)
+    t.start()
+    return srv

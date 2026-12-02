@@ -2,15 +2,15 @@
 
 ## 0. Specification & Architecture Alignment (Owner: ◆baoserver_web-portal Spec Lead)
 
-- [ ] 0.1 Confirm DD-8 open questions with user (`pkcs12`: reverse-proxy port/SNI, frontend stack, Phase 2 invite vs open registration, Companion Daemon packaging) — artifact: design.md
+- [x] 0.1 Confirm DD-8 open questions with user (`pkcs12`: reverse-proxy port/SNI, frontend stack, Phase 2 invite vs open registration, Companion Daemon packaging) — artifact: design.md
 
 ## 1. Phase 1 — Single-Owner LAN MVP on CT 510 (Owner: ◆baoserver_web-portal Backend Worker)
 
-- [ ] 1.1 Implement SQLite WAL connection pool, migration runner, and PostgreSQL-portable query adapter — artifact: baoserver/portal/db.py
-- [ ] 1.2 Implement password hashing (`Argon2id`/`scrypt`), sliding-window login rate limits, `HttpOnly+SameSite+Secure` opaque sessions, and `X-CSRF-Token` validation — artifact: baoserver/portal/auth.py, baoserver/portal/sessions.py
-- [ ] 1.3 Implement privacy-aware `HistoryStore` (opt-out toggle, keyword search, single-turn delete, clear) and per-device `DeviceTelemetry` snapshots — artifact: baoserver/portal/history.py, baoserver/portal/telemetry.py
-- [ ] 1.4 Implement `SettingsStore` live per-device config overrides (`tts_voice`, `tts_speed`, `system_prompt`, `default_county`, `save_history`) and wire into `nlu.py` / `h2asr.py` without TOML restarts — artifact: baoserver/portal/settings.py
-- [ ] 1.5 Implement `PortalRouter` REST + HTML/JS management portal (`/portal/*` login, dashboard, live settings, history browser) with strict CSP headers — artifact: baoserver/portal/web_app.py
+- [x] 1.1 Implement SQLite WAL connection pool, migration runner, and PostgreSQL-portable query adapter — artifact: baoserver/portal/db.py
+- [x] 1.2 Implement password hashing (`Argon2id`/`scrypt`), sliding-window login rate limits, `HttpOnly+SameSite+Secure` opaque sessions, and `X-CSRF-Token` validation — artifact: baoserver/portal/auth.py, baoserver/portal/sessions.py
+- [x] 1.3 Implement privacy-aware `HistoryStore` (opt-out toggle, keyword search, single-turn delete, clear) and per-device `DeviceTelemetry` snapshots — artifact: baoserver/portal/history.py, baoserver/portal/telemetry.py
+- [x] 1.4 Implement `SettingsStore` live per-device config overrides (`tts_voice`, `tts_speed`, `system_prompt`, `default_county`, `save_history`) and wire into `nlu.py` / `h2asr.py` without TOML restarts — artifact: baoserver/portal/settings.py
+- [x] 1.5 Implement `PortalRouter` REST + HTML/JS management portal (`/portal/*` login, dashboard, live settings, history browser) with strict CSP headers — artifact: baoserver/portal/web_app.py
 
 ## 2. Phase 2 — Multi-User Membership, Voice Pairing & BYOK Isolation (Owner: ◆baoserver_web-portal Security Worker)
 

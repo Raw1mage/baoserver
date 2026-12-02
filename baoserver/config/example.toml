@@ -103,3 +103,16 @@ port = 8121
 probe_interval_s = 300
 probe_max_age_s = 600
 cert_warn_days = 30
+
+[portal]
+enabled = false
+bind = "127.0.0.1"
+port = 8443
+db_path = "/var/lib/baoserver/portal.db"
+session_ttl_s = 604800
+session_idle_s = 86400
+allow_insecure_http_dev = false
+legacy_single_device = true
+public_base_url = ""
+# tls_cert_file = ""
+# tls_key_file = ""
