@@ -456,6 +456,21 @@ body {
   font-size: 0.9rem;
 }
 
+.transfer-code-value {
+  display: inline-block;
+  margin: 0 4px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: #fff;
+  color: #101828;
+  border: 1px solid #b2ddff;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 1rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  user-select: all;
+}
+
 .btn-warn {
   background: #fff;
   color: #b54708;

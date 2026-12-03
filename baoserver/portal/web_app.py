@@ -773,12 +773,19 @@ class PortalRouter:
                     actor_user_id=ctx.user_id,
                     ttl_s=raw_ttl,
                 )
+                issue = self.runtime.pairing.issue_transfer_code(
+                    rec.devid,
+                    actor_user_id=ctx.user_id,
+                    expires_at=rec.transfer_allowed_until,
+                )
                 return _json_response(
                     200,
                     {
                         "ok": True,
                         "devid": rec.devid,
                         "transfer_allowed_until": rec.transfer_allowed_until,
+                        "transfer_code": issue.code,
+                        "transfer_code_ttl_s": issue.ttl_s,
                     },
                 )
             if method == "DELETE":

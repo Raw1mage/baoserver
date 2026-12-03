@@ -27,6 +27,7 @@ from baoserver.portal.devices import DeviceRecord, DeviceRegistry, clean_devid, 
 PAIRING_TTL_S = 300
 PAIRING_MAX_ATTEMPTS = 5
 ISSUE_RATE_MAX = 3
+TRANSFER_ISSUE_RATE_MAX = 10
 ISSUE_RATE_WINDOW_S = 900.0
 CLAIM_RATE_MAX = 10
 CLAIM_RATE_WINDOW_S = 900.0
@@ -59,6 +60,7 @@ class PairingIssueResult:
     challenge_id: str | None = None
     expires_at: str | None = None
     already_owned: bool = False
+    ttl_s: int | None = None
 
 
 @dataclass(frozen=True)
@@ -103,6 +105,7 @@ class PairingService:
         *,
         hmac_key: bytes | None = None,
         issue_limiter: SlidingWindowRateLimiter | None = None,
+        transfer_issue_limiter: SlidingWindowRateLimiter | None = None,
         claim_limiter: SlidingWindowRateLimiter | None = None,
         now_fn: Callable[[], datetime] | None = None,
         log_fn: Callable[[dict[str, Any]], None] | None = None,
@@ -112,6 +115,10 @@ class PairingService:
         self._hmac_key = _resolve_hmac_key(db, hmac_key)
         self.issue_limiter = issue_limiter or SlidingWindowRateLimiter(
             max_attempts=ISSUE_RATE_MAX,
+            window_s=ISSUE_RATE_WINDOW_S,
+        )
+        self.transfer_issue_limiter = transfer_issue_limiter or SlidingWindowRateLimiter(
+            max_attempts=TRANSFER_ISSUE_RATE_MAX,
             window_s=ISSUE_RATE_WINDOW_S,
         )
         self.claim_limiter = claim_limiter or SlidingWindowRateLimiter(
@@ -143,6 +150,89 @@ class PairingService:
         if not re.fullmatch(r"\d{6}", clean):
             raise PortalValidationError("PAIR_INVALID_CODE", "pairing code must be 6 digits")
         return clean
+
+    def _insert_pairing_challenge(self, devid: str, *, now_s: str, expires_s: str) -> tuple[str, str]:
+        """Invalidate prior unconsumed challenges for devid and insert a fresh 6-digit code."""
+        self.db.execute(
+            "DELETE FROM pairing_codes WHERE devid = ? AND claimed_at IS NULL",
+            (devid,),
+        )
+        code = f"{secrets.randbelow(1_000_000):06d}"
+        challenge_id = str(uuid.uuid4())
+        self.db.execute(
+            """
+            INSERT INTO pairing_codes (
+                id, devid, code_hash, expires_at, attempts, max_attempts, claimed_by_user_id, claimed_at, created_at
+            )
+            VALUES (?, ?, ?, ?, 0, ?, NULL, NULL, ?)
+            """,
+            (challenge_id, devid, self._hash_code(code), expires_s, PAIRING_MAX_ATTEMPTS, now_s),
+        )
+        return code, challenge_id
+
+    def issue_transfer_code(
+        self,
+        devid: str,
+        *,
+        actor_user_id: str | None = None,
+        expires_at: str | None = None,
+    ) -> PairingIssueResult:
+        """Issue a portal transfer pairing code aligned to an active transfer window."""
+        cleaned = clean_devid(devid)
+        if not cleaned:
+            raise PortalValidationError("PORTAL_INVALID_DEVID", "invalid device id")
+        self.transfer_issue_limiter.consume(f"transfer:{cleaned}", error_code="PAIR_RATE_LIMITED")
+
+        now_dt = self._now()
+        now_s = utc_now_iso(now_dt)
+        with self.db.transaction():
+            dev_row = self.db.fetchone(
+                """
+                SELECT devid, owner_user_id, transfer_allowed_until, transfer_authorized_by
+                FROM devices
+                WHERE devid = ?
+                """,
+                (cleaned,),
+            )
+            if dev_row is None or dev_row.get("owner_user_id") is None or not is_transfer_window_active(dev_row, now_dt):
+                raise PortalConflictError(
+                    "TRANSFER_WINDOW_INACTIVE",
+                    "transfer window is not open for this device",
+                )
+            if actor_user_id is not None and dev_row.get("owner_user_id") != actor_user_id:
+                raise PortalConflictError(
+                    "TRANSFER_WINDOW_INACTIVE",
+                    "transfer window owner mismatch",
+                )
+            exp_dt = parse_utc_iso(expires_at or dev_row.get("transfer_allowed_until"))
+            if exp_dt is None or exp_dt <= now_dt:
+                raise PortalConflictError(
+                    "TRANSFER_WINDOW_INACTIVE",
+                    "transfer window is not active",
+                )
+            expires_s = utc_now_iso(exp_dt)
+            eff_ttl_s = max(1, int(round((exp_dt - now_dt).total_seconds())))
+            code, challenge_id = self._insert_pairing_challenge(cleaned, now_s=now_s, expires_s=expires_s)
+
+        self._emit(
+            {
+                "kind": "portal.pairing.transfer_code_issued",
+                "devid": cleaned,
+                "challenge_id": challenge_id,
+                "expires_at": expires_s,
+                "ttl_s": eff_ttl_s,
+            }
+        )
+        return PairingIssueResult(
+            ok=True,
+            devid=cleaned,
+            spoken_text="",
+            code=code,
+            challenge_id=challenge_id,
+            expires_at=expires_s,
+            already_owned=False,
+            ttl_s=eff_ttl_s,
+        )
 
     def issue_voice_code(self, devid: str) -> PairingIssueResult:
         """Issue a 6-digit voice pairing code (3/15m per devid; refuses cleanly if already owned)."""
@@ -202,23 +292,7 @@ class PairingService:
                 (cleaned, now_s, now_s),
             )
 
-            # Invalidate prior open challenge for this speaker so only latest spoken code is valid.
-            self.db.execute(
-                "DELETE FROM pairing_codes WHERE devid = ? AND claimed_at IS NULL",
-                (cleaned,),
-            )
-
-            code = f"{secrets.randbelow(1_000_000):06d}"
-            challenge_id = str(uuid.uuid4())
-            self.db.execute(
-                """
-                INSERT INTO pairing_codes (
-                    id, devid, code_hash, expires_at, attempts, max_attempts, claimed_by_user_id, claimed_at, created_at
-                )
-                VALUES (?, ?, ?, ?, 0, ?, NULL, NULL, ?)
-                """,
-                (challenge_id, cleaned, self._hash_code(code), expires_s, PAIRING_MAX_ATTEMPTS, now_s),
-            )
+            code, challenge_id = self._insert_pairing_challenge(cleaned, now_s=now_s, expires_s=expires_s)
 
         spoken_digits = "-".join(code)
         if is_owned_transfer:
@@ -370,6 +444,14 @@ class PairingService:
                     WHERE id = ? AND claimed_at IS NULL
                     """,
                     (user_id, now_s, matched["id"]),
+                )
+                self.db.execute(
+                    """
+                    UPDATE pairing_codes
+                    SET claimed_at = ?
+                    WHERE devid = ? AND claimed_at IS NULL AND id != ?
+                    """,
+                    (now_s, devid, matched["id"]),
                 )
                 if is_transfer:
                     self._emit(

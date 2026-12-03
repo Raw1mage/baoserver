@@ -154,6 +154,65 @@ function initRegisterPage() {
   });
 }
 
+function formatTransferUntil(rawIso) {
+  let expLabel = rawIso || "10 分鐘內";
+  if (!rawIso) return expLabel;
+  try {
+    const dt = new Date(rawIso);
+    if (!Number.isNaN(dt.getTime())) {
+      expLabel = dt.toLocaleTimeString([], {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+      });
+    }
+  } catch (_) {
+    /* keep ISO fallback */
+  }
+  return expLabel;
+}
+
+function buildCopyCodeButton(code, statusTarget) {
+  const copyBtn = document.createElement("button");
+  copyBtn.type = "button";
+  copyBtn.className = "btn btn-sm";
+  copyBtn.textContent = "複製配對碼";
+  copyBtn.addEventListener("click", async () => {
+    let copied = false;
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      try {
+        await navigator.clipboard.writeText(code);
+        copied = true;
+      } catch (_) {
+        copied = false;
+      }
+    }
+    if (copied) {
+      copyBtn.textContent = "已複製";
+      setTimeout(() => {
+        copyBtn.textContent = "複製配對碼";
+      }, 2000);
+    } else if (statusTarget) {
+      setBanner(statusTarget, `請手動複製 6 位數配對碼：${code}`);
+    }
+  });
+  return copyBtn;
+}
+
+function renderTransferBannerContent(container, prefixText, code, suffixText, statusTarget) {
+  const codeEl = document.createElement("code");
+  codeEl.className = "transfer-code-value";
+  codeEl.textContent = code;
+  const copyBtn = buildCopyCodeButton(code, statusTarget);
+  container.replaceChildren(
+    document.createTextNode(prefixText),
+    codeEl,
+    document.createTextNode(" "),
+    copyBtn,
+    document.createTextNode(suffixText)
+  );
+}
+
 function initDashboardPage() {
   const listEl = document.getElementById("device-grid");
   const statusEl = document.getElementById("dashboard-status");
@@ -166,12 +225,15 @@ function initDashboardPage() {
   const inviteList = document.getElementById("invite-list");
   if (!listEl) return;
 
+  const activeTransferCodes = new Map();
+
   async function loadDevices() {
     try {
       const data = await apiJson("/api/portal/devices");
       const devices = data.devices || [];
       listEl.replaceChildren();
       if (devices.length === 0) {
+        activeTransferCodes.clear();
         const empty = document.createElement("div");
         empty.className = "card";
         empty.textContent = "尚無已綁定音箱，請對音箱說「配對」並在上方輸入 6 位數配對碼。";
@@ -179,6 +241,9 @@ function initDashboardPage() {
         return;
       }
       for (const dev of devices) {
+        if (!dev.transfer_active) {
+          activeTransferCodes.delete(dev.devid);
+        }
         const card = document.createElement("div");
         card.className = "card";
 
@@ -233,10 +298,34 @@ function initDashboardPage() {
                 body: JSON.stringify({ ttl_s: 600 }),
               }
             );
-            setBanner(
-              statusEl,
-              `已開放裝置 ${dev.devid} 原地移轉視窗（有效至 ${res.transfer_allowed_until || "10 分鐘內"}），請對小豹喊「進行配對」。`
-            );
+            const transferCode = String(res.transfer_code || "");
+            const expLabel = formatTransferUntil(res.transfer_allowed_until);
+            if (transferCode) {
+              activeTransferCodes.set(dev.devid, {
+                code: transferCode,
+                until: res.transfer_allowed_until || "",
+                ttlS: res.transfer_code_ttl_s || 600,
+              });
+              if (pairStatus) {
+                pairStatus.className = "status-banner ok";
+                renderTransferBannerContent(
+                  pairStatus,
+                  `裝置 ${dev.devid} 原地移轉配對碼：`,
+                  transferCode,
+                  `（有效至 ${expLabel}），請於目標帳號的「6 位數配對碼」輸入完成移轉；期間對音箱說「進行配對」仍可使用。`,
+                  statusEl
+                );
+              }
+              setBanner(
+                statusEl,
+                `已開放裝置 ${dev.devid} 原地移轉視窗（配對碼 ${transferCode}，有效至 ${expLabel}）；期間對音箱說「進行配對」仍可使用。`
+              );
+            } else {
+              setBanner(
+                statusEl,
+                `已開放裝置 ${dev.devid} 原地移轉視窗（有效至 ${expLabel}），請對小豹喊「進行配對」。`
+              );
+            }
             await loadDevices();
           } catch (err) {
             setBanner(statusEl, err.message || "開放原地移轉失敗", true);
@@ -257,6 +346,7 @@ function initDashboardPage() {
               method: "POST",
               body: "{}",
             });
+            activeTransferCodes.delete(dev.devid);
             setBanner(statusEl, `已解除綁定裝置 ${dev.devid}。`);
             await loadDevices();
           } catch (err) {
@@ -273,21 +363,20 @@ function initDashboardPage() {
         if (dev.transfer_active) {
           const banner = document.createElement("div");
           banner.className = "transfer-banner";
-          let expLabel = dev.transfer_allowed_until || "";
-          try {
-            const dt = new Date(expLabel);
-            if (!Number.isNaN(dt.getTime())) {
-              expLabel = dt.toLocaleTimeString([], {
-                hour: "2-digit",
-                minute: "2-digit",
-                second: "2-digit",
-              });
-            }
-          } catch (_) {
-            /* keep ISO fallback */
-          }
+          const expLabel = formatTransferUntil(dev.transfer_allowed_until);
           const msg = document.createElement("span");
-          msg.textContent = `原地移轉視窗開放中（有效至 ${expLabel}），請對小豹喊「進行配對」，再由新帳號輸入 6 位數；成功前原綁定不中斷。`;
+          const cachedTransfer = activeTransferCodes.get(dev.devid);
+          if (cachedTransfer && cachedTransfer.code) {
+            renderTransferBannerContent(
+              msg,
+              "原地移轉配對碼：",
+              cachedTransfer.code,
+              `（有效至 ${expLabel}），可直接於目標帳號輸入「6 位數配對碼」；期間對小豹喊「進行配對」仍可使用，成功前原綁定不中斷。`,
+              statusEl
+            );
+          } else {
+            msg.textContent = `原地移轉視窗開放中（有效至 ${expLabel}），可再次點擊上方按鈕取得 6 位數移轉碼，或對小豹喊「進行配對」，成功前原綁定不中斷。`;
+          }
           const cancelBtn = document.createElement("button");
           cancelBtn.type = "button";
           cancelBtn.className = "btn btn-warn btn-sm";
@@ -300,6 +389,8 @@ function initDashboardPage() {
                   method: "DELETE",
                 }
               );
+              activeTransferCodes.delete(dev.devid);
+              setBanner(pairStatus, "");
               setBanner(statusEl, `已取消裝置 ${dev.devid} 的原地移轉視窗。`);
               await loadDevices();
             } catch (err) {
@@ -361,6 +452,7 @@ function initDashboardPage() {
         });
         pairInput.value = "";
         const devid = (res.device && res.device.devid) || "";
+        if (devid) activeTransferCodes.delete(devid);
         setBanner(pairStatus, `綁定成功！裝置 ${devid} 已加入您的帳號。`);
         await loadDevices();
       } catch (err) {

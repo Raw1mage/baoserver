@@ -591,6 +591,168 @@ class PortalInplaceTransferTest(unittest.TestCase):
             finally:
                 rt.close()
 
+    def test_direct_transfer_code_issue_claim_cancel_and_voice_compat(self):
+        with _ScratchDir() as tmp:
+            cfg = _make_cfg(tmp, legacy_single_device=False)
+            now_dt = [datetime(2026, 12, 4, 2, 30, 0, tzinfo=timezone.utc)]
+            clk = lambda: now_dt[0]
+            rt = PortalRuntime(cfg, master_key=secrets.token_bytes(32))
+            rt.registry._now_fn = clk
+            rt.pairing._now_fn = clk
+            rt.telemetry._now_fn = clk
+            router = PortalRouter(rt)
+            try:
+                user_a = rt.auth.create_user("alice", "AlicePass!123", role="owner", host_quota_entitled=True)
+                inv = rt.auth.create_invite(created_by_user_id=user_a.user_id)
+                user_b = rt.auth.register_with_invite(invite_code=inv["code"], username="bob", password="BobPass!1234")
+                devid = "dev-direct-transfer"
+                rt.registry.bind_device(devid, user_id=user_a.user_id)
+                rt.history.record_turn(
+                    turn_id="turn-direct-a1",
+                    user_id=user_a.user_id,
+                    devid=devid,
+                    sid="s-dir-1",
+                    transcript="Alice 私密問題",
+                    reply_text="Alice 私密回覆",
+                )
+
+                cookie_a, csrf_a = _login_session(router, "alice", "AlicePass!123")
+                cookie_b, csrf_b = _login_session(router, "bob", "BobPass!1234")
+
+                # 1. POST /transfer-window immediately issues a 6-digit transfer_code aligned to 600s TTL
+                r_open = router.handle(
+                    method="POST",
+                    raw_path=f"/api/portal/devices/{devid}/transfer-window",
+                    headers={"Cookie": cookie_a, "X-CSRF-Token": csrf_a, "Content-Type": "application/json"},
+                    body=b'{"ttl_s": 600}',
+                    remote_ip="127.0.0.1",
+                    is_tls_conn=False,
+                )
+                self.assertEqual(r_open.status, 200)
+                open_data = json.loads(r_open.body)
+                code1 = open_data.get("transfer_code")
+                self.assertRegex(str(code1), r"^\d{6}$")
+                self.assertEqual(open_data.get("transfer_code_ttl_s"), 600)
+                self.assertIsNotNone(open_data.get("transfer_allowed_until"))
+
+                # Plaintext transfer code is never persisted in devices table or GET /devices response
+                dev_sql = rt.db.fetchone("SELECT * FROM devices WHERE devid = ?", (devid,))
+                self.assertNotIn(code1, json.dumps(dict(dev_sql)))
+                r_dash = router.handle("GET", "/api/portal/devices", headers={"Cookie": cookie_a}, remote_ip="127.0.0.1")
+                self.assertEqual(r_dash.status, 200)
+                self.assertNotIn(code1, r_dash.body.decode("utf-8"))
+
+                # 2. DELETE /transfer-window invalidates code1 fail-closed (even if window is reopened later)
+                r_cancel = router.handle(
+                    method="DELETE",
+                    raw_path=f"/api/portal/devices/{devid}/transfer-window",
+                    headers={"Cookie": cookie_a, "X-CSRF-Token": csrf_a},
+                    body=b"",
+                    remote_ip="127.0.0.1",
+                    is_tls_conn=False,
+                )
+                self.assertEqual(r_cancel.status, 200)
+                r_claim_cancelled = router.handle(
+                    method="POST",
+                    raw_path="/api/portal/devices/pair",
+                    headers={"Cookie": cookie_b, "X-CSRF-Token": csrf_b, "Content-Type": "application/json"},
+                    body=json.dumps({"code": code1}).encode("utf-8"),
+                    remote_ip="127.0.0.1",
+                    is_tls_conn=False,
+                )
+                self.assertEqual(r_claim_cancelled.status, 409)
+                self.assertEqual(json.loads(r_claim_cancelled.body)["error"]["code"], "PAIR_DEVICE_ALREADY_OWNED")
+                self.assertEqual(rt.registry.get_owner(devid).user_id, user_a.user_id)
+
+                # 3. Re-open window -> direct code works at 450s (> 300s voice TTL, <= 600s window) without speaking!
+                r_open2 = router.handle(
+                    method="POST",
+                    raw_path=f"/api/portal/devices/{devid}/transfer-window",
+                    headers={"Cookie": cookie_a, "X-CSRF-Token": csrf_a, "Content-Type": "application/json"},
+                    body=b"{}",
+                    remote_ip="127.0.0.1",
+                    is_tls_conn=False,
+                )
+                self.assertEqual(r_open2.status, 200)
+                open2_data = json.loads(r_open2.body)
+                code2 = open2_data["transfer_code"]
+                self.assertRegex(str(code2), r"^\d{6}$")
+                self.assertEqual(open2_data["transfer_code_ttl_s"], 600)
+
+                # Old cancelled code1 cannot be used even inside a new open window
+                r_claim_stale = router.handle(
+                    method="POST",
+                    raw_path="/api/portal/devices/pair",
+                    headers={"Cookie": cookie_b, "X-CSRF-Token": csrf_b, "Content-Type": "application/json"},
+                    body=json.dumps({"code": code1}).encode("utf-8"),
+                    remote_ip="127.0.0.1",
+                    is_tls_conn=False,
+                )
+                self.assertEqual(r_claim_stale.status, 400)
+                self.assertEqual(json.loads(r_claim_stale.body)["error"]["code"], "PAIR_INVALID_CODE")
+
+                now_dt[0] += timedelta(seconds=450)
+                r_claim_b = router.handle(
+                    method="POST",
+                    raw_path="/api/portal/devices/pair",
+                    headers={"Cookie": cookie_b, "X-CSRF-Token": csrf_b, "Content-Type": "application/json"},
+                    body=json.dumps({"code": code2}).encode("utf-8"),
+                    remote_ip="127.0.0.1",
+                    is_tls_conn=False,
+                )
+                self.assertEqual(r_claim_b.status, 200)
+                self.assertEqual(rt.registry.get_owner(devid).user_id, user_b.user_id)
+                self.assertEqual(
+                    rt.db.scalar("SELECT COUNT(*) FROM pairing_codes WHERE devid = ? AND claimed_at IS NULL", (devid,)),
+                    0,
+                )
+
+                # History remains isolated between A and B
+                _, total_b = rt.history.search(user_id=user_b.user_id, devid=devid)
+                self.assertEqual(total_b, 0)
+                with self.assertRaises(PortalForbiddenError):
+                    rt.history.search(user_id=user_a.user_id, devid=devid)
+                self.assertEqual(
+                    rt.db.scalar("SELECT COUNT(*) FROM turn_history WHERE owner_user_id = ?", (user_a.user_id,)),
+                    1,
+                )
+
+                # 4. Transfer back B -> A using voice-initiated 「進行配對」 during an open transfer window
+                r_open_b = router.handle(
+                    method="POST",
+                    raw_path=f"/api/portal/devices/{devid}/transfer-window",
+                    headers={"Cookie": cookie_b, "X-CSRF-Token": csrf_b, "Content-Type": "application/json"},
+                    body=b'{"ttl_s": 600}',
+                    remote_ip="127.0.0.1",
+                    is_tls_conn=False,
+                )
+                self.assertEqual(r_open_b.status, 200)
+                voice_issue = rt.pairing.issue_voice_code(devid)
+                self.assertTrue(voice_issue.ok)
+                self.assertRegex(str(voice_issue.code), r"^\d{6}$")
+                r_claim_a = router.handle(
+                    method="POST",
+                    raw_path="/api/portal/devices/pair",
+                    headers={"Cookie": cookie_a, "X-CSRF-Token": csrf_a, "Content-Type": "application/json"},
+                    body=json.dumps({"code": voice_issue.code}).encode("utf-8"),
+                    remote_ip="127.0.0.1",
+                    is_tls_conn=False,
+                )
+                self.assertEqual(r_claim_a.status, 200)
+                self.assertEqual(rt.registry.get_owner(devid).user_id, user_a.user_id)
+                _, total_a = rt.history.search(user_id=user_a.user_id, devid=devid)
+                self.assertEqual(total_a, 1)
+
+                # Portal static JS renders transfer_code + copy button + voice fallback hint cleanly
+                r_js = router.handle("GET", "/portal/static/portal_common.js")
+                self.assertEqual(r_js.status, 200)
+                js_txt = r_js.body.decode("utf-8")
+                self.assertIn("res.transfer_code", js_txt)
+                self.assertIn("複製配對碼", js_txt)
+                self.assertIn("進行配對", js_txt)
+            finally:
+                rt.close()
+
 
 if __name__ == "__main__":
     unittest.main()
