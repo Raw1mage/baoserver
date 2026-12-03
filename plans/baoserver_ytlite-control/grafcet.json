@@ -1,0 +1,221 @@
+[
+  {
+    "StepNumber": 0,
+    "ModuleRef": "A1",
+    "StepType": "initial",
+    "StepAction": "ytlite Control Plane Idle",
+    "LinkInputType": [],
+    "LinkInputNumber": [],
+    "LinkOutputNumber": [1, 2],
+    "LinkOutputType": "divergence_or",
+    "Condition": [
+      "Admin Portal request (/portal/ytlite or /api/portal/admin/ytlite/*)",
+      "NOT Admin Portal request (voice turn or M4A proxy request)"
+    ],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 1,
+    "ModuleRef": "A1",
+    "StepType": "sub_grafcet",
+    "StepAction": "Handle Owner Portal Auth, Config, Probe & Queue Control",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [0],
+    "LinkOutputNumber": [3],
+    "LinkOutputType": "track",
+    "Condition": ["Admin control flow finished"],
+    "SubGrafcet": [
+      {
+        "StepNumber": 10,
+        "ModuleRef": "A1",
+        "StepType": "initial",
+        "StepAction": "Verify Session, role=='owner' RBAC & CSRF Token",
+        "LinkInputType": [],
+        "LinkInputNumber": [],
+        "LinkOutputNumber": [11, 19],
+        "LinkOutputType": "divergence_or",
+        "Condition": [
+          "Owner session and CSRF valid",
+          "NOT Owner session or CSRF invalid (403/401)"
+        ],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 11,
+        "ModuleRef": "A2",
+        "StepType": "sub_grafcet",
+        "StepAction": "Route Admin Action: Config Save, Live Probe or Queue Op",
+        "LinkInputType": ["track"],
+        "LinkInputNumber": [10],
+        "LinkOutputNumber": [12],
+        "LinkOutputType": "track",
+        "Condition": ["Action executed cleanly"],
+        "SubGrafcet": [
+          {
+            "StepNumber": 110,
+            "ModuleRef": "A2",
+            "StepType": "initial",
+            "StepAction": "Select Admin Action Type",
+            "LinkInputType": [],
+            "LinkInputNumber": [],
+            "LinkOutputNumber": [111, 112],
+            "LinkOutputType": "divergence_or",
+            "Condition": [
+              "PUT/PATCH settings or token override",
+              "NOT settings update (probe or queue clear)"
+            ],
+            "SubGrafcet": []
+          },
+          {
+            "StepNumber": 111,
+            "ModuleRef": "A3",
+            "StepType": "normal",
+            "StepAction": "Validate SSRF/Bounds, Persist SQLite v5 & Hot-Reload Client",
+            "LinkInputType": ["track"],
+            "LinkInputNumber": [110],
+            "LinkOutputNumber": [115],
+            "LinkOutputType": "track",
+            "Condition": ["Snapshot committed & reloaded"],
+            "SubGrafcet": []
+          },
+          {
+            "StepNumber": 112,
+            "ModuleRef": "A5",
+            "StepType": "normal",
+            "StepAction": "Run Rate-Limited Probe OR List/Clear MediaQueue",
+            "LinkInputType": ["track"],
+            "LinkInputNumber": [110],
+            "LinkOutputNumber": [115],
+            "LinkOutputType": "track",
+            "Condition": ["Probe diagnostics or queue op complete"],
+            "SubGrafcet": []
+          },
+          {
+            "StepNumber": 115,
+            "ModuleRef": "A5",
+            "StepType": "normal",
+            "StepAction": "Sub-Action Complete",
+            "LinkInputType": ["convergence_or", "convergence_or"],
+            "LinkInputNumber": [111, 112],
+            "LinkOutputNumber": [],
+            "LinkOutputType": "track",
+            "Condition": [],
+            "SubGrafcet": []
+          }
+        ]
+      },
+      {
+        "StepNumber": 12,
+        "ModuleRef": "A1",
+        "StepType": "normal",
+        "StepAction": "Return Masked Admin JSON & Audit Trail Entry",
+        "LinkInputType": ["track"],
+        "LinkInputNumber": [11],
+        "LinkOutputNumber": [13],
+        "LinkOutputType": "track",
+        "Condition": ["HTTP 200 sent"],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 13,
+        "ModuleRef": "A1",
+        "StepType": "normal",
+        "StepAction": "Admin Cycle Settled",
+        "LinkInputType": ["convergence_or", "convergence_or"],
+        "LinkInputNumber": [12, 19],
+        "LinkOutputNumber": [],
+        "LinkOutputType": "track",
+        "Condition": [],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 19,
+        "ModuleRef": "A1",
+        "StepType": "normal",
+        "StepAction": "Reject Unauthenticated or Non-Owner Request Fail-Closed",
+        "LinkInputType": ["track"],
+        "LinkInputNumber": [10],
+        "LinkOutputNumber": [13],
+        "LinkOutputType": "track",
+        "Condition": ["=1"],
+        "SubGrafcet": []
+      }
+    ]
+  },
+  {
+    "StepNumber": 2,
+    "ModuleRef": "A4",
+    "StepType": "sub_grafcet",
+    "StepAction": "Enforce Runtime Policy on Voice Turns & M4A Proxy",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [0],
+    "LinkOutputNumber": [3],
+    "LinkOutputType": "track",
+    "Condition": ["Runtime enforcement finished"],
+    "SubGrafcet": [
+      {
+        "StepNumber": 20,
+        "ModuleRef": "A3",
+        "StepType": "initial",
+        "StepAction": "Check Hot-Reloaded ytlite.enabled & Tenant member_access",
+        "LinkInputType": [],
+        "LinkInputNumber": [],
+        "LinkOutputNumber": [21, 29],
+        "LinkOutputType": "divergence_or",
+        "Condition": [
+          "ytlite enabled AND speaker owner authorized",
+          "NOT enabled OR member_access denied"
+        ],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 21,
+        "ModuleRef": "A4",
+        "StepType": "normal",
+        "StepAction": "Expose Tool/Queue & Proxy Filtered Search or M4A Range Stream",
+        "LinkInputType": ["track"],
+        "LinkInputNumber": [20],
+        "LinkOutputNumber": [22],
+        "LinkOutputType": "track",
+        "Condition": ["Playback/stream handled & metrics updated"],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 22,
+        "ModuleRef": "A4",
+        "StepType": "normal",
+        "StepAction": "Runtime Playback Cycle Settled",
+        "LinkInputType": ["convergence_or", "convergence_or"],
+        "LinkInputNumber": [21, 29],
+        "LinkOutputNumber": [],
+        "LinkOutputType": "track",
+        "Condition": [],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 29,
+        "ModuleRef": "A4",
+        "StepType": "normal",
+        "StepAction": "Fail Closed: Hide Tool, Speak Policy Refusal or HTTP 503",
+        "LinkInputType": ["track"],
+        "LinkInputNumber": [20],
+        "LinkOutputNumber": [22],
+        "LinkOutputType": "track",
+        "Condition": ["=1"],
+        "SubGrafcet": []
+      }
+    ]
+  },
+  {
+    "StepNumber": 3,
+    "ModuleRef": "A5",
+    "StepType": "normal",
+    "StepAction": "Persist Audit Event, Telemetry Counter & Return Status",
+    "LinkInputType": ["convergence_or", "convergence_or"],
+    "LinkInputNumber": [1, 2],
+    "LinkOutputNumber": [],
+    "LinkOutputType": "track",
+    "Condition": [],
+    "SubGrafcet": []
+  }
+]

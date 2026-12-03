@@ -1,0 +1,149 @@
+[
+  {
+    "id": "TV-1",
+    "description": "Owner-only RBAC hides nav and blocks member account with 403 PORTAL_OWNER_REQUIRED",
+    "input": {
+      "user_role": "member",
+      "routes": ["/portal/ytlite", "/api/portal/admin/ytlite/config", "/api/portal/admin/ytlite/test"]
+    },
+    "expected": {
+      "http_status": 403,
+      "error_code": "PORTAL_OWNER_REQUIRED",
+      "nav_contains_ytlite": false
+    }
+  },
+  {
+    "id": "TV-2",
+    "description": "CSRF guard rejects state-changing ytlite admin mutations without matching X-CSRF-Token",
+    "input": {
+      "user_role": "owner",
+      "method": "PUT",
+      "path": "/api/portal/admin/ytlite/config",
+      "csrf_header": "invalid-csrf"
+    },
+    "expected": {
+      "http_status": 403,
+      "error_code": "PORTAL_CSRF_INVALID",
+      "db_mutated": false
+    }
+  },
+  {
+    "id": "TV-3",
+    "description": "SSRF metadata-host validator rejects cloud metadata URLs while accepting LAN HTTP endpoints",
+    "input": {
+      "invalid_urls": ["http://169.254.169.254/latest", "http://metadata.google.internal", "http://user:pass@192.168.50.41:1214", "ftp://192.168.50.41"],
+      "valid_urls": ["http://192.168.50.41:1214", "https://ytlite.lan.example:8443", "http://192.168.50.12"]
+    },
+    "expected": {
+      "invalid_http_status": 400,
+      "invalid_error_code": "PORTAL_INVALID_INPUT",
+      "valid_accepted": true
+    }
+  },
+  {
+    "id": "TV-4",
+    "description": "Parameter range validator rejects out-of-bounds timeout, limit, TTL, and inverted duration range",
+    "input": {
+      "invalid_payloads": [
+        {"timeout_s": 0.5},
+        {"search_limit": 50},
+        {"queue_ttl_s": 60},
+        {"min_duration_s": 600, "max_duration_s": 120},
+        {"member_access": "superuser"}
+      ]
+    },
+    "expected": {
+      "http_status": 400,
+      "error_code": "PORTAL_INVALID_INPUT",
+      "runtime_snapshot_unchanged": true
+    }
+  },
+  {
+    "id": "TV-5",
+    "description": "AES-256-GCM encrypted token override stores ciphertext with system AAD, returns masked hint only, and reverts cleanly to file mode",
+    "input": {
+      "token_mode": "portal_encrypted",
+      "bearer_token": "yt-super-secret-token-9876",
+      "master_key_present": true
+    },
+    "expected": {
+      "aad": "system:ytlite_token",
+      "api_response_contains_plaintext": false,
+      "token_masked": "yt-s...9876",
+      "revert_to_file_clears_ciphertext": true
+    }
+  },
+  {
+    "id": "TV-6",
+    "description": "Secret redaction scrubs active token from upstream probe errors and audit log summaries",
+    "input": {
+      "active_token": "yt-secret-live-token-xyz",
+      "upstream_error": "HTTP 401 token=yt-secret-live-token-xyz rejected"
+    },
+    "expected": {
+      "response_contains_secret": false,
+      "audit_contains_secret": false,
+      "scrubbed_contains_redacted_marker": true
+    }
+  },
+  {
+    "id": "TV-7",
+    "description": "Runtime hot kill switch immediately returns 503 on M4A proxy and hides play_audio_program without restarting daemon",
+    "input": {
+      "initial_enabled": true,
+      "toggle_enabled": false,
+      "active_stream_token": "valid-tok-123"
+    },
+    "expected": {
+      "restart_required": false,
+      "proxy_http_status": 503,
+      "llm_tool_exposed": false,
+      "auto_next_nav_allowed": false
+    }
+  },
+  {
+    "id": "TV-8",
+    "description": "Multi-tenant member_access='owner_only' refuses member speaker with spoken error and zero upstream ytlite calls",
+    "input": {
+      "enabled": true,
+      "member_access": "owner_only",
+      "speaker_owner_role": "member",
+      "voice_utterance": "播放理財達人秀"
+    },
+    "expected": {
+      "tool_exposed": false,
+      "ytlite_http_calls": 0,
+      "policy_allowed": false
+    }
+  },
+  {
+    "id": "TV-9",
+    "description": "Live probe executes search + optional HEAD check within rate cap and returns top-3 sanitized tracks",
+    "input": {
+      "user_role": "owner",
+      "query": "理財達人秀",
+      "check_stream": true,
+      "probe_attempt_within_min": 1
+    },
+    "expected": {
+      "http_status": 200,
+      "top_tracks_max": 3,
+      "stream_probe_checked": true,
+      "exceeding_rpm_status": 429
+    }
+  },
+  {
+    "id": "TV-10",
+    "description": "Per-device queue snapshot and clear action invalidate opaque stream tokens atomically and log audit row",
+    "input": {
+      "target_devid": "000000000000001",
+      "tracks_in_queue": 3
+    },
+    "expected": {
+      "cleared_http_status": 200,
+      "post_clear_active_queues": 0,
+      "post_clear_token_resolve_status": 404,
+      "audit_action": "queue_clear_device"
+    }
+  }
+]

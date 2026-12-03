@@ -1,0 +1,40 @@
+[
+  {
+    "title": "Owner Hot-Reload Config & Encrypted Service Token Update (CT 510)",
+    "participants": ["Owner Browser", "PortalRouter (A1)", "YtliteSettingsStore (A2)", "YtliteRuntimeCoordinator (A3)", "Voice Pipeline / Proxy"],
+    "messages": [
+      {"from": "Owner Browser", "to": "PortalRouter (A1)", "label": "GET /portal/ytlite (Session role='owner')"},
+      {"from": "PortalRouter (A1)", "to": "Owner Browser", "label": "200 SSR HTML + app.js (non-owner gets 403 PORTAL_OWNER_REQUIRED)"},
+      {"from": "Owner Browser", "to": "PortalRouter (A1)", "label": "PUT /api/portal/admin/ytlite/config (X-CSRF-Token, overrides + optional token)"},
+      {"from": "PortalRouter (A1)", "to": "YtliteSettingsStore (A2)", "label": "validate SSRF/bounds + ByokCrypto.encrypt_secret('system','ytlite_token')"},
+      {"from": "YtliteSettingsStore (A2)", "to": "YtliteRuntimeCoordinator (A3)", "label": "COMMIT ytlite_settings + ytlite_audit_log -> apply EffectiveYtliteConfig"},
+      {"from": "YtliteRuntimeCoordinator (A3)", "to": "Voice Pipeline / Proxy", "label": "Atomic swap YtliteClient snapshot + MediaQueueManager TTL (zero restart)"},
+      {"from": "PortalRouter (A1)", "to": "Owner Browser", "label": "200 OK {config (token masked only), audit_entry}"}
+    ]
+  },
+  {
+    "title": "Owner Live Search + itag 140 HEAD Probe & Per-Device Queue Clear",
+    "participants": ["Owner Browser", "PortalRouter (A1)", "YtliteControlFacade (A5)", "CT 105 ytlite", "MediaQueueManager"],
+    "messages": [
+      {"from": "Owner Browser", "to": "PortalRouter (A1)", "label": "POST /api/portal/admin/ytlite/test (CSRF + probe limiter)"},
+      {"from": "PortalRouter (A1)", "to": "YtliteControlFacade (A5)", "label": "probe(query='理財達人秀', check_stream=true)"},
+      {"from": "YtliteControlFacade (A5)", "to": "CT 105 ytlite", "label": "GET /api/audio/search + optional HEAD /api/audio/{videoId}"},
+      {"from": "CT 105 ytlite", "to": "YtliteControlFacade (A5)", "label": "JSON results + stream headers (tokens redacted on error)"},
+      {"from": "Owner Browser", "to": "PortalRouter (A1)", "label": "POST /api/portal/admin/ytlite/queues/{devid}/clear (CSRF)"},
+      {"from": "PortalRouter (A1)", "to": "MediaQueueManager", "label": "clear_device(devid) + record ytlite_audit_log"},
+      {"from": "PortalRouter (A1)", "to": "Owner Browser", "label": "200 OK {cleared: true, active_queues, active_tokens}"}
+    ]
+  },
+  {
+    "title": "Multi-Tenant Voice Turn Enforcement & Range M4A Kill-Switch",
+    "participants": ["Speaker (devid)", "nlu.py / PortalRuntime (A4)", "DirectGeminiAgent", "YtliteRuntimeCoordinator (A3)", "ytlite_media_proxy"],
+    "messages": [
+      {"from": "Speaker (devid)", "to": "nlu.py / PortalRuntime (A4)", "label": "Voice request ('播放音樂' or '下一首' / auto_next)"},
+      {"from": "nlu.py / PortalRuntime (A4)", "to": "YtliteRuntimeCoordinator (A3)", "label": "Check effective.enabled & member_access vs owner role"},
+      {"from": "nlu.py / PortalRuntime (A4)", "to": "Speaker (devid)", "label": "Fail-closed TTS refusal if disabled or member denied (0 upstream calls)"},
+      {"from": "DirectGeminiAgent", "to": "YtliteRuntimeCoordinator (A3)", "label": "Search filtered tracks + MediaQueueManager.set_queue(devid)"},
+      {"from": "Speaker (devid)", "to": "ytlite_media_proxy", "label": "GET /ainirobot/yt/<token>.m4a (Range: bytes=...)"},
+      {"from": "ytlite_media_proxy", "to": "YtliteRuntimeCoordinator (A3)", "label": "Check live enabled: returns 503 if killed else streams itag 140"}
+    ]
+  }
+]

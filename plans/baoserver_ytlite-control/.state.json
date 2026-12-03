@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "state": "planned",
+  "profile": [],
+  "history": [
+    {
+      "from": null,
+      "to": "proposed",
+      "at": "2026-12-03T15:59:55.687Z",
+      "by": "pkcs12",
+      "mode": "new",
+      "reason": "initial spec created via plan-init.ts"
+    },
+    {
+      "from": "proposed",
+      "to": "designed",
+      "at": "2026-12-03T16:07:08.154Z",
+      "by": "pkcs12",
+      "mode": "promote",
+      "reason": "IDEF0 A1..A5, GRAFCET S0..S2, SVGs, and architecture design DD-1..DD-7 verified"
+    },
+    {
+      "from": "designed",
+      "to": "planned",
+      "at": "2026-12-03T16:07:08.281Z",
+      "by": "pkcs12",
+      "mode": "promote",
+      "reason": "Spec, schema v5, test vectors TV-1..TV-10, outcome codomain, observability, phased tasks, and handoff verified"
+    },
+    {
+      "at": "2026-12-03T16:07:08.359Z",
+      "by": "pkcs12",
+      "mode": "sync",
+      "reason": "drift detected: baoserver/portal/devices.py, baoserver/portal/history.py, baoserver/portal/pairing.py, baoserver/portal/telemetry.py, baoserver/tests/test_portal_inplace_transfer.py, baoserver/tests/test_portal_phase1.py, baoserver/tests/test_portal_phase2.py, baoserver/tests/test_portal_voices_byok_ux.py",
+      "result": "warned",
+      "drift": [
+        "baoserver/portal/devices.py",
+        "baoserver/portal/history.py",
+        "baoserver/portal/pairing.py",
+        "baoserver/portal/telemetry.py",
+        "baoserver/tests/test_portal_inplace_transfer.py",
+        "baoserver/tests/test_portal_phase1.py",
+        "baoserver/tests/test_portal_phase2.py",
+        "baoserver/tests/test_portal_voices_byok_ux.py"
+      ],
+      "commit": "5da4d217b3598bc9aa6fb76cffb17dea01e90ab6"
+    }
+  ],
+  "tasks_contract": {
+    "version": "1"
+  },
+  "outcome_contract": {
+    "version": "1"
+  },
+  "module_contract": {
+    "version": "1"
+  }
+}

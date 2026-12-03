@@ -1,0 +1,86 @@
+{
+  "schemas": [
+    {
+      "name": "ytlite_settings",
+      "kind": "table",
+      "notes": "SQLite schema v5 singleton table storing Portal overrides layered over baoserver.toml [ytlite]. Empty/absent overrides fall back to TOML defaults.",
+      "fields": [
+        {"name": "settings_key", "type": "TEXT PRIMARY KEY", "notes": "Constant 'default' singleton key"},
+        {"name": "overrides_json", "type": "TEXT NOT NULL DEFAULT '{}'", "notes": "Sparse JSON object containing only explicitly overridden fields (enabled, base_url, public_base_url, timeout_s, search_limit, queue_ttl_s, skip_live, min_duration_s, max_duration_s, auto_next_enabled, announce_track_title, member_access, probe_rate_limit_rpm, max_queue_devices, max_queue_tokens)"},
+        {"name": "token_mode", "type": "TEXT NOT NULL DEFAULT 'file'", "notes": "'file' (reads cfg.ytlite.token_file) | 'portal_encrypted' (decrypts ciphertext_b64)"},
+        {"name": "token_masked", "type": "TEXT NOT NULL DEFAULT ''", "notes": "Non-reversible prefix/suffix hint (e.g. 'yt-s...001') or '' when using file mode"},
+        {"name": "nonce_b64", "type": "TEXT NOT NULL DEFAULT ''", "notes": "12-byte AES-256-GCM nonce when token_mode='portal_encrypted'"},
+        {"name": "ciphertext_b64", "type": "TEXT NOT NULL DEFAULT ''", "notes": "AES-256-GCM ciphertext+tag (AAD='system:ytlite_token')"},
+        {"name": "updated_by_user_id", "type": "TEXT NULL REFERENCES users(user_id) ON DELETE SET NULL", "notes": "Owner user_id that last modified settings"},
+        {"name": "updated_at", "type": "TEXT NOT NULL", "notes": "UTC ISO-8601 Z timestamp"}
+      ]
+    },
+    {
+      "name": "ytlite_audit_log",
+      "kind": "table",
+      "notes": "SQLite schema v5 owner audit log tracking settings mutations, token rotations/reverts, probes, and queue clears. Never records plaintext tokens.",
+      "fields": [
+        {"name": "audit_id", "type": "TEXT PRIMARY KEY", "notes": "UUIDv4"},
+        {"name": "actor_user_id", "type": "TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE", "notes": "Owner user_id performing action"},
+        {"name": "action", "type": "TEXT NOT NULL", "notes": "'config_update' | 'config_reset' | 'token_set' | 'token_revert' | 'probe_run' | 'queue_clear_device' | 'queue_clear_all'"},
+        {"name": "summary_json", "type": "TEXT NOT NULL DEFAULT '{}'", "notes": "Sanitized structured delta/result summary (all token secrets stripped)"},
+        {"name": "created_at", "type": "TEXT NOT NULL", "notes": "UTC ISO-8601 Z timestamp"}
+      ]
+    },
+    {
+      "name": "EffectiveYtliteConfig",
+      "kind": "dto",
+      "notes": "Immutable runtime configuration snapshot resolved by merging baoserver.toml defaults + ytlite_settings overrides.",
+      "fields": [
+        {"name": "enabled", "type": "boolean", "notes": "Runtime kill switch"},
+        {"name": "base_url", "type": "string", "notes": "Upstream ytlite origin URL (SSRF metadata-host blocked)"},
+        {"name": "public_base_url", "type": "string", "notes": "Speaker-reachable baoserver HTTP origin for /ainirobot/yt/<tok>.m4a"},
+        {"name": "token_file", "type": "string", "notes": "Configured TOML token_file path"},
+        {"name": "token_mode", "type": "string", "notes": "'file' | 'portal_encrypted'"},
+        {"name": "timeout_s", "type": "number", "notes": "Upstream HTTP timeout in seconds [2.0, 30.0]"},
+        {"name": "search_limit", "type": "integer", "notes": "Max search results fetched & queued [1, 20]"},
+        {"name": "queue_ttl_s", "type": "integer", "notes": "Per-device queue/token TTL in seconds [300, 86400]"},
+        {"name": "skip_live", "type": "boolean", "notes": "Exclude liveNow=true upstream entries"},
+        {"name": "min_duration_s", "type": "integer", "notes": "Minimum track duration filter in seconds [0, 86400]"},
+        {"name": "max_duration_s", "type": "integer", "notes": "Maximum track duration filter (0=unbounded) [0, 86400]"},
+        {"name": "auto_next_enabled", "type": "boolean", "notes": "Allow speaker auto_next callback advancement"},
+        {"name": "announce_track_title", "type": "boolean", "notes": "Speak '為您播放{title}' prefix on play"},
+        {"name": "member_access", "type": "string", "notes": "'owner_only' | 'all_users'"},
+        {"name": "probe_rate_limit_rpm", "type": "integer", "notes": "Admin probe sliding-window limit per minute [1, 60]"},
+        {"name": "max_queue_devices", "type": "integer", "notes": "Bounded device queue cache entries [8, 1024]"},
+        {"name": "max_queue_tokens", "type": "integer", "notes": "Bounded opaque stream tokens [64, 16384]"},
+        {"name": "overridden_fields", "type": "string[]", "notes": "Keys currently overriding TOML baseline"}
+      ]
+    },
+    {
+      "name": "YtliteProbeResult",
+      "kind": "dto",
+      "notes": "Sanitized response payload returned by POST /api/portal/admin/ytlite/test.",
+      "fields": [
+        {"name": "ok", "type": "boolean", "notes": "True if search (and optional stream HEAD) succeeded"},
+        {"name": "query", "type": "string", "notes": "Executed query string (default '理財達人秀')"},
+        {"name": "http_status", "type": "integer", "notes": "Upstream search HTTP status or mapped error code"},
+        {"name": "latency_ms", "type": "integer", "notes": "End-to-end search probe latency in ms"},
+        {"name": "result_count", "type": "integer", "notes": "Count of filtered playable tracks returned"},
+        {"name": "top_tracks", "type": "object[]", "notes": "Up to 3 sanitized {video_id, title, author, length_seconds, live_now} summaries"},
+        {"name": "stream_probe", "type": "object|null", "notes": "Optional itag 140 HEAD result {checked, video_id, http_status, content_type, content_length, accept_ranges, latency_ms}"},
+        {"name": "error_code", "type": "string|null", "notes": "Typed YtliteError code if failed"},
+        {"name": "error_message", "type": "string|null", "notes": "Redacted diagnostic error string"}
+      ]
+    },
+    {
+      "name": "YtliteRuntimeTelemetryAndQueues",
+      "kind": "dto",
+      "notes": "Live observability counters, last-status timestamps, and per-device active queue snapshots.",
+      "fields": [
+        {"name": "counters", "type": "object", "notes": "{searches_ok, searches_err, streams_ok, streams_err, denials_member, denials_disabled}"},
+        {"name": "last_search", "type": "object|null", "notes": "{at, ok, latency_ms, result_count, error_code}"},
+        {"name": "last_stream", "type": "object|null", "notes": "{at, ok, http_status, video_id, error_code}"},
+        {"name": "active_queues", "type": "integer", "notes": "Current active device queues in MediaQueueManager"},
+        {"name": "active_tokens", "type": "integer", "notes": "Current live M4A stream tokens"},
+        {"name": "queues", "type": "object[]", "notes": "List of {devid, owner_username, current_index, track_count, current_title, remaining_ttl_s, tracks[]}"},
+        {"name": "freshness_at", "type": "string", "notes": "Monotonic UTC ISO-8601 snapshot timestamp"}
+      ]
+    }
+  ]
+}

@@ -1,0 +1,201 @@
+<svg width="1269.3" height="2287.6" viewBox="-45.3 -161.4 1269.3 2287.6" xmlns="http://www.w3.org/2000/svg">
+<defs>
+<marker id="arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="black" /></marker>
+<marker id="call_arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 M 0 2 L 6 5 L 0 8" fill="none" stroke="black" stroke-width="1" /></marker>
+</defs>
+<rect x="-45.3" y="-161.4" width="1269.3" height="2287.6" fill="white" />
+<rect x="130.0" y="257.8" width="230.0" height="200.0" stroke="black" fill="white" stroke-width="1.5" data-id="A1" />
+<text x="245.0" y="317.2" text-anchor="middle" font-size="22" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A1" >A1</text>
+<text x="245.0" y="358.7" text-anchor="middle" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A1" >ENFORCE</text>
+<text x="245.0" y="388.7" text-anchor="middle" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A1" >OWNER RBAC</text>
+<text x="245.0" y="418.7" text-anchor="middle" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A1" >&amp; ADMIN UI</text>
+<rect x="508.6" y="257.8" width="230.0" height="200.0" stroke="black" fill="white" stroke-width="1.5" data-id="A2" />
+<text x="623.6" y="317.2" text-anchor="middle" font-size="22" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A2" >A2</text>
+<text x="623.6" y="358.7" text-anchor="middle" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A2" >MANAGE CONFIG</text>
+<text x="623.6" y="388.7" text-anchor="middle" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A2" >&amp; ENCRYPTED</text>
+<text x="623.6" y="418.7" text-anchor="middle" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A2" >TOKEN</text>
+<rect x="818.6" y="257.8" width="230.0" height="200.0" stroke="black" fill="white" stroke-width="1.5" data-id="A3" />
+<text x="933.6" y="332.2" text-anchor="middle" font-size="22" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A3" >A3</text>
+<text x="933.6" y="373.7" text-anchor="middle" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A3" >RELOAD RUNTIME</text>
+<text x="933.6" y="403.7" text-anchor="middle" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A3" >CLIENT &amp; PROXY</text>
+<rect x="130.0" y="613.4" width="230.0" height="200.0" stroke="black" fill="white" stroke-width="1.5" data-id="A4" />
+<text x="245.0" y="672.8" text-anchor="middle" font-size="22" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A4" >A4</text>
+<text x="245.0" y="714.3" text-anchor="middle" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A4" >ENFORCE</text>
+<text x="245.0" y="744.3" text-anchor="middle" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A4" >VOICE TURN</text>
+<text x="245.0" y="774.3" text-anchor="middle" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A4" >MEDIA POLICY</text>
+<rect x="508.6" y="613.4" width="230.0" height="200.0" stroke="black" fill="white" stroke-width="1.5" data-id="A5" />
+<text x="623.6" y="672.8" text-anchor="middle" font-size="22" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A5" >A5</text>
+<text x="623.6" y="714.3" text-anchor="middle" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A5" >RUN PROBES,</text>
+<text x="623.6" y="744.3" text-anchor="middle" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A5" >TELEMETRY</text>
+<text x="623.6" y="774.3" text-anchor="middle" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A5" >&amp; QUEUES</text>
+<rect x="80.0" y="60.0" width="1018.6" height="871.2" stroke="black" fill="none" stroke-width="2" />
+<rect x="381.3" y="-151.4" width="416.0" height="121.4" stroke="black" fill="white" stroke-width="1.5" data-id="A0" />
+<text x="589.3" y="-116.3" text-anchor="middle" font-size="22" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A0" >A0</text>
+<text x="589.3" y="-74.9" text-anchor="middle" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A0" >BAOSERVER YTLITE EXTERNAL</text>
+<text x="589.3" y="-44.9" text-anchor="middle" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A0" >MEDIA CONTROL PLANE</text>
+<line x1="381.3" y1="-151.4" x2="80.0" y2="60.0" stroke="red" stroke-dasharray="5,5" stroke-width="1.0" opacity="0.6" />
+<line x1="797.3" y1="-151.4" x2="1098.6" y2="60.0" stroke="red" stroke-dasharray="5,5" stroke-width="1.0" opacity="0.6" />
+<path d="M 360.0 391.1 L 508.6 391.1" stroke="black" stroke-width="1.2" data-arrow-id="AR4" data-waypoints="360.0,391.1 508.6,391.1" marker-end="url(#arrow)" fill="none" />
+<path d="M 360.0 713.4 L 508.6 713.4" stroke="black" stroke-width="1.2" data-arrow-id="AR19" data-waypoints="360.0,713.4 508.6,713.4" marker-end="url(#arrow)" fill="none" />
+<path d="M 360.0 407.8 L 399.5 407.8 Q 409.5 407.8 409.5 417.8 L 409.5 653.4 Q 409.5 663.4 419.5 663.4 L 508.6 663.4" stroke="black" stroke-width="1.2" data-arrow-id="AR5" data-waypoints="360.0,407.8 409.5,407.8 409.5,663.4 508.6,663.4" marker-end="url(#arrow)" fill="none" />
+<path d="M 30.0 307.8 L 130.0 307.8" stroke="black" stroke-width="1.2" data-arrow-id="AR1" data-waypoints="30.0,307.8 130.0,307.8" marker-end="url(#arrow)" fill="none" />
+<path d="M 245.0 222.0 L 245.0 257.8" stroke="black" stroke-width="1.2" data-arrow-id="AR2" data-waypoints="245.0,222.0 245.0,257.8" marker-end="url(#arrow)" fill="none" />
+<path d="M 245.0 493.6 L 245.0 457.8" stroke="black" stroke-width="1.2" data-arrow-id="AR3" data-waypoints="245.0,493.6 245.0,457.8" marker-end="url(#arrow)" fill="none" />
+<path d="M 360.0 307.8 L 399.5 307.8 Q 409.5 307.8 409.5 297.8 L 409.5 110.0 Q 409.5 100.0 419.5 100.0 L 1148.6 100.0" stroke="black" stroke-width="1.2" data-arrow-id="AR6" data-waypoints="360.0,307.8 409.5,307.8 409.5,100.0 1148.6,100.0" marker-end="url(#arrow)" fill="none" />
+<path d="M 30.0 180.0 L 449.0 180.0 Q 459.0 180.0 459.0 190.0 L 459.0 314.5 Q 459.0 324.5 469.0 324.5 L 508.6 324.5" stroke="black" stroke-width="1.2" data-arrow-id="AR7" data-waypoints="30.0,180.0 459.0,180.0 459.0,324.5 508.6,324.5" marker-end="url(#arrow)" fill="none" />
+<path d="M 623.6 222.0 L 623.6 257.8" stroke="black" stroke-width="1.2" data-arrow-id="AR8" data-waypoints="623.6,222.0 623.6,257.8" marker-end="url(#arrow)" fill="none" />
+<path d="M 623.6 493.6 L 623.6 457.8" stroke="black" stroke-width="1.2" data-arrow-id="AR9" data-waypoints="623.6,493.6 623.6,457.8" marker-end="url(#arrow)" fill="none" />
+<path d="M 933.6 222.0 L 933.6 257.8" stroke="black" stroke-width="1.2" data-arrow-id="AR10" data-waypoints="933.6,222.0 933.6,257.8" marker-end="url(#arrow)" fill="none" />
+<path d="M 30.0 140.0 L 768.6 140.0 Q 778.6 140.0 778.6 150.0 L 778.6 347.8 Q 778.6 357.8 788.6 357.8 L 818.6 357.8" stroke="black" stroke-width="1.2" data-arrow-id="AR12" data-waypoints="30.0,140.0 778.6,140.0 778.6,357.8 818.6,357.8" marker-end="url(#arrow)" fill="none" />
+<path d="M 933.6 493.6 L 933.6 457.8" stroke="black" stroke-width="1.2" data-arrow-id="AR13" data-waypoints="933.6,493.6 933.6,457.8" marker-end="url(#arrow)" fill="none" />
+<path d="M 245.0 577.6 L 245.0 613.4" stroke="black" stroke-width="1.2" data-arrow-id="AR14" data-waypoints="245.0,577.6 245.0,613.4" marker-end="url(#arrow)" fill="none" />
+<path d="M 1048.6 357.8 L 1148.6 357.8" stroke="black" stroke-width="1.2" data-arrow-id="AR16" data-waypoints="1048.6,357.8 1148.6,357.8" marker-end="url(#arrow)" fill="none" />
+<path d="M 30.0 713.4 L 130.0 713.4" stroke="black" stroke-width="1.2" data-arrow-id="AR17" data-waypoints="30.0,713.4 130.0,713.4" marker-end="url(#arrow)" fill="none" />
+<path d="M 245.0 849.2 L 245.0 813.4" stroke="black" stroke-width="1.2" data-arrow-id="AR18" data-waypoints="245.0,849.2 245.0,813.4" marker-end="url(#arrow)" fill="none" />
+<path d="M 360.0 763.4 L 399.5 763.4 Q 409.5 763.4 409.5 773.4 L 409.5 881.2 Q 409.5 891.2 419.5 891.2 L 1148.6 891.2" stroke="black" stroke-width="1.2" data-arrow-id="AR20" data-waypoints="360.0,763.4 409.5,763.4 409.5,891.2 1148.6,891.2" marker-end="url(#arrow)" fill="none" />
+<path d="M 623.6 849.2 L 623.6 813.4" stroke="black" stroke-width="1.2" data-arrow-id="AR22" data-waypoints="623.6,849.2 623.6,813.4" marker-end="url(#arrow)" fill="none" />
+<path d="M 738.6 746.7 L 1148.6 746.7" stroke="black" stroke-width="1.2" data-arrow-id="AR24" data-waypoints="738.6,746.7 1148.6,746.7" marker-end="url(#arrow)" fill="none" />
+<path d="M 661.9 577.6 L 661.9 613.4" stroke="black" stroke-width="1.2" data-arrow-id="_merged_A5_control" data-waypoints="661.9,577.6 661.9,613.4" marker-end="url(#arrow)" fill="none" />
+<line x1="738.6" y1="357.8" x2="768.6" y2="357.8" stroke="black" stroke-width="1.5" data-flying-arrow="AR11" />
+<line x1="100.0" y1="357.8" x2="130.0" y2="357.8" stroke="black" stroke-width="1.5" data-flying-arrow="AR11" marker-end="url(#arrow)" />
+<line x1="738.6" y1="680.1" x2="768.6" y2="680.1" stroke="black" stroke-width="1.5" data-flying-arrow="AR23" />
+<line x1="100.0" y1="407.8" x2="130.0" y2="407.8" stroke="black" stroke-width="1.5" data-flying-arrow="AR23" marker-end="url(#arrow)" />
+<text x="245.0" y="209.1" font-size="24" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR2">C1</text>
+<text x="245.0" y="523.6" font-size="24" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR3">M1</text>
+<text x="623.6" y="209.1" font-size="24" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR8">C2</text>
+<text x="623.6" y="523.6" font-size="24" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR9">M2</text>
+<text x="933.6" y="209.1" font-size="24" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR10">C4</text>
+<text x="933.6" y="523.6" font-size="24" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR13">M3</text>
+<text x="245.0" y="564.7" font-size="24" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR14">C5</text>
+<text x="245.0" y="879.2" font-size="24" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR18">M4</text>
+<text x="623.6" y="879.2" font-size="24" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR22">M5</text>
+<text x="661.9" y="564.7" font-size="24" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR15">C6、C3</text>
+<text x="434.3" y="376.3" font-size="24" font-weight="bold" fill="black" text-anchor="middle" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR4">設定更新</text>
+<text x="434.3" y="704.8" font-size="24" font-weight="bold" fill="black" text-anchor="middle" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR19">裝置佇列</text>
+<text x="434.3" y="737.9" font-size="24" font-weight="bold" fill="black" text-anchor="middle" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR19">寫入與計數</text>
+<text x="439.5" y="558.8" font-size="24" font-weight="bold" fill="black" text-anchor="start" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR5">探測與佇列指令</text>
+<text x="-14.0" y="312.6" font-size="24" text-anchor="end" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR1">I1</text>
+<path d="M 30.00 307.80 C 8.00 307.80 8.00 307.80 -14.00 307.80" stroke="black" stroke-width="0.6" class="flying-label-leader ext-label-leader" fill="none" />
+<text x="1152.6" y="104.8" font-size="24" text-anchor="start" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR6">O1</text>
+<text x="26.0" y="191.8" font-size="24" text-anchor="end" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR7">I2</text>
+<text x="26.0" y="137.8" font-size="24" text-anchor="end" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR12">I3</text>
+<text x="1152.6" y="362.6" font-size="24" text-anchor="start" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR16">O2</text>
+<text x="26.0" y="718.2" font-size="24" text-anchor="end" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR17">I4</text>
+<text x="1152.6" y="896.0" font-size="24" text-anchor="start" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR20">O3</text>
+<text x="1152.6" y="751.5" font-size="24" text-anchor="start" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR24">O4</text>
+<path d="M 768.57 357.80 C 785.86 357.80 800.00 405.59 800.00 464.00" stroke="black" stroke-width="0.6" class="flying-label-leader" fill="none" />
+<text x="764.0" y="488.0" font-size="24" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" text-anchor="start" >A2-A1</text>
+<text x="764.0" y="518.9" font-size="24" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" text-anchor="start" >遮罩</text>
+<text x="764.0" y="549.7" font-size="24" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" text-anchor="start" >設定</text>
+<text x="764.0" y="580.6" font-size="24" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" text-anchor="start" >與稽核</text>
+<text x="25.4" y="366.4" font-size="24" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" text-anchor="start" >A2-A1</text>
+<path d="M 768.57 680.07 C 825.46 680.07 872.00 669.11 872.00 655.71" stroke="black" stroke-width="0.6" class="flying-label-leader" fill="none" />
+<text x="764.0" y="618.0" font-size="24" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" text-anchor="start" >A5-A1</text>
+<text x="764.0" y="648.9" font-size="24" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" text-anchor="start" >探測結果與佇列狀態</text>
+<text x="25.4" y="416.4" font-size="24" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" text-anchor="start" >A5-A1</text>
+<rect x="80.0" y="961.2" width="1018.6" height="56.4" fill="#F3F4F6" stroke="#374151" stroke-width="1.2" data-icom-legend="title-box" />
+<text x="95.6" y="998.2" font-size="26" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#111827" text-anchor="start" data-icom-legend="title" >代號名詞對照表 (ICOM Legend)</text>
+<rect x="80.0" y="1024.6" width="1018.6" height="50.4" fill="#E5E7EB" stroke="none" data-icom-legend="col-header" />
+<text x="134.0" y="1058.0" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#111827" text-anchor="middle" >代號</text>
+<text x="248.0" y="1058.0" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#111827" text-anchor="middle" >類型</text>
+<text x="323.6" y="1058.0" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#111827" text-anchor="start" >說明</text>
+<rect x="80.0" y="1075.0" width="1018.6" height="54.8" fill="#FFFFFF" stroke="none" />
+<line x1="80.0" y1="1075.0" x2="1098.6" y2="1075.0" stroke="#D1D5DB" stroke-width="0.8" />
+<text x="134.0" y="1110.6" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#111827" text-anchor="middle" >I1</text>
+<text x="248.0" y="1110.6" font-size="24" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#374151" text-anchor="middle" >輸入</text>
+<text x="323.6" y="1110.6" font-size="24" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#111827" text-anchor="start" >管理請求與憑證</text>
+<rect x="80.0" y="1129.8" width="1018.6" height="54.8" fill="#F9FAFB" stroke="none" />
+<line x1="80.0" y1="1129.8" x2="1098.6" y2="1129.8" stroke="#D1D5DB" stroke-width="0.8" />
+<text x="134.0" y="1165.4" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#111827" text-anchor="middle" >I2</text>
+<text x="248.0" y="1165.4" font-size="24" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#374151" text-anchor="middle" >輸入</text>
+<text x="323.6" y="1165.4" font-size="24" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#111827" text-anchor="start" >TOML 與檔案 Token</text>
+<rect x="80.0" y="1184.6" width="1018.6" height="54.8" fill="#FFFFFF" stroke="none" />
+<line x1="80.0" y1="1184.6" x2="1098.6" y2="1184.6" stroke="#D1D5DB" stroke-width="0.8" />
+<text x="134.0" y="1220.2" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#111827" text-anchor="middle" >I3</text>
+<text x="248.0" y="1220.2" font-size="24" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#374151" text-anchor="middle" >輸入</text>
+<text x="323.6" y="1220.2" font-size="24" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#111827" text-anchor="start" >音訊與代理請求</text>
+<rect x="80.0" y="1239.4" width="1018.6" height="54.8" fill="#F9FAFB" stroke="none" />
+<line x1="80.0" y1="1239.4" x2="1098.6" y2="1239.4" stroke="#D1D5DB" stroke-width="0.8" />
+<text x="134.0" y="1275.0" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#111827" text-anchor="middle" >I4</text>
+<text x="248.0" y="1275.0" font-size="24" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#374151" text-anchor="middle" >輸入</text>
+<text x="323.6" y="1275.0" font-size="24" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#111827" text-anchor="start" >語音點播與切歌事件</text>
+<rect x="80.0" y="1294.2" width="1018.6" height="54.8" fill="#FFFFFF" stroke="none" />
+<line x1="80.0" y1="1294.2" x2="1098.6" y2="1294.2" stroke="#D1D5DB" stroke-width="0.8" />
+<text x="134.0" y="1329.8" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#111827" text-anchor="middle" >C1</text>
+<text x="248.0" y="1329.8" font-size="24" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#374151" text-anchor="middle" >控制</text>
+<text x="323.6" y="1329.8" font-size="24" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#111827" text-anchor="start" >Owner RBAC 與 CSP</text>
+<rect x="80.0" y="1349.0" width="1018.6" height="54.8" fill="#F9FAFB" stroke="none" />
+<line x1="80.0" y1="1349.0" x2="1098.6" y2="1349.0" stroke="#D1D5DB" stroke-width="0.8" />
+<text x="134.0" y="1384.6" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#111827" text-anchor="middle" >C2</text>
+<text x="248.0" y="1384.6" font-size="24" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#374151" text-anchor="middle" >控制</text>
+<text x="323.6" y="1384.6" font-size="24" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#111827" text-anchor="start" >SSRF 與範圍規範</text>
+<rect x="80.0" y="1403.8" width="1018.6" height="54.8" fill="#FFFFFF" stroke="none" />
+<line x1="80.0" y1="1403.8" x2="1098.6" y2="1403.8" stroke="#D1D5DB" stroke-width="0.8" />
+<text x="134.0" y="1439.4" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#111827" text-anchor="middle" >C3</text>
+<text x="248.0" y="1439.4" font-size="24" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#374151" text-anchor="middle" >控制</text>
+<text x="323.6" y="1439.4" font-size="24" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#111827" text-anchor="start" >遮罩與限流規定</text>
+<rect x="80.0" y="1458.6" width="1018.6" height="54.8" fill="#F9FAFB" stroke="none" />
+<line x1="80.0" y1="1458.6" x2="1098.6" y2="1458.6" stroke="#D1D5DB" stroke-width="0.8" />
+<text x="134.0" y="1494.2" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#111827" text-anchor="middle" >C4</text>
+<text x="248.0" y="1494.2" font-size="24" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#374151" text-anchor="middle" >控制</text>
+<text x="323.6" y="1494.2" font-size="24" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#111827" text-anchor="start" >有效設定與驗證規則</text>
+<rect x="80.0" y="1513.4" width="1018.6" height="54.8" fill="#FFFFFF" stroke="none" />
+<line x1="80.0" y1="1513.4" x2="1098.6" y2="1513.4" stroke="#D1D5DB" stroke-width="0.8" />
+<text x="134.0" y="1549.0" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#111827" text-anchor="middle" >C5</text>
+<text x="248.0" y="1549.0" font-size="24" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#374151" text-anchor="middle" >控制</text>
+<text x="323.6" y="1549.0" font-size="24" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#111827" text-anchor="start" >即時啟停與權限原則</text>
+<rect x="80.0" y="1568.2" width="1018.6" height="54.8" fill="#F9FAFB" stroke="none" />
+<line x1="80.0" y1="1568.2" x2="1098.6" y2="1568.2" stroke="#D1D5DB" stroke-width="0.8" />
+<text x="134.0" y="1603.8" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#111827" text-anchor="middle" >C6</text>
+<text x="248.0" y="1603.8" font-size="24" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#374151" text-anchor="middle" >控制</text>
+<text x="323.6" y="1603.8" font-size="24" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#111827" text-anchor="start" >熱重載快照與TTL</text>
+<rect x="80.0" y="1623.0" width="1018.6" height="54.8" fill="#FFFFFF" stroke="none" />
+<line x1="80.0" y1="1623.0" x2="1098.6" y2="1623.0" stroke="#D1D5DB" stroke-width="0.8" />
+<text x="134.0" y="1658.6" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#111827" text-anchor="middle" >M1</text>
+<text x="248.0" y="1658.6" font-size="24" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#374151" text-anchor="middle" >機制</text>
+<text x="323.6" y="1658.6" font-size="24" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#111827" text-anchor="start" >PortalRouter 與 JS</text>
+<rect x="80.0" y="1677.8" width="1018.6" height="54.8" fill="#F9FAFB" stroke="none" />
+<line x1="80.0" y1="1677.8" x2="1098.6" y2="1677.8" stroke="#D1D5DB" stroke-width="0.8" />
+<text x="134.0" y="1713.4" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#111827" text-anchor="middle" >M2</text>
+<text x="248.0" y="1713.4" font-size="24" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#374151" text-anchor="middle" >機制</text>
+<text x="323.6" y="1713.4" font-size="24" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#111827" text-anchor="start" >SQLite 與加密器</text>
+<rect x="80.0" y="1732.6" width="1018.6" height="54.8" fill="#FFFFFF" stroke="none" />
+<line x1="80.0" y1="1732.6" x2="1098.6" y2="1732.6" stroke="#D1D5DB" stroke-width="0.8" />
+<text x="134.0" y="1768.2" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#111827" text-anchor="middle" >M3</text>
+<text x="248.0" y="1768.2" font-size="24" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#374151" text-anchor="middle" >機制</text>
+<text x="323.6" y="1768.2" font-size="24" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#111827" text-anchor="start" >YtliteClient 協作器</text>
+<rect x="80.0" y="1787.4" width="1018.6" height="54.8" fill="#F9FAFB" stroke="none" />
+<line x1="80.0" y1="1787.4" x2="1098.6" y2="1787.4" stroke="#D1D5DB" stroke-width="0.8" />
+<text x="134.0" y="1823.0" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#111827" text-anchor="middle" >M4</text>
+<text x="248.0" y="1823.0" font-size="24" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#374151" text-anchor="middle" >機制</text>
+<text x="323.6" y="1823.0" font-size="24" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#111827" text-anchor="start" >NLU 與 LLM 工具層</text>
+<rect x="80.0" y="1842.2" width="1018.6" height="54.8" fill="#FFFFFF" stroke="none" />
+<line x1="80.0" y1="1842.2" x2="1098.6" y2="1842.2" stroke="#D1D5DB" stroke-width="0.8" />
+<text x="134.0" y="1877.8" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#111827" text-anchor="middle" >M5</text>
+<text x="248.0" y="1877.8" font-size="24" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#374151" text-anchor="middle" >機制</text>
+<text x="323.6" y="1877.8" font-size="24" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#111827" text-anchor="start" >MediaQueue 與遙測</text>
+<rect x="80.0" y="1897.0" width="1018.6" height="54.8" fill="#F9FAFB" stroke="none" />
+<line x1="80.0" y1="1897.0" x2="1098.6" y2="1897.0" stroke="#D1D5DB" stroke-width="0.8" />
+<text x="134.0" y="1932.6" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#111827" text-anchor="middle" >O1</text>
+<text x="248.0" y="1932.6" font-size="24" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#374151" text-anchor="middle" >輸出</text>
+<text x="323.6" y="1932.6" font-size="24" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#111827" text-anchor="start" >管理頁面與回應</text>
+<rect x="80.0" y="1951.8" width="1018.6" height="54.8" fill="#FFFFFF" stroke="none" />
+<line x1="80.0" y1="1951.8" x2="1098.6" y2="1951.8" stroke="#D1D5DB" stroke-width="0.8" />
+<text x="134.0" y="1987.4" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#111827" text-anchor="middle" >O2</text>
+<text x="248.0" y="1987.4" font-size="24" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#374151" text-anchor="middle" >輸出</text>
+<text x="323.6" y="1987.4" font-size="24" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#111827" text-anchor="start" >M4A 串流與搜尋結果</text>
+<rect x="80.0" y="2006.6" width="1018.6" height="54.8" fill="#F9FAFB" stroke="none" />
+<line x1="80.0" y1="2006.6" x2="1098.6" y2="2006.6" stroke="#D1D5DB" stroke-width="0.8" />
+<text x="134.0" y="2042.2" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#111827" text-anchor="middle" >O3</text>
+<text x="248.0" y="2042.2" font-size="24" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#374151" text-anchor="middle" >輸出</text>
+<text x="323.6" y="2042.2" font-size="24" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#111827" text-anchor="start" >播放指令或權限拒答</text>
+<rect x="80.0" y="2061.4" width="1018.6" height="54.8" fill="#FFFFFF" stroke="none" />
+<line x1="80.0" y1="2061.4" x2="1098.6" y2="2061.4" stroke="#D1D5DB" stroke-width="0.8" />
+<text x="134.0" y="2097.0" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#111827" text-anchor="middle" >O4</text>
+<text x="248.0" y="2097.0" font-size="24" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#374151" text-anchor="middle" >輸出</text>
+<text x="323.6" y="2097.0" font-size="24" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" fill="#111827" text-anchor="start" >健康指標與佇列清理</text>
+<line x1="188.0" y1="1024.6" x2="188.0" y2="2116.2" stroke="#D1D5DB" stroke-width="0.8" />
+<line x1="308.0" y1="1024.6" x2="308.0" y2="2116.2" stroke="#D1D5DB" stroke-width="0.8" />
+<line x1="80.0" y1="1075.0" x2="1098.6" y2="1075.0" stroke="#6B7280" stroke-width="1.0" />
+<rect x="80.0" y="1024.6" width="1018.6" height="1091.6" fill="none" stroke="#374151" stroke-width="1.2" data-icom-legend="panel" />
+</svg>

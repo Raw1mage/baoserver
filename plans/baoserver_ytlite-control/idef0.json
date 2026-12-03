@@ -1,0 +1,301 @@
+{
+  "diagram_title": "baoserver ytlite External Media Control Plane",
+  "node_reference": "A0",
+  "activities": [
+    {
+      "id": "A1",
+      "title": "Enforce Owner RBAC & Admin UI",
+      "description": "Authenticate owner role sessions for /portal/ytlite and /api/portal/admin/ytlite/*, verify CSRF and sliding-window probe limits, hide admin navigation from members, and render CSP-compliant vanilla ES module controls without innerHTML.",
+      "decomposition": null,
+      "modules": [
+        {
+          "path": "baoserver/portal/ytlite_routes.py",
+          "responsibility": "Serve /portal/ytlite SSR admin shell and owner-only /api/portal/admin/ytlite/* APIs with RBAC, CSRF, and rate limiting (wired into PortalRouter).",
+          "exports": ["handle_ytlite_page", "handle_ytlite_api"]
+        },
+        {
+          "path": "baoserver/portal/static/ytlite.js",
+          "responsibility": "Dedicated ES module controller for /portal/ytlite toggles, probes, masked token entry, and queue actions using DOM APIs only (imported on ytlite page).",
+          "exports": ["initYtlitePage"]
+        },
+        {
+          "path": "baoserver/portal/static/style.css",
+          "responsibility": "Styling for /portal/ytlite status cards, probe output, masked token badge, and device queue rows."
+        }
+      ]
+    },
+    {
+      "id": "A2",
+      "title": "Manage Config & Encrypted Token",
+      "description": "Apply idempotent SQLite schema v4->v5 (ytlite_settings, ytlite_audit_log), validate SSRF metadata-host rules and parameter bounds, merge TOML defaults with SQLite overrides, and encrypt Portal service tokens with ByokCrypto AES-256-GCM.",
+      "decomposition": null,
+      "modules": [
+        {
+          "path": "baoserver/portal/db.py",
+          "responsibility": "Idempotent SQLite WAL v5 schema migration for ytlite_settings and ytlite_audit_log.",
+          "exports": ["run_migrations"],
+          "shared": true
+        },
+        {
+          "path": "baoserver/portal/ytlite_admin.py",
+          "responsibility": "Layered TOML+SQLite settings store, SSRF/bound validators, AES-256-GCM token source handling, and audit logging.",
+          "exports": ["YtliteSettingsStore", "EffectiveYtliteConfig", "validate_ytlite_url"]
+        }
+      ]
+    },
+    {
+      "id": "A3",
+      "title": "Reload Runtime Client & Proxy",
+      "description": "Atomically publish updated effective configuration to YtliteClient, MediaQueueManager, NLU, and media proxy without restarting baoserver.service; enforce runtime kill-switch 503 gating on /ainirobot/yt/*.m4a and duration/live search filters.",
+      "decomposition": null,
+      "modules": [
+        {
+          "path": "baoserver/core/config.py",
+          "responsibility": "Add backward-compatible YtliteConfig optional defaults (skip_live, min/max duration, auto_next_enabled, member_access).",
+          "exports": ["YtliteConfig"]
+        },
+        {
+          "path": "baoserver/providers/media/ytlite.py",
+          "responsibility": "Support runtime config snapshot reload, dual token resolver (file vs encrypted override), live/duration filters, and secret redaction.",
+          "exports": ["YtliteClient", "MediaTrack", "YtliteError"]
+        },
+        {
+          "path": "baoserver/main.py",
+          "responsibility": "Bind hot-reloadable YtliteRuntimeCoordinator into media proxy, MediaQueueManager, NLU, agent, and PortalRuntime.",
+          "exports": ["ytlite_media_proxy"]
+        }
+      ]
+    },
+    {
+      "id": "A4",
+      "title": "Enforce Voice Turn Media Policy",
+      "description": "Gate LLM play_audio_program tool visibility and execution, NLU queue navigation, and auto_next callbacks against runtime enabled flag and member_access policy, failing closed with localized TTS refusal for unentitled speakers.",
+      "decomposition": null,
+      "modules": [
+        {
+          "path": "baoserver/agent/ytlite_tool.py",
+          "responsibility": "Resolve per-turn ytlite enabled and member_access eligibility and execute play_audio_program on behalf of DirectGeminiAgent.",
+          "exports": ["execute_play_audio_program", "resolve_turn_ytlite_policy"]
+        },
+        {
+          "path": "baoserver/edge/nlu.py",
+          "responsibility": "Enforce runtime kill-switch, auto_next_enabled, and device owner role checks on queue nav and auto_next.",
+          "exports": ["dispatch_turn"]
+        }
+      ]
+    },
+    {
+      "id": "A5",
+      "title": "Run Probes, Telemetry & Queues",
+      "description": "Execute rate-limited search plus optional itag-140 HEAD probes with secret redaction, track thread-safe search/stream latency and error counters, and list or safely clear active per-device MediaQueueManager playback state.",
+      "decomposition": null,
+      "modules": [
+        {
+          "path": "baoserver/core/media_queue.py",
+          "responsibility": "Thread-safe queue snapshot listing, per-device/global clear, dynamic TTL update, and active token metrics.",
+          "exports": ["MediaQueueManager"]
+        },
+        {
+          "path": "baoserver/portal/runtime.py",
+          "responsibility": "Coordinate ytlite hot-reload hook, live probe execution, runtime telemetry snapshots, queue admin ops, and voice policy attachment.",
+          "exports": ["PortalRuntime"]
+        }
+      ]
+    }
+  ],
+  "arrows": [
+    {
+      "id": "AR1",
+      "source": "EXTERNAL",
+      "target": "A1:input",
+      "type": "input",
+      "label": "管理請求與憑證",
+      "detail": { "body_md": "HTTP requests to `/portal/ytlite` and `/api/portal/admin/ytlite/*` carrying session cookies and `X-CSRF-Token`." }
+    },
+    {
+      "id": "AR2",
+      "source": "EXTERNAL",
+      "target": "A1:control",
+      "type": "control",
+      "label": "Owner RBAC 與 CSP",
+      "detail": { "body_md": "Mandatory `role == 'owner'`, strict `X-CSRF-Token`, rate limits, and `script-src 'self'` CSP." }
+    },
+    {
+      "id": "AR3",
+      "source": "EXTERNAL",
+      "target": "A1:mechanism",
+      "type": "mechanism",
+      "label": "PortalRouter 與 JS",
+      "detail": { "body_md": "`baoserver/portal/ytlite_routes.py` (hooked via `web_app.py`), `static/ytlite.js`, `static/style.css`." }
+    },
+    {
+      "id": "AR4",
+      "source": "A1:output",
+      "target": "A2:input",
+      "type": "input",
+      "label": "設定更新",
+      "detail": { "body_md": "Validated admin payload for `enabled`, `base_url`, `public_base_url`, token mode/secret, bounds, and `member_access`." }
+    },
+    {
+      "id": "AR5",
+      "source": "A1:output",
+      "target": "A5:input",
+      "type": "input",
+      "label": "探測與佇列指令",
+      "detail": { "body_md": "Verified owner requests for `POST .../test` (`probe`), queue listing, and queue clear." }
+    },
+    {
+      "id": "AR6",
+      "source": "A1:output",
+      "target": "EXTERNAL",
+      "type": "output",
+      "label": "管理頁面與回應",
+      "detail": { "body_md": "SSR `/portal/ytlite` HTML, masked settings JSON, probe diagnostics, and queue status." }
+    },
+    {
+      "id": "AR7",
+      "source": "EXTERNAL",
+      "target": "A2:input",
+      "type": "input",
+      "label": "TOML 與檔案 Token",
+      "detail": { "body_md": "Baseline `[ytlite]` TOML configuration and `/etc/baoserver/ytlite.token` file path." }
+    },
+    {
+      "id": "AR8",
+      "source": "EXTERNAL",
+      "target": "A2:control",
+      "type": "control",
+      "label": "SSRF 與範圍規範",
+      "detail": { "body_md": "Metadata-host SSRF filter (`_is_blocked_metadata_host`), range bounds, `schema_migrations v5`, and AES-GCM AAD." }
+    },
+    {
+      "id": "AR9",
+      "source": "EXTERNAL",
+      "target": "A2:mechanism",
+      "type": "mechanism",
+      "label": "SQLite 與加密器",
+      "detail": { "body_md": "`PortalDatabase` (SQLite WAL v5) + `ByokCrypto` (`/etc/baoserver/portal-master.key`)." }
+    },
+    {
+      "id": "AR10",
+      "source": "A2:output",
+      "target": "A3:control",
+      "type": "control",
+      "label": "有效設定與驗證規則",
+      "detail": { "body_md": "Atomic `EffectiveYtliteConfig` snapshot and ephemeral bearer token resolver." }
+    },
+    {
+      "id": "AR11",
+      "source": "A2:output",
+      "target": "A1:input",
+      "type": "input",
+      "label": "遮罩設定與稽核",
+      "detail": { "body_md": "Masked token hint (`mask_api_key`), active source mode (`toml`/`override`), and `ytlite_audit_log` rows." }
+    },
+    {
+      "id": "AR12",
+      "source": "EXTERNAL",
+      "target": "A3:input",
+      "type": "input",
+      "label": "音訊與代理請求",
+      "detail": { "body_md": "Speaker HTTP GET/HEAD Range requests for `/ainirobot/yt/<token>.m4a` and runtime search calls." }
+    },
+    {
+      "id": "AR13",
+      "source": "EXTERNAL",
+      "target": "A3:mechanism",
+      "type": "mechanism",
+      "label": "YtliteClient 協作器",
+      "detail": { "body_md": "Thread-safe `YtliteClient`, `YtliteConfig`, and `main.py` media proxy handler." }
+    },
+    {
+      "id": "AR14",
+      "source": "A3:output",
+      "target": "A4:control",
+      "type": "control",
+      "label": "即時啟停與權限原則",
+      "detail": { "body_md": "Live `enabled`, `auto_next_enabled`, `member_access`, and `public_base_url` policy flags." }
+    },
+    {
+      "id": "AR15",
+      "source": "A3:output",
+      "target": "A5:control",
+      "type": "control",
+      "label": "熱重載快照與TTL",
+      "detail": { "body_md": "Updated `YtliteClient` snapshot and target `queue_ttl_s` applied to `MediaQueueManager`." }
+    },
+    {
+      "id": "AR16",
+      "source": "A3:output",
+      "target": "EXTERNAL",
+      "type": "output",
+      "label": "M4A 串流與搜尋結果",
+      "detail": { "body_md": "Filtered non-live `MediaTrack` hits and proxied `itag 140` `audio/mp4` 200/206 Range streams (or `503` when disabled)." }
+    },
+    {
+      "id": "AR17",
+      "source": "EXTERNAL",
+      "target": "A4:input",
+      "type": "input",
+      "label": "語音點播與切歌事件",
+      "detail": { "body_md": "Voice utterances (`play_audio_program`, `下一首`, `上一首`) and speaker `auto_next` callbacks carrying `devid`." }
+    },
+    {
+      "id": "AR18",
+      "source": "EXTERNAL",
+      "target": "A4:mechanism",
+      "type": "mechanism",
+      "label": "NLU 與 LLM 工具層",
+      "detail": { "body_md": "`baoserver/edge/nlu.py`, `baoserver/agent/llm_direct.py`, and `PortalRuntime.before_turn`." }
+    },
+    {
+      "id": "AR19",
+      "source": "A4:output",
+      "target": "A5:input",
+      "type": "input",
+      "label": "裝置佇列寫入與計數",
+      "detail": { "body_md": "Per-device queue updates (`set_queue`, `next_track`, `prev_track`) and runtime search/playback telemetry events." }
+    },
+    {
+      "id": "AR20",
+      "source": "A4:output",
+      "target": "EXTERNAL",
+      "target_note": "spoken audio intent",
+      "type": "output",
+      "label": "播放指令或權限拒答",
+      "detail": { "body_md": "Signed `music/play_audio` intent + `audio_url` OR fail-closed localized TTS refusal for disabled/member-blocked speaker." }
+    },
+    {
+      "id": "AR21",
+      "source": "EXTERNAL",
+      "target": "A5:control",
+      "type": "control",
+      "label": "遮罩與限流規定",
+      "detail": { "body_md": "Strict token redaction (`_scrub_secret`), probe timeouts, and sliding-window probe rate caps." }
+    },
+    {
+      "id": "AR22",
+      "source": "EXTERNAL",
+      "target": "A5:mechanism",
+      "type": "mechanism",
+      "label": "MediaQueue 與遙測",
+      "detail": { "body_md": "`MediaQueueManager` and thread-safe runtime metrics counters in `PortalRuntime`." }
+    },
+    {
+      "id": "AR23",
+      "source": "A5:output",
+      "target": "A1:input",
+      "type": "input",
+      "label": "探測結果與佇列狀態",
+      "detail": { "body_md": "Probe latency/top-3 hits, last search/stream status, and active per-device queue snapshots returned to UI." }
+    },
+    {
+      "id": "AR24",
+      "source": "A5:output",
+      "target": "EXTERNAL",
+      "type": "output",
+      "label": "健康指標與佇列清理",
+      "detail": { "body_md": "Cleared device/global queue counts and structured `ytlite_*` runtime metrics/events." }
+    }
+  ]
+}

@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="635" height="580" viewBox="14.00 0.00 31.73 29.00" role="img">
+<style>
+.step{fill:#fff;stroke:#111;stroke-width:.14}.step-inner{fill:none;stroke:#111;stroke-width:.08}
+.action{fill:#fff;stroke:#111;stroke-width:.14}.action-inner{fill:none;stroke:#111;stroke-width:.08}.gate{stroke:#111;stroke-width:.16}
+.edge{fill:none;stroke:#111;stroke-width:.05;stroke-linecap:round;stroke-linejoin:round}.edge-arrow{marker-end:url(#arrow)}
+.flyover-mask{stroke:#fff;stroke-width:.12;stroke-linecap:round}
+.flyover{fill:none;stroke:#111;stroke-width:.05;stroke-linecap:round}
+.junction{fill:#111;stroke:#111;stroke-width:0}.branch-junction{fill:#fff;stroke:#111;stroke-width:.08}
+.assoc{stroke:#111;stroke-width:.05}.label-leader{fill:none;stroke:#111;stroke-width:.03;stroke-linecap:round}.label{font:bold .7px 'DFKai-SB', '標楷體', 'Noto Serif CJK TC', 'Noto Sans CJK TC', 'Times New Roman', serif;text-anchor:middle;dominant-baseline:middle}
+.action-label{font:.55px 'DFKai-SB', '標楷體', 'Noto Serif CJK TC', 'Noto Sans CJK TC', 'Times New Roman', serif;text-anchor:middle;dominant-baseline:middle}.gate-label{font:italic .55px 'DFKai-SB', '標楷體', 'Noto Serif CJK TC', 'Noto Sans CJK TC', 'Times New Roman', serif;text-anchor:start;dominant-baseline:middle}.gate-label-left{font:italic .55px 'DFKai-SB', '標楷體', 'Noto Serif CJK TC', 'Noto Sans CJK TC', 'Times New Roman', serif;text-anchor:end;dominant-baseline:middle}
+.gate-id{font:.36px Arial, Helvetica, sans-serif;fill:#555;text-anchor:start;dominant-baseline:middle}.gate-id-left{text-anchor:end}
+</style>
+<defs><marker id="arrow" markerWidth="0.4" markerHeight="0.4" refX="0.36" refY="0.2" orient="auto" markerUnits="userSpaceOnUse"><path d="M 0 0 L 0.4 0.2 L 0 0.4 z" fill="#111"/></marker></defs>
+<rect x="14.00" y="0.00" width="31.73" height="29.00" fill="white"/>
+<path class="edge edge-arrow" data-edge-id="edge:S0O1G1I1" data-segment-ids="S0O1G1I1:1S" d="M 20.00 7.00 L 20.00 9.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:G1O1S1I1" data-segment-ids="G1O1S1I1:1S" d="M 20.00 9.00 L 20.00 13.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:G1O2S2I1" data-segment-ids="G1O2S2I1:1S" d="M 32.36 9.00 L 32.36 13.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:S1O1G2I1" data-segment-ids="S1O1G2I1:1S" d="M 20.00 16.00 L 20.00 20.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:G2O1S3I1" data-segment-ids="G2O1S3I1:1S" d="M 20.00 20.00 L 20.00 22.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:S2O1G2I2" data-segment-ids="S2O1G2I2:1S" d="M 32.36 16.00 L 32.36 20.00"/>
+<rect class="step" x="18.00" y="4.00" width="4.00" height="3.00" rx="0.35" ry="0.35"/>
+<rect class="step-inner" x="18.25" y="4.25" width="3.50" height="2.50" rx="0.22" ry="0.22"/>
+<text class="label" x="20.00" y="5.50">0</text>
+<rect class="step" x="18.00" y="13.00" width="4.00" height="3.00" rx="0.35" ry="0.35"/>
+<text class="label" x="20.00" y="14.50">1</text>
+<rect class="step" x="30.36" y="13.00" width="4.00" height="3.00" rx="0.35" ry="0.35"/>
+<text class="label" x="32.36" y="14.50">2</text>
+<rect class="step" x="18.00" y="22.00" width="4.00" height="3.00" rx="0.35" ry="0.35"/>
+<text class="label" x="20.00" y="23.50">3</text>
+<line class="assoc" x1="22.00" y1="5.50" x2="23.00" y2="5.50"/>
+<rect class="action" x="23.00" y="4.07" width="6.36" height="2.86"/>
+<text class="action-label" x="26.18" y="5.09"><tspan x="26.18" dy="0">ytlite Control</tspan><tspan x="26.18" dy="0.82">Plane Idle</tspan></text>
+<line class="assoc" x1="22.00" y1="14.50" x2="23.00" y2="14.50"/>
+<rect class="action" x="23.00" y="13.07" width="6.36" height="2.86"/>
+<line class="action-side" x1="23.25" y1="13.07" x2="23.25" y2="15.93" stroke="#111" stroke-width=".08"/>
+<line class="action-side" x1="29.11" y1="13.07" x2="29.11" y2="15.93" stroke="#111" stroke-width=".08"/>
+<text class="action-label" x="26.18" y="13.68"><tspan x="26.18" dy="0">Handle Owner Portal</tspan><tspan x="26.18" dy="0.82">Auth, Config, Probe</tspan><tspan x="26.18" dy="0.82">&amp; Queue Control</tspan></text>
+<line class="assoc" x1="34.36" y1="14.50" x2="35.36" y2="14.50"/>
+<rect class="action" x="35.36" y="13.07" width="6.36" height="2.86"/>
+<line class="action-side" x1="35.61" y1="13.07" x2="35.61" y2="15.93" stroke="#111" stroke-width=".08"/>
+<line class="action-side" x1="41.48" y1="13.07" x2="41.48" y2="15.93" stroke="#111" stroke-width=".08"/>
+<text class="action-label" x="38.54" y="13.68"><tspan x="38.54" dy="0">Enforce Runtime</tspan><tspan x="38.54" dy="0.82">Policy on Voice</tspan><tspan x="38.54" dy="0.82">Turns &amp; M4A Proxy</tspan></text>
+<line class="assoc" x1="22.00" y1="23.50" x2="23.00" y2="23.50"/>
+<rect class="action" x="23.00" y="22.07" width="6.36" height="2.86"/>
+<text class="action-label" x="26.18" y="22.68"><tspan x="26.18" dy="0">Persist Audit Event,</tspan><tspan x="26.18" dy="0.82">Telemetry Counter</tspan><tspan x="26.18" dy="0.82">&amp; Return Status</tspan></text>
+<line class="gate" x1="18.00" y1="9.00" x2="34.36" y2="9.00"/>
+<line class="gate" x1="18.00" y1="20.00" x2="34.36" y2="20.00"/>
+<line class="gate" x1="19.00" y1="11.00" x2="21.00" y2="11.00" data-label-kind="condition-stub" data-edge-id="edge:G1O1S1I1" data-arrow-id="condition_stub:T1" data-transition-id="T1" data-condition-stub-id="condition_stub:T1"/>
+<text class="gate-label" x="21.40" y="10.32" data-label-kind="condition-stub" data-edge-id="edge:G1O1S1I1" data-arrow-id="condition_stub:T1" data-transition-id="T1" data-condition-stub-id="condition_stub:T1"><tspan x="21.40" dy="0">Admin Portal request</tspan><tspan x="21.40" dy="0.68">(/portal/ytlite or /api/</tspan><tspan x="21.40" dy="0.68">portal/admin/ytlite/*)</tspan></text>
+<line class="gate" x1="31.36" y1="11.00" x2="33.36" y2="11.00" data-label-kind="condition-stub" data-edge-id="edge:G1O2S2I1" data-arrow-id="condition_stub:T2" data-transition-id="T2" data-condition-stub-id="condition_stub:T2"/>
+<text class="gate-label" x="33.76" y="10.32" data-label-kind="condition-stub" data-edge-id="edge:G1O2S2I1" data-arrow-id="condition_stub:T2" data-transition-id="T2" data-condition-stub-id="condition_stub:T2"><tspan x="33.76" dy="0">NOT Admin Portal</tspan><tspan x="33.76" dy="0.68">request (voice turn</tspan><tspan x="33.76" dy="0.68">or M4A proxy request)</tspan></text>
+<line class="gate" x1="19.00" y1="18.00" x2="21.00" y2="18.00" data-label-kind="condition-stub" data-edge-id="edge:S1O1G2I1" data-arrow-id="condition_stub:T3" data-transition-id="T3" data-condition-stub-id="condition_stub:T3"/>
+<text class="gate-label" x="21.40" y="18.00" data-label-kind="condition-stub" data-edge-id="edge:S1O1G2I1" data-arrow-id="condition_stub:T3" data-transition-id="T3" data-condition-stub-id="condition_stub:T3"><tspan x="21.40" dy="0">Admin control flow finished</tspan></text>
+<line class="gate" x1="31.36" y1="18.00" x2="33.36" y2="18.00" data-label-kind="condition-stub" data-edge-id="edge:S2O1G2I2" data-arrow-id="condition_stub:T4" data-transition-id="T4" data-condition-stub-id="condition_stub:T4"/>
+<text class="gate-label" x="33.76" y="18.00" data-label-kind="condition-stub" data-edge-id="edge:S2O1G2I2" data-arrow-id="condition_stub:T4" data-transition-id="T4" data-condition-stub-id="condition_stub:T4"><tspan x="33.76" dy="0">Runtime enforcement finished</tspan></text>
+<text class="gate-id gate-id-left" x="17.80" y="9.00" data-label-kind="gate-id" data-gate-id="gate:G1" data-gate-id-side="left">G1</text>
+<text class="gate-id gate-id-left" x="17.80" y="20.00" data-label-kind="gate-id" data-gate-id="gate:G2" data-gate-id-side="left">G2</text>
+</svg>
