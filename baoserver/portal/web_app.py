@@ -1,14 +1,7 @@
-"""PortalRouter SSR HTML + secure JSON API HTTP server (A1)."""
+"""PortalRouter SSR HTML + tenant-isolated JSON API router (A1/A2)."""
 from __future__ import annotations
 
-from dataclasses import dataclass
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import html
-import json
-import os
 import re
-import ssl
-import threading
 from typing import Any, Mapping
 import urllib.parse
 
@@ -22,6 +15,26 @@ from baoserver.portal.db import (
     PortalNotFoundError,
     PortalValidationError,
 )
+from baoserver.portal.http_server import (
+    LOGIN_BODY_HTML,
+    MAX_JSON_BODY_BYTES,
+    PortalHttpResponse,
+    REGISTER_BODY_HTML,
+    _ALLOWED_STATIC,
+    _CSP_HEADER,
+    _STATIC_DIR,
+    _error_response,
+    _esc,
+    _html_response,
+    _json_response,
+    _parse_json_body,
+    _redirect,
+    _render_shell,
+    serve_portal,
+    serve_portal_static,
+)
+from baoserver.portal.media_prefs_routes import handle_media_api, handle_media_page
+from baoserver.portal.proxy import ClientOriginContext, resolve_client_context
 from baoserver.portal.runtime import PortalRuntime
 from baoserver.portal.settings import (
     ALLOWED_SETTINGS_PROVIDERS,
@@ -34,22 +47,25 @@ from baoserver.portal.sessions import (
     format_clear_session_cookies,
     format_pre_csrf_cookie,
     format_session_cookie,
-    request_is_https,
     require_session,
     resolve_pre_csrf_token,
     verify_csrf,
     verify_pre_login_csrf,
 )
+from baoserver.portal.users_routes import handle_users_api, handle_users_page
 from baoserver.portal.ytlite_routes import handle_ytlite_api, handle_ytlite_page
 
-MAX_JSON_BODY_BYTES = 65536
-_STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
-_ALLOWED_STATIC: dict[str, str] = {
-    "app.js": "application/javascript; charset=utf-8",
-    "ytlite.js": "application/javascript; charset=utf-8",
-    "style.css": "text/css; charset=utf-8",
-}
-_PROTECTED_HTML_PATHS = frozenset({"/portal", "/portal/", "/portal/settings", "/portal/history", "/portal/ytlite"})
+_PROTECTED_HTML_PATHS = frozenset(
+    {
+        "/portal",
+        "/portal/",
+        "/portal/settings",
+        "/portal/history",
+        "/portal/media",
+        "/portal/users",
+        "/portal/ytlite",
+    }
+)
 _ALLOWED_METHODS = frozenset({"GET", "HEAD", "POST", "PATCH", "DELETE"})
 
 _DEV_STATUS_RX = re.compile(r"^/api/portal/devices/([^/]+)/status$")
@@ -59,19 +75,6 @@ _DEV_UNBIND_RX = re.compile(r"^/api/portal/devices/([^/]+)/unbind$")
 _DEV_HISTORY_RX = re.compile(r"^/api/portal/devices/([^/]+)/history$")
 _DEV_HISTORY_TURN_RX = re.compile(r"^/api/portal/devices/([^/]+)/history/([^/]+)$")
 _CREDS_PROVIDER_RX = re.compile(r"^/api/portal/credentials/([^/]+)$")
-
-_CSP_HEADER = (
-    "default-src 'self'; "
-    "script-src 'self'; "
-    "style-src 'self'; "
-    "img-src 'self'; "
-    "media-src 'self' blob:; "
-    "connect-src 'self'; "
-    "object-src 'none'; "
-    "base-uri 'self'; "
-    "form-action 'self'; "
-    "frame-ancestors 'none'"
-)
 
 _LLM_PROVIDER_LABELS: dict[str, str] = {
     "auto": "auto · 自動（跟隨主機預設）",
@@ -94,159 +97,6 @@ _BYOK_PROVIDER_LABELS: dict[str, str] = {
 }
 
 
-@dataclass
-class PortalHttpResponse:
-    status: int
-    body: bytes
-    content_type: str = "application/json; charset=utf-8"
-    headers: dict[str, str] | None = None
-    cookies: list[str] | None = None
-
-
-def _json_response(
-    status: int,
-    payload: dict[str, Any],
-    *,
-    headers: dict[str, str] | None = None,
-    cookies: list[str] | None = None,
-) -> PortalHttpResponse:
-    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    return PortalHttpResponse(
-        status=status,
-        body=body,
-        content_type="application/json; charset=utf-8",
-        headers=headers,
-        cookies=cookies,
-    )
-
-
-def _error_response(exc: PortalError) -> PortalHttpResponse:
-    hdrs: dict[str, str] = {}
-    if exc.retry_after is not None:
-        hdrs["Retry-After"] = str(exc.retry_after)
-    return _json_response(
-        exc.http_status,
-        {
-            "ok": False,
-            "error": {
-                "code": exc.code,
-                "message": exc.message,
-            },
-        },
-        headers=hdrs or None,
-    )
-
-
-def _html_response(
-    status: int,
-    html_text: str,
-    *,
-    headers: dict[str, str] | None = None,
-    cookies: list[str] | None = None,
-) -> PortalHttpResponse:
-    return PortalHttpResponse(
-        status=status,
-        body=html_text.encode("utf-8"),
-        content_type="text/html; charset=utf-8",
-        headers=headers,
-        cookies=cookies,
-    )
-
-
-def _redirect(location: str) -> PortalHttpResponse:
-    return PortalHttpResponse(
-        status=302,
-        body=b"",
-        content_type="text/plain; charset=utf-8",
-        headers={"Location": location},
-    )
-
-
-def _esc(val: Any) -> str:
-    return html.escape(str(val if val is not None else ""), quote=True)
-
-
-def _render_shell(
-    *,
-    title: str,
-    page: str,
-    body_html: str,
-    csrf_token: str = "",
-    username: str = "",
-    active_nav: str = "",
-    role: str = "",
-) -> str:
-    nav_html = ""
-    if username:
-        links = [
-            ("dashboard", "/portal/", "裝置總覽"),
-            ("settings", "/portal/settings", "系統設定"),
-            ("history", "/portal/history", "對話紀錄"),
-        ]
-        if (role or "").strip().lower() == "owner":
-            links.append(("ytlite", "/portal/ytlite", "ytlite 媒體"))
-        items = []
-        for key, href, label in links:
-            cls = ' class="active"' if key == active_nav else ""
-            items.append(f'<a href="{href}"{cls}>{_esc(label)}</a>')
-        items.append(f'<span class="muted">{_esc(username)}</span>')
-        items.append('<button type="button" id="logout-btn" class="btn btn-sm">登出</button>')
-        nav_html = f'<nav class="nav">{"".join(items)}</nav>'
-    topbar = (
-        '<header class="topbar"><div class="topbar-inner">'
-        '<a class="brand" href="/portal/">小豹音箱管理後臺</a>'
-        f"{nav_html}</div></header>"
-    )
-    return (
-        "<!doctype html>\n"
-        '<html lang="zh-Hant">\n'
-        "<head>\n"
-        '  <meta charset="utf-8">\n'
-        '  <meta name="viewport" content="width=device-width, initial-scale=1">\n'
-        f'  <meta name="csrf-token" content="{_esc(csrf_token)}">\n'
-        f"  <title>{_esc(title)}</title>\n"
-        '  <link rel="stylesheet" href="/portal/static/style.css?v=5">\n'
-        "</head>\n"
-        f'<body data-page="{_esc(page)}">\n'
-        f"{topbar}\n"
-        f"{body_html}\n"
-        '<script type="module" src="/portal/static/app.js?v=5"></script>\n'
-        "</body>\n"
-        "</html>\n"
-    )
-
-
-def _get_header(headers: Mapping[str, str], target: str) -> str:
-    low = target.lower()
-    for k, v in headers.items():
-        if k.lower() == low:
-            return str(v or "")
-    return ""
-
-
-def _parse_json_body(body: bytes, headers: Mapping[str, str], *, required: bool = True) -> dict[str, Any]:
-    if not body:
-        if required:
-            raise PortalValidationError("PORTAL_EMPTY_BODY", "request body must be a JSON object")
-        return {}
-    if len(body) > MAX_JSON_BODY_BYTES:
-        raise PortalError("PORTAL_BODY_TOO_LARGE", "request body too large", http_status=413)
-    ctype = _get_header(headers, "Content-Type").split(";", 1)[0].strip().lower()
-    if ctype != "application/json":
-        raise PortalError(
-            "PORTAL_UNSUPPORTED_MEDIA_TYPE",
-            "Content-Type must be application/json",
-            http_status=415,
-        )
-    try:
-        parsed = json.loads(body.decode("utf-8"))
-    except Exception as exc:
-        raise PortalValidationError("PORTAL_INVALID_JSON", "malformed JSON request body") from exc
-    if not isinstance(parsed, dict):
-        raise PortalValidationError("PORTAL_INVALID_JSON", "JSON body must be an object")
-    return parsed
-
-
 class PortalRouter:
     """Framework-free request dispatcher for Portal SSR UI and tenant-isolated JSON APIs."""
 
@@ -257,6 +107,7 @@ class PortalRouter:
         api_rate_limiter: SlidingWindowRateLimiter | None = None,
         tts_preview_limiter: SlidingWindowRateLimiter | None = None,
         cred_test_limiter: SlidingWindowRateLimiter | None = None,
+        media_resolve_limiter: SlidingWindowRateLimiter | None = None,
         log_fn=None,
     ) -> None:
         self.runtime = runtime
@@ -272,12 +123,45 @@ class PortalRouter:
             max_attempts=10,
             window_s=60.0,
         )
+        self.media_resolve_limiter = media_resolve_limiter or SlidingWindowRateLimiter(
+            max_attempts=20,
+            window_s=60.0,
+        )
         self._log_fn = log_fn
 
-    def _cookie_secure(self, headers: Mapping[str, str], *, is_tls_conn: bool) -> bool:
-        if not self.runtime.cfg.portal.allow_insecure_http_dev:
-            return True
-        return request_is_https(headers, is_tls_conn=is_tls_conn)
+    def _resolve_origin(
+        self,
+        headers: Mapping[str, str],
+        *,
+        remote_ip: str = "127.0.0.1",
+        is_tls_conn: bool = False,
+        origin_ctx: ClientOriginContext | None = None,
+    ) -> ClientOriginContext:
+        if origin_ctx is not None:
+            return origin_ctx
+        return resolve_client_context(
+            headers,
+            remote_ip=remote_ip,
+            is_tls_conn=is_tls_conn,
+            trusted_proxy_ips=self.runtime.cfg.portal.trusted_proxy_ips,
+            allow_insecure_http_dev=self.runtime.cfg.portal.allow_insecure_http_dev,
+            log_fn=self._log_fn,
+        )
+
+    def _cookie_secure(
+        self,
+        headers: Mapping[str, str],
+        *,
+        remote_ip: str = "127.0.0.1",
+        is_tls_conn: bool = False,
+        origin_ctx: ClientOriginContext | None = None,
+    ) -> bool:
+        return self._resolve_origin(
+            headers,
+            remote_ip=remote_ip,
+            is_tls_conn=is_tls_conn,
+            origin_ctx=origin_ctx,
+        ).cookie_secure
 
     def _device_select_html(
         self,
@@ -296,55 +180,23 @@ class PortalRouter:
             opts.append('<option value="">尚無已註冊裝置</option>')
         return f'<select id="{_esc(select_id)}">{"".join(opts)}</select>'
 
-    def _render_login_page(self, headers: Mapping[str, str], *, is_tls_conn: bool) -> PortalHttpResponse:
-        sec = self._cookie_secure(headers, is_tls_conn=is_tls_conn)
+    def _render_login_page(self, origin: ClientOriginContext, headers: Mapping[str, str]) -> PortalHttpResponse:
+        sec = origin.cookie_secure
         pre_csrf = resolve_pre_csrf_token(headers, secure=sec)
         cookie_hdr = format_pre_csrf_cookie(pre_csrf, secure=sec)
-        body_html = (
-            '<main class="login-wrap"><div class="card">'
-            "<h1>登入小豹管理後臺</h1>"
-            '<p class="muted">管理音箱語音參數、模型與對話紀錄。</p>'
-            '<div id="login-status" class="status-banner hidden"></div>'
-            '<form id="login-form">'
-            '<div class="field"><label for="username">帳號</label>'
-            '<input id="username" name="username" type="text" autocomplete="username" required></div>'
-            '<div class="field"><label for="password">密碼</label>'
-            '<input id="password" name="password" type="password" autocomplete="current-password" required></div>'
-            '<div class="actions"><button type="submit" class="btn btn-primary">登入</button>'
-            '<a class="btn" href="/portal/register">使用邀請碼註冊</a></div>'
-            "</form></div></main>"
-        )
         return _html_response(
             200,
-            _render_shell(title="登入 - 小豹音箱管理後臺", page="login", body_html=body_html, csrf_token=pre_csrf),
+            _render_shell(title="登入 - 小豹音箱管理後臺", page="login", body_html=LOGIN_BODY_HTML, csrf_token=pre_csrf),
             cookies=[cookie_hdr],
         )
 
-    def _render_register_page(self, headers: Mapping[str, str], *, is_tls_conn: bool) -> PortalHttpResponse:
-        sec = self._cookie_secure(headers, is_tls_conn=is_tls_conn)
+    def _render_register_page(self, origin: ClientOriginContext, headers: Mapping[str, str]) -> PortalHttpResponse:
+        sec = origin.cookie_secure
         pre_csrf = resolve_pre_csrf_token(headers, secure=sec)
         cookie_hdr = format_pre_csrf_cookie(pre_csrf, secure=sec)
-        body_html = (
-            '<main class="login-wrap"><div class="card">'
-            "<h1>註冊小豹管理帳號</h1>"
-            '<p class="muted">目前僅開放受邀註冊，註冊完成後請綁定您的自備 API 金鑰（BYOK）。</p>'
-            '<div id="register-status" class="status-banner hidden"></div>'
-            '<form id="register-form">'
-            '<div class="field"><label for="invite_code">邀請碼</label>'
-            '<input id="invite_code" name="invite_code" type="text" autocomplete="off" required placeholder="BAO-XXXX-XXXX-XXXX"></div>'
-            '<div class="field"><label for="reg_username">帳號（3–64 位小寫英文、數字或 ._-）</label>'
-            '<input id="reg_username" name="username" type="text" autocomplete="username" required></div>'
-            '<div class="field"><label for="reg_password">密碼（至少 8 字元）</label>'
-            '<input id="reg_password" name="password" type="password" autocomplete="new-password" required></div>'
-            '<div class="field"><label for="reg_confirm">確認密碼</label>'
-            '<input id="reg_confirm" name="confirm_password" type="password" autocomplete="new-password" required></div>'
-            '<div class="actions"><button type="submit" class="btn btn-primary">註冊</button>'
-            '<a class="btn" href="/portal/login">返回登入</a></div>'
-            "</form></div></main>"
-        )
         return _html_response(
             200,
-            _render_shell(title="註冊 - 小豹音箱管理後臺", page="register", body_html=body_html, csrf_token=pre_csrf),
+            _render_shell(title="註冊 - 小豹音箱管理後臺", page="register", body_html=REGISTER_BODY_HTML, csrf_token=pre_csrf),
             cookies=[cookie_hdr],
         )
 
@@ -396,6 +248,7 @@ class PortalRouter:
                 username=ctx.username,
                 active_nav="dashboard",
                 role=ctx.role,
+                ytlite_entitled=ctx.ytlite_entitled,
             ),
         )
 
@@ -529,6 +382,7 @@ class PortalRouter:
                 username=ctx.username,
                 active_nav="settings",
                 role=ctx.role,
+                ytlite_entitled=ctx.ytlite_entitled,
             ),
         )
 
@@ -572,24 +426,12 @@ class PortalRouter:
                 username=ctx.username,
                 active_nav="history",
                 role=ctx.role,
+                ytlite_entitled=ctx.ytlite_entitled,
             ),
         )
 
     def _serve_static(self, rel_name: str) -> PortalHttpResponse:
-        if rel_name not in _ALLOWED_STATIC:
-            return _json_response(404, {"ok": False, "error": {"code": "PORTAL_NOT_FOUND", "message": "not found"}})
-        full = os.path.realpath(os.path.join(_STATIC_DIR, rel_name))
-        root_real = os.path.realpath(_STATIC_DIR)
-        if not full.startswith(root_real + os.sep) or not os.path.isfile(full):
-            return _json_response(404, {"ok": False, "error": {"code": "PORTAL_NOT_FOUND", "message": "not found"}})
-        with open(full, "rb") as f:
-            data = f.read()
-        return PortalHttpResponse(
-            status=200,
-            body=data,
-            content_type=_ALLOWED_STATIC[rel_name],
-            headers={"Cache-Control": "public, max-age=300"},
-        )
+        return serve_portal_static(rel_name)
 
     def handle(
         self,
@@ -600,9 +442,16 @@ class PortalRouter:
         *,
         remote_ip: str = "127.0.0.1",
         is_tls_conn: bool = False,
+        origin_ctx: ClientOriginContext | None = None,
     ) -> PortalHttpResponse:
         """Dispatch one HTTP request and return PortalHttpResponse with security headers."""
         hdrs = headers or {}
+        origin = self._resolve_origin(
+            hdrs,
+            remote_ip=remote_ip,
+            is_tls_conn=is_tls_conn,
+            origin_ctx=origin_ctx,
+        )
         m = (method or "GET").upper()
         split = urllib.parse.urlsplit(raw_path or "/")
         path = split.path or "/"
@@ -625,8 +474,8 @@ class PortalRouter:
 
         try:
             if path.startswith("/api/portal/"):
-                self.api_rate_limiter.consume(f"api:{remote_ip}")
-                return self._handle_api(m, path, qparams, hdrs, body, remote_ip=remote_ip, is_tls_conn=is_tls_conn)
+                self.api_rate_limiter.consume(f"api:{origin.client_ip}")
+                return self._handle_api(m, path, qparams, hdrs, body, origin=origin)
 
             # HTML routes
             if m not in ("GET", "HEAD"):
@@ -641,9 +490,9 @@ class PortalRouter:
                     headers={"Cache-Control": "public, max-age=3600"},
                 )
             if path == "/portal/login":
-                return self._render_login_page(hdrs, is_tls_conn=is_tls_conn)
+                return self._render_login_page(origin, hdrs)
             if path == "/portal/register":
-                return self._render_register_page(hdrs, is_tls_conn=is_tls_conn)
+                return self._render_register_page(origin, hdrs)
             if path not in _PROTECTED_HTML_PATHS:
                 raise PortalNotFoundError("PORTAL_NOT_FOUND", "page not found")
 
@@ -658,6 +507,20 @@ class PortalRouter:
                 return self._render_settings_page(ctx, qparams)
             if path == "/portal/history":
                 return self._render_history_page(ctx, qparams)
+            if path == "/portal/media":
+                return handle_media_page(
+                    self,
+                    ctx,
+                    render_shell_fn=_render_shell,
+                    html_resp_fn=_html_response,
+                )
+            if path == "/portal/users":
+                return handle_users_page(
+                    self,
+                    ctx,
+                    render_shell_fn=_render_shell,
+                    html_resp_fn=_html_response,
+                )
             if path == "/portal/ytlite":
                 return handle_ytlite_page(
                     self,
@@ -677,9 +540,9 @@ class PortalRouter:
         headers: Mapping[str, str],
         body: bytes,
         *,
-        remote_ip: str,
-        is_tls_conn: bool,
+        origin: ClientOriginContext,
     ) -> PortalHttpResponse:
+        remote_ip = origin.client_ip
         if path in ("/api/portal/auth/login", "/api/portal/login") and method == "POST":
             verify_pre_login_csrf(
                 headers,
@@ -690,7 +553,7 @@ class PortalRouter:
             password = str(payload.get("password") or "")
             user = self.runtime.auth.login(username, password, remote_ip=remote_ip)
             raw_token, ctx = self.runtime.sessions.create_session(user.user_id, created_ip=remote_ip)
-            secure = self._cookie_secure(headers, is_tls_conn=is_tls_conn)
+            secure = origin.cookie_secure
             cookie_hdr = format_session_cookie(
                 raw_token,
                 ttl_s=self.runtime.cfg.portal.session_ttl_s,
@@ -705,6 +568,7 @@ class PortalRouter:
                         "username": user.username,
                         "role": user.role,
                         "host_quota_entitled": user.host_quota_entitled,
+                        "ytlite_entitled": user.ytlite_entitled,
                     },
                     "csrf_token": ctx.csrf_token,
                 },
@@ -735,6 +599,7 @@ class PortalRouter:
                         "username": user.username,
                         "role": user.role,
                         "host_quota_entitled": user.host_quota_entitled,
+                        "ytlite_entitled": user.ytlite_entitled,
                     },
                 },
             )
@@ -742,6 +607,34 @@ class PortalRouter:
         ctx = require_session(self.runtime.sessions, headers)
         if method in ("POST", "PUT", "PATCH", "DELETE"):
             verify_csrf(ctx, headers, log_fn=self._log_fn, route=path)
+
+        users_resp = handle_users_api(
+            self,
+            ctx,
+            method,
+            path,
+            qparams,
+            body,
+            headers,
+            parse_json_fn=_parse_json_body,
+            json_resp_fn=_json_response,
+        )
+        if users_resp is not None:
+            return users_resp
+
+        media_resp = handle_media_api(
+            self,
+            ctx,
+            method,
+            path,
+            qparams,
+            body,
+            headers,
+            parse_json_fn=_parse_json_body,
+            json_resp_fn=_json_response,
+        )
+        if media_resp is not None:
+            return media_resp
 
         ytlite_resp = handle_ytlite_api(
             self,
@@ -830,7 +723,7 @@ class PortalRouter:
 
         if path in ("/api/portal/auth/logout", "/api/portal/logout") and method == "POST":
             self.runtime.sessions.revoke_user_sessions(ctx.user_id)
-            secure = self._cookie_secure(headers, is_tls_conn=is_tls_conn)
+            secure = origin.cookie_secure
             return _json_response(
                 200,
                 {"ok": True},
@@ -847,6 +740,7 @@ class PortalRouter:
                         "username": ctx.username,
                         "role": ctx.role,
                         "host_quota_entitled": ctx.host_quota_entitled,
+                        "ytlite_entitled": ctx.ytlite_entitled,
                     },
                     "csrf_token": ctx.csrf_token,
                 },
@@ -993,118 +887,3 @@ def register_portal_routes(router: PortalRouter) -> PortalRouter:
     """Explicit registration hook exported per A1 module contract."""
     return router
 
-
-def serve_portal(
-    host: str,
-    port: int,
-    runtime: PortalRuntime,
-    *,
-    certfile: str = "",
-    keyfile: str = "",
-    log_fn=None,
-) -> ThreadingHTTPServer:
-    """Start the dedicated Portal HTTP(S) server on host:port."""
-    router = PortalRouter(runtime, log_fn=log_fn)
-    has_tls = bool(certfile and keyfile)
-
-    class PortalHandler(BaseHTTPRequestHandler):
-        protocol_version = "HTTP/1.1"
-        server_version = "baoserver-portal"
-
-        def log_message(self, *args):
-            pass
-
-        def _dispatch(self, method: str) -> None:
-            raw_len = self.headers.get("Content-Length")
-            body = b""
-            if raw_len:
-                try:
-                    n = int(raw_len)
-                except ValueError:
-                    n = -1
-                if n < 0 or n > MAX_JSON_BODY_BYTES + 1024:
-                    resp = _json_response(
-                        413,
-                        {"ok": False, "error": {"code": "PORTAL_BODY_TOO_LARGE", "message": "payload too large"}},
-                    )
-                    self._write_response(resp, head_only=(method == "HEAD"))
-                    return
-                if n > 0:
-                    body = self.rfile.read(n)
-            hdr_dict: dict[str, str] = {}
-            cookie_vals: list[str] = []
-            for k, v in self.headers.items():
-                if k.lower() == "cookie":
-                    if v:
-                        cookie_vals.append(str(v))
-                else:
-                    hdr_dict[k] = v
-            if cookie_vals:
-                hdr_dict["Cookie"] = "; ".join(cookie_vals)
-            remote_ip = self.client_address[0] if self.client_address else "127.0.0.1"
-            resp = router.handle(
-                method,
-                self.path,
-                hdr_dict,
-                body,
-                remote_ip=remote_ip,
-                is_tls_conn=has_tls,
-            )
-            self._write_response(resp, head_only=(method == "HEAD"))
-
-        def _write_response(self, resp: PortalHttpResponse, *, head_only: bool = False) -> None:
-            self.send_response(resp.status)
-            self.send_header("Content-Type", resp.content_type)
-            if resp.status not in (204, 304):
-                self.send_header("Content-Length", str(len(resp.body)))
-            self.send_header("Content-Security-Policy", _CSP_HEADER)
-            self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("X-Frame-Options", "DENY")
-            self.send_header("Referrer-Policy", "no-referrer")
-            self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
-            extra = dict(resp.headers or {})
-            if "Cache-Control" not in extra:
-                self.send_header("Cache-Control", "no-store")
-            for k, v in extra.items():
-                self.send_header(k, v)
-            for c in resp.cookies or ():
-                self.send_header("Set-Cookie", c)
-            self.end_headers()
-            if not head_only and resp.body:
-                self.wfile.write(resp.body)
-
-        def do_GET(self):
-            self._dispatch("GET")
-
-        def do_HEAD(self):
-            self._dispatch("HEAD")
-
-        def do_POST(self):
-            self._dispatch("POST")
-
-        def do_PATCH(self):
-            self._dispatch("PATCH")
-
-        def do_DELETE(self):
-            self._dispatch("DELETE")
-
-        def do_PUT(self):
-            self._dispatch("PUT")
-
-        def do_OPTIONS(self):
-            self._dispatch("OPTIONS")
-
-        def do_TRACE(self):
-            self._dispatch("TRACE")
-
-    srv = ThreadingHTTPServer((host, port), PortalHandler)
-    srv.daemon_threads = True
-    if has_tls:
-        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
-        ctx.load_cert_chain(certfile, keyfile)
-        srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
-    srv.portal_router = router  # type: ignore[attr-defined]
-    t = threading.Thread(target=srv.serve_forever, name="baoserver-portal", daemon=True)
-    t.start()
-    return srv

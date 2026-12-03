@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "state": "planned",
+  "state": "verified",
   "profile": [],
   "history": [
     {
@@ -26,6 +26,22 @@
       "by": "pkcs12",
       "mode": "promote",
       "reason": "Phased A1-A5 tasks (including web_app.py, llm_direct.py, app.js splits), open DD-1..DD-3, and CT 510/509 handoff contract authored"
+    },
+    {
+      "from": "planned",
+      "to": "implementing",
+      "at": "2026-12-03T17:36:01.651Z",
+      "by": "pkcs12",
+      "mode": "promote",
+      "reason": "pkcs12 signed off DD-1..DD-3 Option A; starting Wave 1 (A1-A3)"
+    },
+    {
+      "from": "implementing",
+      "to": "verified",
+      "at": "2026-12-03T18:02:32.109Z",
+      "by": "pkcs12",
+      "mode": "promote",
+      "reason": "Wave 1 and Wave 2 (A1..A5) implemented and verified: 154/154 unit tests, 24/24 TV vectors, 0 leaks, all splits < 900 LOC"
     }
   ],
   "tasks_contract": {

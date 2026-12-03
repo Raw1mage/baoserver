@@ -133,6 +133,11 @@
           "exports": ["LlmDirectAgent", "PLAY_AUDIO_PROGRAM_DECLARATION"]
         },
         {
+          "path": "baoserver/agent/llm_prompts.py",
+          "responsibility": "Host shared LLM tool declarations, system prompt templates, Taipei clock fast-path, and parser helpers extracted from llm_direct.py.",
+          "exports": ["PLAY_AUDIO_PROGRAM_DECLARATION", "DEFAULT_SYSTEM_PROMPT", "extract_vertex_parts", "decode_openai_tool_calls"]
+        },
+        {
           "path": "baoserver/edge/nlu.py",
           "responsibility": "Enforce unified_membership policy during auto_next and next/prev queue navigation turns.",
           "exports": ["dispatch_turn"]
@@ -172,8 +177,13 @@
         },
         {
           "path": "baoserver/portal/static/app.js",
-          "responsibility": "Dispatch page modules including /portal/users and /portal/media in Portal SPA shell.",
+          "responsibility": "Dispatch page modules including /portal/users and /portal/media in Portal SPA shell and host device settings.",
           "exports": ["apiJson", "setBanner", "confirmModal"]
+        },
+        {
+          "path": "baoserver/portal/static/portal_common.js",
+          "responsibility": "Provide shared DOM, CSRF, fetch, modal, auth, dashboard, and history helpers extracted from app.js.",
+          "exports": ["BaoPortalCommon"]
         }
       ]
     }

@@ -6,6 +6,7 @@ Startup refuses to run if any secret file is world-readable (or world-writable/e
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import ipaddress
 import os
 import stat
 import tomllib
@@ -284,14 +285,23 @@ class PortalConfig:
     tls_cert_file: str = ""
     tls_key_file: str = ""
     master_key_file: str = ""
+    trusted_proxy_ips: list[str] = field(default_factory=lambda: ["192.168.50.89"])
+    public_origin: str = ""
+    default_ytlite_entitled: bool = True
 
 
 @dataclass
 class YtliteConfig:
     enabled: bool = False
+    engine_mode: str = "standalone"  # "standalone" | "hybrid" | "external_ytlite"
     base_url: str = "http://192.168.50.41:1214"
+    invidious_api_url: str = ""
     token_file: str = ""
     public_base_url: str = "http://192.168.50.12"
+    deno_bin: str = "/usr/local/bin/deno"
+    ytdlp_cache_ttl_s: int = 600
+    rss_cache_ttl_s: int = 300
+    rss_timeout_s: float = 8.0
     timeout_s: float = 10.0
     search_limit: int = 5
     queue_ttl_s: int = 7200
@@ -597,17 +607,62 @@ def load_config(config_path: str | None = None, *, require_config: bool = True) 
         cfg.portal.tls_key_file = _resolve_path(base_dir, str(psec["tls_key_file"]))
     if psec.get("master_key_file"):
         cfg.portal.master_key_file = _resolve_path(base_dir, str(psec["master_key_file"]))
+    if "trusted_proxy_ips" in psec and psec["trusted_proxy_ips"] is not None:
+        raw_proxies = psec["trusted_proxy_ips"]
+        if not isinstance(raw_proxies, list):
+            raise ConfigError("portal.trusted_proxy_ips must be a list of IP strings")
+        parsed_proxies: list[str] = []
+        for raw_ip in raw_proxies:
+            s_ip = str(raw_ip or "").strip()
+            if not s_ip:
+                raise ConfigError("portal.trusted_proxy_ips contains an empty IP")
+            try:
+                parsed_proxies.append(str(ipaddress.ip_address(s_ip)))
+            except ValueError as exc:
+                raise ConfigError(f"invalid portal.trusted_proxy_ips entry: {s_ip!r}") from exc
+        cfg.portal.trusted_proxy_ips = parsed_proxies
+    if "public_origin" in psec and psec["public_origin"] is not None:
+        pub_origin = str(psec["public_origin"]).strip().rstrip("/")
+        if pub_origin and not (pub_origin.startswith("https://") or pub_origin.startswith("http://")):
+            raise ConfigError(f"invalid portal.public_origin: {pub_origin!r}")
+        cfg.portal.public_origin = pub_origin
+    if "default_ytlite_entitled" in psec and psec["default_ytlite_entitled"] is not None:
+        cfg.portal.default_ytlite_entitled = bool(psec["default_ytlite_entitled"])
 
     ysec = data.get("ytlite") or {}
     if "enabled" in ysec:
         cfg.ytlite.enabled = bool(ysec["enabled"])
+    if "engine_mode" in ysec and ysec["engine_mode"] is not None:
+        raw_mode = str(ysec["engine_mode"]).strip().lower()
+        if raw_mode not in ("standalone", "hybrid", "external_ytlite"):
+            raise ConfigError(f"invalid ytlite.engine_mode: {raw_mode}")
+        cfg.ytlite.engine_mode = raw_mode
     if "base_url" in ysec and ysec["base_url"] is not None:
         cfg.ytlite.base_url = str(ysec["base_url"]).strip().rstrip("/")
+    if "invidious_api_url" in ysec and ysec["invidious_api_url"] is not None:
+        raw_inv = str(ysec["invidious_api_url"]).strip().rstrip("/")
+        if raw_inv and not (raw_inv.startswith("https://") or raw_inv.startswith("http://")):
+            raise ConfigError(f"invalid ytlite.invidious_api_url: {raw_inv!r}")
+        cfg.ytlite.invidious_api_url = raw_inv
     if "token_file" in ysec and ysec["token_file"] is not None:
         raw_ytok = str(ysec["token_file"]).strip()
         cfg.ytlite.token_file = _resolve_path(base_dir, raw_ytok) if raw_ytok else ""
     if "public_base_url" in ysec and ysec["public_base_url"] is not None:
         cfg.ytlite.public_base_url = str(ysec["public_base_url"]).strip().rstrip("/")
+    if "deno_bin" in ysec and ysec["deno_bin"] is not None:
+        cfg.ytlite.deno_bin = str(ysec["deno_bin"]).strip() or "/usr/local/bin/deno"
+    if "ytdlp_cache_ttl_s" in ysec and ysec["ytdlp_cache_ttl_s"] is not None:
+        cfg.ytlite.ytdlp_cache_ttl_s = int(ysec["ytdlp_cache_ttl_s"])
+        if cfg.ytlite.ytdlp_cache_ttl_s < 1 or cfg.ytlite.ytdlp_cache_ttl_s > 3600:
+            raise ConfigError(f"invalid ytlite.ytdlp_cache_ttl_s: {cfg.ytlite.ytdlp_cache_ttl_s}")
+    if "rss_cache_ttl_s" in ysec and ysec["rss_cache_ttl_s"] is not None:
+        cfg.ytlite.rss_cache_ttl_s = int(ysec["rss_cache_ttl_s"])
+        if cfg.ytlite.rss_cache_ttl_s < 60 or cfg.ytlite.rss_cache_ttl_s > 3600:
+            raise ConfigError(f"invalid ytlite.rss_cache_ttl_s: {cfg.ytlite.rss_cache_ttl_s}")
+    if "rss_timeout_s" in ysec and ysec["rss_timeout_s"] is not None:
+        cfg.ytlite.rss_timeout_s = float(ysec["rss_timeout_s"])
+        if cfg.ytlite.rss_timeout_s < 1.0 or cfg.ytlite.rss_timeout_s > 15.0:
+            raise ConfigError(f"invalid ytlite.rss_timeout_s: {cfg.ytlite.rss_timeout_s}")
     if "timeout_s" in ysec and ysec["timeout_s"] is not None:
         cfg.ytlite.timeout_s = float(ysec["timeout_s"])
         if cfg.ytlite.timeout_s <= 0:
@@ -674,14 +729,21 @@ def load_config(config_path: str | None = None, *, require_config: bool = True) 
             key_name == "tls.key_file"
             or (key_name == "portal.tls_key_file" and cfg.portal.enabled)
             or (key_name == "portal.master_key_file" and bool(cfg.portal.master_key_file))
-            or (key_name == "ytlite.token_file" and cfg.ytlite.enabled)
+            or (
+                key_name == "ytlite.token_file"
+                and cfg.ytlite.enabled
+                and cfg.ytlite.engine_mode == "external_ytlite"
+            )
             or key_name.startswith(f"agent.{cfg.agent.adapter}.")
         )
         check_secret_file(resolved, required=required_here)
         if os.path.exists(resolved):
             cfg.secret_files[key_name] = resolved
 
-    if cfg.ytlite.enabled:
+    if cfg.ytlite.enabled and cfg.ytlite.engine_mode == "external_ytlite":
+        resolved_ytok = check_secret_file(cfg.ytlite.token_file, required=True)
+        cfg.secret_files["ytlite.token_file"] = resolved_ytok
+    elif cfg.ytlite.enabled and cfg.ytlite.token_file and os.path.exists(cfg.ytlite.token_file):
         resolved_ytok = check_secret_file(cfg.ytlite.token_file, required=True)
         cfg.secret_files["ytlite.token_file"] = resolved_ytok
 

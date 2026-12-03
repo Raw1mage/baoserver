@@ -72,13 +72,13 @@ Voice turns (`llm_direct.py` + `ytlite_tool.py` + `nlu.py`) SHALL enforce `unifi
 
 ## Acceptance Checks
 
-- [ ] `ProxyTrustedHeaders`: Unit tests verify `192.168.50.89` forwards HTTPS client IP cleanly while untrusted LAN IPs cannot spoof `X-Forwarded-Proto` or `X-Forwarded-For` (`baoserver/portal/proxy.py`).
-- [ ] `DualModeCookies`: `__Host-bao_sid` + `Secure` is emitted on HTTPS and `bao_sid` works on LAN HTTP dev (`baoserver/portal/sessions.py`).
-- [ ] `WebAppSplit`: `baoserver/portal/http_server.py` owns `serve_portal` / `PortalHandler` and `wc -l baoserver/portal/web_app.py` is `< 900`.
-- [ ] `SchemaV6Idempotent`: Fresh DB & existing `v5` DB both upgrade cleanly to `schema_migrations == [1, 2, 3, 4, 5, 6]`, retaining all users, devices, credentials, and turn history (`baoserver/portal/db.py`).
-- [ ] `OwnerGovernanceD13`: `/portal/users` and `/api/portal/admin/users/*` return `403` for `member`, enforce last-owner guard, revoke sessions on disable, and isolate `ytlite_entitled` from `host_quota_entitled` (`baoserver/portal/users_routes.py`, `auth.py`).
-- [ ] `PerUserMediaPrefs`: `/portal/media` and `/api/portal/media/*` isolate rows by `ctx.user_id`, validate `UC...` / `@handle` / URL / regex-free blocks, and use zero `innerHTML` (`baoserver/portal/media_prefs.py`, `media_prefs_routes.py`, `media_prefs.js`).
-- [ ] `StandaloneRangeProxy`: RFC 9110 `200`/`206`/`416`, 8 MiB segment + 64 KiB read loop, pre-header open, short-read abort, per-`videoId` coalescing lock (2 parallel `bytes=0-` probes trigger 1 extract), and `403`/`410` single retry pass offline unit tests (`baoserver/providers/media/range_proxy.py`).
-- [ ] `AtomRssSecurity`: `rss_channels.py` parses mock YouTube Atom XML, caches for 5m, and rejects malicious `<!DOCTYPE`/`<!ENTITY` XML payloads (`baoserver/providers/media/rss_channels.py`).
-- [ ] `PersonalizedVoiceTurns`: Disabled or un-entitled owners receive refusal without invoking `yt-dlp`; favorite channels trigger RSS fast-path; blocked channels/keywords are stripped pre-queue (`baoserver/agent/ytlite_tool.py`, `nlu.py`).
-- [ ] `HotReloadAndTelemetry`: `/portal/ytlite` switches `engine_mode` live (`standalone` | `hybrid` | `external_ytlite`), enforces SSRF blocking on `invidious_api_url` / `base_url`, reports `yt-dlp`/`deno`/RSS health without requiring `token_file` in `standalone` mode, and `leak_guard.py` reports 0 hits.
+- [x] `ProxyTrustedHeaders`: Unit tests verify `192.168.50.89` forwards HTTPS client IP cleanly while untrusted LAN IPs cannot spoof `X-Forwarded-Proto` or `X-Forwarded-For` (`baoserver/portal/proxy.py`).
+- [x] `DualModeCookies`: `__Host-bao_sid` + `Secure` is emitted on HTTPS and `bao_sid` works on LAN HTTP dev (`baoserver/portal/sessions.py`).
+- [x] `WebAppSplit`: `baoserver/portal/http_server.py` owns `serve_portal` / `PortalHandler` and `wc -l baoserver/portal/web_app.py` is `< 900`.
+- [x] `SchemaV6Idempotent`: Fresh DB & existing `v5` DB both upgrade cleanly to `schema_migrations == [1, 2, 3, 4, 5, 6]`, retaining all users, devices, credentials, and turn history (`baoserver/portal/db.py`).
+- [x] `OwnerGovernanceD13`: `/portal/users` and `/api/portal/admin/users/*` return `403` for `member`, enforce last-owner guard, revoke sessions on disable, and isolate `ytlite_entitled` from `host_quota_entitled` (`baoserver/portal/users_routes.py`, `auth.py`).
+- [x] `PerUserMediaPrefs`: `/portal/media` and `/api/portal/media/*` isolate rows by `ctx.user_id`, validate `UC...` / `@handle` / URL / regex-free blocks, and use zero `innerHTML` (`baoserver/portal/media_prefs.py`, `media_prefs_routes.py`, `media_prefs.js`).
+- [x] `StandaloneRangeProxy`: RFC 9110 `200`/`206`/`416`, 8 MiB segment + 64 KiB read loop, pre-header open, short-read abort, per-`videoId` coalescing lock (2 parallel `bytes=0-` probes trigger 1 extract), and `403`/`410` single retry pass offline unit tests (`baoserver/providers/media/range_proxy.py`).
+- [x] `AtomRssSecurity`: `rss_channels.py` parses mock YouTube Atom XML, caches for 5m, and rejects malicious `<!DOCTYPE`/`<!ENTITY` XML payloads (`baoserver/providers/media/rss_channels.py`).
+- [x] `PersonalizedVoiceTurns`: Disabled or un-entitled owners receive refusal without invoking `yt-dlp`; favorite channels trigger RSS fast-path; blocked channels/keywords are stripped pre-queue (`baoserver/agent/ytlite_tool.py`, `nlu.py`).
+- [x] `HotReloadAndTelemetry`: `/portal/ytlite` switches `engine_mode` live (`standalone` | `hybrid` | `external_ytlite`), enforces SSRF blocking on `invidious_api_url` / `base_url`, reports `yt-dlp`/`deno`/RSS health without requiring `token_file` in `standalone` mode, and `leak_guard.py` reports 0 hits.

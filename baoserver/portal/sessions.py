@@ -7,7 +7,7 @@ import hashlib
 import hmac
 import re
 import secrets
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, Sequence
 
 from baoserver.portal.db import (
     PortalAuthError,
@@ -17,6 +17,7 @@ from baoserver.portal.db import (
     utc_now,
     utc_now_iso,
 )
+from baoserver.portal.proxy import resolve_client_context
 
 SESSION_COOKIE_SECURE = "__Host-bao_sid"
 SESSION_COOKIE_DEV = "bao_sid"
@@ -34,6 +35,7 @@ class SessionContext:
     host_quota_entitled: bool
     csrf_token: str
     expires_at: str
+    ytlite_entitled: bool = True
 
 
 def hash_session_token(raw_token: str) -> str:
@@ -73,12 +75,19 @@ def _get_header(headers: Mapping[str, str], target: str) -> str:
     return ""
 
 
-def request_is_https(headers: Mapping[str, str], *, is_tls_conn: bool = False) -> bool:
-    if is_tls_conn:
-        return True
-    proto = _get_header(headers, "X-Forwarded-Proto").lower()
-    first = proto.split(",", 1)[0].strip()
-    return first == "https"
+def request_is_https(
+    headers: Mapping[str, str],
+    *,
+    is_tls_conn: bool = False,
+    remote_ip: str = "127.0.0.1",
+    trusted_proxy_ips: Sequence[str] | None = ("192.168.50.89",),
+) -> bool:
+    return resolve_client_context(
+        headers,
+        remote_ip=remote_ip,
+        is_tls_conn=is_tls_conn,
+        trusted_proxy_ips=trusted_proxy_ips,
+    ).is_https
 
 
 def _format_clear_cookies(names: tuple[str, str], *, secure: bool) -> list[str]:
@@ -191,7 +200,7 @@ class SessionStore:
         with self.db.transaction():
             user = self.db.fetchone(
                 """
-                SELECT user_id, username, role, host_quota_entitled, disabled_at
+                SELECT user_id, username, role, host_quota_entitled, ytlite_entitled, disabled_at
                 FROM users
                 WHERE user_id = ?
                 """,
@@ -214,6 +223,7 @@ class SessionStore:
             host_quota_entitled=bool(user["host_quota_entitled"]),
             csrf_token=csrf_token,
             expires_at=exp_s,
+            ytlite_entitled=bool(user.get("ytlite_entitled", 1)),
         )
         return raw_token, ctx
 
@@ -224,7 +234,7 @@ class SessionStore:
         row = self.db.fetchone(
             """
             SELECT s.session_id_hash, s.user_id, s.csrf_token, s.expires_at, s.last_seen_at, s.revoked_at,
-                   u.username, u.role, u.host_quota_entitled, u.disabled_at
+                   u.username, u.role, u.host_quota_entitled, u.ytlite_entitled, u.disabled_at
             FROM sessions s
             JOIN users u ON u.user_id = s.user_id
             WHERE s.session_id_hash = ?
@@ -255,6 +265,7 @@ class SessionStore:
             host_quota_entitled=bool(row["host_quota_entitled"]),
             csrf_token=row["csrf_token"],
             expires_at=row["expires_at"],
+            ytlite_entitled=bool(row.get("ytlite_entitled", 1)),
         )
 
     def revoke_session(self, session_id_hash: str) -> int:

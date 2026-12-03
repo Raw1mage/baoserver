@@ -118,8 +118,8 @@ class PortalSchemaV2AndInviteTest(unittest.TestCase):
 
             db = PortalDatabase(db_path)
             try:
-                self.assertEqual(run_migrations(db), 5)
-                self.assertEqual(run_migrations(db), 5)
+                self.assertEqual(run_migrations(db), 6)
+                self.assertEqual(run_migrations(db), 6)
                 # Verify existing owner survived upgrade and Phase 2 columns/tables exist
                 owner = db.fetchone("SELECT user_id, host_quota_entitled FROM users WHERE user_id = 'u1'")
                 self.assertIsNotNone(owner)
@@ -698,6 +698,7 @@ class FailClosedQuotaGuardAndNluE2ETest(unittest.TestCase):
     def test_browser_plain_http_login_favicon_csrf_and_https_secure_cookies(self):
         with _ScratchDir() as tmp:
             cfg = _base_config(tmp, legacy_single_device=True)
+            cfg.portal.trusted_proxy_ips = ["127.0.0.1"]
             rt = PortalRuntime(cfg, master_key=secrets.token_bytes(32))
             owner = rt.auth.create_user("lan_owner", "LanOwner!123", role="owner", host_quota_entitled=True)
             rt.settings.ensure_device("000000000000001", owner_user_id=owner.user_id)

@@ -606,6 +606,65 @@ def _apply_v5_migration(db: PortalDatabase) -> None:
     )
 
 
+def _apply_v6_migration(db: PortalDatabase) -> None:
+    cols = _table_columns(db, "users")
+    if "ytlite_entitled" not in cols:
+        db.execute("ALTER TABLE users ADD COLUMN ytlite_entitled INTEGER NOT NULL DEFAULT 1")
+    db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS user_media_channels (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+            channel_id TEXT NOT NULL,
+            channel_handle TEXT NOT NULL DEFAULT '',
+            title TEXT NOT NULL,
+            alias TEXT NOT NULL DEFAULT '',
+            pinned INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            UNIQUE(user_id, channel_id)
+        )
+        """
+    )
+    db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_user_media_channels_uid ON user_media_channels(user_id, pinned DESC, created_at DESC)"
+    )
+    db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS user_media_topics (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+            topic_name TEXT NOT NULL,
+            query_text TEXT NOT NULL,
+            skip_live INTEGER NOT NULL DEFAULT 1,
+            min_duration_s INTEGER NOT NULL DEFAULT 0,
+            max_duration_s INTEGER NOT NULL DEFAULT 0,
+            pinned INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            UNIQUE(user_id, topic_name)
+        )
+        """
+    )
+    db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_user_media_topics_uid ON user_media_topics(user_id, pinned DESC, created_at DESC)"
+    )
+    db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS user_media_blocks (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+            block_type TEXT NOT NULL CHECK(block_type IN ('channel','keyword')),
+            pattern TEXT NOT NULL,
+            label TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            UNIQUE(user_id, block_type, pattern)
+        )
+        """
+    )
+    db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_user_media_blocks_uid ON user_media_blocks(user_id, created_at DESC)"
+    )
+
+
 def run_migrations(db: PortalDatabase) -> int:
     """Apply idempotent schema migrations and restrict DB file mode to 0640."""
     with db.transaction():
@@ -654,6 +713,13 @@ def run_migrations(db: PortalDatabase) -> int:
                 (5, utc_now_iso()),
             )
             cur_ver = 5
+        if cur_ver < 6:
+            _apply_v6_migration(db)
+            db.execute(
+                "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+                (6, utc_now_iso()),
+            )
+            cur_ver = 6
     if not db.is_memory and os.path.isfile(db.db_path):
         try:
             os.chmod(db.db_path, 0o640)

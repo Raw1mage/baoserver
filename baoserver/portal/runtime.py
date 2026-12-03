@@ -17,8 +17,10 @@ from baoserver.codec.kratos_opus import SAMPLE_RATE
 from baoserver.core.config import BaoConfig
 from baoserver.core.media_queue import MediaQueueManager
 from baoserver.portal.auth import AuthService
+from baoserver.portal.media_prefs import MediaPrefsStore
 from baoserver.portal.ytlite_admin import YtliteSettingsStore
 from baoserver.portal.ytlite_coordinator import YtliteRuntimeCoordinator
+from baoserver.providers.media.standalone import MediaRouterClient
 from baoserver.providers.media.ytlite import YtliteClient
 from baoserver.portal.crypto import (
     ByokCrypto,
@@ -117,7 +119,12 @@ class PortalRuntime:
     ) -> None:
         self.cfg = cfg
         self.db = PortalDatabase(db_path or cfg.portal.db_path)
-        self.auth = AuthService(self.db, log_fn=log_fn)
+        self.auth = AuthService(
+            self.db,
+            default_ytlite_entitled=getattr(cfg.portal, "default_ytlite_entitled", True),
+            log_fn=log_fn,
+        )
+        self.media_prefs = MediaPrefsStore(self.db, log_fn=log_fn)
         self.sessions = SessionStore(
             self.db,
             ttl_s=cfg.portal.session_ttl_s,
@@ -150,16 +157,7 @@ class PortalRuntime:
         self._lock = threading.Lock()
         self._sid_to_devid: dict[str, tuple[str, float]] = {}
         self._last_active_devid: str | None = None
-        eff_yt_client = ytlite_client or YtliteClient(
-            base_url=cfg.ytlite.base_url,
-            token_file=cfg.ytlite.token_file,
-            timeout_s=cfg.ytlite.timeout_s,
-            search_limit=cfg.ytlite.search_limit,
-            enabled=cfg.ytlite.enabled,
-            skip_live=cfg.ytlite.skip_live,
-            min_duration_s=cfg.ytlite.min_duration_s,
-            max_duration_s=cfg.ytlite.max_duration_s,
-        )
+        eff_yt_client = ytlite_client or MediaRouterClient.from_config(cfg.ytlite, log_fn=log_fn)
         eff_media_queue = media_queue or MediaQueueManager(
             ttl_s=float(cfg.ytlite.queue_ttl_s),
             max_devices=cfg.ytlite.max_queue_devices,
@@ -178,6 +176,8 @@ class PortalRuntime:
             client=eff_yt_client,
             media_queue=eff_media_queue,
             owner_lookup_fn=self.resolve_device_owner_info,
+            owner_context_fn=self.resolve_device_owner_media_context,
+            prefs_lookup_fn=self.get_owner_media_prefs,
             log_fn=log_fn,
         )
         self.ytlite_coordinator.apply_reload()
@@ -203,6 +203,53 @@ class PortalRuntime:
             bool(row["legacy_mode"]),
             str(row["owner_username"] or ""),
         )
+
+    def resolve_device_owner_media_context(self, device_id: str) -> dict[str, Any]:
+        """Return device ownership, disabled state, and ytlite_entitled status for fail-closed policy (A4)."""
+        dev = (device_id or "").strip()
+        empty = {
+            "devid": dev,
+            "found": False,
+            "legacy_mode": False,
+            "owner_user_id": "",
+            "owner_role": None,
+            "owner_username": "",
+            "owner_disabled_at": None,
+            "owner_ytlite_entitled": False,
+        }
+        if not dev:
+            return empty
+        row = self.db.fetchone(
+            """
+            SELECT d.legacy_mode,
+                   COALESCE(d.owner_user_id, '') AS owner_user_id,
+                   u.role AS owner_role,
+                   COALESCE(u.username, '') AS owner_username,
+                   u.disabled_at AS owner_disabled_at,
+                   COALESCE(u.ytlite_entitled, 1) AS owner_ytlite_entitled
+            FROM devices d
+            LEFT JOIN users u ON u.user_id = d.owner_user_id
+            WHERE d.devid = ?
+            """,
+            (dev,),
+        )
+        if row is None:
+            return empty
+        uid = str(row["owner_user_id"] or "")
+        return {
+            "devid": dev,
+            "found": True,
+            "legacy_mode": bool(row["legacy_mode"]),
+            "owner_user_id": uid,
+            "owner_role": str(row["owner_role"]) if row["owner_role"] else None,
+            "owner_username": str(row["owner_username"] or ""),
+            "owner_disabled_at": row["owner_disabled_at"],
+            "owner_ytlite_entitled": bool(int(row["owner_ytlite_entitled"])) if (uid and row["owner_role"]) else False,
+        }
+
+    def get_owner_media_prefs(self, user_id: str) -> dict[str, Any]:
+        """Return cached favorite channels, topics, and blocklist snapshot for owner user_id."""
+        return self.media_prefs.list_preferences(user_id)
 
     def resolve_ytlite_turn_policy(self, device_id: str, *, for_auto_next: bool = False) -> Any:
         return self.ytlite_coordinator.evaluate_device_policy(device_id, for_auto_next=for_auto_next)

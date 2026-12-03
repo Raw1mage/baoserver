@@ -7,6 +7,7 @@ from typing import Any, Callable, Mapping
 import urllib.parse
 
 from baoserver.portal.db import PortalForbiddenError, PortalNotFoundError, PortalValidationError
+from baoserver.portal.media_prefs import CHANNEL_ID_RX
 from baoserver.portal.sessions import SessionContext
 
 _YTLITE_QUEUE_CLEAR_RX = re.compile(r"^/api/portal/admin/ytlite/queues/([^/]+)/clear$")
@@ -40,16 +41,33 @@ def _render_ytlite_body_html() -> str:
         '<section class="card"><h2>連線、過濾與成員權限設定</h2>'
         '<form id="ytlite-config-form">'
         '<div class="grid-2">'
-        '<div class="field"><label for="yt-base-url">ytlite 上游位址 (base_url)</label>'
-        '<input id="yt-base-url" type="url" placeholder="http://192.168.50.41:1214" required></div>'
-        '<div class="field"><label for="yt-public-base-url">對音箱公開串流位址 (public_base_url)</label>'
-        '<input id="yt-public-base-url" type="url" placeholder="http://192.168.50.12" required></div>'
+        '<div class="field"><label for="yt-engine-mode">媒體引擎模式 (engine_mode)</label>'
+        '<select id="yt-engine-mode">'
+        '<option value="standalone">standalone · 本機純 Python 核心 (yt-dlp + deno + Atom RSS，預設)</option>'
+        '<option value="hybrid">hybrid · Standalone 優先，失敗備援 Invidious / CT 105</option>'
+        '<option value="external_ytlite">external_ytlite · 轉發至 CT 105 ytlite 服務</option>'
+        "</select></div>"
         '<div class="field"><label for="yt-member-access">成員存取權限 (member_access)</label>'
         '<select id="yt-member-access">'
         '<option value="owner_only">owner_only · 僅限管理員帳號裝置（預設嚴格隔離）</option>'
+        '<option value="unified_membership">unified_membership · 統一會員資格與帳號停用檢查</option>'
         '<option value="all_users">all_users · 允許所有已註冊家庭成員使用</option>'
         "</select></div>"
-        '<div class="field"><label for="yt-timeout-s">請求逾時秒數 (timeout_s, 2–30)</label>'
+        '<div class="field"><label for="yt-base-url">CT 105 ytlite 備援位址 (base_url)</label>'
+        '<input id="yt-base-url" type="url" placeholder="http://192.168.50.41:1214"></div>'
+        '<div class="field"><label for="yt-invidious-api-url">Invidious 備援 API 位址 (invidious_api_url，選填)</label>'
+        '<input id="yt-invidious-api-url" type="url" placeholder="http://192.168.50.41:3000"></div>'
+        '<div class="field"><label for="yt-public-base-url">對音箱公開串流位址 (public_base_url)</label>'
+        '<input id="yt-public-base-url" type="url" placeholder="http://192.168.50.12" required></div>'
+        '<div class="field"><label for="yt-deno-bin">Deno 執行檔路徑 (deno_bin)</label>'
+        '<input id="yt-deno-bin" type="text" placeholder="/usr/local/bin/deno"></div>'
+        '<div class="field"><label for="yt-ytdlp-cache-ttl-s">yt-dlp 解析快取 TTL (秒, 60–86400)</label>'
+        '<input id="yt-ytdlp-cache-ttl-s" type="number" min="60" max="86400"></div>'
+        '<div class="field"><label for="yt-rss-cache-ttl-s">Atom RSS 快取 TTL (秒, 30–86400)</label>'
+        '<input id="yt-rss-cache-ttl-s" type="number" min="30" max="86400"></div>'
+        '<div class="field"><label for="yt-rss-timeout-s">Atom RSS 請求逾時 (秒, 1–30)</label>'
+        '<input id="yt-rss-timeout-s" type="number" step="0.5" min="1" max="30"></div>'
+        '<div class="field"><label for="yt-timeout-s">串流請求逾時秒數 (timeout_s, 2–30)</label>'
         '<input id="yt-timeout-s" type="number" step="0.5" min="2" max="30"></div>'
         '<div class="field"><label for="yt-search-limit">搜尋上限筆數 (search_limit, 1–20)</label>'
         '<input id="yt-search-limit" type="number" min="1" max="20"></div>'
@@ -73,7 +91,7 @@ def _render_ytlite_body_html() -> str:
         "</div>"
         '<p id="ytlite-override-note" class="muted section-gap-sm"></p>'
         "</form></section>"
-        '<section class="card"><h2>Service Bearer Token 安全管理</h2>'
+        '<section class="card"><h2>Service Bearer Token 安全管理（hybrid / external_ytlite 備援用）</h2>'
         '<div id="yt-token-status-box" class="token-status-box"></div>'
         '<div class="toolbar section-gap-sm">'
         '<div class="field"><label for="yt-token-input">設定新 Portal 加密覆寫金鑰（AES-256-GCM 儲存，不回傳明文）</label>'
@@ -81,10 +99,12 @@ def _render_ytlite_body_html() -> str:
         '<button type="button" id="yt-token-save-btn" class="btn btn-primary">加密儲存金鑰</button>'
         '<button type="button" id="yt-token-revert-btn" class="btn">切回本機檔案模式</button>'
         "</div></section>"
-        '<section class="card"><h2>上游連線與串流探測</h2>'
+        '<section class="card"><h2>yt-dlp / Deno / Atom RSS 與串流即時探測</h2>'
         '<form id="ytlite-probe-form" class="toolbar">'
         '<div class="field"><label for="yt-probe-query">測試搜尋關鍵字</label>'
         '<input id="yt-probe-query" type="text" value="理財達人秀"></div>'
+        '<div class="field"><label for="yt-probe-rss-cid">測試頻道 RSS ID（選填 UC...）</label>'
+        '<input id="yt-probe-rss-cid" type="text" placeholder="選填 UC... 頻道 ID"></div>'
         '<label class="toggle-pill"><input id="yt-probe-check-stream" type="checkbox" checked><span>同時驗證 itag 140 HEAD 串流</span></label>'
         '<button type="submit" id="yt-probe-btn" class="btn btn-primary">執行即時探測</button>'
         "</form>"
@@ -186,7 +206,15 @@ def handle_ytlite_api(
         payload = parse_json_fn(body, headers, required=False)
         query = str(payload.get("query") or "理財達人秀")
         check_stream = bool(payload.get("check_stream", True))
-        res = coord.run_probe(actor_user_id=ctx.user_id, query=query, check_stream=check_stream)
+        rss_cid = str(payload.get("rss_channel_id") or "").strip()
+        if rss_cid and not CHANNEL_ID_RX.fullmatch(rss_cid):
+            raise PortalValidationError("PORTAL_INVALID_INPUT", "rss_channel_id must match UC[A-Za-z0-9_-]{22}")
+        res = coord.run_probe(
+            actor_user_id=ctx.user_id,
+            query=query,
+            check_stream=check_stream,
+            rss_channel_id=rss_cid,
+        )
         return json_resp_fn(200, {**res, "probe": res})
 
     if path in ("/api/portal/admin/ytlite/status", "/api/portal/admin/ytlite/queues") and method == "GET":

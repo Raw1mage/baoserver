@@ -38,8 +38,14 @@ function initYtlitePage({ apiJson, setBanner, confirmModal }) {
 
   function populateConfig(cfg, tokenStatus) {
     enabledEl.checked = Boolean(cfg.enabled);
+    document.getElementById("yt-engine-mode").value = cfg.engine_mode || "standalone";
     document.getElementById("yt-base-url").value = cfg.base_url || "";
+    document.getElementById("yt-invidious-api-url").value = cfg.invidious_api_url || "";
     document.getElementById("yt-public-base-url").value = cfg.public_base_url || "";
+    document.getElementById("yt-deno-bin").value = cfg.deno_bin ?? "/usr/local/bin/deno";
+    document.getElementById("yt-ytdlp-cache-ttl-s").value = String(cfg.ytdlp_cache_ttl_s ?? 600);
+    document.getElementById("yt-rss-cache-ttl-s").value = String(cfg.rss_cache_ttl_s ?? 300);
+    document.getElementById("yt-rss-timeout-s").value = String(cfg.rss_timeout_s ?? 8);
     document.getElementById("yt-member-access").value = cfg.member_access || "owner_only";
     document.getElementById("yt-timeout-s").value = String(cfg.timeout_s ?? 10);
     document.getElementById("yt-search-limit").value = String(cfg.search_limit ?? 5);
@@ -92,8 +98,13 @@ function initYtlitePage({ apiJson, setBanner, confirmModal }) {
   function renderHealthBanner(statusData) {
     clearEl(healthEl);
     const counters = statusData.counters || {};
+    const rh = statusData.runtime_health || {};
+    const tel = statusData.cache_telemetry || {};
     const cards = [
-      { label: "執行狀態", val: enabledEl.checked ? "運作中" : "已停用 (503)" },
+      { label: "執行狀態", val: enabledEl.checked ? `運作中 (${statusData.engine_mode || "standalone"})` : "已停用 (503)" },
+      { label: "yt-dlp / Deno", val: `${rh.yt_dlp_version || "?"} · ${rh.deno_ok ? `deno ${rh.deno_version || "OK"}` : "deno 缺失"}` },
+      { label: "CDN 快取 命中/未中/合併", val: `${tel.cache_hits ?? 0} / ${tel.cache_misses ?? 0} / ${tel.coalesced_waiters ?? 0}` },
+      { label: "Atom RSS 命中/請求", val: `${tel.rss_cache_hits ?? 0} / ${tel.rss_fetches ?? 0}` },
       { label: "作用中佇列 / Token", val: `${statusData.active_queues ?? 0} / ${statusData.active_tokens ?? 0}` },
       { label: "搜尋成功 / 失敗", val: `${counters.searches_ok ?? 0} / ${counters.searches_err ?? 0}` },
       { label: "串流成功 / 失敗", val: `${counters.streams_ok ?? 0} / ${counters.streams_err ?? 0}` },
@@ -173,10 +184,28 @@ function initYtlitePage({ apiJson, setBanner, confirmModal }) {
     const box = document.createElement("div");
     box.className = res.ok ? "status-banner ok" : "status-banner err";
     const summaryText = res.ok
-      ? `探測成功 · HTTP ${res.http_status} · ${res.latency_ms}ms · 過濾後 ${res.result_count} 筆`
-      : `探測失敗 · HTTP ${res.http_status} · ${res.error_code || "err"}: ${res.error_message || ""}`;
+      ? `探測成功 (${res.engine_mode || "standalone"}) · HTTP ${res.http_status} · ${res.latency_ms}ms · 過濾後 ${res.result_count} 筆`
+      : `探測失敗 (${res.engine_mode || "standalone"}) · HTTP ${res.http_status} · ${res.error_code || "err"}: ${res.error_message || ""}`;
     box.textContent = summaryText;
     probeResultEl.appendChild(box);
+
+    if (res.runtime_health) {
+      const rh = res.runtime_health;
+      const diagP = document.createElement("p");
+      diagP.className = "muted section-gap-sm";
+      diagP.textContent = `引擎診斷：yt-dlp=${rh.yt_dlp_version || "?"} · deno=${rh.deno_ok ? rh.deno_version : "missing"} (${rh.deno_bin || "-"})`;
+      probeResultEl.appendChild(diagP);
+    }
+
+    if (res.rss_probe) {
+      const rp = res.rss_probe;
+      const rssP = document.createElement("p");
+      rssP.className = "muted section-gap-sm";
+      rssP.textContent = rp.ok
+        ? `Atom RSS (${rp.channel_id}): ${rp.entry_count} 筆 · ${rp.latency_ms}ms`
+        : `Atom RSS 失敗 (${rp.channel_id}): ${rp.error_code || "error"} · ${rp.latency_ms}ms`;
+      probeResultEl.appendChild(rssP);
+    }
 
     if (res.stream_probe) {
       const sp = document.createElement("p");
@@ -228,8 +257,14 @@ function initYtlitePage({ apiJson, setBanner, confirmModal }) {
   function readFormPayload() {
     return {
       enabled: enabledEl.checked,
+      engine_mode: document.getElementById("yt-engine-mode").value,
       base_url: document.getElementById("yt-base-url").value.trim(),
+      invidious_api_url: document.getElementById("yt-invidious-api-url").value.trim(),
       public_base_url: document.getElementById("yt-public-base-url").value.trim(),
+      deno_bin: document.getElementById("yt-deno-bin").value.trim(),
+      ytdlp_cache_ttl_s: Number.parseInt(document.getElementById("yt-ytdlp-cache-ttl-s").value, 10),
+      rss_cache_ttl_s: Number.parseInt(document.getElementById("yt-rss-cache-ttl-s").value, 10),
+      rss_timeout_s: Number(document.getElementById("yt-rss-timeout-s").value),
       member_access: document.getElementById("yt-member-access").value,
       timeout_s: Number(document.getElementById("yt-timeout-s").value),
       search_limit: Number.parseInt(document.getElementById("yt-search-limit").value, 10),
@@ -325,10 +360,13 @@ function initYtlitePage({ apiJson, setBanner, confirmModal }) {
     setBanner(statusEl, "");
     try {
       const q = document.getElementById("yt-probe-query").value.trim() || "理財達人秀";
+      const rssCid = (document.getElementById("yt-probe-rss-cid") ? document.getElementById("yt-probe-rss-cid").value : "").trim();
       const checkStream = document.getElementById("yt-probe-check-stream").checked;
+      const probePayload = { query: q, check_stream: checkStream };
+      if (rssCid) probePayload.rss_channel_id = rssCid;
       const res = await apiJson("/api/portal/admin/ytlite/test", {
         method: "POST",
-        body: JSON.stringify({ query: q, check_stream: checkStream }),
+        body: JSON.stringify(probePayload),
       });
       renderProbeResult(res.probe || res);
       await refreshAll();

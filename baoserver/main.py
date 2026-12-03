@@ -36,7 +36,8 @@ from baoserver.edge import h2asr, h2tts, http1, mux, nlu, stubs  # noqa: F401 (r
 from baoserver.edge.http1 import JsonlLog, Response, json_resp, route
 from baoserver.ops.health import HealthTracker, serve_health
 from baoserver.portal.runtime import PortalRuntime
-from baoserver.portal.web_app import serve_portal
+from baoserver.portal.http_server import serve_portal
+from baoserver.providers.media.standalone import MediaRouterClient
 from baoserver.providers.media.ytlite import YtliteClient, YtliteError
 from baoserver.providers.speech import LocalSpeechBackend
 from baoserver.providers.tts import build_tts_provider
@@ -258,16 +259,7 @@ def start_server(cfg: BaoConfig):
     if not ytlite_public_base:
         ytlite_public_base = f"http://{cfg.media.host}:{role_ports['media']}" if cfg.listen.mode == "roles" else f"http://{cfg.media.host}"
     if cfg.ytlite.enabled or cfg.portal.enabled:
-        ytlite_client = YtliteClient(
-            base_url=cfg.ytlite.base_url,
-            token_file=cfg.ytlite.token_file,
-            timeout_s=cfg.ytlite.timeout_s,
-            search_limit=cfg.ytlite.search_limit,
-            enabled=cfg.ytlite.enabled,
-            skip_live=cfg.ytlite.skip_live,
-            min_duration_s=cfg.ytlite.min_duration_s,
-            max_duration_s=cfg.ytlite.max_duration_s,
-        )
+        ytlite_client = MediaRouterClient.from_config(cfg.ytlite)
         media_queue = MediaQueueManager(
             ttl_s=float(cfg.ytlite.queue_ttl_s),
             max_devices=cfg.ytlite.max_queue_devices,
@@ -354,6 +346,7 @@ def start_server(cfg: BaoConfig):
                 policy_fn=portal_runtime.resolve_llm_ytlite_policy,
                 search_telemetry_fn=portal_runtime.ytlite_coordinator.record_search,
                 denial_telemetry_fn=portal_runtime.ytlite_coordinator.record_denial,
+                log_fn=log.write,
             )
         h2tts.PORTAL = portal_runtime
         h2tts.POLICY_RESOLVER = portal_runtime.resolve_tts_overrides

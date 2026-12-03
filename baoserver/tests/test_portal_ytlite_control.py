@@ -165,6 +165,7 @@ def _setup_cfg(tmp: str, *, ytlite_enabled: bool = True, upstream_url: str = "ht
     cfg.portal.legacy_single_device = False
     cfg.portal.master_key_file = master_key_file
     cfg.ytlite.enabled = ytlite_enabled
+    cfg.ytlite.engine_mode = "external_ytlite"
     cfg.ytlite.base_url = upstream_url
     cfg.ytlite.public_base_url = "http://192.168.50.12"
     cfg.ytlite.token_file = tok_file
@@ -218,10 +219,10 @@ class PortalYtliteControlTest(unittest.TestCase):
 
             db = PortalDatabase(db_path)
             try:
-                self.assertEqual(run_migrations(db), 5)
-                self.assertEqual(run_migrations(db), 5)
+                self.assertEqual(run_migrations(db), 6)
+                self.assertEqual(run_migrations(db), 6)
                 vers = [r["version"] for r in db.fetchall("SELECT version FROM schema_migrations ORDER BY version")]
-                self.assertEqual(vers, [1, 2, 3, 4, 5])
+                self.assertEqual(vers, [1, 2, 3, 4, 5, 6])
                 tables = {r["name"] for r in db.fetchall("SELECT name FROM sqlite_master WHERE type = 'table'")}
                 self.assertIn("ytlite_settings", tables)
                 self.assertIn("ytlite_audit_log", tables)
@@ -600,7 +601,7 @@ class PortalYtliteControlTest(unittest.TestCase):
                     self.assertNotIn(unsafe, txt)
                 r_app = router.handle("GET", "/portal/static/app.js")
                 self.assertEqual(r_app.status, 200)
-                self.assertIn("ytlite.js?v=5", r_app.body.decode("utf-8"))
+                self.assertIn("ytlite.js?v=6", r_app.body.decode("utf-8"))
             finally:
                 rt.close()
 

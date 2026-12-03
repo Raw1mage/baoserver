@@ -273,7 +273,13 @@ class YtliteMediaIntegrationTest(unittest.TestCase):
             self.assertEqual(cfg.secret_files.get("ytlite.token_file"), tok)
 
             with open(toml_path, "w", encoding="utf-8") as f:
-                f.write('[ytlite]\nenabled = true\ntoken_file = ""\n')
+                f.write('[ytlite]\nenabled = true\nengine_mode = "standalone"\ntoken_file = ""\n')
+            standalone_cfg = load_config(toml_path, require_config=True)
+            self.assertTrue(standalone_cfg.ytlite.enabled)
+            self.assertEqual(standalone_cfg.ytlite.engine_mode, "standalone")
+
+            with open(toml_path, "w", encoding="utf-8") as f:
+                f.write('[ytlite]\nenabled = true\nengine_mode = "external_ytlite"\ntoken_file = ""\n')
             with self.assertRaises(ConfigError):
                 load_config(toml_path, require_config=True)
 

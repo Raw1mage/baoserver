@@ -27,7 +27,8 @@ YTLITE_TOKEN_SYSTEM_USER = "system"
 YTLITE_TOKEN_PROVIDER_ID = "ytlite_token"
 
 VALID_TOKEN_MODES: frozenset[str] = frozenset({"file", "portal_encrypted"})
-VALID_MEMBER_ACCESS: frozenset[str] = frozenset({"owner_only", "all_users"})
+VALID_ENGINE_MODES: frozenset[str] = frozenset({"standalone", "hybrid", "external_ytlite"})
+VALID_MEMBER_ACCESS: frozenset[str] = frozenset({"owner_only", "all_users", "unified_membership"})
 VALID_AUDIT_ACTIONS: frozenset[str] = frozenset(
     {
         "config_update",
@@ -42,8 +43,14 @@ VALID_AUDIT_ACTIONS: frozenset[str] = frozenset(
 
 OVERRIDABLE_FIELDS: tuple[str, ...] = (
     "enabled",
+    "engine_mode",
     "base_url",
+    "invidious_api_url",
     "public_base_url",
+    "deno_bin",
+    "ytdlp_cache_ttl_s",
+    "rss_cache_ttl_s",
+    "rss_timeout_s",
     "timeout_s",
     "search_limit",
     "queue_ttl_s",
@@ -167,13 +174,25 @@ class EffectiveYtliteConfig:
     probe_rate_limit_rpm: int
     max_queue_devices: int
     max_queue_tokens: int
+    engine_mode: str = "standalone"
+    invidious_api_url: str = ""
+    deno_bin: str = "/usr/local/bin/deno"
+    ytdlp_cache_ttl_s: int = 600
+    rss_cache_ttl_s: int = 300
+    rss_timeout_s: float = 8.0
     overridden_fields: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "enabled": self.enabled,
+            "engine_mode": self.engine_mode,
             "base_url": self.base_url,
+            "invidious_api_url": self.invidious_api_url,
             "public_base_url": self.public_base_url,
+            "deno_bin": self.deno_bin,
+            "ytdlp_cache_ttl_s": self.ytdlp_cache_ttl_s,
+            "rss_cache_ttl_s": self.rss_cache_ttl_s,
+            "rss_timeout_s": self.rss_timeout_s,
             "token_file": self.token_file,
             "token_mode": self.token_mode,
             "timeout_s": self.timeout_s,
@@ -193,6 +212,8 @@ class EffectiveYtliteConfig:
 
 
 _INT_BOUNDS: dict[str, tuple[int, int]] = {
+    "ytdlp_cache_ttl_s": (60, 86400),
+    "rss_cache_ttl_s": (30, 86400),
     "search_limit": (1, 20),
     "queue_ttl_s": (300, 86400),
     "min_duration_s": (0, 86400),
@@ -202,7 +223,18 @@ _INT_BOUNDS: dict[str, tuple[int, int]] = {
     "max_queue_tokens": (64, 16384),
 }
 _BOOL_FIELDS: frozenset[str] = frozenset({"enabled", "skip_live", "auto_next_enabled", "announce_track_title"})
-_URL_FIELDS: frozenset[str] = frozenset({"base_url", "public_base_url"})
+_URL_FIELDS: frozenset[str] = frozenset({"base_url", "public_base_url", "invidious_api_url"})
+
+
+def _validate_deno_bin(raw_path: Any) -> str:
+    if not isinstance(raw_path, str):
+        raise PortalValidationError("PORTAL_INVALID_INPUT", "deno_bin must be a string")
+    clean = raw_path.strip()
+    if len(clean) > 256 or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in clean):
+        raise PortalValidationError("PORTAL_INVALID_INPUT", "deno_bin contains invalid control characters or exceeds length limit")
+    if clean and not clean.startswith("/"):
+        raise PortalValidationError("PORTAL_INVALID_INPUT", "deno_bin must be an absolute path when set")
+    return clean
 
 
 def validate_ytlite_config(
@@ -221,8 +253,24 @@ def validate_ytlite_config(
     if unknown:
         raise PortalValidationError("PORTAL_INVALID_INPUT", f"unsupported ytlite config field(s): {', '.join(unknown)}")
 
+    if "engine_mode" in payload and payload["engine_mode"] is not None:
+        raw_mode = payload["engine_mode"]
+        if not isinstance(raw_mode, str):
+            raise PortalValidationError("PORTAL_INVALID_INPUT", "engine_mode must be a string")
+        clean_mode = raw_mode.strip().lower()
+        if clean_mode not in VALID_ENGINE_MODES:
+            raise PortalValidationError(
+                "PORTAL_INVALID_INPUT",
+                "engine_mode must be 'standalone', 'hybrid', or 'external_ytlite'",
+            )
+        merged["engine_mode"] = clean_mode
+    elif "engine_mode" in payload and payload["engine_mode"] is None:
+        merged.pop("engine_mode", None)
+
+    eff_mode = str(merged.get("engine_mode", getattr(baseline, "engine_mode", "standalone")) or "standalone").strip().lower()
+
     for key in OVERRIDABLE_FIELDS:
-        if key not in payload:
+        if key == "engine_mode" or key not in payload:
             continue
         val = payload[key]
         if val is None:
@@ -231,9 +279,18 @@ def validate_ytlite_config(
         if key in _BOOL_FIELDS:
             merged[key] = _require_bool(val, key)
         elif key in _URL_FIELDS:
-            merged[key] = validate_ytlite_url(val, field_name=key)
+            if key == "invidious_api_url" and isinstance(val, str) and not val.strip():
+                merged[key] = ""
+            elif key == "base_url" and isinstance(val, str) and not val.strip() and eff_mode != "external_ytlite":
+                merged[key] = ""
+            else:
+                merged[key] = validate_ytlite_url(val, field_name=key)
+        elif key == "deno_bin":
+            merged[key] = _validate_deno_bin(val)
         elif key == "timeout_s":
             merged[key] = _require_float_range(val, key, 2.0, 30.0)
+        elif key == "rss_timeout_s":
+            merged[key] = _require_float_range(val, key, 1.0, 30.0)
         elif key in _INT_BOUNDS:
             lo, hi = _INT_BOUNDS[key]
             merged[key] = _require_int_range(val, key, lo, hi)
@@ -242,8 +299,16 @@ def validate_ytlite_config(
                 raise PortalValidationError("PORTAL_INVALID_INPUT", "member_access must be a string")
             clean_ma = val.strip().lower()
             if clean_ma not in VALID_MEMBER_ACCESS:
-                raise PortalValidationError("PORTAL_INVALID_INPUT", "member_access must be 'owner_only' or 'all_users'")
+                raise PortalValidationError(
+                    "PORTAL_INVALID_INPUT",
+                    "member_access must be 'owner_only', 'all_users', or 'unified_membership'",
+                )
             merged[key] = clean_ma
+
+    if eff_mode == "external_ytlite":
+        eff_base = str(merged.get("base_url", baseline.base_url) or "").strip()
+        if not eff_base:
+            raise PortalValidationError("PORTAL_INVALID_INPUT", "base_url is required when engine_mode is external_ytlite")
 
     eff_min = int(merged.get("min_duration_s", baseline.min_duration_s))
     eff_max = int(merged.get("max_duration_s", baseline.max_duration_s))
@@ -258,10 +323,17 @@ def _build_effective(
     token_mode: str,
 ) -> EffectiveYtliteConfig:
     overridden = tuple(k for k in OVERRIDABLE_FIELDS if k in overrides)
+    raw_mode = str(overrides.get("engine_mode", getattr(baseline, "engine_mode", "standalone")) or "standalone").strip().lower()
     return EffectiveYtliteConfig(
         enabled=bool(overrides.get("enabled", baseline.enabled)),
+        engine_mode=raw_mode if raw_mode in VALID_ENGINE_MODES else "standalone",
         base_url=str(overrides.get("base_url", baseline.base_url)).strip().rstrip("/"),
+        invidious_api_url=str(overrides.get("invidious_api_url", getattr(baseline, "invidious_api_url", ""))).strip().rstrip("/"),
         public_base_url=str(overrides.get("public_base_url", baseline.public_base_url)).strip().rstrip("/"),
+        deno_bin=str(overrides.get("deno_bin", getattr(baseline, "deno_bin", "/usr/local/bin/deno"))).strip(),
+        ytdlp_cache_ttl_s=int(overrides.get("ytdlp_cache_ttl_s", getattr(baseline, "ytdlp_cache_ttl_s", 600))),
+        rss_cache_ttl_s=int(overrides.get("rss_cache_ttl_s", getattr(baseline, "rss_cache_ttl_s", 300))),
+        rss_timeout_s=float(overrides.get("rss_timeout_s", getattr(baseline, "rss_timeout_s", 8.0))),
         token_file=str(baseline.token_file or "").strip(),
         token_mode=token_mode if token_mode in VALID_TOKEN_MODES else "file",
         timeout_s=float(overrides.get("timeout_s", baseline.timeout_s)),
@@ -481,7 +553,7 @@ class YtliteSettingsStore:
                 token_mode = "portal_encrypted"
 
         eff_preview = _build_effective(self.baseline, new_overrides, token_mode)
-        if eff_preview.enabled and token_mode == "file" and (self.baseline.token_file or "").strip():
+        if eff_preview.enabled and eff_preview.engine_mode != "standalone" and token_mode == "file" and (self.baseline.token_file or "").strip():
             file_info = self._inspect_file_token()
             if file_info["file_exists"] and not file_info["file_mode_ok"]:
                 raise PortalValidationError(
@@ -528,6 +600,7 @@ class YtliteSettingsStore:
                     summary={
                         "changed_keys": changed_keys,
                         "enabled": eff_preview.enabled,
+                        "engine_mode": eff_preview.engine_mode,
                         "member_access": eff_preview.member_access,
                         "token_mode": token_mode,
                     },

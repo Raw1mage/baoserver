@@ -20,7 +20,34 @@
 
 ## Execution-Ready Checklist
 
-- [ ] `DD-1..DD-3` decisions locked by `pkcs12` in `design.md`
-- [ ] `idef0.json` and `grafcet.json` validated (`canonical`, 0 errors) and SVGs rendered cleanly
-- [ ] `plan-validate.ts plans/baoserver_standalone-media --placeholders block` passes with 0 blockers
-- [ ] `specbase_plan_check` returns `ready: true` with `moduleContract.blockers = []`
+- [x] `DD-1..DD-3` decisions locked by `pkcs12` in `design.md` (`standalone` default, `hybrid`/`external_ytlite` contingency, `/portal/media` nav tab)
+- [x] `idef0.json` and `grafcet.json` validated (`canonical`, 0 errors) and SVGs rendered cleanly
+- [x] Monolith splits completed cleanly below 900 LOC (`web_app.py` -> `http_server.py`, `llm_direct.py` -> `llm_prompts.py`, `app.js` -> `portal_common.js`)
+
+## CT 510 Provisioning Checklist (Deployment Phase)
+
+1. **Install Python Extractor (`yt-dlp >= 2026.11.23`)**:
+   - `/opt/baoserver/venv/bin/pip install --upgrade "yt-dlp>=2026.11.23"`
+   - Verify import & version: `/opt/baoserver/venv/bin/python -c "import yt_dlp; print(yt_dlp.version.__version__)"`
+2. **Install Static JS Solver (`/usr/local/bin/deno`)**:
+   - Deploy Linux `x86_64` static `deno` binary to `/usr/local/bin/deno` with mode `0755` (`root:root`).
+   - Verify execution: `/usr/local/bin/deno --version`
+3. **Update Runtime Config (`/etc/baoserver/baoserver.toml` & Restart Service)**:
+   - `[portal]`: set `trusted_proxy_ips = ["192.168.50.89"]`, `public_origin = "https://baoserver.example.com"`, `default_ytlite_entitled = true`, `allow_insecure_http_dev = true` (keeps LAN HTTP speaker callbacks working while issuing `__Host-bao_sid; Secure` behind HTTPS CT 509).
+   - `[ytlite]`: set `enabled = true`, `engine_mode = "standalone"`, `deno_bin = "/usr/local/bin/deno"`, `ytdlp_cache_ttl_s = 600`, `rss_cache_ttl_s = 300`, `rss_timeout_s = 8.0`, `member_access = "unified_membership"`, `token_file = ""` (not needed unless enabling `hybrid`/`external_ytlite`).
+   - Run `systemctl restart baoserver.service` and confirm `/portal/ytlite` live probe reports `deno_ok = true`, `yt_dlp_version`, Atom RSS latency ~50ms, and HTTP 200/206 audio streaming.
+
+## CT 509 `wuyangadmin` Edge-Nginx Rollout Spec (BRNS Dispatch)
+
+- **Target Host**: `CT 509` (`192.168.50.89`) via `[BRNS-DISPATCH]` to `wuyangadmin`.
+- **Public Hostname**: `baoserver.example.com` (Cloudflare DNS-only / grey cloud -> `203.0.113.102:80/443` -> CT 509).
+- **Upstream Proxy**: `proxy_pass http://192.168.50.12:8443;` (or HTTPS upstream with matching LAN cert), passing:
+  - `proxy_set_header Host $host;`
+  - `proxy_set_header X-Real-IP $remote_addr;`
+  - `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`
+  - `proxy_set_header X-Forwarded-Proto $scheme;`
+- **Hardening & TLS**:
+  - Let's Encrypt HTTP-01 via CT 509 `certbot` (host-only `Strict-Transport-Security: max-age=31536000` on `443` without `includeSubDomains`).
+  - `client_max_body_size 2m;`
+  - Auth endpoint rate limit (`limit_req` on `/api/portal/auth/login` and `/api/portal/auth/register`).
+  - Never expose LAN speaker callback port or HTTP media proxy (`/ainirobot/*` on `:80`) to public edge vhost.

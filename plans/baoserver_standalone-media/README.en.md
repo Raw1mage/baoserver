@@ -1,6 +1,6 @@
 ---
 slug: baoserver_standalone-media
-status: planned
+status: verified
 lang: en
 auto_generated: true
 derived_from: ["proposal.md", "design.md", "tasks.md", ".state.json", "idef0.json", "grafcet.json"]
@@ -16,13 +16,13 @@ _語言：[zh-hant](./) · **en**_
 
 ## Status
 
-**Planned** · 3 history entries · last advance 2026-12-03 (mode `promote` from designed)
+**Verified** · 5 history entries · last advance 2026-12-03 (mode `promote` from implementing)
 
 ## Source artifacts
 
 - [`proposal.md`](./proposal.md) — why this exists · modified 2026-12-03
 - [`design.md`](./design.md) — architecture & decisions · modified 2026-12-03
-- [`tasks.md`](./tasks.md) — checklist · 0/19 done (0%) · modified 2026-12-03
+- [`tasks.md`](./tasks.md) — checklist · 19/19 done (100%) · modified 2026-12-03
 - [`idef0.json`](./idef0.json) + [idef0.A0.svg](./idef0.A0.svg) — formal functional decomposition
 - [`grafcet.json`](./grafcet.json) + [grafcet.S2.svg](./grafcet.S2.svg), [grafcet.S3.svg](./grafcet.S3.svg), [grafcet.S4.svg](./grafcet.S4.svg), [grafcet.svg](./grafcet.svg) — formal runtime behavior
 - `.state.json` — lifecycle state machine
@@ -53,6 +53,8 @@ flowchart LR
 
 ## Recent activity
 
+- 2026-12-03: `promote` implementing → verified — Wave 1 and Wave 2 (A1..A5) implemented and verified: 154/154 unit tests, 24/24 TV vectors, 0 leaks, all splits < 900 LOC
+- 2026-12-03: `promote` planned → implementing — pkcs12 signed off DD-1..DD-3 Option A; starting Wave 1 (A1-A3)
 - 2026-12-03: `promote` designed → planned — Phased A1-A5 tasks (including web_app.py, llm_direct.py, app.js splits), open DD-1..DD-3, and CT 510/509 handoff contract authored
 - 2026-12-03: `promote` proposed → designed — IDEF0 A1-A5, GRAFCET G0/S2/S3/S4 SVGs, architecture, schema v6, range proxy, and RSS channel contracts authored
 - 2026-12-03: `new` (initial) → proposed — initial spec created via plan-init.ts
@@ -81,14 +83,16 @@ flowchart LR
 | A3 | 獨立純 Python 音訊核心 | leaf | `baoserver/main.py` | Wire MediaRouterClient into /ainirobot/yt/<token>.m4a Range/HEAD proxy without requiring CT 105 token_file in standalone mode. | `ytlite_media_proxy`, `main` |  |
 | A4 | 個人化語音點播與授權策略 | leaf | `baoserver/agent/ytlite_tool.py` | Resolve unified_membership policy, route matching favorite channel/topic hints to Atom RSS or expanded query, and strip blocked tracks pre-queue. | `YtliteTurnPolicy`, `resolve_turn_ytlite_policy`, `execute_play_audio_program` |  |
 | A4 | 個人化語音點播與授權策略 | leaf | `baoserver/agent/llm_direct.py` | Inject speaker owner's compact favorite channels and topic names into LLM tool/system prompt context. | `LlmDirectAgent`, `PLAY_AUDIO_PROGRAM_DECLARATION` |  |
+| A4 | 個人化語音點播與授權策略 | leaf | `baoserver/agent/llm_prompts.py` | Host shared LLM tool declarations, system prompt templates, Taipei clock fast-path, and parser helpers extracted from llm_direct.py. | `PLAY_AUDIO_PROGRAM_DECLARATION`, `DEFAULT_SYSTEM_PROMPT`, `extract_vertex_parts`, `decode_openai_tool_calls` |  |
 | A4 | 個人化語音點播與授權策略 | leaf | `baoserver/edge/nlu.py` | Enforce unified_membership policy during auto_next and next/prev queue navigation turns. | `dispatch_turn` |  |
 | A4 | 個人化語音點播與授權策略 | leaf | `baoserver/portal/runtime.py` | Expose speaker owner entitlement lookup and cached user media preference snapshots for turn policy hooks. | `PortalRuntime` |  |
 | A5 | 系統熱重載與即時診斷遙測 | leaf | `baoserver/portal/ytlite_admin.py` | Validate engine_mode, invidious_api_url, deno_bin, cache TTLs, and unified_membership layered TOML + SQLite overrides. | `EffectiveYtliteConfig`, `YtliteSettingsStore`, `validate_ytlite_config` |  |
 | A5 | 系統熱重載與即時診斷遙測 | leaf | `baoserver/portal/ytlite_coordinator.py` | Coordinate hot-reload switches, rate-limited standalone yt-dlp/deno/RSS probes, and fail-closed unified_membership policy evaluation. | `YtliteRuntimeCoordinator` |  |
 | A5 | 系統熱重載與即時診斷遙測 | leaf | `baoserver/portal/ytlite_routes.py` | Serve /portal/ytlite admin controls and diagnostics APIs strictly to owner accounts. | `handle_ytlite_page`, `handle_ytlite_api`, `require_owner` |  |
 | A5 | 系統熱重載與即時診斷遙測 | leaf | `baoserver/portal/static/ytlite.js` | Render engine_mode switcher, yt-dlp/deno binary health, RSS latency, and standalone cache probe UI via DOM APIs. | `initYtlitePage` |  |
-| A5 | 系統熱重載與即時診斷遙測 | leaf | `baoserver/portal/static/app.js` | Dispatch page modules including /portal/users and /portal/media in Portal SPA shell. | `apiJson`, `setBanner`, `confirmModal` |  |
+| A5 | 系統熱重載與即時診斷遙測 | leaf | `baoserver/portal/static/app.js` | Dispatch page modules including /portal/users and /portal/media in Portal SPA shell and host device settings. | `apiJson`, `setBanner`, `confirmModal` |  |
+| A5 | 系統熱重載與即時診斷遙測 | leaf | `baoserver/portal/static/portal_common.js` | Provide shared DOM, CSRF, fetch, modal, auth, dashboard, and history helpers extracted from app.js. | `BaoPortalCommon` |  |
 
 Source of truth: [`idef0.json`](./idef0.json) `modules[]` / `codeMap`.
 
-<!-- AUTO-GENERATED by plan-builder MCP plan_sync · 2026-12-03T17:29:01Z · do not edit this file. -->
+<!-- AUTO-GENERATED by plan-builder MCP plan_sync · 2026-12-03T18:02:54Z · do not edit this file. -->

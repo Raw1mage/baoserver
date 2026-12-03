@@ -43,20 +43,20 @@ flowchart LR
 
 ## Decisions
 
-### Open Design Decisions (For `pkcs12` Sign-Off Before Implementation)
+### Signed-Off Design Decisions (`DD-1..DD-3` Locked by `pkcs12`)
 
-- **DD-1: Default `engine_mode` on rollout**
-  - **Option A (Recommended)**: `"standalone"` — pure All-in-One `yt-dlp` + `deno` + Atom RSS inside `baoserver` with zero runtime dependency on CT 105 `ytlite`; operators can still switch to `"hybrid"` or `"external_ytlite"` live in `/portal/ytlite` without restart.
-  - **Option B**: `"hybrid"` — try `standalone` first and automatically fall back to configured CT 105 `external_ytlite` / `invidious_api_url` on extraction failure.
-  - **Option C**: `"external_ytlite"` — preserve CT 105 HTTP client as default and switch manually in UI after CT 510 validation.
+- **DD-1: Default `engine_mode` on rollout — LOCKED (Option A)**
+  - **Option A (Locked)**: `"standalone"` — pure All-in-One `yt-dlp` + `deno` + Atom RSS inside `baoserver` with zero runtime dependency on CT 105 `ytlite`; operators can still switch to `"hybrid"` or `"external_ytlite"` live in `/portal/ytlite` without restart.
+  - ~~Option B~~: `"hybrid"` fallback default (rejected as default; available live via UI).
+  - ~~Option C~~: `"external_ytlite"` default (rejected).
 
-- **DD-2: YouTube Anti-Bot / PO-Token Contingency**
-  - **Option A (Recommended)**: Ship `yt-dlp>=2026.11.23` + static `/usr/local/bin/deno` now, plus an optional `invidious_api_url` / `external_ytlite` fallback field in `/portal/ytlite` (zero extra daemon on CT 510, keeping memory well within 3 GiB).
-  - **Option B**: Bundle a `bgutil-ytdlp-pot-provider` sidecar service directly on CT 510 upfront.
+- **DD-2: YouTube Anti-Bot / PO-Token Contingency — LOCKED (Option A)**
+  - **Option A (Locked)**: Ship `yt-dlp>=2026.11.23` + static `/usr/local/bin/deno` now, plus an optional SSRF-checked `invidious_api_url` / `external_ytlite` fallback field in `/portal/ytlite` (zero extra daemon on CT 510, keeping memory well within 3 GiB).
+  - ~~Option B~~: Bundle a `bgutil-ytdlp-pot-provider` sidecar service directly on CT 510 upfront (rejected).
 
-- **DD-3: Per-User Media Preferences UI Placement**
-  - **Option A (Recommended)**: Dedicated topbar tab `媒體偏好` (`/portal/media`) visible to entitled authenticated users (`owner` and `member`), cleanly separating device/LLM/TTS settings from YouTube channels, topics, and blocklists.
-  - **Option B**: Embed as an expandable subsection inside `/portal/settings`.
+- **DD-3: Per-User Media Preferences UI Placement — LOCKED (Option A)**
+  - **Option A (Locked)**: Dedicated topbar tab `媒體偏好` (`/portal/media`) visible to entitled authenticated users (`owner` and `member`), cleanly separating device/LLM/TTS settings from YouTube channels, topics, and blocklists.
+  - ~~Option B~~: Embed inside `/portal/settings` (rejected).
 
 ### Locked Architectural Decisions
 
