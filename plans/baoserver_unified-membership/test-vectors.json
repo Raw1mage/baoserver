@@ -1,0 +1,153 @@
+[
+  {
+    "id": "TV-1",
+    "description": "Untrusted TCP peer spoofing X-Forwarded-Proto and X-Forwarded-For is ignored completely",
+    "input": {
+      "remote_ip": "192.168.50.55",
+      "trusted_proxy_ips": ["192.168.50.89"],
+      "headers": {"X-Forwarded-Proto": "https", "X-Forwarded-For": "1.2.3.4"}
+    },
+    "expected": {
+      "trusted_proxy": false,
+      "is_https": false,
+      "client_ip": "192.168.50.55"
+    }
+  },
+  {
+    "id": "TV-2",
+    "description": "CT 509 trusted proxy resolves rightmost non-trusted XFF hop and enforces Host-Only __Host- Secure cookies (zero Domain attr)",
+    "input": {
+      "remote_ip": "192.168.50.89",
+      "trusted_proxy_ips": ["192.168.50.89"],
+      "headers": {"X-Forwarded-Proto": "https", "X-Forwarded-For": "9.9.9.9, 203.0.113.10", "Host": "baoserver.example.com"}
+    },
+    "expected": {
+      "trusted_proxy": true,
+      "is_https": true,
+      "client_ip": "203.0.113.10",
+      "cookie_name": "__Host-bao_sid",
+      "cookie_has_domain_attr": false,
+      "cookie_has_secure_attr": true
+    }
+  },
+  {
+    "id": "TV-3",
+    "description": "Schema v5 -> v6 migration preserves all existing users, devices, turn_history, and ytlite_settings rows while initializing users.ytlite_entitled and OAuth tables",
+    "input": {
+      "starting_schema_version": 5,
+      "existing_users": 1,
+      "existing_devices": 1,
+      "existing_turns": 23
+    },
+    "expected": {
+      "schema_versions": [1, 2, 3, 4, 5, 6],
+      "tables_present": ["oauth_clients", "oauth_auth_codes", "idp_signing_keys"],
+      "preserved_rows_intact": true,
+      "ytlite_entitled_column_exists": true
+    }
+  },
+  {
+    "id": "TV-4",
+    "description": "Owner-only /portal/users RBAC blocks member (403) and prevents disabling last active owner (409); disabling user revokes active sessions",
+    "input": {
+      "actor_role": "member",
+      "last_owner_disable_attempt": true,
+      "disable_target_member": true
+    },
+    "expected": {
+      "member_http_status": 403,
+      "member_error_code": "PORTAL_OWNER_REQUIRED",
+      "last_owner_http_status": 409,
+      "last_owner_error_code": "PORTAL_LAST_OWNER_PROTECTED",
+      "member_sessions_revoked": true
+    }
+  },
+  {
+    "id": "TV-5",
+    "description": "D-13 QuotaGuard remains isolated: member with ytlite_entitled=1 and host_quota_entitled=0 cannot invoke host cmsgw LLM/TTS",
+    "input": {
+      "role": "member",
+      "ytlite_entitled": true,
+      "host_quota_entitled": false,
+      "byok_credentials": []
+    },
+    "expected": {
+      "oauth_ytlite_permitted": true,
+      "host_llm_quota_error": "QUOTA_BYOK_REQUIRED"
+    }
+  },
+  {
+    "id": "TV-6",
+    "description": "Ed25519 JWKS publishes public OKP keys without private material and supports rotation grace keys",
+    "input": {
+      "endpoint": "GET /.well-known/jwks.json",
+      "rotated_with_previous_grace": true
+    },
+    "expected": {
+      "http_status": 200,
+      "keys_count": 2,
+      "all_kty_okp_crv_ed25519": true,
+      "private_d_present": false
+    }
+  },
+  {
+    "id": "TV-7",
+    "description": "OAuth2 Auth Code + S256 PKCE full round-trip issues valid EdDSA id_token with sub=user_id, rejects replay and bad code_verifier",
+    "input": {
+      "client_id": "ytlite-web",
+      "redirect_uri": "https://ytlite.example.com/auth/baoserver/callback",
+      "code_challenge_method": "S256"
+    },
+    "expected": {
+      "first_token_exchange_http": 200,
+      "id_token_verified_with_jwks": true,
+      "sub_equals_user_id": true,
+      "replay_http_status": 400,
+      "replay_error_code": "OAUTH_INVALID_GRANT",
+      "bad_verifier_http_status": 400
+    }
+  },
+  {
+    "id": "TV-8",
+    "description": "Unregistered redirect_uri, missing PKCE, or unentitled user (ytlite_entitled=0) is rejected fail-closed at /oauth/authorize",
+    "input": {
+      "cases": ["evil_redirect_uri", "missing_code_challenge", "member_ytlite_entitled_0"]
+    },
+    "expected": {
+      "evil_redirect_http": 400,
+      "missing_pkce_error": "OAUTH_INVALID_REQUEST",
+      "unentitled_access_denied": true,
+      "auth_code_issued": false
+    }
+  },
+  {
+    "id": "TV-9",
+    "description": "Voice turn under member_access='unified_membership' enforces owner.ytlite_entitled and propagates signed X-Bao-User-Token header to CT 105",
+    "input": {
+      "member_access": "unified_membership",
+      "entitled_member_devid": "dev-ent-1",
+      "unentitled_member_devid": "dev-no-1"
+    },
+    "expected": {
+      "entitled_permitted": true,
+      "x_bao_user_token_attached": true,
+      "x_bao_user_token_exp_le_60s": true,
+      "unentitled_permitted": false,
+      "unentitled_upstream_calls": 0
+    }
+  },
+  {
+    "id": "TV-10",
+    "description": "Open redirect protection on /portal/login?next= rejects external URLs while permitting local /oauth/authorize continuation",
+    "input": {
+      "malicious_next": "https://evil.example/phish",
+      "protocol_relative_next": "//evil.example/phish",
+      "valid_oauth_next": "/oauth/authorize?client_id=ytlite-web&response_type=code"
+    },
+    "expected": {
+      "malicious_sanitized_to": "/portal/",
+      "protocol_relative_sanitized_to": "/portal/",
+      "valid_oauth_preserved": true
+    }
+  }
+]

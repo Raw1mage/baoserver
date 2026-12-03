@@ -1,0 +1,209 @@
+[
+  {
+    "StepNumber": 0,
+    "ModuleRef": "A1",
+    "StepType": "initial",
+    "StepAction": "Unified Ingress & Identity Plane Idle",
+    "LinkInputType": [],
+    "LinkInputNumber": [],
+    "LinkOutputNumber": [1, 2],
+    "LinkOutputType": "divergence_or",
+    "Condition": [
+      "HTTP request to Portal (/portal/*, /oauth/*, /.well-known/*, /api/portal/*)",
+      "NOT Portal HTTP request (voice turn or ytlite media search)"
+    ],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 1,
+    "ModuleRef": "A4",
+    "StepType": "sub_grafcet",
+    "StepAction": "Process Ingress, User Entitlements & OAuth2/PKCE SSO",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [0],
+    "LinkOutputNumber": [3],
+    "LinkOutputType": "track",
+    "Condition": ["Portal or OAuth2 transaction finished"],
+    "SubGrafcet": [
+      {
+        "StepNumber": 10,
+        "ModuleRef": "A1",
+        "StepType": "initial",
+        "StepAction": "Resolve Trusted Proxy IP, HTTPS Proto & Rate Limits",
+        "LinkInputType": [],
+        "LinkInputNumber": [],
+        "LinkOutputNumber": [11, 12],
+        "LinkOutputType": "divergence_or",
+        "Condition": [
+          "Public discovery/token OR authenticated __Host- session valid",
+          "NOT authenticated for protected page/API/authorize"
+        ],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 11,
+        "ModuleRef": "A4",
+        "StepType": "sub_grafcet",
+        "StepAction": "Execute OAuth2/PKCE SSO OR Owner User Admin Action",
+        "LinkInputType": ["track"],
+        "LinkInputNumber": [10],
+        "LinkOutputNumber": [13],
+        "LinkOutputType": "track",
+        "Condition": ["Sub-dispatch completed"],
+        "SubGrafcet": [
+          {
+            "StepNumber": 110,
+            "ModuleRef": "A4",
+            "StepType": "initial",
+            "StepAction": "Classify Authenticated Flow",
+            "LinkInputType": [],
+            "LinkInputNumber": [],
+            "LinkOutputNumber": [111, 112],
+            "LinkOutputType": "divergence_or",
+            "Condition": [
+              "OAuth2 /oauth/* or /.well-known/* request",
+              "NOT OAuth2 (/portal/users or /api/portal/admin/users/*)"
+            ],
+            "SubGrafcet": []
+          },
+          {
+            "StepNumber": 111,
+            "ModuleRef": "A3",
+            "StepType": "normal",
+            "StepAction": "Issue/Consume PKCE Code, Verify S256 & Sign Ed25519 JWT",
+            "LinkInputType": ["track"],
+            "LinkInputNumber": [110],
+            "LinkOutputNumber": [113],
+            "LinkOutputType": "track",
+            "Condition": ["OAuth2/OIDC response prepared"],
+            "SubGrafcet": []
+          },
+          {
+            "StepNumber": 112,
+            "ModuleRef": "A2",
+            "StepType": "normal",
+            "StepAction": "Verify Owner RBAC + CSRF, Update ytlite_entitled & Revoke Disabled",
+            "LinkInputType": ["track"],
+            "LinkInputNumber": [110],
+            "LinkOutputNumber": [113],
+            "LinkOutputType": "track",
+            "Condition": ["User entitlement response prepared"],
+            "SubGrafcet": []
+          },
+          {
+            "StepNumber": 113,
+            "ModuleRef": "A4",
+            "StepType": "normal",
+            "StepAction": "OAuth / User Admin Dispatch Settled",
+            "LinkInputType": ["convergence_or", "convergence_or"],
+            "LinkInputNumber": [111, 112],
+            "LinkOutputNumber": [],
+            "LinkOutputType": "track",
+            "Condition": [],
+            "SubGrafcet": []
+          }
+        ]
+      },
+      {
+        "StepNumber": 12,
+        "ModuleRef": "A1",
+        "StepType": "normal",
+        "StepAction": "Redirect to /portal/login?next=... OR Reject 401/403/429",
+        "LinkInputType": ["track"],
+        "LinkInputNumber": [10],
+        "LinkOutputNumber": [13],
+        "LinkOutputType": "track",
+        "Condition": ["=1"],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 13,
+        "ModuleRef": "A1",
+        "StepType": "normal",
+        "StepAction": "HTTP Identity Flow Settled",
+        "LinkInputType": ["convergence_or", "convergence_or"],
+        "LinkInputNumber": [11, 12],
+        "LinkOutputNumber": [],
+        "LinkOutputType": "track",
+        "Condition": [],
+        "SubGrafcet": []
+      }
+    ]
+  },
+  {
+    "StepNumber": 2,
+    "ModuleRef": "A5",
+    "StepType": "sub_grafcet",
+    "StepAction": "Enforce Unified Voice Entitlement & User-Token Propagation",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [0],
+    "LinkOutputNumber": [3],
+    "LinkOutputType": "track",
+    "Condition": ["Voice media entitlement check finished"],
+    "SubGrafcet": [
+      {
+        "StepNumber": 20,
+        "ModuleRef": "A5",
+        "StepType": "initial",
+        "StepAction": "Resolve Device Owner Entitlement & Policy Mode",
+        "LinkInputType": [],
+        "LinkInputNumber": [],
+        "LinkOutputNumber": [21, 22],
+        "LinkOutputType": "divergence_or",
+        "Condition": [
+          "enabled AND owner active AND passes owner_only/all_users/unified_membership",
+          "NOT enabled OR owner disabled/unentitled"
+        ],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 21,
+        "ModuleRef": "A3",
+        "StepType": "normal",
+        "StepAction": "Mint Short-Lived X-Bao-User-Token & Execute CT 105 Audio Call",
+        "LinkInputType": ["track"],
+        "LinkInputNumber": [20],
+        "LinkOutputNumber": [23],
+        "LinkOutputType": "track",
+        "Condition": ["Media search/playback handled"],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 22,
+        "ModuleRef": "A5",
+        "StepType": "normal",
+        "StepAction": "Fail Closed: Withhold Tool & Speak Entitlement Refusal",
+        "LinkInputType": ["track"],
+        "LinkInputNumber": [20],
+        "LinkOutputNumber": [23],
+        "LinkOutputType": "track",
+        "Condition": ["=1"],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 23,
+        "ModuleRef": "A5",
+        "StepType": "normal",
+        "StepAction": "Voice Entitlement Flow Settled",
+        "LinkInputType": ["convergence_or", "convergence_or"],
+        "LinkInputNumber": [21, 22],
+        "LinkOutputNumber": [],
+        "LinkOutputType": "track",
+        "Condition": [],
+        "SubGrafcet": []
+      }
+    ]
+  },
+  {
+    "StepNumber": 3,
+    "ModuleRef": "A1",
+    "StepType": "normal",
+    "StepAction": "Emit Audit/Metrics & Finalize Response",
+    "LinkInputType": ["convergence_or", "convergence_or"],
+    "LinkInputNumber": [1, 2],
+    "LinkOutputNumber": [],
+    "LinkOutputType": "track",
+    "Condition": [],
+    "SubGrafcet": []
+  }
+]

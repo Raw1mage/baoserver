@@ -1,0 +1,92 @@
+{
+  "schemas": [
+    {
+      "name": "users (v6 extension)",
+      "kind": "table",
+      "notes": "SQLite schema v6 extension adding unified ytlite entitlement to portal.db users table (users.user_id UUIDv4 acts as immutable OIDC sub).",
+      "fields": [
+        {"name": "user_id", "type": "TEXT PRIMARY KEY", "notes": "Immutable UUIDv4 OIDC 'sub' claim across baoserver & ytlite"},
+        {"name": "username", "type": "TEXT UNIQUE NOT NULL", "notes": "Normalized lowercase portal login name"},
+        {"name": "role", "type": "TEXT NOT NULL DEFAULT 'owner'", "notes": "'owner' | 'member'"},
+        {"name": "host_quota_entitled", "type": "INTEGER NOT NULL DEFAULT 0", "notes": "D-13 BYOK LLM/TTS isolation flag (independent from ytlite_entitled)"},
+        {"name": "ytlite_entitled", "type": "INTEGER NOT NULL DEFAULT 1", "notes": "NEW v6: controls unified ytlite SSO + unified_membership voice media playback"},
+        {"name": "created_at", "type": "TEXT NOT NULL", "notes": "UTC ISO-8601 Z timestamp"},
+        {"name": "disabled_at", "type": "TEXT NULL", "notes": "Non-null disables login, revokes sessions, and blocks OAuth/voice media"}
+      ]
+    },
+    {
+      "name": "oauth_clients",
+      "kind": "table",
+      "notes": "SQLite schema v6 confidential OAuth2/OIDC Relying Party registry (e.g., ytlite.example.com + cms.example.org/ytlite/).",
+      "fields": [
+        {"name": "client_id", "type": "TEXT PRIMARY KEY", "notes": "Stable RP identifier (e.g. 'ytlite-web')"},
+        {"name": "client_name", "type": "TEXT NOT NULL", "notes": "Human display name"},
+        {"name": "client_secret_hash", "type": "TEXT NOT NULL", "notes": "Salted PBKDF2/HMAC or SHA-256 hash of confidential RP secret (never plaintext)"},
+        {"name": "redirect_uris_json", "type": "TEXT NOT NULL", "notes": "JSON array of exact allowed HTTPS callback URLs"},
+        {"name": "first_party", "type": "INTEGER NOT NULL DEFAULT 1", "notes": "1 skips interactive consent prompt for owner-trusted RPs"},
+        {"name": "allowed_scopes_json", "type": "TEXT NOT NULL DEFAULT '[\"openid\",\"profile\",\"ytlite\"]'", "notes": "JSON list of granted scopes"},
+        {"name": "enabled", "type": "INTEGER NOT NULL DEFAULT 1", "notes": "1 active | 0 suspended"},
+        {"name": "created_at", "type": "TEXT NOT NULL", "notes": "UTC ISO-8601 Z timestamp"}
+      ]
+    },
+    {
+      "name": "oauth_auth_codes",
+      "kind": "table",
+      "notes": "SQLite schema v6 short-lived single-use OAuth2 Authorization Code + S256 PKCE records.",
+      "fields": [
+        {"name": "code_hash", "type": "TEXT PRIMARY KEY", "notes": "SHA-256 hex digest of random 256-bit authorization code"},
+        {"name": "client_id", "type": "TEXT NOT NULL REFERENCES oauth_clients(client_id) ON DELETE CASCADE", "notes": "Target client_id"},
+        {"name": "user_id", "type": "TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE", "notes": "Authenticated subject"},
+        {"name": "redirect_uri", "type": "TEXT NOT NULL", "notes": "Exact redirect_uri bound at /oauth/authorize"},
+        {"name": "scope", "type": "TEXT NOT NULL", "notes": "Granted space-separated scopes"},
+        {"name": "nonce", "type": "TEXT NOT NULL DEFAULT ''", "notes": "Optional OIDC nonce bound into id_token"},
+        {"name": "code_challenge", "type": "TEXT NOT NULL", "notes": "Base64URL SHA-256 PKCE code challenge (mandatory)"},
+        {"name": "code_challenge_method", "type": "TEXT NOT NULL DEFAULT 'S256'", "notes": "Always 'S256'"},
+        {"name": "expires_at", "type": "TEXT NOT NULL", "notes": "60s TTL UTC ISO-8601 Z"},
+        {"name": "consumed_at", "type": "TEXT NULL", "notes": "Atomically stamped at /oauth/token; prevents code replay"},
+        {"name": "created_at", "type": "TEXT NOT NULL", "notes": "UTC ISO-8601 Z"}
+      ]
+    },
+    {
+      "name": "idp_signing_keys",
+      "kind": "table",
+      "notes": "SQLite schema v6 public Ed25519 JWK registry tracking active + verification grace keys (private key lives ONLY in 0600/0640 PEM file).",
+      "fields": [
+        {"name": "kid", "type": "TEXT PRIMARY KEY", "notes": "URL-safe JWK key ID thumbprint"},
+        {"name": "alg", "type": "TEXT NOT NULL DEFAULT 'EdDSA'", "notes": "Signature algorithm ('EdDSA')"},
+        {"name": "public_jwk_json", "type": "TEXT NOT NULL", "notes": "Serialized RFC 8037 OKP Ed25519 public JWK JSON"},
+        {"name": "status", "type": "TEXT NOT NULL DEFAULT 'active'", "notes": "'active' | 'verify_only' | 'retired'"},
+        {"name": "created_at", "type": "TEXT NOT NULL", "notes": "UTC ISO-8601 Z"},
+        {"name": "expires_at", "type": "TEXT NULL", "notes": "Optional rotation grace expiry"}
+      ]
+    },
+    {
+      "name": "ClientOriginInfo",
+      "kind": "dto",
+      "notes": "Resolved request origin & client IP from proxy.py, ignoring X-Forwarded-* headers when TCP peer is outside trusted_proxy_ips.",
+      "fields": [
+        {"name": "client_ip", "type": "string", "notes": "Trusted X-Real-IP / rightmost non-trusted XFF hop, else TCP remote_ip"},
+        {"name": "is_https", "type": "boolean", "notes": "True if direct TLS OR trusted proxy sent X-Forwarded-Proto: https"},
+        {"name": "trusted_proxy", "type": "boolean", "notes": "True iff TCP remote_ip matched portal.trusted_proxy_ips"},
+        {"name": "effective_origin", "type": "string", "notes": "Canonical scheme+host origin (preferring configured public_origin over HTTPS)"}
+      ]
+    },
+    {
+      "name": "BaoIdTokenClaims",
+      "kind": "dto",
+      "notes": "Ed25519 signed OIDC ID Token & X-Bao-User-Token claims issued by baoserver.",
+      "fields": [
+        {"name": "iss", "type": "string", "notes": "https://baoserver.example.com"},
+        {"name": "sub", "type": "string", "notes": "Immutable portal.db users.user_id UUIDv4"},
+        {"name": "aud", "type": "string", "notes": "RP client_id ('ytlite-web') or 'ytlite-audio-api'"},
+        {"name": "exp", "type": "integer", "notes": "Unix timestamp (ID token <= 300s, X-Bao-User-Token <= 60s)"},
+        {"name": "iat", "type": "integer", "notes": "Issued-at Unix timestamp"},
+        {"name": "nonce", "type": "string", "notes": "OIDC nonce (if provided)"},
+        {"name": "username", "type": "string", "notes": "Human display handle"},
+        {"name": "role", "type": "string", "notes": "'owner' | 'member'"},
+        {"name": "ytlite_entitled", "type": "boolean", "notes": "Unified ytlite feature & SSO entitlement"},
+        {"name": "devid", "type": "string|null", "notes": "Present on X-Bao-User-Token voice turn forwarding"}
+      ]
+    }
+  ]
+}

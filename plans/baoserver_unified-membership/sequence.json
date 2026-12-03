@@ -1,0 +1,37 @@
+[
+  {
+    "title": "Public Browser Ingress & Dual-Mode Session Login (CT 509 -> CT 510)",
+    "participants": ["Browser (iOS 12 Safari PWA)", "CT 509 edge-nginx (192.168.50.89)", "PortalRouter & proxy.py (A1)", "SessionStore & sessions.py"],
+    "messages": [
+      {"from": "Browser (iOS 12 Safari PWA)", "to": "CT 509 edge-nginx (192.168.50.89)", "label": "GET https://baoserver.example.com/portal/login (TLS 1.2/1.3)"},
+      {"from": "CT 509 edge-nginx (192.168.50.89)", "to": "PortalRouter & proxy.py (A1)", "label": "Proxy HTTP -> 192.168.50.12:8443 + X-Real-IP + X-Forwarded-Proto: https"},
+      {"from": "PortalRouter & proxy.py (A1)", "to": "SessionStore & sessions.py", "label": "Verify peer 192.168.50.89 in trusted_proxy_ips -> is_https=True, Host-Only __Host-bao_pre_csrf"},
+      {"from": "Browser (iOS 12 Safari PWA)", "to": "PortalRouter & proxy.py (A1)", "label": "POST /api/portal/auth/login (via CT 509) with X-CSRF-Token & ?next=/oauth/authorize..."},
+      {"from": "PortalRouter & proxy.py (A1)", "to": "Browser (iOS 12 Safari PWA)", "label": "200 OK + Set-Cookie: __Host-bao_sid=...; Path=/; HttpOnly; SameSite=Lax; Secure (NO Domain)"}
+    ]
+  },
+  {
+    "title": "OAuth2 Auth Code + S256 PKCE SSO Flow (baoserver IdP <-> CT 105 ytlite RP)",
+    "participants": ["Browser", "ytlite RP (ytlite.example.com / cms.example.org)", "baoserver oauth_routes (A4)", "idp_crypto.py (A3)"],
+    "messages": [
+      {"from": "Browser", "to": "ytlite RP (ytlite.example.com / cms.example.org)", "label": "Click Sign In -> RP builds PKCE (code_verifier, code_challenge=S256, state, nonce)"},
+      {"from": "ytlite RP (ytlite.example.com / cms.example.org)", "to": "Browser", "label": "302 -> https://baoserver.example.com/oauth/authorize?client_id=ytlite-web&code_challenge=..."},
+      {"from": "Browser", "to": "baoserver oauth_routes (A4)", "label": "GET /oauth/authorize (__Host-bao_sid checked; role/ytlite_entitled=true)"},
+      {"from": "baoserver oauth_routes (A4)", "to": "Browser", "label": "302 -> redirect_uri?code=<one-time>&state=<state>"},
+      {"from": "Browser", "to": "ytlite RP (ytlite.example.com / cms.example.org)", "label": "GET /auth/baoserver/callback?code=...&state=..."},
+      {"from": "ytlite RP (ytlite.example.com / cms.example.org)", "to": "baoserver oauth_routes (A4)", "label": "LAN Back-Channel POST http://192.168.50.12:8443/oauth/token (code + code_verifier + client_secret)"},
+      {"from": "baoserver oauth_routes (A4)", "to": "idp_crypto.py (A3)", "label": "Atomic consume oauth_auth_codes -> Sign Ed25519 ID Token (sub=user_id, role, ytlite_entitled)"},
+      {"from": "ytlite RP (ytlite.example.com / cms.example.org)", "to": "Browser", "label": "Verify JWT via LAN /.well-known/jwks.json -> open users/{sub}_*.json (anonymous Invidious ready)"}
+    ]
+  },
+  {
+    "title": "Owner Entitlement Governance & Unified Voice Token Propagation",
+    "participants": ["Owner Browser", "users_routes (A2)", "YtliteRuntimeCoordinator (A5)", "CT 105 /api/audio/*"],
+    "messages": [
+      {"from": "Owner Browser", "to": "users_routes (A2)", "label": "PATCH /api/portal/admin/users/{user_id} {ytlite_entitled: true/false} (CSRF + owner RBAC)"},
+      {"from": "users_routes (A2)", "to": "Owner Browser", "label": "200 OK (if disabled_at set -> revoke sessions + delete pending auth_codes)"},
+      {"from": "YtliteRuntimeCoordinator (A5)", "to": "users_routes (A2)", "label": "Resolve owner.ytlite_entitled & disabled_at for devid under member_access='unified_membership'"},
+      {"from": "YtliteRuntimeCoordinator (A5)", "to": "CT 105 /api/audio/*", "label": "GET /api/audio/search (Authorization: Bearer <svc> + X-Bao-User-Token: <60s EdDSA JWT>)"}
+    ]
+  }
+]

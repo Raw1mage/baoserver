@@ -1,0 +1,303 @@
+{
+  "diagram_title": "baoserver Public Ingress & Unified SSO with ytlite",
+  "node_reference": "A0",
+  "activities": [
+    {
+      "id": "A1",
+      "title": "Enforce Trusted Proxy & Public Ingress",
+      "description": "Resolve real client IP (X-Real-IP / rightmost untrusted XFF hop) and X-Forwarded-Proto exclusively when TCP peer matches trusted_proxy_ips (192.168.50.89), enforce Secure/__Host- cookies over HTTPS, support dual-mode public HTTPS + LAN HTTP access, and apply auth/OAuth rate limits.",
+      "decomposition": null,
+      "modules": [
+        {
+          "path": "baoserver/core/config.py",
+          "responsibility": "Extend PortalConfig with trusted_proxy_ips, public_origin, idp_key_file, default_ytlite_entitled, and oauth_rate_limit_rpm.",
+          "exports": ["PortalConfig", "load_config"]
+        },
+        {
+          "path": "baoserver/portal/proxy.py",
+          "responsibility": "Resolve ClientOriginInfo (client_ip, is_https, canonical_origin, is_trusted_proxy) without trusting headers from untrusted TCP peers.",
+          "exports": ["ClientOriginInfo", "is_trusted_proxy", "resolve_client_origin"]
+        },
+        {
+          "path": "baoserver/portal/sessions.py",
+          "responsibility": "Bind cookie Secure flag, __Host- cookie prefixing, and post-login redirect origin validation to trusted ClientOriginInfo.",
+          "exports": ["SessionStore", "request_is_https"]
+        }
+      ]
+    },
+    {
+      "id": "A2",
+      "title": "Manage Unified Schema, Users & Entitlements",
+      "description": "Apply idempotent SQLite migration v5->v6 adding users.ytlite_entitled, oauth_clients, oauth_auth_codes, and idp_signing_keys; provide owner-only /portal/users and /api/portal/admin/users/* entitlement management while preserving QuotaGuard D-13 isolation.",
+      "decomposition": null,
+      "modules": [
+        {
+          "path": "baoserver/portal/db.py",
+          "responsibility": "Idempotent SQLite WAL v5->v6 migration for users.ytlite_entitled, oauth_clients, oauth_auth_codes, and idp_signing_keys.",
+          "exports": ["run_migrations"],
+          "shared": true
+        },
+        {
+          "path": "baoserver/portal/auth.py",
+          "responsibility": "Extend UserRecord & AuthService with ytlite_entitled, invite defaults, list_users, set_entitlements, and active session revocation on disable.",
+          "exports": ["AuthService", "UserRecord"]
+        },
+        {
+          "path": "baoserver/portal/users_routes.py",
+          "responsibility": "Owner-only SSR /portal/users page and /api/portal/admin/users/* RBAC + CSRF-guarded management endpoints.",
+          "exports": ["handle_users_page", "handle_users_api"]
+        },
+        {
+          "path": "baoserver/portal/static/users.js",
+          "responsibility": "Zero-innerHTML ES module controller for member/owner entitlement toggles and account status management.",
+          "exports": ["initUsersPage"]
+        }
+      ]
+    },
+    {
+      "id": "A3",
+      "title": "Sign Ed25519 JWKS & Issue IdP Tokens",
+      "description": "Load or initialize Ed25519 signing keys (/etc/baoserver/portal-idp-ed25519.pem with kid overlap rotation), publish JWKS public keys, and sign OIDC ID tokens plus short-lived X-Bao-User-Token service assertions using cryptography Ed25519.",
+      "decomposition": null,
+      "modules": [
+        {
+          "path": "baoserver/portal/idp_crypto.py",
+          "responsibility": "Pure Ed25519 key manager, JWK set serializer, OIDC ID token signer, and X-Bao-User-Token signer/verifier.",
+          "exports": ["IdpKeyManager", "build_jwks_payload", "sign_jwt_eddsa", "verify_jwt_eddsa"]
+        }
+      ]
+    },
+    {
+      "id": "A4",
+      "title": "Serve OAuth2 Auth Code + PKCE Flow",
+      "description": "Implement OAuth2 Authorization Code + S256 PKCE first-party SSO for ytlite.example.com and cms.example.org/ytlite/ (/oauth/authorize, /oauth/token, /oauth/userinfo, /.well-known/*), atomic single-use code exchange over CT 105 <-> CT 510 LAN, and RP coordination.",
+      "decomposition": null,
+      "modules": [
+        {
+          "path": "baoserver/portal/oauth_routes.py",
+          "responsibility": "OAuth2 PKCE S256 authorization code issuance/consumption, /oauth/token, /oauth/userinfo, and OIDC discovery endpoints.",
+          "exports": ["OAuthProviderStore", "handle_oauth_request"]
+        },
+        {
+          "path": "baoserver/portal/http_server.py",
+          "responsibility": "HTTPServer/TLS/CSP transport shell split cleanly out of web_app.py.",
+          "exports": ["serve_portal"]
+        },
+        {
+          "path": "baoserver/portal/web_app.py",
+          "responsibility": "Wire trusted-proxy origin check, /portal/users owner nav, /oauth/* + /.well-known/* delegation, and login/OAuth rate limiting.",
+          "exports": ["PortalRouter"]
+        }
+      ]
+    },
+    {
+      "id": "A5",
+      "title": "Propagate Identity to Voice & ytlite",
+      "description": "Extend resolve_turn_ytlite_policy and YtliteRuntimeCoordinator to support member_access='unified_membership' (evaluating owner.ytlite_entitled + active status), and attach short-lived Ed25519 X-Bao-User-Token headers to CT 105 /api/audio/* calls alongside service Bearer auth.",
+      "decomposition": null,
+      "modules": [
+        {
+          "path": "baoserver/agent/ytlite_tool.py",
+          "responsibility": "Evaluate YtliteTurnPolicy under unified_membership and propagate per-turn X-Bao-User-Token provider into YtliteClient.",
+          "exports": ["YtliteTurnPolicy", "resolve_turn_ytlite_policy", "execute_play_audio_program"]
+        },
+        {
+          "path": "baoserver/portal/ytlite_coordinator.py",
+          "responsibility": "Query owner ytlite_entitled + disabled_at, enforce unified_membership policy, and mint short-lived X-Bao-User-Token assertions.",
+          "exports": ["YtliteRuntimeCoordinator"]
+        },
+        {
+          "path": "baoserver/providers/media/ytlite.py",
+          "responsibility": "Attach optional per-request X-Bao-User-Token header on /api/audio/search and /api/audio/{video_id} requests with secret scrubbing.",
+          "exports": ["YtliteClient"]
+        }
+      ]
+    }
+  ],
+  "arrows": [
+    {
+      "id": "AR1",
+      "source": "EXTERNAL",
+      "target": "A1:input",
+      "type": "input",
+      "label": "HTTP與代理請求",
+      "detail": { "body_md": "Inbound HTTPS requests via CT 509 (192.168.50.89 -> 192.168.50.12:8443) or direct LAN HTTP requests." }
+    },
+    {
+      "id": "AR2",
+      "source": "EXTERNAL",
+      "target": "A1:control",
+      "type": "control",
+      "label": "受信任代理清單",
+      "detail": { "body_md": "`trusted_proxy_ips = [\"192.168.50.89\"]`, `public_origin = \"https://baoserver.example.com\"`, `__Host-` & `SameSite=Lax` cookie rules." }
+    },
+    {
+      "id": "AR3",
+      "source": "EXTERNAL",
+      "target": "A1:mechanism",
+      "type": "mechanism",
+      "label": "Proxy 與 Session 層",
+      "detail": { "body_md": "`PortalConfig`, `proxy.py`, and `sessions.py`." }
+    },
+    {
+      "id": "AR4",
+      "source": "A1:output",
+      "target": "A2:control",
+      "type": "control",
+      "label": "來源IP與Session內容",
+      "detail": { "body_md": "Verified `ClientOriginInfo` and authenticated owner `SessionContext`." }
+    },
+    {
+      "id": "AR5",
+      "source": "A1:output",
+      "target": "A4:control",
+      "type": "control",
+      "label": "受保護來源與限流狀態",
+      "detail": { "body_md": "Verified client IP for sliding-window login/OAuth rate limiting and `public_origin` canonical issuer." }
+    },
+    {
+      "id": "AR6",
+      "source": "A1:output",
+      "target": "EXTERNAL",
+      "type": "output",
+      "label": "硬化Cookie與HTTP回應",
+      "detail": { "body_md": "Dual-mode HTTPS `__Host-` Secure cookies or LAN HTTP fallback responses." }
+    },
+    {
+      "id": "AR7",
+      "source": "EXTERNAL",
+      "target": "A2:input",
+      "type": "input",
+      "label": "使用者授權異動與註冊",
+      "detail": { "body_md": "Owner requests to `/portal/users` & `/api/portal/admin/users/*` plus invite-based registrations." }
+    },
+    {
+      "id": "AR8",
+      "source": "EXTERNAL",
+      "target": "A2:mechanism",
+      "type": "mechanism",
+      "label": "SQLite v6 與管理介面",
+      "detail": { "body_md": "`PortalDatabase` v6, `AuthService`, `users_routes.py`, and `static/users.js`." }
+    },
+    {
+      "id": "AR9",
+      "source": "A2:output",
+      "target": "A3:input",
+      "type": "input",
+      "label": "身分Claims與權限",
+      "detail": { "body_md": "Immutable `sub=users.user_id`, `username`, `role`, `ytlite_entitled`, `host_quota_entitled`." }
+    },
+    {
+      "id": "AR10",
+      "source": "A2:output",
+      "target": "A4:input",
+      "type": "input",
+      "label": "用戶端註冊與授權碼",
+      "detail": { "body_md": "`oauth_clients` metadata and single-use `oauth_auth_codes` rows." }
+    },
+    {
+      "id": "AR11",
+      "source": "A2:output",
+      "target": "A5:control",
+      "type": "control",
+      "label": "裝置擁有者訂閱權限",
+      "detail": { "body_md": "Owner `ytlite_entitled` boolean and `disabled_at` status resolved by `devid`." }
+    },
+    {
+      "id": "AR12",
+      "source": "A2:output",
+      "target": "EXTERNAL",
+      "type": "output",
+      "label": "成員列表與權限設定結果",
+      "detail": { "body_md": "JSON member summaries and `/portal/users` UI state updates." }
+    },
+    {
+      "id": "AR13",
+      "source": "EXTERNAL",
+      "target": "A3:control",
+      "type": "control",
+      "label": "Ed25519金鑰與輪替策略",
+      "detail": { "body_md": "`/etc/baoserver/portal-idp-ed25519.pem`, `kid` rotation overlap window, and token TTL bounds." }
+    },
+    {
+      "id": "AR14",
+      "source": "EXTERNAL",
+      "target": "A3:mechanism",
+      "type": "mechanism",
+      "label": "cryptography EdDSA",
+      "detail": { "body_md": "`baoserver/portal/idp_crypto.py` backed by `cryptography.hazmat.primitives.asymmetric.ed25519`." }
+    },
+    {
+      "id": "AR15",
+      "source": "A3:output",
+      "target": "A4:control",
+      "type": "control",
+      "label": "公鑰集合JWKS",
+      "detail": { "body_md": "`/.well-known/jwks.json` payload with active + grace Ed25519 public keys." }
+    },
+    {
+      "id": "AR16",
+      "source": "A3:output",
+      "target": "A4:input",
+      "type": "input",
+      "label": "簽章OIDC ID Token",
+      "detail": { "body_md": "Signed `EdDSA` JWT `id_token` returned from `/oauth/token`." }
+    },
+    {
+      "id": "AR17",
+      "source": "A3:output",
+      "target": "A5:input",
+      "type": "input",
+      "label": "短效X-Bao-User-Token",
+      "detail": { "body_md": "60s TTL signed Ed25519 user assertion (`sub`, `role`, `devid`, `ytlite_entitled`) for `/api/audio/*`." }
+    },
+    {
+      "id": "AR18",
+      "source": "EXTERNAL",
+      "target": "A4:input",
+      "type": "input",
+      "label": "RP授權與換證請求",
+      "detail": { "body_md": "RP redirect `/oauth/authorize` (PKCE S256) and CT 105 LAN back-channel `/oauth/token` & `/oauth/userinfo`." }
+    },
+    {
+      "id": "AR19",
+      "source": "EXTERNAL",
+      "target": "A4:mechanism",
+      "type": "mechanism",
+      "label": "OAuth路由與PortalRouter",
+      "detail": { "body_md": "`oauth_routes.py` and `web_app.py`." }
+    },
+    {
+      "id": "AR20",
+      "source": "A4:output",
+      "target": "EXTERNAL",
+      "type": "output",
+      "label": "OAuth2回跳與Discovery回應",
+      "detail": { "body_md": "302 callback with one-time `code` + `state`, `/oauth/token` JSON, `/oauth/userinfo`, and `/.well-known/*`." }
+    },
+    {
+      "id": "AR21",
+      "source": "EXTERNAL",
+      "target": "A5:input",
+      "type": "input",
+      "label": "音箱語音與串流查詢",
+      "detail": { "body_md": "Voice `play_audio_program` turns carrying `devid`." }
+    },
+    {
+      "id": "AR22",
+      "source": "EXTERNAL",
+      "target": "A5:mechanism",
+      "type": "mechanism",
+      "label": "Ytlite協作與媒體用戶端",
+      "detail": { "body_md": "`ytlite_tool.py`, `ytlite_coordinator.py`, and `providers/media/ytlite.py`." }
+    },
+    {
+      "id": "AR23",
+      "source": "A5:output",
+      "target": "EXTERNAL",
+      "type": "output",
+      "label": "受控語音播放與用戶端請求",
+      "detail": { "body_md": "Permitted `play_audio` queue OR fail-closed denial; `/api/audio/*` requests carrying service Bearer + `X-Bao-User-Token`." }
+    }
+  ]
+}

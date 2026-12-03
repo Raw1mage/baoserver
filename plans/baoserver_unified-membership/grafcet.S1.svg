@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="630" height="580" viewBox="14.00 0.00 31.48 29.00" role="img">
+<style>
+.step{fill:#fff;stroke:#111;stroke-width:.14}.step-inner{fill:none;stroke:#111;stroke-width:.08}
+.action{fill:#fff;stroke:#111;stroke-width:.14}.action-inner{fill:none;stroke:#111;stroke-width:.08}.gate{stroke:#111;stroke-width:.16}
+.edge{fill:none;stroke:#111;stroke-width:.05;stroke-linecap:round;stroke-linejoin:round}.edge-arrow{marker-end:url(#arrow)}
+.flyover-mask{stroke:#fff;stroke-width:.12;stroke-linecap:round}
+.flyover{fill:none;stroke:#111;stroke-width:.05;stroke-linecap:round}
+.junction{fill:#111;stroke:#111;stroke-width:0}.branch-junction{fill:#fff;stroke:#111;stroke-width:.08}
+.assoc{stroke:#111;stroke-width:.05}.label-leader{fill:none;stroke:#111;stroke-width:.03;stroke-linecap:round}.label{font:bold .7px 'DFKai-SB', '標楷體', 'Noto Serif CJK TC', 'Noto Sans CJK TC', 'Times New Roman', serif;text-anchor:middle;dominant-baseline:middle}
+.action-label{font:.55px 'DFKai-SB', '標楷體', 'Noto Serif CJK TC', 'Noto Sans CJK TC', 'Times New Roman', serif;text-anchor:middle;dominant-baseline:middle}.gate-label{font:italic .55px 'DFKai-SB', '標楷體', 'Noto Serif CJK TC', 'Noto Sans CJK TC', 'Times New Roman', serif;text-anchor:start;dominant-baseline:middle}.gate-label-left{font:italic .55px 'DFKai-SB', '標楷體', 'Noto Serif CJK TC', 'Noto Sans CJK TC', 'Times New Roman', serif;text-anchor:end;dominant-baseline:middle}
+.gate-id{font:.36px Arial, Helvetica, sans-serif;fill:#555;text-anchor:start;dominant-baseline:middle}.gate-id-left{text-anchor:end}
+</style>
+<defs><marker id="arrow" markerWidth="0.4" markerHeight="0.4" refX="0.36" refY="0.2" orient="auto" markerUnits="userSpaceOnUse"><path d="M 0 0 L 0.4 0.2 L 0 0.4 z" fill="#111"/></marker></defs>
+<rect x="14.00" y="0.00" width="31.48" height="29.00" fill="white"/>
+<path class="edge edge-arrow" data-edge-id="edge:S10O1G1I1" data-segment-ids="S10O1G1I1:1S" d="M 20.00 7.00 L 20.00 9.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:G1O1S11I1" data-segment-ids="G1O1S11I1:1S" d="M 20.00 9.00 L 20.00 13.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:G1O2S12I1" data-segment-ids="G1O2S12I1:1S" d="M 32.24 9.00 L 32.24 13.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:S11O1G2I1" data-segment-ids="S11O1G2I1:1S" d="M 20.00 16.00 L 20.00 20.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:G2O1S13I1" data-segment-ids="G2O1S13I1:1S" d="M 20.00 20.00 L 20.00 22.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:S12O1G2I2" data-segment-ids="S12O1G2I2:1S" d="M 32.24 16.00 L 32.24 20.00"/>
+<rect class="step" x="18.00" y="4.00" width="4.00" height="3.00" rx="0.35" ry="0.35"/>
+<text class="label" x="17.55" y="4.45">*</text>
+<text class="label" x="20.00" y="5.50">10</text>
+<rect class="step" x="18.00" y="13.00" width="4.00" height="3.00" rx="0.35" ry="0.35"/>
+<text class="label" x="20.00" y="14.50">11</text>
+<rect class="step" x="30.24" y="13.00" width="4.00" height="3.00" rx="0.35" ry="0.35"/>
+<text class="label" x="32.24" y="14.50">12</text>
+<rect class="step" x="18.00" y="22.00" width="4.00" height="3.00" rx="0.35" ry="0.35"/>
+<text class="label" x="20.00" y="23.50">13</text>
+<line class="assoc" x1="22.00" y1="5.50" x2="23.00" y2="5.50"/>
+<rect class="action" x="23.00" y="4.07" width="6.24" height="2.86"/>
+<text class="action-label" x="26.12" y="4.68"><tspan x="26.12" dy="0">Resolve Trusted</tspan><tspan x="26.12" dy="0.82">Proxy IP, HTTPS</tspan><tspan x="26.12" dy="0.82">Proto &amp; Rate Limits</tspan></text>
+<line class="assoc" x1="22.00" y1="14.50" x2="23.00" y2="14.50"/>
+<rect class="action" x="23.00" y="13.07" width="6.24" height="2.86"/>
+<line class="action-side" x1="23.25" y1="13.07" x2="23.25" y2="15.93" stroke="#111" stroke-width=".08"/>
+<line class="action-side" x1="28.99" y1="13.07" x2="28.99" y2="15.93" stroke="#111" stroke-width=".08"/>
+<text class="action-label" x="26.12" y="13.68"><tspan x="26.12" dy="0">Execute OAuth2/</tspan><tspan x="26.12" dy="0.82">PKCE SSO OR Owner</tspan><tspan x="26.12" dy="0.82">User Admin Action</tspan></text>
+<line class="assoc" x1="34.24" y1="14.50" x2="35.24" y2="14.50"/>
+<rect class="action" x="35.24" y="13.07" width="6.24" height="2.86"/>
+<text class="action-label" x="38.36" y="13.68"><tspan x="38.36" dy="0">Redirect to /portal/</tspan><tspan x="38.36" dy="0.82">login?next=... OR</tspan><tspan x="38.36" dy="0.82">Reject 401/403/429</tspan></text>
+<line class="assoc" x1="22.00" y1="23.50" x2="23.00" y2="23.50"/>
+<rect class="action" x="23.00" y="22.07" width="6.24" height="2.86"/>
+<text class="action-label" x="26.12" y="23.09"><tspan x="26.12" dy="0">HTTP Identity</tspan><tspan x="26.12" dy="0.82">Flow Settled</tspan></text>
+<line class="gate" x1="18.00" y1="9.00" x2="34.24" y2="9.00"/>
+<line class="gate" x1="18.00" y1="20.00" x2="34.24" y2="20.00"/>
+<line class="gate" x1="19.00" y1="11.00" x2="21.00" y2="11.00" data-label-kind="condition-stub" data-edge-id="edge:G1O1S11I1" data-arrow-id="condition_stub:T1" data-transition-id="T1" data-condition-stub-id="condition_stub:T1"/>
+<text class="gate-label" x="21.40" y="10.32" data-label-kind="condition-stub" data-edge-id="edge:G1O1S11I1" data-arrow-id="condition_stub:T1" data-transition-id="T1" data-condition-stub-id="condition_stub:T1"><tspan x="21.40" dy="0">Public discovery/token</tspan><tspan x="21.40" dy="0.68">OR authenticated __</tspan><tspan x="21.40" dy="0.68">Host- session valid</tspan></text>
+<line class="gate" x1="31.24" y1="11.00" x2="33.24" y2="11.00" data-label-kind="condition-stub" data-edge-id="edge:G1O2S12I1" data-arrow-id="condition_stub:T2" data-transition-id="T2" data-condition-stub-id="condition_stub:T2"/>
+<text class="gate-label" x="33.64" y="10.32" data-label-kind="condition-stub" data-edge-id="edge:G1O2S12I1" data-arrow-id="condition_stub:T2" data-transition-id="T2" data-condition-stub-id="condition_stub:T2"><tspan x="33.64" dy="0">NOT authenticated</tspan><tspan x="33.64" dy="0.68">for protected page/</tspan><tspan x="33.64" dy="0.68">API/authorize</tspan></text>
+<line class="gate" x1="19.00" y1="18.00" x2="21.00" y2="18.00" data-label-kind="condition-stub" data-edge-id="edge:S11O1G2I1" data-arrow-id="condition_stub:T3" data-transition-id="T3" data-condition-stub-id="condition_stub:T3"/>
+<text class="gate-label" x="21.40" y="18.00" data-label-kind="condition-stub" data-edge-id="edge:S11O1G2I1" data-arrow-id="condition_stub:T3" data-transition-id="T3" data-condition-stub-id="condition_stub:T3"><tspan x="21.40" dy="0">Sub-dispatch completed</tspan></text>
+<line class="gate" x1="31.24" y1="18.00" x2="33.24" y2="18.00" data-label-kind="condition-stub" data-edge-id="edge:S12O1G2I2" data-arrow-id="condition_stub:T4" data-transition-id="T4" data-condition-stub-id="condition_stub:T4"/>
+<text class="gate-label" x="33.64" y="18.00" data-label-kind="condition-stub" data-edge-id="edge:S12O1G2I2" data-arrow-id="condition_stub:T4" data-transition-id="T4" data-condition-stub-id="condition_stub:T4"><tspan x="33.64" dy="0">=1</tspan></text>
+<text class="gate-id gate-id-left" x="17.80" y="9.00" data-label-kind="gate-id" data-gate-id="gate:G1" data-gate-id-side="left">G1</text>
+<text class="gate-id gate-id-left" x="17.80" y="20.00" data-label-kind="gate-id" data-gate-id="gate:G2" data-gate-id-side="left">G2</text>
+</svg>
