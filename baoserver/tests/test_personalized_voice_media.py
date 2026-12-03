@@ -7,6 +7,7 @@ import re
 import secrets
 import shutil
 import sys
+import tempfile
 import unittest
 
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -18,7 +19,7 @@ from baoserver.agent.ytlite_tool import (  # noqa: E402
     YTLITE_ALL_BLOCKED_SPOKEN,
     execute_play_audio_program,
 )
-from baoserver.core.config import BaoConfig, DEFAULT_RULES_PATH  # noqa: E402
+from baoserver.core.config import BaoConfig, ConfigError, DEFAULT_RULES_PATH, load_config  # noqa: E402
 from baoserver.core.mapper import DEFAULT_MAPPER  # noqa: E402
 from baoserver.core.turns import TurnRequest  # noqa: E402
 from baoserver.edge import nlu  # noqa: E402
@@ -426,6 +427,35 @@ class PersonalizedVoiceMediaTests(unittest.TestCase):
                 self.assertIn("unified_membership", page_txt)
             finally:
                 rt.close()
+
+    def test_toml_unified_membership_standalone_and_portal_public_origin(self):
+        with tempfile.TemporaryDirectory() as td:
+            toml_path = os.path.join(td, "baoserver.toml")
+            with open(toml_path, "w", encoding="utf-8") as f:
+                f.write(
+                    '[portal]\n'
+                    'trusted_proxy_ips = ["192.168.50.89"]\n'
+                    'public_origin = "https://baoserver.example.com"\n\n'
+                    '[ytlite]\n'
+                    'enabled = true\n'
+                    'engine_mode = "standalone"\n'
+                    'deno_bin = "/usr/local/bin/deno"\n'
+                    'member_access = "unified_membership"\n'
+                )
+
+            cfg = load_config(toml_path, require_config=True)
+            self.assertEqual(cfg.portal.trusted_proxy_ips, ["192.168.50.89"])
+            self.assertEqual(cfg.portal.public_origin, "https://baoserver.example.com")
+            self.assertTrue(cfg.ytlite.enabled)
+            self.assertEqual(cfg.ytlite.engine_mode, "standalone")
+            self.assertEqual(cfg.ytlite.deno_bin, "/usr/local/bin/deno")
+            self.assertEqual(cfg.ytlite.member_access, "unified_membership")
+
+            bad_toml_path = os.path.join(td, "bad.toml")
+            with open(bad_toml_path, "w", encoding="utf-8") as f:
+                f.write('[ytlite]\nmember_access = "invalid_mode"\n')
+            with self.assertRaises(ConfigError):
+                load_config(bad_toml_path, require_config=True)
 
 
 if __name__ == "__main__":

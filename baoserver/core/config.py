@@ -695,7 +695,7 @@ def load_config(config_path: str | None = None, *, require_config: bool = True) 
         cfg.ytlite.announce_track_title = bool(ysec["announce_track_title"])
     if "member_access" in ysec and ysec["member_access"] is not None:
         raw_access = str(ysec["member_access"]).strip().lower()
-        if raw_access not in ("owner_only", "all_users"):
+        if raw_access not in ("owner_only", "all_users", "unified_membership"):
             raise ConfigError(f"invalid ytlite.member_access: {raw_access}")
         cfg.ytlite.member_access = raw_access
     if "probe_rate_limit_rpm" in ysec and ysec["probe_rate_limit_rpm"] is not None:
