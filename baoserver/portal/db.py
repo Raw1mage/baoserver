@@ -537,6 +537,15 @@ def _apply_v2_migration(db: PortalDatabase) -> None:
     )
 
 
+def _apply_v3_migration(db: PortalDatabase) -> None:
+    cred_cols = _table_columns(db, "provider_credentials")
+    if cred_cols:
+        if "label" not in cred_cols:
+            db.execute("ALTER TABLE provider_credentials ADD COLUMN label TEXT NOT NULL DEFAULT ''")
+        if "default_model" not in cred_cols:
+            db.execute("ALTER TABLE provider_credentials ADD COLUMN default_model TEXT NOT NULL DEFAULT ''")
+
+
 def run_migrations(db: PortalDatabase) -> int:
     """Apply idempotent schema migrations and restrict DB file mode to 0640."""
     with db.transaction():
@@ -564,6 +573,13 @@ def run_migrations(db: PortalDatabase) -> int:
                 (2, utc_now_iso()),
             )
             cur_ver = 2
+        if cur_ver < 3:
+            _apply_v3_migration(db)
+            db.execute(
+                "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+                (3, utc_now_iso()),
+            )
+            cur_ver = 3
     if not db.is_memory and os.path.isfile(db.db_path):
         try:
             os.chmod(db.db_path, 0o640)

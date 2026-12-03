@@ -9,6 +9,7 @@ from __future__ import annotations
 import array
 import base64
 from collections import OrderedDict
+import hashlib
 import json
 import math
 import os
@@ -312,6 +313,7 @@ class VertexGeminiTtsProvider(BaseTtsProvider):
     """Vertex AI Gemini TTS provider (`cmsgw_relay` Mode A or `vertex_sa` JWT) with bounded cache."""
 
     name = "vertex_gemini"
+    supports_byok_gemini = True
 
     def __init__(
         self,
@@ -372,7 +374,7 @@ class VertexGeminiTtsProvider(BaseTtsProvider):
         self._token_expires_at: float = 0.0
 
         self._cache_lock = threading.Lock()
-        self._pcm_cache: OrderedDict[tuple[str, str, str, str], tuple[bytes, str]] = OrderedDict()
+        self._pcm_cache: OrderedDict[tuple[str, str, str, str, str], tuple[bytes, str]] = OrderedDict()
 
     def _get_vertex_client(self) -> VertexGenerateContentClient:
         if self._vertex_client is not None:
@@ -510,6 +512,17 @@ class VertexGeminiTtsProvider(BaseTtsProvider):
             self._token_expires_at = time.time() + max(60, expires_in)
             return tok
 
+    def _ai_studio_endpoint_url(self, base_url: str = "") -> str:
+        base = (base_url or "https://generativelanguage.googleapis.com").strip().rstrip("/")
+        parsed = urllib.parse.urlparse(base)
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            raise TtsProviderError(
+                "invalid_config",
+                f"invalid gemini base_url: {base!r}",
+                provider=self.name,
+            )
+        return f"{base}/v1beta/models/{urllib.parse.quote(self.model, safe='')}:generateContent"
+
     def synthesize_pcm(
         self,
         text: str,
@@ -517,14 +530,26 @@ class VertexGeminiTtsProvider(BaseTtsProvider):
         voice: str | None = None,
         speed: float | None = None,
         bypass_cache: bool = False,
+        byok_api_key: str | None = None,
+        byok_base_url: str | None = None,
     ) -> TtsResult:
         del speed  # Vertex Gemini TTS currently ignores local speed factor
         clean_text = (text or "").strip()
         if not clean_text:
             raise TtsProviderError("empty_text", "cannot synthesize empty text", provider=self.name)
 
+        clean_byok_key = (byok_api_key or "").strip()
+        eff_byok_base = (byok_base_url or "").strip().rstrip("/")
+        if clean_byok_key:
+            key_hash = hashlib.sha256(clean_byok_key.encode("utf-8")).hexdigest()[:16]
+            key_scope = f"byok:{key_hash}:{eff_byok_base}"
+            engine_label = f"gemini_ai_studio:{self.model}"
+        else:
+            key_scope = "host"
+            engine_label = f"vertex_gemini:{self.model}"
+
         eff_voice = (voice or self.voice).strip() or DEFAULT_VERTEX_VOICE
-        cache_key = (self.name, self.model, eff_voice, clean_text)
+        cache_key = (self.name, self.model, eff_voice, clean_text, key_scope)
         can_cache = (
             self.cache_enabled
             and not bypass_cache
@@ -542,9 +567,14 @@ class VertexGeminiTtsProvider(BaseTtsProvider):
                         pcm_s16le_16k=pcm_16k,
                         source_format=src_fmt,
                         latency_ms=0.0,
-                        engine=f"vertex_gemini:{self.model}",
+                        engine=engine_label,
                         cached=True,
-                        meta={"voice": eff_voice, "project": self.project, "location": self.location},
+                        meta={
+                            "voice": eff_voice,
+                            "project": "" if clean_byok_key else self.project,
+                            "location": "ai_studio" if clean_byok_key else self.location,
+                            "tts_mode": "byok_gemini_ai_studio" if clean_byok_key else "host_default",
+                        },
                     )
 
         t0 = time.monotonic()
@@ -561,7 +591,45 @@ class VertexGeminiTtsProvider(BaseTtsProvider):
                 },
             },
         }
-        if self.transport == "cmsgw_relay":
+        if clean_byok_key:
+            url = self._ai_studio_endpoint_url(eff_byok_base)
+            req_body = json.dumps(req_obj, ensure_ascii=False).encode("utf-8")
+            try:
+                status, raw = self._http_post(
+                    url,
+                    req_body,
+                    {
+                        "x-goog-api-key": clean_byok_key,
+                        "Content-Type": "application/json; charset=utf-8",
+                        "Accept": "application/json",
+                    },
+                    self.timeout_s,
+                )
+            except TtsProviderError as e:
+                safe_msg = str(e.message or "").replace(clean_byok_key, "<REDACTED>")
+                raise TtsProviderError(
+                    e.code,
+                    safe_msg,
+                    provider=self.name,
+                    http_status=e.http_status,
+                ) from e
+            if status != 200:
+                detail = raw.decode("utf-8", "replace")[:240].replace(clean_byok_key, "<REDACTED>")
+                raise TtsProviderError(
+                    f"http_{status}",
+                    f"Gemini AI Studio TTS HTTP {status}: {detail}",
+                    provider=self.name,
+                    http_status=status,
+                )
+            try:
+                payload = json.loads(raw.decode("utf-8"))
+            except Exception as e:
+                raise TtsProviderError(
+                    "bad_payload",
+                    f"Gemini AI Studio TTS response is not valid JSON: {e}",
+                    provider=self.name,
+                ) from e
+        elif self.transport == "cmsgw_relay":
             client = self._get_vertex_client()
             try:
                 payload = client.generate_content(
@@ -641,15 +709,19 @@ class VertexGeminiTtsProvider(BaseTtsProvider):
             pcm_s16le_16k=pcm_16k,
             source_format=src_fmt,
             latency_ms=dt_ms,
-            engine=f"vertex_gemini:{self.model}",
+            engine=engine_label,
             cached=False,
             meta={
                 "voice": eff_voice,
-                "project": self.project,
-                "location": self.location,
+                "project": "" if clean_byok_key else self.project,
+                "location": "ai_studio" if clean_byok_key else self.location,
+                "tts_mode": "byok_gemini_ai_studio" if clean_byok_key else "host_default",
                 "src_rate": src_rate,
                 "src_mime": mime,
                 "pcm_samples": len(pcm_arr),
                 "pcm_rms": round(rms, 1),
             },
         )
+
+
+VertexGeminiTtsAdapter = VertexGeminiTtsProvider

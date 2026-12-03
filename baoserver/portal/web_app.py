@@ -23,7 +23,11 @@ from baoserver.portal.db import (
     PortalValidationError,
 )
 from baoserver.portal.runtime import PortalRuntime
-from baoserver.portal.settings import ALLOWED_SETTINGS_PROVIDERS
+from baoserver.portal.settings import (
+    ALLOWED_SETTINGS_PROVIDERS,
+    ALLOWED_TTS_PROVIDERS,
+    GEMINI_TTS_VOICES,
+)
 from baoserver.portal.sessions import (
     SessionContext,
     format_clear_pre_csrf_cookies,
@@ -58,12 +62,33 @@ _CSP_HEADER = (
     "script-src 'self'; "
     "style-src 'self'; "
     "img-src 'self'; "
+    "media-src 'self' blob:; "
     "connect-src 'self'; "
     "object-src 'none'; "
     "base-uri 'self'; "
     "form-action 'self'; "
     "frame-ancestors 'none'"
 )
+
+_LLM_PROVIDER_LABELS: dict[str, str] = {
+    "auto": "auto · 自動（跟隨主機預設）",
+    "vertex": "vertex · 主機 Vertex AI (cmsgw)",
+    "gemini_ai_studio": "gemini_ai_studio · Gemini AI Studio（自備 BYOK）",
+    "openai": "openai · OpenAI 官方端點（自備 BYOK）",
+    "openai_compat": "openai_compat · OpenAI 相容端點（自備 Base URL / BYOK）",
+}
+
+_TTS_PROVIDER_LABELS: dict[str, str] = {
+    "auto": "auto · 自動（依帳號權限與主機/BYOK 規則）",
+    "vertex_cmsgw": "vertex_cmsgw · 主機 Vertex AI TTS (cmsgw)",
+    "gemini_ai_studio": "gemini_ai_studio · Gemini AI Studio TTS（自備 BYOK）",
+}
+
+_BYOK_PROVIDER_LABELS: dict[str, str] = {
+    "gemini_ai_studio": "gemini_ai_studio · Gemini AI Studio（LLM + TTS）",
+    "openai": "openai · OpenAI 官方端點",
+    "openai_compat": "openai_compat · OpenAI 相容自訂端點",
+}
 
 
 @dataclass
@@ -174,12 +199,12 @@ def _render_shell(
         '  <meta name="viewport" content="width=device-width, initial-scale=1">\n'
         f'  <meta name="csrf-token" content="{_esc(csrf_token)}">\n'
         f"  <title>{_esc(title)}</title>\n"
-        '  <link rel="stylesheet" href="/portal/static/style.css">\n'
+        '  <link rel="stylesheet" href="/portal/static/style.css?v=3">\n'
         "</head>\n"
         f'<body data-page="{_esc(page)}">\n'
         f"{topbar}\n"
         f"{body_html}\n"
-        '<script type="module" src="/portal/static/app.js"></script>\n'
+        '<script type="module" src="/portal/static/app.js?v=3"></script>\n'
         "</body>\n"
         "</html>\n"
     )
@@ -224,11 +249,21 @@ class PortalRouter:
         runtime: PortalRuntime,
         *,
         api_rate_limiter: SlidingWindowRateLimiter | None = None,
+        tts_preview_limiter: SlidingWindowRateLimiter | None = None,
+        cred_test_limiter: SlidingWindowRateLimiter | None = None,
         log_fn=None,
     ) -> None:
         self.runtime = runtime
         self.api_rate_limiter = api_rate_limiter or SlidingWindowRateLimiter(
             max_attempts=240,
+            window_s=60.0,
+        )
+        self.tts_preview_limiter = tts_preview_limiter or SlidingWindowRateLimiter(
+            max_attempts=15,
+            window_s=60.0,
+        )
+        self.cred_test_limiter = cred_test_limiter or SlidingWindowRateLimiter(
+            max_attempts=10,
             window_s=60.0,
         )
         self._log_fn = log_fn
@@ -370,10 +405,20 @@ class PortalRouter:
             f'<option value="{_esc(m)}"></option>' for m in ALLOWED_VERTEX_LLM_MODELS
         )
         provider_opts = "".join(
-            f'<option value="{_esc(p)}">{_esc(p)}</option>' for p in ALLOWED_SETTINGS_PROVIDERS
+            f'<option value="{_esc(p)}">{_esc(_LLM_PROVIDER_LABELS.get(p, p))}</option>'
+            for p in ALLOWED_SETTINGS_PROVIDERS
         )
+        tts_provider_opts = "".join(
+            f'<option value="{_esc(p)}">{_esc(_TTS_PROVIDER_LABELS.get(p, p))}</option>'
+            for p in ALLOWED_TTS_PROVIDERS
+        )
+        voice_opts = "".join(
+            f'<option value="{_esc(vid)}">{_esc(vlabel)}</option>'
+            for vid, vlabel in GEMINI_TTS_VOICES
+        ) + '<option value="__custom__">自訂音色名稱…</option>'
         byok_opts = "".join(
-            f'<option value="{_esc(p)}">{_esc(p)}</option>' for p in ALLOWED_BYOK_PROVIDERS
+            f'<option value="{_esc(p)}">{_esc(_BYOK_PROVIDER_LABELS.get(p, p))}</option>'
+            for p in ALLOWED_BYOK_PROVIDERS
         )
         select_html = self._device_select_html(
             select_id="device-select",
@@ -384,19 +429,51 @@ class PortalRouter:
             '<main class="container">'
             "<h1>音箱系統設定</h1>"
             '<div id="settings-status" class="status-banner hidden"></div>'
-            '<div class="card">'
+            '<section id="routing-card" class="card">'
+            '<div class="card-head">'
+            "<h2>目前生效路由與帳號來源</h2>"
+            '<span id="routing-account-badge" class="badge badge-off">載入中</span>'
+            "</div>"
             f'<div class="field"><label for="device-select">選擇裝置</label>{select_html}</div>'
+            '<div id="routing-summary" class="routing-grid">'
+            '<div class="routing-box">'
+            '<div class="routing-head"><strong>LLM 推論路由</strong><span id="routing-llm-badge" class="badge badge-off">-</span></div>'
+            '<div id="routing-llm-source" class="muted">請選擇裝置以檢視生效路由</div>'
+            '<div id="routing-llm-model" class="routing-detail"></div>'
+            "</div>"
+            '<div class="routing-box">'
+            '<div class="routing-head"><strong>TTS 語音合成路由</strong><span id="routing-tts-badge" class="badge badge-off">-</span></div>'
+            '<div id="routing-tts-source" class="muted">請選擇裝置以檢視生效路由</div>'
+            '<div id="routing-tts-voice" class="routing-detail"></div>'
+            "</div>"
+            "</div>"
+            "</section>"
+            '<div class="card">'
             '<form id="settings-form">'
             '<div class="field"><label for="nickname">裝置暱稱</label>'
             '<input id="nickname" type="text" maxlength="64" placeholder="例如：客廳小豹"></div>'
-            '<div class="field"><label for="tts_voice">TTS 語音音色</label>'
-            '<input id="tts_voice" type="text" maxlength="64" required></div>'
+            '<div class="field"><label for="tts_provider">TTS 語音提供者</label>'
+            f'<select id="tts_provider">{tts_provider_opts}</select></div>'
+            '<div class="field"><label for="tts_voice_select">TTS 語音音色（Gemini 2.5 Flash 30 種預設音色或自訂）</label>'
+            f'<select id="tts_voice_select">{voice_opts}</select>'
+            '<input id="tts_voice_custom" type="text" maxlength="64" class="hidden section-gap-sm" placeholder="輸入自訂音色 ID（僅限英數字、_ 與 -）">'
+            '<div class="tts-preview-bar">'
+            '<input id="tts_preview_text" type="text" maxlength="80" placeholder="你好，我是小豹，這是目前選擇的語音音色試聽。">'
+            '<button type="button" id="tts-preview-btn" class="btn btn-sm">🔊 試聽音色</button>'
+            "</div>"
+            '<div id="tts-preview-status" class="muted"></div>'
+            '<audio id="tts-preview-audio" controls class="hidden preview-audio"></audio>'
+            "</div>"
             '<div class="field"><label for="tts_speed">語速倍率 (0.5 - 2.0)</label>'
             '<input id="tts_speed" type="number" step="0.05" min="0.5" max="2.0" required></div>'
             '<div class="field"><label for="llm_provider">LLM 提供者</label>'
             f'<select id="llm_provider">{provider_opts}</select></div>'
-            '<div class="field"><label for="llm_model">LLM 模型</label>'
-            f'<input id="llm_model" type="text" list="vertex-models-list" required><datalist id="vertex-models-list">{model_opts}</datalist></div>'
+            '<div class="field"><label for="llm_model">LLM 模型（選擇 BYOK 時留空可套用該金鑰之預設模型）</label>'
+            f'<input id="llm_model" type="text" list="vertex-models-list" placeholder="留空則使用 BYOK 預設模型或系統預設"><datalist id="vertex-models-list">{model_opts}</datalist>'
+            '<div id="llm-model-byok-row" class="hint-row hidden">'
+            '<span id="llm-model-byok-hint" class="muted"></span>'
+            '<button type="button" id="apply-byok-model-btn" class="btn btn-sm">套用預設模型</button>'
+            "</div></div>"
             '<div class="field"><label for="default_county">預設天氣縣市</label>'
             f'<select id="default_county">{county_opts}</select></div>'
             '<div class="field"><label for="system_prompt">自訂系統提示詞（留空則使用系統預設）</label>'
@@ -409,16 +486,28 @@ class PortalRouter:
             "</form></div>"
             '<section id="byok-card" class="card section-gap">'
             "<h2>自備 API 金鑰（BYOK，AES-256-GCM 加密儲存）</h2>"
-            '<p class="muted">金鑰以個人帳號隔離加密，儲存後僅顯示遮罩末四碼，絕不回傳明文。</p>'
+            '<p class="muted">金鑰以個人帳號隔離加密，儲存後僅顯示遮罩末四碼，絕不回傳明文。支援 Gemini AI Studio（含 TTS）與 OpenAI 相容端點。</p>'
             '<div id="byok-status" class="status-banner hidden"></div>'
+            '<div class="curl-box">'
+            '<label for="byok_curl_input">貼上 curl 指令快速解析（100% 瀏覽器本機解析，不送出原始指令且解析後立即清除）</label>'
+            '<textarea id="byok_curl_input" placeholder="貼上 curl https://api.openai.com/v1/chat/completions -H \'Authorization: Bearer sk-...\' -d \'{\"model\":\"gpt-4o-mini\"}\'"></textarea>'
+            '<div class="actions"><button type="button" id="byok-curl-parse-btn" class="btn btn-sm">解析 curl 並填入</button></div>'
+            "</div>"
             '<form id="byok-form">'
             '<div class="field"><label for="byok_provider">API 提供者</label>'
             f'<select id="byok_provider">{byok_opts}</select></div>'
+            '<div class="field"><label for="byok_label">自訂帳號 / 備註名稱（選填，最多 64 字）</label>'
+            '<input id="byok_label" type="text" maxlength="64" placeholder="例如：公司 OneAPI、個人 AI Studio"></div>'
             '<div class="field"><label for="byok_base_url">自訂 Base URL（openai_compat 必填，其餘可留空）</label>'
             '<input id="byok_base_url" type="url" placeholder="https://api.openai.com/v1"></div>'
+            '<div class="field"><label for="byok_default_model">預設模型（選填，例如 gpt-4o-mini、gemini-2.5-flash）</label>'
+            '<input id="byok_default_model" type="text" maxlength="128" placeholder="選填：未覆寫裝置模型時自動使用"></div>'
             '<div class="field"><label for="byok_api_key">API 金鑰</label>'
             '<input id="byok_api_key" type="password" autocomplete="off" required placeholder="輸入金鑰後將加密儲存"></div>'
-            '<div class="actions"><button type="submit" class="btn btn-primary">儲存金鑰</button></div>'
+            '<div class="actions">'
+            '<button type="submit" class="btn btn-primary">儲存金鑰</button>'
+            '<button type="button" id="byok-test-btn" class="btn">測試連線</button>'
+            "</div>"
             "</form>"
             '<div id="byok-list" class="section-gap"></div>'
             "</section></main>"
@@ -654,6 +743,37 @@ class PortalRouter:
             creds = [c.to_dict() for c in self.runtime.credentials.list_masked_credentials(ctx.user_id)]
             return _json_response(200, {"ok": True, "credentials": creds})
 
+        if path == "/api/portal/credentials/test" and method == "POST":
+            self.cred_test_limiter.consume(f"cred-test:{ctx.user_id}")
+            payload = _parse_json_body(body, headers, required=True)
+            res = self.runtime.test_byok_credential(
+                user_id=ctx.user_id,
+                provider_id=str(payload.get("provider_id") or ""),
+                api_key=str(payload.get("api_key") or ""),
+                base_url=str(payload.get("base_url") or ""),
+                model=str(payload.get("model") or ""),
+            )
+            return _json_response(200, res)
+
+        if path == "/api/portal/tts/preview" and method == "POST":
+            self.tts_preview_limiter.consume(f"tts-preview:{ctx.user_id}")
+            payload = _parse_json_body(body, headers, required=False)
+            audio_bytes, ctype, _meta = self.runtime.synthesize_tts_preview(
+                user_id=ctx.user_id,
+                host_quota_entitled=ctx.host_quota_entitled,
+                devid=str(payload.get("devid") or ""),
+                voice=str(payload.get("voice") or ""),
+                speed=payload.get("speed"),
+                tts_provider=str(payload.get("tts_provider") or ""),
+                text=str(payload.get("text") or ""),
+            )
+            return PortalHttpResponse(
+                status=200,
+                body=audio_bytes,
+                content_type=ctype,
+                headers={"Cache-Control": "no-store"},
+            )
+
         m = _CREDS_PROVIDER_RX.match(path)
         if m:
             provider_id = urllib.parse.unquote(m.group(1))
@@ -661,11 +781,15 @@ class PortalRouter:
                 payload = _parse_json_body(body, headers, required=True)
                 api_key = str(payload.get("api_key") or "")
                 base_url = str(payload.get("base_url") or "")
+                label = str(payload.get("label") or "")
+                default_model = str(payload.get("default_model") or "")
                 saved = self.runtime.credentials.save_credential(
                     user_id=ctx.user_id,
                     provider_id=provider_id,
                     api_key=api_key,
                     base_url=base_url,
+                    label=label,
+                    default_model=default_model,
                 )
                 return _json_response(200, {"ok": True, "credential": saved.to_dict()})
             if method == "DELETE":
@@ -727,16 +851,23 @@ class PortalRouter:
             devid = urllib.parse.unquote(m.group(1))
             if method == "GET":
                 pol = self.runtime.settings.get_settings_for_user(user_id=ctx.user_id, devid=devid)
+                routing = self.runtime.get_routing_summary(user_id=ctx.user_id, devid=devid)
                 return _json_response(
                     200,
                     {
                         "ok": True,
                         "devid": devid,
                         "settings": pol.to_dict(),
+                        "routing": routing,
                         "options": {
                             "counties": list(CANONICAL_LOCATIONS),
                             "vertex_models": list(ALLOWED_VERTEX_LLM_MODELS),
                             "llm_providers": list(ALLOWED_SETTINGS_PROVIDERS),
+                            "tts_providers": list(ALLOWED_TTS_PROVIDERS),
+                            "tts_voices": [
+                                {"id": vid, "label": vlabel, "default": vid == "Kore"}
+                                for vid, vlabel in GEMINI_TTS_VOICES
+                            ],
                             "byok_providers": list(ALLOWED_BYOK_PROVIDERS),
                         },
                     },
@@ -748,7 +879,11 @@ class PortalRouter:
                     devid=devid,
                     updates=payload,
                 )
-                return _json_response(200, {"ok": True, "devid": devid, "settings": pol.to_dict()})
+                routing = self.runtime.get_routing_summary(user_id=ctx.user_id, devid=devid)
+                return _json_response(
+                    200,
+                    {"ok": True, "devid": devid, "settings": pol.to_dict(), "routing": routing},
+                )
 
         m = _DEV_HISTORY_TURN_RX.match(path)
         if m and method == "DELETE":

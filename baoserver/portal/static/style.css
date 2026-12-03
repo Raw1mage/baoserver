@@ -158,6 +158,7 @@ body {
 .field input[type="text"],
 .field input[type="password"],
 .field input[type="number"],
+.field input[type="url"],
 .field select,
 .field textarea {
   width: 100%;
@@ -344,4 +345,98 @@ body {
   margin-top: 8px;
   background: #fcfdff;
   flex-wrap: wrap;
+}
+
+.section-gap-sm {
+  margin-top: 8px;
+}
+
+.routing-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 12px;
+}
+
+.routing-box {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px 14px;
+  background: #fcfdff;
+}
+
+.routing-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.routing-detail {
+  margin-top: 6px;
+  font-size: 0.85rem;
+  color: var(--text);
+}
+
+.badge-byok {
+  background: #edf2ff;
+  color: #1849a9;
+}
+
+.badge-warn {
+  background: #fffaeb;
+  color: #b54708;
+}
+
+.tts-preview-bar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+
+.tts-preview-bar input {
+  flex: 1 1 240px;
+}
+
+.preview-audio {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+}
+
+.hint-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  flex-wrap: wrap;
+}
+
+.curl-box {
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  padding: 12px 14px;
+  margin-bottom: 16px;
+  background: #f9fbff;
+}
+
+.curl-box label {
+  display: block;
+  font-size: 0.9rem;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+
+.curl-box textarea {
+  width: 100%;
+  min-height: 76px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.85rem;
+  margin-bottom: 8px;
+  resize: vertical;
 }

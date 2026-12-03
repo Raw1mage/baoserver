@@ -315,8 +315,9 @@ def start_server(cfg: BaoConfig):
     portal_runtime = None
     portal_srv = None
     if cfg.portal.enabled:
-        portal_runtime = PortalRuntime(cfg, log_fn=log.write)
+        portal_runtime = PortalRuntime(cfg, tts_provider=tts_provider, log_fn=log.write)
         nlu.PORTAL = portal_runtime
+        h2tts.PORTAL = portal_runtime
         h2tts.POLICY_RESOLVER = portal_runtime.resolve_tts_overrides
 
     listeners = []

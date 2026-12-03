@@ -25,9 +25,44 @@ VOICE_RX = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 MODEL_RX = re.compile(r"^[A-Za-z0-9._:/-]{1,128}$")
 _CONTROL_CHARS_RX = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
+GEMINI_TTS_VOICES: tuple[tuple[str, str], ...] = (
+    ("Kore", "Kore · 預設（沉穩清晰）"),
+    ("Zephyr", "Zephyr · 明亮輕快"),
+    ("Puck", "Puck · 活潑有朝氣"),
+    ("Charon", "Charon · 沉靜知性"),
+    ("Fenrir", "Fenrir · 熱情張力"),
+    ("Leda", "Leda · 溫柔年輕"),
+    ("Orus", "Orus · 堅定果斷"),
+    ("Aoede", "Aoede · 輕鬆流暢"),
+    ("Callirrhoe", "Callirrhoe · 柔和舒展"),
+    ("Autonoe", "Autonoe · 明朗親切"),
+    ("Enceladus", "Enceladus · 氣息輕柔"),
+    ("Iapetus", "Iapetus · 清亮俐落"),
+    ("Umbriel", "Umbriel · 隨和從容"),
+    ("Algieba", "Algieba · 圓潤順耳"),
+    ("Despina", "Despina · 滑順溫暖"),
+    ("Erinome", "Erinome · 清晰明辨"),
+    ("Algenib", "Algenib · 低沉磁性"),
+    ("Rasalgethi", "Rasalgethi · 條理分明"),
+    ("Laomedeia", "Laomedeia · 朝氣爽朗"),
+    ("Achernar", "Achernar · 柔和細膩"),
+    ("Alnilam", "Alnilam · 穩重可靠"),
+    ("Schedar", "Schedar · 平衡自然"),
+    ("Gacrux", "Gacrux · 成熟穩健"),
+    ("Pulcherrima", "Pulcherrima · 積極有禮"),
+    ("Achird", "Achird · 友善親切"),
+    ("Zubenelgenubi", "Zubenelgenubi · 隨興自然"),
+    ("Vindemiatrix", "Vindemiatrix · 溫和細緻"),
+    ("Sadachbia", "Sadachbia · 生動活潑"),
+    ("Sadaltager", "Sadaltager · 博學沉穩"),
+    ("Sulafat", "Sulafat · 溫暖飽滿"),
+)
+GEMINI_TTS_VOICE_IDS: frozenset[str] = frozenset(v for v, _ in GEMINI_TTS_VOICES)
+
 ALLOWED_SETTINGS_KEYS: frozenset[str] = frozenset(
     {
         "nickname",
+        "tts_provider",
         "tts_voice",
         "tts_speed",
         "llm_provider",
@@ -44,6 +79,27 @@ ALLOWED_SETTINGS_PROVIDERS: tuple[str, ...] = (
     "openai",
     "openai_compat",
 )
+ALLOWED_TTS_PROVIDERS: tuple[str, ...] = (
+    "auto",
+    "vertex_cmsgw",
+    "gemini_ai_studio",
+)
+
+
+def normalize_tts_provider(raw: str | None, *, strict: bool = True) -> str:
+    clean = str(raw or "").strip().lower()
+    if clean in ("", "auto", "vertex_gemini"):
+        return "auto"
+    if clean in ("vertex_cmsgw", "cmsgw", "cmsgw_relay"):
+        return "vertex_cmsgw"
+    if clean in ("gemini_ai_studio", "byok_gemini_ai_studio"):
+        return "gemini_ai_studio"
+    if strict:
+        raise PortalValidationError(
+            "PORTAL_INVALID_PROVIDER",
+            f"unsupported tts_provider {raw!r}; allowed: {ALLOWED_TTS_PROVIDERS}",
+        )
+    return "auto"
 
 
 def _extract_devid_from_semantics(raw: Any) -> str | None:
@@ -123,6 +179,7 @@ class EffectiveDevicePolicy:
     default_county: str
     save_history: bool
     updated_at: str
+    llm_model_explicit: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -181,7 +238,7 @@ class SettingsStore:
             devid=devid,
             owner_user_id=owner_user_id,
             nickname=nickname,
-            tts_provider=(self.cfg.tts.provider or "sherpa_vits").strip(),
+            tts_provider="auto",
             tts_voice=(self.cfg.tts.voice or "Kore").strip(),
             tts_speed=self.cfg.tts.speed,
             llm_provider=(self.cfg.llm_direct.api or "vertex").strip(),
@@ -190,6 +247,7 @@ class SettingsStore:
             default_county="臺北市",
             save_history=True,
             updated_at="",
+            llm_model_explicit=False,
         )
 
     def ensure_device(
@@ -254,15 +312,19 @@ class SettingsStore:
             if raw_prov in ("vertex", "gemini_ai_studio", "openai", "openai_compat")
             else base.llm_provider
         )
+        eff_tts_provider = normalize_tts_provider(set_row.get("tts_provider"), strict=False)
+        raw_model = str(set_row.get("llm_model") or "").strip()
+        model_explicit = bool(raw_model)
+        eff_model = raw_model if raw_model else ("" if eff_llm_provider in ("gemini_ai_studio", "openai", "openai_compat") else base.llm_model)
         return EffectiveDevicePolicy(
             devid=clean_devid,
             owner_user_id=base.owner_user_id,
             nickname=base.nickname,
-            tts_provider=base.tts_provider,
+            tts_provider=eff_tts_provider,
             tts_voice=(set_row.get("tts_voice") or base.tts_voice).strip(),
             tts_speed=(float(set_row["tts_speed"]) if set_row.get("tts_speed") is not None else base.tts_speed),
             llm_provider=eff_llm_provider,
-            llm_model=(set_row.get("llm_model") or base.llm_model).strip(),
+            llm_model=eff_model,
             system_prompt=(set_row["system_prompt"] if set_row.get("system_prompt") is not None else base.system_prompt),
             default_county=(
                 set_row["default_county"]
@@ -271,6 +333,7 @@ class SettingsStore:
             ),
             save_history=bool(int(set_row.get("save_history", 1))),
             updated_at=set_row.get("updated_at") or "",
+            llm_model_explicit=model_explicit,
         )
 
     def get_settings_for_user(self, *, user_id: str, devid: str) -> EffectiveDevicePolicy:
@@ -293,14 +356,17 @@ class SettingsStore:
             )
         out: dict[str, Any] = {
             "nickname": current.nickname,
+            "tts_provider": current.tts_provider,
             "tts_voice": current.tts_voice,
             "tts_speed": current.tts_speed if current.tts_speed is not None else 1.0,
             "llm_provider": current.llm_provider,
-            "llm_model": current.llm_model,
+            "llm_model": ("" if (not current.llm_model_explicit and current.llm_provider in ("gemini_ai_studio", "openai", "openai_compat")) else current.llm_model),
             "system_prompt": current.system_prompt,
             "default_county": current.default_county,
             "save_history": current.save_history,
         }
+        if "tts_provider" in updates:
+            out["tts_provider"] = normalize_tts_provider(updates["tts_provider"], strict=True)
         if "llm_provider" in updates:
             raw_lp = str(updates["llm_provider"] or "").strip().lower() or "auto"
             if raw_lp not in ALLOWED_SETTINGS_PROVIDERS:
@@ -309,6 +375,8 @@ class SettingsStore:
                     f"unsupported llm_provider {raw_lp!r}; allowed: {ALLOWED_SETTINGS_PROVIDERS}",
                 )
             out["llm_provider"] = self.cfg.llm_direct.api if raw_lp == "auto" else raw_lp
+            if "llm_model" not in updates and not current.llm_model_explicit:
+                out["llm_model"] = "" if out["llm_provider"] in ("gemini_ai_studio", "openai", "openai_compat") else self._default_llm_model()
         if "nickname" in updates:
             val = _CONTROL_CHARS_RX.sub("", str(updates["nickname"] or "")).strip()
             if len(val) > 64:
@@ -343,17 +411,21 @@ class SettingsStore:
 
         if "llm_model" in updates:
             raw_m = str(updates["llm_model"] or "").strip()
-            if not raw_m:
-                raw_m = self._default_llm_model()
-            if not MODEL_RX.match(raw_m):
-                raise PortalValidationError("PORTAL_INVALID_INPUT", "llm_model contains invalid characters")
-            if out["llm_provider"] == "vertex" and (self.cfg.llm_direct.api or "vertex").lower() == "vertex":
-                if raw_m in FORBIDDEN_VERTEX_LLM_MODELS or raw_m not in ALLOWED_VERTEX_LLM_MODELS:
-                    raise PortalValidationError(
-                        "PORTAL_INVALID_MODEL",
-                        f"unsupported vertex llm_model {raw_m!r}; allowed: {ALLOWED_VERTEX_LLM_MODELS}",
-                    )
-            out["llm_model"] = raw_m
+            is_byok_provider = out["llm_provider"] in ("gemini_ai_studio", "openai", "openai_compat")
+            if not raw_m and is_byok_provider:
+                out["llm_model"] = ""
+            else:
+                if not raw_m:
+                    raw_m = self._default_llm_model()
+                if not MODEL_RX.match(raw_m):
+                    raise PortalValidationError("PORTAL_INVALID_INPUT", "llm_model contains invalid characters")
+                if out["llm_provider"] == "vertex" and (self.cfg.llm_direct.api or "vertex").lower() == "vertex":
+                    if raw_m in FORBIDDEN_VERTEX_LLM_MODELS or raw_m not in ALLOWED_VERTEX_LLM_MODELS:
+                        raise PortalValidationError(
+                            "PORTAL_INVALID_MODEL",
+                            f"unsupported vertex llm_model {raw_m!r}; allowed: {ALLOWED_VERTEX_LLM_MODELS}",
+                        )
+                out["llm_model"] = raw_m
 
         if "system_prompt" in updates:
             raw_p = updates["system_prompt"]
@@ -432,7 +504,7 @@ class SettingsStore:
                 """,
                 (
                     devid,
-                    current.tts_provider,
+                    validated["tts_provider"],
                     validated["tts_voice"],
                     float(validated["tts_speed"]),
                     validated["llm_provider"],

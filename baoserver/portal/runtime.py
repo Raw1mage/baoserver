@@ -1,23 +1,97 @@
 """Coordinated portal runtime linking SQLite stores with live voice pipeline hooks."""
 from __future__ import annotations
 
+import io
+import json
+import re
+import socket
 import threading
 import time
 from typing import Any, Callable
+import urllib.error
+import urllib.parse
+import urllib.request
+import wave
 
+from baoserver.codec.kratos_opus import SAMPLE_RATE
 from baoserver.core.config import BaoConfig
 from baoserver.portal.auth import AuthService
-from baoserver.portal.crypto import ByokCrypto, CredentialStore
-from baoserver.portal.db import PortalDatabase
+from baoserver.portal.crypto import (
+    ByokCrypto,
+    CredentialStore,
+    _validate_api_key,
+    _validate_base_url,
+    _validate_default_model,
+    default_vendor_base_url,
+    redact_secret,
+)
+from baoserver.portal.db import (
+    PortalDatabase,
+    PortalError,
+    PortalNotFoundError,
+    PortalQuotaError,
+    PortalValidationError,
+)
 from baoserver.portal.devices import DeviceRegistry
 from baoserver.portal.history import HistoryStore
 from baoserver.portal.pairing import PairingService
-from baoserver.portal.quota import LlmExecutionTarget, QuotaGuard
+from baoserver.portal.quota import LlmExecutionTarget, QuotaGuard, TtsExecutionTarget
 from baoserver.portal.sessions import SessionStore
-from baoserver.portal.settings import EffectiveDevicePolicy, SettingsStore
+from baoserver.portal.settings import (
+    VOICE_RX,
+    EffectiveDevicePolicy,
+    SettingsStore,
+    normalize_tts_provider,
+)
 from baoserver.portal.telemetry import DeviceTelemetry
+from baoserver.providers.tts import TtsProviderError, VertexGeminiTtsProvider, build_tts_provider
 
 _SESSION_POLICY_TTL_S = 180.0
+_PREVIEW_CONTROL_CHARS_RX = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+DEFAULT_TTS_PREVIEW_TEXT = "你好，我是小豹，這是目前選擇的語音音色試聽。"
+
+
+def pcm16_to_audio_response(audio_bytes: bytes, *, sample_rate: int = SAMPLE_RATE) -> tuple[bytes, str]:
+    """Return playable (audio_bytes, content_type), wrapping raw s16le mono PCM in a RIFF WAV header."""
+    if not audio_bytes:
+        raise PortalError("TTS_PREVIEW_EMPTY", "empty TTS audio output", http_status=502)
+    if len(audio_bytes) >= 12 and audio_bytes[:4] == b"RIFF" and audio_bytes[8:12] == b"WAVE":
+        return audio_bytes, "audio/wav"
+    if audio_bytes[:3] == b"ID3" or (
+        len(audio_bytes) >= 2 and audio_bytes[0] == 0xFF and (audio_bytes[1] & 0xE0) == 0xE0
+    ):
+        return audio_bytes, "audio/mpeg"
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(int(sample_rate or SAMPLE_RATE))
+        wf.writeframes(audio_bytes)
+    return buf.getvalue(), "audio/wav"
+
+
+def _default_byok_http(
+    method: str,
+    url: str,
+    headers: dict[str, str],
+    body: bytes | None,
+    timeout_s: float,
+) -> tuple[int, bytes]:
+    req = urllib.request.Request(url, data=body, headers=headers, method=method.upper())
+    try:
+        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+            return int(resp.status), resp.read(65536)
+    except urllib.error.HTTPError as exc:
+        raw = b""
+        try:
+            raw = exc.read(65536)
+        except Exception:
+            pass
+        return int(exc.code), raw
+    except (TimeoutError, socket.timeout) as exc:
+        raise RuntimeError(f"connection timeout after {timeout_s}s: {exc}") from exc
+    except urllib.error.URLError as exc:
+        raise RuntimeError(f"connection failed: {getattr(exc, 'reason', exc)}") from exc
 
 
 class PortalRuntime:
@@ -30,6 +104,9 @@ class PortalRuntime:
         db_path: str | None = None,
         master_key: bytes | None = None,
         crypto: ByokCrypto | None = None,
+        tts_provider: Any = None,
+        tts_http_post: Callable[[str, bytes, dict[str, str], float], tuple[int, bytes]] | None = None,
+        byok_http_fn: Callable[[str, str, dict[str, str], bytes | None, float], tuple[int, bytes]] | None = None,
         log_fn: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
         self.cfg = cfg
@@ -59,6 +136,11 @@ class PortalRuntime:
         self.settings = SettingsStore(self.db, cfg, registry=self.registry, log_fn=log_fn)
         self.history = HistoryStore(self.db, log_fn=log_fn)
         self.telemetry = DeviceTelemetry(self.db, log_fn=log_fn)
+        self.tts_provider = tts_provider
+        self._tts_http_post = tts_http_post
+        self._byok_http_fn = byok_http_fn or _default_byok_http
+        self._fallback_host_tts: Any = None
+        self._byok_gemini_tts: VertexGeminiTtsProvider | None = None
         self._lock = threading.Lock()
         self._sid_to_devid: dict[str, tuple[str, float]] = {}
         self._last_active_devid: str | None = None
@@ -93,8 +175,7 @@ class PortalRuntime:
     def resolve_policy_for_device(self, device_id: str) -> EffectiveDevicePolicy:
         return self.settings.resolve_effective(device_id, ensure_device_row=False)
 
-    def resolve_tts_overrides(self, *, form: dict[str, Any] | None = None) -> tuple[str | None, float | None]:
-        """Resolve live (tts_voice, tts_speed) override for h2tts /text2audio requests."""
+    def _resolve_devid_for_tts(self, *, form: dict[str, Any] | None = None) -> str:
         f = form or {}
         devid = str(f.get("deviceid") or f.get("devid") or "").strip()
         if not devid:
@@ -109,8 +190,359 @@ class PortalRuntime:
                     devid = self._last_active_devid
         if not devid:
             devid = self.cfg.device.default_id
+        return devid
+
+    def resolve_tts_overrides(self, *, form: dict[str, Any] | None = None) -> tuple[str | None, float | None]:
+        """Resolve live (tts_voice, tts_speed) override for h2tts /text2audio requests."""
+        devid = self._resolve_devid_for_tts(form=form)
         policy = self.settings.resolve_effective(devid, ensure_device_row=False)
         return policy.tts_voice, policy.tts_speed
+
+    def resolve_tts_execution(
+        self,
+        *,
+        form: dict[str, Any] | None = None,
+    ) -> tuple[EffectiveDevicePolicy, TtsExecutionTarget]:
+        """Resolve live policy + fail-closed D-13 TtsExecutionTarget for h2tts /text2audio."""
+        devid = self._resolve_devid_for_tts(form=form)
+        policy = self.settings.resolve_effective(devid, ensure_device_row=False)
+        target = self.quota.resolve_tts_target(devid, requested_provider=policy.tts_provider)
+        return policy, target
+
+    def _get_byok_gemini_tts_provider(self) -> VertexGeminiTtsProvider:
+        if self.tts_provider is not None and isinstance(self.tts_provider, VertexGeminiTtsProvider):
+            return self.tts_provider
+        with self._lock:
+            if self._byok_gemini_tts is None:
+                self._byok_gemini_tts = VertexGeminiTtsProvider(
+                    transport="vertex_sa",
+                    model=self.cfg.tts.model,
+                    voice=self.cfg.tts.voice,
+                    timeout_s=min(10.0, float(self.cfg.tts.timeout_s or 8.0)),
+                    cache_enabled=self.cfg.tts.cache_enabled,
+                    cache_max_entries=self.cfg.tts.cache_max_entries,
+                    cache_max_chars=self.cfg.tts.cache_max_chars,
+                    http_post=self._tts_http_post,
+                )
+            return self._byok_gemini_tts
+
+    def _get_host_tts_provider(self) -> Any:
+        if self.tts_provider is not None:
+            return self.tts_provider
+        with self._lock:
+            if self._fallback_host_tts is None:
+                prov = build_tts_provider(self.cfg)
+                if isinstance(prov, VertexGeminiTtsProvider) and self._tts_http_post is not None:
+                    prov._http_post = self._tts_http_post
+                self._fallback_host_tts = prov
+            return self._fallback_host_tts
+
+    def synthesize_byok_gemini_tts(self, chunk_text: str, params: dict[str, Any]) -> tuple[bytes, dict[str, Any]]:
+        """Synthesize a single h2tts chunk through Google AI Studio BYOK TTS."""
+        prov = self._get_byok_gemini_tts_provider()
+        return prov.synthesize_tts(chunk_text, params)
+
+    def synthesize_tts_preview(
+        self,
+        *,
+        user_id: str,
+        host_quota_entitled: bool,
+        devid: str = "",
+        voice: str = "",
+        speed: Any = None,
+        tts_provider: str = "",
+        text: str = "",
+    ) -> tuple[bytes, str, dict[str, Any]]:
+        """Validate inputs, enforce D-13 quota isolation, and synthesize playable preview audio."""
+        clean_devid = (devid or "").strip()
+        policy: EffectiveDevicePolicy | None = None
+        if clean_devid:
+            policy = self.settings.get_settings_for_user(user_id=user_id, devid=clean_devid)
+
+        raw_text = _PREVIEW_CONTROL_CHARS_RX.sub("", str(text or "")).strip()
+        if not raw_text:
+            raw_text = DEFAULT_TTS_PREVIEW_TEXT
+        if len(raw_text) > 80:
+            raise PortalValidationError("PORTAL_INVALID_INPUT", "preview text must be <= 80 characters")
+
+        eff_voice = (voice or "").strip() or (policy.tts_voice if policy else self.cfg.tts.voice) or "Kore"
+        if not VOICE_RX.match(eff_voice):
+            raise PortalValidationError("PORTAL_INVALID_INPUT", "voice must match [A-Za-z0-9_-]{1,64}")
+
+        if speed is None or speed == "":
+            eff_speed = policy.tts_speed if policy and policy.tts_speed is not None else (self.cfg.tts.speed or 1.0)
+        elif isinstance(speed, bool):
+            raise PortalValidationError("PORTAL_INVALID_INPUT", "speed must be a number")
+        else:
+            try:
+                eff_speed = float(speed)
+            except (TypeError, ValueError) as exc:
+                raise PortalValidationError("PORTAL_INVALID_INPUT", "speed must be a number") from exc
+            if not (0.5 <= eff_speed <= 2.0):
+                raise PortalValidationError("PORTAL_INVALID_INPUT", "speed must be within 0.5..2.0")
+
+        req_prov_raw = (tts_provider or "").strip()
+        eff_req_prov = normalize_tts_provider(
+            req_prov_raw if req_prov_raw else (policy.tts_provider if policy else "auto"),
+            strict=True,
+        )
+
+        if clean_devid:
+            target = self.quota.resolve_tts_target(clean_devid, requested_provider=eff_req_prov)
+        else:
+            target = self.quota.resolve_tts_target_for_user(
+                user_id=user_id,
+                host_quota_entitled=host_quota_entitled,
+                requested_provider=eff_req_prov,
+            )
+
+        try:
+            if target.mode == "byok_gemini_ai_studio":
+                prov = self._get_byok_gemini_tts_provider()
+                res = prov.synthesize_pcm(
+                    raw_text,
+                    voice=eff_voice,
+                    speed=eff_speed,
+                    byok_api_key=target.api_key,
+                    byok_base_url=target.base_url,
+                )
+            else:
+                prov = self._get_host_tts_provider()
+                res = prov.synthesize_pcm(
+                    raw_text,
+                    voice=eff_voice,
+                    speed=eff_speed,
+                )
+        except TtsProviderError as exc:
+            safe_msg = redact_secret(exc.message, target.api_key)
+            raise PortalError(
+                f"TTS_PREVIEW_{exc.code.upper()}",
+                f"語音試聽合成失敗：{safe_msg}",
+                http_status=502,
+            ) from exc
+
+        audio_bytes, ctype = pcm16_to_audio_response(res.pcm_s16le_16k, sample_rate=getattr(prov, "sample_rate", SAMPLE_RATE))
+        return audio_bytes, ctype, {
+            "mode": target.mode,
+            "voice": eff_voice,
+            "provider_id": target.provider_id,
+            "engine": res.engine,
+        }
+
+    def get_routing_summary(self, *, user_id: str, devid: str) -> dict[str, Any]:
+        """Build authoritative non-secret LLM & TTS routing/source summary for UI/API."""
+        policy = self.settings.get_settings_for_user(user_id=user_id, devid=devid)
+
+        # LLM route
+        llm_info: dict[str, Any]
+        try:
+            llm_target = self.resolve_llm_execution(devid, policy=policy)
+            if llm_target.mode == "host_default":
+                if (self.cfg.llm_direct.api or "vertex").lower() == "vertex":
+                    ep = self.cfg.cmsgw.base_url or "Vertex AI (cmsgw)"
+                    acc = (
+                        f"Host cmsgw（client_id={self.cfg.cmsgw.client_id}｜"
+                        f"GCP project={self.cfg.gcp.project}｜{self.cfg.cmsgw.base_url or '未設定 URL'}）"
+                    )
+                else:
+                    ep = self.cfg.llm_direct.openai_base_url or "https://api.openai.com/v1"
+                    acc = f"Host OpenAI（{ep}）"
+                llm_info = {
+                    "source": "host_cmsgw",
+                    "provider_id": llm_target.provider_id,
+                    "model": policy.llm_model,
+                    "account_label": acc,
+                    "endpoint_hint": ep,
+                    "credential_label": "",
+                    "key_masked": "",
+                }
+            else:
+                ep = llm_target.base_url or default_vendor_base_url(llm_target.provider_id)
+                eff_model = (
+                    policy.llm_model
+                    if (policy.llm_model and policy.llm_model_explicit)
+                    else (llm_target.default_model or policy.llm_model)
+                )
+                lbl_prefix = f"{llm_target.credential_label} · " if llm_target.credential_label else ""
+                llm_info = {
+                    "source": "byok",
+                    "provider_id": llm_target.provider_id,
+                    "model": eff_model,
+                    "account_label": f"BYOK · {lbl_prefix}{llm_target.provider_id}（{llm_target.key_masked}｜{ep or '預設端點'}）",
+                    "endpoint_hint": ep,
+                    "credential_label": llm_target.credential_label,
+                    "key_masked": llm_target.key_masked,
+                }
+        except PortalQuotaError as qexc:
+            llm_info = {
+                "source": "blocked_byok_required",
+                "provider_id": policy.llm_provider,
+                "model": policy.llm_model,
+                "account_label": f"已阻斷（{qexc.code}：需設定 BYOK API 金鑰）",
+                "endpoint_hint": "",
+                "credential_label": "",
+                "key_masked": "",
+            }
+
+        # TTS route
+        tts_info: dict[str, Any]
+        try:
+            tts_target = self.quota.resolve_tts_target(devid, requested_provider=policy.tts_provider)
+            if tts_target.mode == "host_default":
+                raw_tts = (self.cfg.tts.provider or "sherpa_vits").strip().lower()
+                if raw_tts == "vertex_gemini":
+                    proj = self.cfg.tts.project or self.cfg.gcp.project
+                    if (self.cfg.tts.transport or "cmsgw_relay").strip().lower() == "cmsgw_relay":
+                        ep = self.cfg.cmsgw.base_url or "Vertex AI TTS (cmsgw)"
+                        acc = (
+                            f"Host cmsgw（client_id={self.cfg.cmsgw.client_id}｜"
+                            f"GCP project={proj}｜{self.cfg.cmsgw.base_url or '未設定 URL'}）"
+                        )
+                    else:
+                        loc = self.cfg.tts.location or self.cfg.gcp.location
+                        ep = f"{loc}-aiplatform.googleapis.com"
+                        acc = f"Host Vertex SA（GCP project={proj}｜{ep}）"
+                    tts_model = self.cfg.tts.model
+                else:
+                    ep = "local"
+                    acc = f"Host 本地語音（{raw_tts}）"
+                    tts_model = raw_tts
+                tts_info = {
+                    "source": "host_cmsgw",
+                    "provider_id": tts_target.provider_id,
+                    "model": tts_model,
+                    "voice": policy.tts_voice,
+                    "speed": policy.tts_speed,
+                    "account_label": acc,
+                    "endpoint_hint": ep,
+                    "credential_label": "",
+                    "key_masked": "",
+                }
+            else:
+                ep = tts_target.base_url or default_vendor_base_url("gemini_ai_studio")
+                lbl_prefix = f"{tts_target.credential_label} · " if tts_target.credential_label else ""
+                tts_info = {
+                    "source": "byok_gemini_ai_studio",
+                    "provider_id": "gemini_ai_studio",
+                    "model": self.cfg.tts.model,
+                    "voice": policy.tts_voice,
+                    "speed": policy.tts_speed,
+                    "account_label": f"BYOK · {lbl_prefix}gemini_ai_studio（{tts_target.key_masked}｜{ep}）",
+                    "endpoint_hint": ep,
+                    "credential_label": tts_target.credential_label,
+                    "key_masked": tts_target.key_masked,
+                }
+        except PortalQuotaError as qexc:
+            tts_info = {
+                "source": "blocked_byok_required",
+                "provider_id": policy.tts_provider,
+                "model": self.cfg.tts.model,
+                "voice": policy.tts_voice,
+                "speed": policy.tts_speed,
+                "account_label": f"已阻斷（{qexc.code}：非主機配額帳號需設定 gemini_ai_studio BYOK 金鑰）",
+                "endpoint_hint": "",
+                "credential_label": "",
+                "key_masked": "",
+            }
+
+        return {"llm": llm_info, "tts": tts_info}
+
+    def test_byok_credential(
+        self,
+        *,
+        user_id: str,
+        provider_id: str,
+        api_key: str = "",
+        base_url: str = "",
+        model: str = "",
+    ) -> dict[str, Any]:
+        """Run a lightweight, secret-redacted connectivity probe (<= 10s) for a saved or unsaved BYOK key."""
+        clean_pid = self.credentials._validate_provider_id(provider_id)
+        raw_key = str(api_key or "").strip()
+        raw_url = str(base_url or "").strip()
+        clean_model = _validate_default_model(str(model or ""))
+
+        if raw_key:
+            eff_key = _validate_api_key(raw_key)
+            eff_url = _validate_base_url(clean_pid, raw_url)
+            eff_model = clean_model
+        else:
+            cred = self.credentials.resolve_decrypted_credential(
+                user_id=user_id,
+                preferred_provider_id=clean_pid,
+            )
+            if cred is None:
+                raise PortalNotFoundError("PORTAL_CREDENTIAL_NOT_FOUND", "credential not found")
+            eff_key = cred.api_key
+            eff_url = _validate_base_url(clean_pid, raw_url) if raw_url else cred.base_url
+            eff_model = clean_model or cred.default_model
+
+        timeout_s = 10.0
+        t0 = time.monotonic()
+        status_code = 0
+        ok = False
+        message = ""
+
+        if clean_pid == "gemini_ai_studio":
+            base = (eff_url or default_vendor_base_url("gemini_ai_studio")).rstrip("/")
+            endpoint = f"{base}/models" if base.endswith("/v1beta") else f"{base}/v1beta/models"
+            headers = {"x-goog-api-key": eff_key, "Accept": "application/json"}
+            try:
+                status_code, raw = self._byok_http_fn("GET", endpoint, headers, None, timeout_s)
+                if 200 <= status_code < 300:
+                    ok = True
+                    message = "連線成功，Gemini AI Studio API 金鑰有效。"
+                else:
+                    detail = redact_secret(raw.decode("utf-8", "replace")[:200], eff_key)
+                    message = f"HTTP {status_code}: {detail}"
+            except Exception as exc:
+                message = redact_secret(str(exc), eff_key)
+        else:
+            base = (eff_url or default_vendor_base_url("openai")).rstrip("/")
+            if base.endswith("/chat/completions"):
+                models_ep = base[: -len("/chat/completions")] + "/models"
+                chat_ep = base
+            elif base.endswith("/v1"):
+                models_ep = f"{base}/models"
+                chat_ep = f"{base}/chat/completions"
+            else:
+                models_ep = f"{base}/v1/models"
+                chat_ep = f"{base}/v1/chat/completions"
+            headers = {"Authorization": f"Bearer {eff_key}", "Accept": "application/json"}
+            endpoint = models_ep
+            try:
+                status_code, raw = self._byok_http_fn("GET", models_ep, headers, None, timeout_s)
+                if status_code in (404, 405) and eff_model:
+                    endpoint = chat_ep
+                    chat_hdrs = {**headers, "Content-Type": "application/json; charset=utf-8"}
+                    chat_body = json.dumps(
+                        {
+                            "model": eff_model,
+                            "messages": [{"role": "user", "content": "ping"}],
+                            "max_tokens": 1,
+                        },
+                        ensure_ascii=False,
+                    ).encode("utf-8")
+                    status_code, raw = self._byok_http_fn("POST", chat_ep, chat_hdrs, chat_body, timeout_s)
+                if 200 <= status_code < 300:
+                    ok = True
+                    message = "連線成功，OpenAI / 相容端點與金鑰驗證通過。"
+                else:
+                    detail = redact_secret(raw.decode("utf-8", "replace")[:200], eff_key)
+                    message = f"HTTP {status_code}: {detail}"
+            except Exception as exc:
+                message = redact_secret(str(exc), eff_key)
+
+        latency_ms = int(round(max(0.0, (time.monotonic() - t0) * 1000.0)))
+        return {
+            "ok": ok,
+            "provider_id": clean_pid,
+            "endpoint": redact_secret(endpoint, eff_key),
+            "model": eff_model,
+            "latency_ms": latency_ms,
+            "status_code": status_code,
+            "message": redact_secret(message, eff_key),
+        }
 
     def record_business_heartbeat(self, *, device_id: str) -> None:
         self.registry.register_or_touch(device_id, touch_turn=False)

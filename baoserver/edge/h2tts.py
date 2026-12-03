@@ -13,6 +13,7 @@ from baoserver.agent.hook import utterance
 from baoserver.codec.kratos_opus import KRATOS_HEADER
 from baoserver.edge import nlu
 from baoserver.edge.http1 import LOG, Response, json_resp, route
+from baoserver.portal.db import PortalQuotaError
 from baoserver.providers.tts.base import TtsProviderError
 
 BACKEND: Any = None
@@ -70,6 +71,7 @@ SINGLE_CHUNK_MAX_CHARS = DEFAULT_SINGLE_CHUNK_MAX_CHARS
 CHUNK_LATE_S = DEFAULT_CHUNK_LATE_S
 SESSION_TTL_S = DEFAULT_SESSION_TTL_S
 POLICY_RESOLVER: Any = None
+PORTAL: Any = None
 
 
 @dataclass
@@ -99,10 +101,12 @@ def configure(
     chunk_late_s: float = DEFAULT_CHUNK_LATE_S,
     session_ttl_s: float = DEFAULT_SESSION_TTL_S,
     policy_resolver: Any = None,
+    portal: Any = None,
 ) -> None:
-    global BACKEND, HEADER_PER_CHUNK, CHUNK_MAX_CHARS, FIRST_CHUNK_MAX_CHARS, SINGLE_CHUNK_MAX_CHARS, CHUNK_LATE_S, SESSION_TTL_S, POLICY_RESOLVER
+    global BACKEND, HEADER_PER_CHUNK, CHUNK_MAX_CHARS, FIRST_CHUNK_MAX_CHARS, SINGLE_CHUNK_MAX_CHARS, CHUNK_LATE_S, SESSION_TTL_S, POLICY_RESOLVER, PORTAL
     BACKEND = backend
     POLICY_RESOLVER = policy_resolver
+    PORTAL = portal
     HEADER_PER_CHUNK = bool(header_per_chunk)
     CHUNK_MAX_CHARS = max(10, int(chunk_max_chars))
     if first_chunk_max_chars is None:
@@ -274,16 +278,32 @@ def _log_provider_error(provider: str, code: str, detail: str, *, sn: str = "", 
 
 
 def _synthesize_one(chunk_text: str, params: dict[str, Any], chunk_idx: int) -> tuple[bytes, dict[str, Any]]:
-    if BACKEND is None:
-        raise TtsProviderError("backend_missing", "TTS backend is not configured", provider="none")
-    if hasattr(BACKEND, "synthesize_tts"):
-        audio, meta = BACKEND.synthesize_tts(chunk_text, params)
+    if params.get("_byok_api_key"):
+        if BACKEND is not None and getattr(BACKEND, "supports_byok_gemini", False):
+            audio, meta = BACKEND.synthesize_tts(chunk_text, params)
+        elif params.get("_byok_portal") is not None:
+            audio, meta = params["_byok_portal"].synthesize_byok_gemini_tts(chunk_text, params)
+        else:
+            raise TtsProviderError(
+                "byok_unsupported",
+                "active TTS backend does not support Gemini BYOK",
+                provider=getattr(BACKEND, "name", "unknown"),
+            )
     else:
-        audio = BACKEND.synthesize(chunk_text, params)
-        meta = {"tts_engine": getattr(BACKEND, "name", "unknown")}
+        if BACKEND is None:
+            raise TtsProviderError("backend_missing", "TTS backend is not configured", provider="none")
+        if hasattr(BACKEND, "synthesize_tts"):
+            audio, meta = BACKEND.synthesize_tts(chunk_text, params)
+        else:
+            audio = BACKEND.synthesize(chunk_text, params)
+            meta = {"tts_engine": getattr(BACKEND, "name", "unknown")}
     if chunk_idx > 1 and not HEADER_PER_CHUNK and audio.startswith(KRATOS_HEADER):
         audio = audio[len(KRATOS_HEADER) :]
-    return audio, dict(meta)
+    clean_meta = dict(meta)
+    clean_meta.pop("_byok_api_key", None)
+    clean_meta.pop("_byok_base_url", None)
+    clean_meta.pop("_byok_portal", None)
+    return audio, clean_meta
 
 
 def _background_synthesize(sess: TtsChunkSession) -> None:
@@ -350,7 +370,26 @@ def text2audio(req):
         total = len(chunks)
         now = time.monotonic()
         req_params = dict(f)
-        if POLICY_RESOLVER is not None:
+        if PORTAL is not None:
+            try:
+                policy, tts_target = PORTAL.resolve_tts_execution(form=req_params)
+            except PortalQuotaError as qexc:
+                req.note.update(err_no=ERR_PROVIDER_FAILED, tts_provider="portal_quota", tts_error=qexc.code)
+                _log_provider_error("portal_quota", qexc.code, qexc.message, sn=sn, idx=1)
+                return _tts_json_error(ERR_PROVIDER_FAILED, f"quota_error: {qexc.code}")
+            except Exception:
+                policy = None
+                tts_target = None
+            if policy is not None:
+                if policy.tts_voice and "_voice" not in req_params:
+                    req_params["_voice"] = policy.tts_voice
+                if policy.tts_speed is not None and "_speed" not in req_params:
+                    req_params["_speed"] = policy.tts_speed
+            if tts_target is not None and tts_target.mode == "byok_gemini_ai_studio":
+                req_params["_byok_api_key"] = tts_target.api_key
+                req_params["_byok_base_url"] = tts_target.base_url
+                req_params["_byok_portal"] = PORTAL
+        elif POLICY_RESOLVER is not None:
             try:
                 voice_ov, speed_ov = POLICY_RESOLVER(form=req_params)
                 if voice_ov and "_voice" not in req_params:

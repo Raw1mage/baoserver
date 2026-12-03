@@ -58,14 +58,19 @@ class BaseTtsProvider:
     ) -> TtsResult:
         raise NotImplementedError
 
+    def _call_synthesize_pcm(self, text: str, params: dict[str, Any]) -> TtsResult:
+        kwargs: dict[str, Any] = {
+            "voice": params.get("_voice") or params.get("voice"),
+            "speed": params.get("_speed"),
+            "bypass_cache": bool(params.get("_probe") or params.get("_bypass_cache")),
+        }
+        if params.get("_byok_api_key"):
+            kwargs["byok_api_key"] = str(params.get("_byok_api_key") or "")
+            kwargs["byok_base_url"] = str(params.get("_byok_base_url") or "")
+        return self.synthesize_pcm(text, **kwargs)
+
     def synthesize(self, text: str, params: dict[str, Any] | None = None) -> bytes:
-        p = params or {}
-        res = self.synthesize_pcm(
-            text,
-            voice=p.get("_voice") or p.get("voice"),
-            speed=p.get("_speed"),
-            bypass_cache=bool(p.get("_probe") or p.get("_bypass_cache")),
-        )
+        res = self._call_synthesize_pcm(text, params or {})
         return res.pcm_s16le_16k
 
     def synthesize_tts(
@@ -74,12 +79,7 @@ class BaseTtsProvider:
         params: dict[str, Any] | None = None,
     ) -> tuple[bytes, dict[str, Any]]:
         p = params or {}
-        res = self.synthesize_pcm(
-            text,
-            voice=p.get("_voice") or p.get("voice"),
-            speed=p.get("_speed"),
-            bypass_cache=bool(p.get("_probe") or p.get("_bypass_cache")),
-        )
+        res = self._call_synthesize_pcm(text, p)
         aue = str(p.get("aue") or "2")
         meta: dict[str, Any] = {
             "tts_provider": self.name,

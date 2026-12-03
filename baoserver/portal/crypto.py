@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import base64
 from dataclasses import dataclass
+import ipaddress
 import os
+import re
 import secrets
 from typing import Any, Callable
 import urllib.parse
@@ -23,6 +25,33 @@ from baoserver.portal.db import (
 
 ALLOWED_BYOK_PROVIDERS: tuple[str, ...] = ("gemini_ai_studio", "openai", "openai_compat")
 MASTER_KEY_BYTES = 32
+_CONTROL_CHARS_RX = re.compile(r"[\x00-\x1f\x7f]")
+_CRED_MODEL_RX = re.compile(r"^[A-Za-z0-9._:/-]{1,128}$")
+_BLOCKED_METADATA_HOSTS: frozenset[str] = frozenset(
+    {
+        "169.254.169.254",
+        "fd00:ec2::254",
+        "metadata.google.internal",
+        "metadata.goog",
+    }
+)
+
+
+def default_vendor_base_url(provider_id: str) -> str:
+    pid = (provider_id or "").strip().lower()
+    if pid == "gemini_ai_studio":
+        return "https://generativelanguage.googleapis.com"
+    if pid == "openai":
+        return "https://api.openai.com/v1"
+    return ""
+
+
+def redact_secret(text: str, secret: str) -> str:
+    msg = str(text or "")
+    sec = (secret or "").strip()
+    if sec and sec in msg:
+        msg = msg.replace(sec, "<REDACTED>")
+    return msg
 
 
 class MasterKeyError(PortalError):
@@ -104,6 +133,25 @@ def mask_api_key(secret: str) -> str:
     return "****"
 
 
+def _is_blocked_metadata_host(raw_host: str) -> bool:
+    host = (raw_host or "").strip().lower().rstrip(".")
+    if not host:
+        return True
+    if host in _BLOCKED_METADATA_HOSTS:
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    if str(ip).lower() in _BLOCKED_METADATA_HOSTS:
+        return True
+    if isinstance(ip, ipaddress.IPv4Address) and ip.is_link_local:
+        return True
+    return False
+
+
 def _validate_base_url(provider_id: str, raw_url: str) -> str:
     clean = (raw_url or "").strip().rstrip("/")
     if not clean:
@@ -113,6 +161,40 @@ def _validate_base_url(provider_id: str, raw_url: str) -> str:
     parsed = urllib.parse.urlparse(clean)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         raise PortalValidationError("PORTAL_INVALID_INPUT", "base_url must be a valid http:// or https:// URL")
+    if parsed.username or parsed.password:
+        raise PortalValidationError("PORTAL_INVALID_INPUT", "base_url must not embed credentials")
+    if _is_blocked_metadata_host(parsed.hostname or ""):
+        raise PortalValidationError(
+            "PORTAL_INVALID_INPUT",
+            "base_url targets a blocked metadata or invalid host",
+        )
+    return clean
+
+
+def _validate_label(raw_label: str) -> str:
+    if raw_label is None:
+        return ""
+    if not isinstance(raw_label, str):
+        raise PortalValidationError("PORTAL_INVALID_INPUT", "label must be a string")
+    clean = _CONTROL_CHARS_RX.sub("", raw_label).strip()
+    if len(clean) > 64:
+        raise PortalValidationError("PORTAL_INVALID_INPUT", "label must be <= 64 characters")
+    return clean
+
+
+def _validate_default_model(raw_model: str) -> str:
+    if raw_model is None:
+        return ""
+    if not isinstance(raw_model, str):
+        raise PortalValidationError("PORTAL_INVALID_INPUT", "default_model must be a string")
+    clean = raw_model.strip()
+    if not clean:
+        return ""
+    if not _CRED_MODEL_RX.match(clean):
+        raise PortalValidationError(
+            "PORTAL_INVALID_INPUT",
+            "default_model must be <= 128 valid characters [A-Za-z0-9._:/-]",
+        )
     return clean
 
 
@@ -184,12 +266,16 @@ class MaskedCredential:
     key_masked: str
     created_at: str
     updated_at: str
+    label: str = ""
+    default_model: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "id": self.id,
             "user_id": self.user_id,
             "provider_id": self.provider_id,
+            "label": self.label,
+            "default_model": self.default_model,
             "base_url": self.base_url,
             "key_masked": self.key_masked,
             "created_at": self.created_at,
@@ -204,11 +290,14 @@ class DecryptedCredential:
     provider_id: str
     base_url: str
     api_key: str = ""
+    label: str = ""
+    default_model: str = ""
 
     def __repr__(self) -> str:
         return (
             f"DecryptedCredential(id={self.id!r}, user_id={self.user_id!r}, "
-            f"provider_id={self.provider_id!r}, base_url={self.base_url!r}, api_key='<REDACTED>')"
+            f"provider_id={self.provider_id!r}, label={self.label!r}, "
+            f"default_model={self.default_model!r}, base_url={self.base_url!r}, api_key='<REDACTED>')"
         )
 
 
@@ -251,11 +340,15 @@ class CredentialStore:
         provider_id: str,
         api_key: str,
         base_url: str = "",
+        label: str = "",
+        default_model: str = "",
     ) -> MaskedCredential:
         crypto = self._require_crypto()
         clean_pid = self._validate_provider_id(provider_id)
         clean_key = _validate_api_key(api_key)
         clean_url = _validate_base_url(clean_pid, base_url)
+        clean_label = _validate_label(label)
+        clean_model = _validate_default_model(default_model)
         masked = mask_api_key(clean_key)
         nonce_b64, ct_b64 = crypto.encrypt_secret(
             user_id=user_id,
@@ -274,11 +367,24 @@ class CredentialStore:
                 self.db.execute(
                     """
                     INSERT INTO provider_credentials (
-                        id, user_id, provider_id, base_url, key_masked, nonce_b64, ciphertext_b64, created_at, updated_at
+                        id, user_id, provider_id, label, default_model, base_url,
+                        key_masked, nonce_b64, ciphertext_b64, created_at, updated_at
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
-                    (cred_id, user_id, clean_pid, clean_url, masked, nonce_b64, ct_b64, created_s, now_s),
+                    (
+                        cred_id,
+                        user_id,
+                        clean_pid,
+                        clean_label,
+                        clean_model,
+                        clean_url,
+                        masked,
+                        nonce_b64,
+                        ct_b64,
+                        created_s,
+                        now_s,
+                    ),
                 )
             else:
                 cred_id = existing["id"]
@@ -286,10 +392,21 @@ class CredentialStore:
                 self.db.execute(
                     """
                     UPDATE provider_credentials
-                    SET base_url = ?, key_masked = ?, nonce_b64 = ?, ciphertext_b64 = ?, updated_at = ?
+                    SET label = ?, default_model = ?, base_url = ?, key_masked = ?,
+                        nonce_b64 = ?, ciphertext_b64 = ?, updated_at = ?
                     WHERE id = ? AND user_id = ?
                     """,
-                    (clean_url, masked, nonce_b64, ct_b64, now_s, cred_id, user_id),
+                    (
+                        clean_label,
+                        clean_model,
+                        clean_url,
+                        masked,
+                        nonce_b64,
+                        ct_b64,
+                        now_s,
+                        cred_id,
+                        user_id,
+                    ),
                 )
         if self._log_fn is not None:
             try:
@@ -307,34 +424,50 @@ class CredentialStore:
             id=cred_id,
             user_id=user_id,
             provider_id=clean_pid,
+            label=clean_label,
+            default_model=clean_model,
             base_url=clean_url,
             key_masked=masked,
             created_at=created_s,
             updated_at=now_s,
         )
 
+    def _masked_from_row(self, r: dict[str, Any]) -> MaskedCredential:
+        return MaskedCredential(
+            id=r["id"],
+            user_id=r["user_id"],
+            provider_id=r["provider_id"],
+            label=r.get("label") or "",
+            default_model=r.get("default_model") or "",
+            base_url=r.get("base_url") or "",
+            key_masked=r["key_masked"],
+            created_at=r["created_at"],
+            updated_at=r["updated_at"],
+        )
+
     def list_masked_credentials(self, user_id: str) -> list[MaskedCredential]:
         rows = self.db.fetchall(
             """
-            SELECT id, user_id, provider_id, base_url, key_masked, created_at, updated_at
+            SELECT id, user_id, provider_id, label, default_model, base_url, key_masked, created_at, updated_at
             FROM provider_credentials
             WHERE user_id = ?
             ORDER BY provider_id ASC
             """,
             (user_id,),
         )
-        return [
-            MaskedCredential(
-                id=r["id"],
-                user_id=r["user_id"],
-                provider_id=r["provider_id"],
-                base_url=r.get("base_url") or "",
-                key_masked=r["key_masked"],
-                created_at=r["created_at"],
-                updated_at=r["updated_at"],
-            )
-            for r in rows
-        ]
+        return [self._masked_from_row(r) for r in rows]
+
+    def get_masked_credential(self, user_id: str, provider_id: str) -> MaskedCredential | None:
+        clean_pid = self._validate_provider_id(provider_id)
+        row = self.db.fetchone(
+            """
+            SELECT id, user_id, provider_id, label, default_model, base_url, key_masked, created_at, updated_at
+            FROM provider_credentials
+            WHERE user_id = ? AND provider_id = ?
+            """,
+            (user_id, clean_pid),
+        )
+        return self._masked_from_row(row) if row is not None else None
 
     def delete_credential(self, *, user_id: str, provider_id: str) -> bool:
         clean_pid = self._validate_provider_id(provider_id)
@@ -368,7 +501,7 @@ class CredentialStore:
             clean_pid = self._validate_provider_id(preferred_provider_id)
             row = self.db.fetchone(
                 """
-                SELECT id, user_id, provider_id, base_url, nonce_b64, ciphertext_b64
+                SELECT id, user_id, provider_id, label, default_model, base_url, nonce_b64, ciphertext_b64
                 FROM provider_credentials
                 WHERE user_id = ? AND provider_id = ?
                 """,
@@ -377,7 +510,7 @@ class CredentialStore:
         else:
             row = self.db.fetchone(
                 """
-                SELECT id, user_id, provider_id, base_url, nonce_b64, ciphertext_b64
+                SELECT id, user_id, provider_id, label, default_model, base_url, nonce_b64, ciphertext_b64
                 FROM provider_credentials
                 WHERE user_id = ?
                 ORDER BY updated_at DESC
@@ -401,6 +534,8 @@ class CredentialStore:
             id=row["id"],
             user_id=row["user_id"],
             provider_id=row["provider_id"],
+            label=row.get("label") or "",
+            default_model=row.get("default_model") or "",
             base_url=row.get("base_url") or "",
             api_key=plain,
         )

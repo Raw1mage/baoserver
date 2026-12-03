@@ -846,14 +846,20 @@ class LlmDirectAgent(BaseAgent):
         *,
         api_key: str,
         base_url: str = "",
+        default_model: str = "",
     ) -> TurnReply:
         if not api_key:
             raise AgentError("QUOTA_BYOK_REQUIRED", "Gemini AI Studio BYOK api_key missing", adapter=self.name)
         policy = self._resolve_turn_policy(request)
-        eff_model = (
-            str(getattr(policy, "llm_model", "") or "").strip() or self.model
+        policy_model = str(getattr(policy, "llm_model", "") or "").strip() if policy is not None else ""
+        model_explicit = (
+            bool(getattr(policy, "llm_model_explicit", bool(policy_model)))
             if policy is not None
-            else self.model
+            else False
+        )
+        eff_model = (
+            (policy_model if (policy_model and model_explicit) else (default_model.strip() or policy_model))
+            or self.model
         )
         base = (base_url or "https://generativelanguage.googleapis.com").strip().rstrip("/")
         parsed = urllib.parse.urlparse(base)
@@ -1091,14 +1097,20 @@ class LlmDirectAgent(BaseAgent):
         *,
         api_key_override: str | None = None,
         base_url_override: str | None = None,
+        default_model: str = "",
     ) -> TurnReply:
         url = self._openai_endpoint_url(base_url_override)
         key = api_key_override if api_key_override is not None else self._load_openai_key()
         policy = self._resolve_turn_policy(request)
-        eff_model = (
-            str(getattr(policy, "llm_model", "") or "").strip() or self.openai_model
+        policy_model = str(getattr(policy, "llm_model", "") or "").strip() if policy is not None else ""
+        model_explicit = (
+            bool(getattr(policy, "llm_model_explicit", bool(policy_model)))
             if policy is not None
-            else self.openai_model
+            else False
+        )
+        eff_model = (
+            (policy_model if (policy_model and model_explicit) else (default_model.strip() or policy_model))
+            or self.openai_model
         )
         default_county = str(getattr(policy, "default_county", "") or "").strip() if policy is not None else ""
         messages: list[dict[str, Any]] = [{"role": "system", "content": self._build_system_prompt(request)}]
@@ -1227,12 +1239,14 @@ class LlmDirectAgent(BaseAgent):
                     request,
                     api_key=target.api_key,
                     base_url=target.base_url,
+                    default_model=getattr(target, "default_model", "") or "",
                 )
             if mode == "byok_openai":
                 return self._handle_openai(
                     request,
                     api_key_override=target.api_key,
                     base_url_override=target.base_url or "https://api.openai.com/v1",
+                    default_model=getattr(target, "default_model", "") or "",
                 )
             if not getattr(target, "host_quota_entitled", False):
                 raise AgentError("QUOTA_BYOK_REQUIRED", "BYOK API credential required", adapter=self.name)
