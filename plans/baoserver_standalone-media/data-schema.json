@@ -1,0 +1,122 @@
+{
+  "schemas": [
+    {
+      "name": "PortalConfigV6Extension",
+      "kind": "config",
+      "fields": [
+        { "name": "trusted_proxy_ips", "type": "list[str]", "notes": "Default [\"192.168.50.89\"]; peer socket IP allowlist for trusting forwarded headers" },
+        { "name": "public_origin", "type": "str", "notes": "Optional canonical HTTPS origin e.g. https://baoserver.example.com" },
+        { "name": "default_ytlite_entitled", "type": "bool", "notes": "Default True; assigned to newly invited member accounts at registration" }
+      ]
+    },
+    {
+      "name": "YtliteConfigV6Extension",
+      "kind": "config",
+      "fields": [
+        { "name": "engine_mode", "type": "str", "notes": "Enum: standalone (default) | hybrid | external_ytlite" },
+        { "name": "invidious_api_url", "type": "str", "notes": "Optional SSRF-validated fallback Invidious API base URL (empty by default)" },
+        { "name": "deno_bin", "type": "str", "notes": "Default /usr/local/bin/deno; JS runtime binary passed to yt-dlp for YouTube EJS challenges" },
+        { "name": "ytdlp_cache_ttl_s", "type": "int", "notes": "1..3600 (default 600); capped upstream by min(ytdlp_cache_ttl_s, url_expire - 300)" },
+        { "name": "rss_cache_ttl_s", "type": "int", "notes": "60..3600 (default 300); YouTube Atom RSS channel feed TTL cache" },
+        { "name": "rss_timeout_s", "type": "float", "notes": "1.0..15.0 (default 8.0); timeout for YouTube Atom XML HTTP fetches" }
+      ]
+    },
+    {
+      "name": "users_v6_columns",
+      "kind": "table",
+      "fields": [
+        { "name": "user_id", "type": "TEXT PRIMARY KEY", "notes": "Existing UUIDv4 PK" },
+        { "name": "username", "type": "TEXT UNIQUE NOT NULL", "notes": "Existing lowercase login name" },
+        { "name": "role", "type": "TEXT NOT NULL DEFAULT 'owner'", "notes": "owner | member" },
+        { "name": "host_quota_entitled", "type": "INTEGER NOT NULL DEFAULT 0", "notes": "Strict D-13 host LLM/TTS quota flag" },
+        { "name": "ytlite_entitled", "type": "INTEGER NOT NULL DEFAULT 1", "notes": "NEW v6 column: media entitlement flag isolated from host_quota_entitled" },
+        { "name": "disabled_at", "type": "TEXT NULL", "notes": "ISO UTC timestamp when account disabled; revokes sessions and blocks voice turns" }
+      ]
+    },
+    {
+      "name": "user_media_channels",
+      "kind": "table",
+      "fields": [
+        { "name": "id", "type": "TEXT PRIMARY KEY", "notes": "UUIDv4 row id" },
+        { "name": "user_id", "type": "TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE", "notes": "Owner user_id" },
+        { "name": "channel_id", "type": "TEXT NOT NULL", "notes": "Validated UC[A-Za-z0-9_-]{22}" },
+        { "name": "channel_handle", "type": "TEXT NOT NULL DEFAULT ''", "notes": "Optional @handle string" },
+        { "name": "title", "type": "TEXT NOT NULL", "notes": "Display title (1..120 chars)" },
+        { "name": "alias", "type": "TEXT NOT NULL DEFAULT ''", "notes": "Optional short voice trigger alias (0..40 chars)" },
+        { "name": "pinned", "type": "INTEGER NOT NULL DEFAULT 0", "notes": "1 if injected into primary LLM prompt hints" },
+        { "name": "created_at", "type": "TEXT NOT NULL", "notes": "ISO UTC timestamp; UNIQUE(user_id, channel_id)" }
+      ]
+    },
+    {
+      "name": "user_media_topics",
+      "kind": "table",
+      "fields": [
+        { "name": "id", "type": "TEXT PRIMARY KEY", "notes": "UUIDv4 row id" },
+        { "name": "user_id", "type": "TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE", "notes": "Owner user_id" },
+        { "name": "topic_name", "type": "TEXT NOT NULL", "notes": "Display/voice trigger name (1..60 chars); UNIQUE(user_id, topic_name)" },
+        { "name": "query_text", "type": "TEXT NOT NULL", "notes": "Expanded yt-dlp search query (1..120 chars)" },
+        { "name": "skip_live", "type": "INTEGER NOT NULL DEFAULT 1", "notes": "Per-topic live filter override (0|1)" },
+        { "name": "min_duration_s", "type": "INTEGER NOT NULL DEFAULT 0", "notes": "0..86400" },
+        { "name": "max_duration_s", "type": "INTEGER NOT NULL DEFAULT 0", "notes": "0..86400; 0 or >= min_duration_s" },
+        { "name": "pinned", "type": "INTEGER NOT NULL DEFAULT 0", "notes": "1 if injected into primary LLM prompt hints" },
+        { "name": "created_at", "type": "TEXT NOT NULL", "notes": "ISO UTC timestamp" }
+      ]
+    },
+    {
+      "name": "user_media_blocks",
+      "kind": "table",
+      "fields": [
+        { "name": "id", "type": "TEXT PRIMARY KEY", "notes": "UUIDv4 row id" },
+        { "name": "user_id", "type": "TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE", "notes": "Owner user_id" },
+        { "name": "block_type", "type": "TEXT NOT NULL", "notes": "CHECK(block_type IN ('channel','keyword'))" },
+        { "name": "pattern", "type": "TEXT NOT NULL", "notes": "UC channel_id or plain substring keyword (1..120 chars); UNIQUE(user_id, block_type, pattern)" },
+        { "name": "label", "type": "TEXT NOT NULL DEFAULT ''", "notes": "Optional UI note (0..80 chars)" },
+        { "name": "created_at", "type": "TEXT NOT NULL", "notes": "ISO UTC timestamp" }
+      ]
+    },
+    {
+      "name": "ClientOriginContext",
+      "kind": "json",
+      "fields": [
+        { "name": "client_ip", "type": "str", "notes": "Verified remote IP (from trusted XFF/X-Real-IP or socket peer)" },
+        { "name": "is_https", "type": "bool", "notes": "True if direct TLS socket or verified trusted proxy X-Forwarded-Proto == https" },
+        { "name": "via_trusted_proxy", "type": "bool", "notes": "True iff socket peer_ip matched trusted_proxy_ips" },
+        { "name": "cookie_secure", "type": "bool", "notes": "True if not allow_insecure_http_dev or is_https" }
+      ]
+    },
+    {
+      "name": "OwnerUserPatchRequest",
+      "kind": "message",
+      "fields": [
+        { "name": "ytlite_entitled", "type": "bool | None", "notes": "Optional toggle isolated from host_quota_entitled" },
+        { "name": "host_quota_entitled", "type": "bool | None", "notes": "Optional toggle isolated from ytlite_entitled (D-13)" },
+        { "name": "disabled", "type": "bool | None", "notes": "True sets disabled_at and deletes active sessions; False clears disabled_at" }
+      ]
+    },
+    {
+      "name": "UserMediaPreferencesSnapshot",
+      "kind": "json",
+      "fields": [
+        { "name": "user_id", "type": "str", "notes": "Speaker owner user_id" },
+        { "name": "channels", "type": "list[FavoriteChannel]", "notes": "Up to 50 favorite channels sorted by pinned DESC, created_at DESC" },
+        { "name": "topics", "type": "list[FavoriteTopic]", "notes": "Up to 50 favorite topic presets" },
+        { "name": "blocks", "type": "list[MediaBlockRule]", "notes": "Up to 100 blocked channel IDs / keywords" }
+      ]
+    },
+    {
+      "name": "StandaloneProbeResponse",
+      "kind": "json",
+      "fields": [
+        { "name": "ok", "type": "bool", "notes": "True iff search and optional itag 140 stream probe succeeded" },
+        { "name": "engine_mode", "type": "str", "notes": "Active engine: standalone | hybrid | external_ytlite" },
+        { "name": "yt_dlp_version", "type": "str", "notes": "Installed yt_dlp.version.__version__ or missing" },
+        { "name": "deno_ok", "type": "bool", "notes": "True if deno binary exists and executed --version" },
+        { "name": "deno_version", "type": "str", "notes": "Parsed deno semver string" },
+        { "name": "rss_latency_ms", "type": "int | None", "notes": "Atom RSS sample fetch latency in milliseconds" },
+        { "name": "resolve_latency_ms", "type": "int", "notes": "Cold/warm itag 140 URL extraction duration" },
+        { "name": "cache_hit", "type": "bool", "notes": "Whether itag 140 URL came from ResolvedUrlCache" },
+        { "name": "stream_probe", "type": "dict | None", "notes": "HEAD / 206 status, content_length, content_type" }
+      ]
+    }
+  ]
+}

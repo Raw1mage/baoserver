@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "state": "planned",
+  "state": "archived",
   "profile": [],
   "history": [
     {
@@ -26,6 +26,14 @@
       "by": "pkcs12",
       "mode": "promote",
       "reason": "Phased tasks, open DD-1..DD-5, and handoff execution contract authored"
+    },
+    {
+      "from": "planned",
+      "to": "archived",
+      "at": "2026-12-03T17:20:43.848Z",
+      "by": "pkcs12",
+      "mode": "migration",
+      "reason": "superseded by baoserver/standalone-media per pkcs12 pivot from cross-site OAuth2 SSO to Standalone All-in-One Media Core"
     }
   ],
   "tasks_contract": {

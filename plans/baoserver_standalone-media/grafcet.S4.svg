@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="605" height="720" viewBox="14.00 0.00 30.25 36.00" role="img">
+<style>
+.step{fill:#fff;stroke:#111;stroke-width:.14}.step-inner{fill:none;stroke:#111;stroke-width:.08}
+.action{fill:#fff;stroke:#111;stroke-width:.14}.action-inner{fill:none;stroke:#111;stroke-width:.08}.gate{stroke:#111;stroke-width:.16}
+.edge{fill:none;stroke:#111;stroke-width:.05;stroke-linecap:round;stroke-linejoin:round}.edge-arrow{marker-end:url(#arrow)}
+.flyover-mask{stroke:#fff;stroke-width:.12;stroke-linecap:round}
+.flyover{fill:none;stroke:#111;stroke-width:.05;stroke-linecap:round}
+.junction{fill:#111;stroke:#111;stroke-width:0}.branch-junction{fill:#fff;stroke:#111;stroke-width:.08}
+.assoc{stroke:#111;stroke-width:.05}.label-leader{fill:none;stroke:#111;stroke-width:.03;stroke-linecap:round}.label{font:bold .7px 'DFKai-SB', '標楷體', 'Noto Serif CJK TC', 'Noto Sans CJK TC', 'Times New Roman', serif;text-anchor:middle;dominant-baseline:middle}
+.action-label{font:.55px 'DFKai-SB', '標楷體', 'Noto Serif CJK TC', 'Noto Sans CJK TC', 'Times New Roman', serif;text-anchor:middle;dominant-baseline:middle}.gate-label{font:italic .55px 'DFKai-SB', '標楷體', 'Noto Serif CJK TC', 'Noto Sans CJK TC', 'Times New Roman', serif;text-anchor:start;dominant-baseline:middle}.gate-label-left{font:italic .55px 'DFKai-SB', '標楷體', 'Noto Serif CJK TC', 'Noto Sans CJK TC', 'Times New Roman', serif;text-anchor:end;dominant-baseline:middle}
+.gate-id{font:.36px Arial, Helvetica, sans-serif;fill:#555;text-anchor:start;dominant-baseline:middle}.gate-id-left{text-anchor:end}
+</style>
+<defs><marker id="arrow" markerWidth="0.4" markerHeight="0.4" refX="0.36" refY="0.2" orient="auto" markerUnits="userSpaceOnUse"><path d="M 0 0 L 0.4 0.2 L 0 0.4 z" fill="#111"/></marker></defs>
+<rect x="14.00" y="0.00" width="30.25" height="36.00" fill="white"/>
+<path class="edge edge-arrow" data-edge-id="edge:S40O1S41I1" data-segment-ids="S40O1S41I1:1S" d="M 20.00 7.00 L 20.00 11.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:S41O1G1I1" data-segment-ids="S41O1G1I1:1S" d="M 20.00 14.00 L 20.00 16.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:G1O1S42I1" data-segment-ids="G1O1S42I1:1S" d="M 20.00 16.00 L 20.00 20.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:G1O2S43I1" data-segment-ids="G1O2S43I1:1S" d="M 31.63 16.00 L 31.63 20.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:S42O1G2I1" data-segment-ids="S42O1G2I1:1S" d="M 20.00 23.00 L 20.00 27.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:G2O1S44I1" data-segment-ids="G2O1S44I1:1S" d="M 20.00 27.00 L 20.00 29.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:S43O1G2I2" data-segment-ids="S43O1G2I2:1S" d="M 31.63 23.00 L 31.63 27.00"/>
+<rect class="step" x="18.00" y="4.00" width="4.00" height="3.00" rx="0.35" ry="0.35"/>
+<text class="label" x="17.55" y="4.45">*</text>
+<text class="label" x="20.00" y="5.50">40</text>
+<rect class="step" x="18.00" y="11.00" width="4.00" height="3.00" rx="0.35" ry="0.35"/>
+<text class="label" x="20.00" y="12.50">41</text>
+<rect class="step" x="18.00" y="20.00" width="4.00" height="3.00" rx="0.35" ry="0.35"/>
+<text class="label" x="20.00" y="21.50">42</text>
+<rect class="step" x="29.63" y="20.00" width="4.00" height="3.00" rx="0.35" ry="0.35"/>
+<text class="label" x="31.63" y="21.50">43</text>
+<rect class="step" x="18.00" y="29.00" width="4.00" height="3.00" rx="0.35" ry="0.35"/>
+<text class="label" x="20.00" y="30.50">44</text>
+<line class="assoc" x1="22.00" y1="5.50" x2="23.00" y2="5.50"/>
+<rect class="action" x="23.00" y="4.07" width="5.63" height="2.86"/>
+<text class="action-label" x="25.81" y="4.68"><tspan x="25.81" dy="0">檢視TTL快取並以</tspan><tspan x="25.81" dy="0.82">per-videoId鎖呼叫</tspan><tspan x="25.81" dy="0.82">yt-dlp+deno解析直連</tspan></text>
+<line class="assoc" x1="22.00" y1="12.50" x2="23.00" y2="12.50"/>
+<rect class="action" x="23.00" y="11.07" width="5.63" height="2.86"/>
+<text class="action-label" x="25.81" y="11.68"><tspan x="25.81" dy="0">在寫入回應表頭</tspan><tspan x="25.81" dy="0.82">前預先開啟首段</tspan><tspan x="25.81" dy="0.82">8MiB上游連線</tspan></text>
+<line class="assoc" x1="22.00" y1="21.50" x2="23.00" y2="21.50"/>
+<rect class="action" x="23.00" y="20.07" width="5.63" height="2.86"/>
+<text class="action-label" x="25.81" y="20.68"><tspan x="25.81" dy="0">送出200/206精確</tspan><tspan x="25.81" dy="0.82">表頭並以64KiB迴</tspan><tspan x="25.81" dy="0.82">圈持續串流至音箱</tspan></text>
+<line class="assoc" x1="33.63" y1="21.50" x2="34.63" y2="21.50"/>
+<rect class="action" x="34.63" y="20.07" width="5.63" height="2.86"/>
+<text class="action-label" x="37.44" y="20.68"><tspan x="37.44" dy="0">遇403/410時清除快</tspan><tspan x="37.44" dy="0.82">取單次重解析或於</tspan><tspan x="37.44" dy="0.82">表頭前回傳502/504</tspan></text>
+<line class="assoc" x1="22.00" y1="30.50" x2="23.00" y2="30.50"/>
+<rect class="action" x="23.00" y="29.07" width="5.63" height="2.86"/>
+<text class="action-label" x="25.81" y="29.68"><tspan x="25.81" dy="0">盾護關閉上游</tspan><tspan x="25.81" dy="0.82">socket並更新</tspan><tspan x="25.81" dy="0.82">串流遙測計數器</tspan></text>
+<line class="gate" x1="18.00" y1="16.00" x2="33.63" y2="16.00"/>
+<line class="gate" x1="18.00" y1="27.00" x2="33.63" y2="27.00"/>
+<line class="gate" x1="19.00" y1="9.00" x2="21.00" y2="9.00" data-label-kind="condition-stub" data-edge-id="edge:S40O1S41I1" data-arrow-id="condition_stub:T1" data-transition-id="T1" data-condition-stub-id="condition_stub:T1"/>
+<text class="gate-label" x="21.40" y="9.00" data-label-kind="condition-stub" data-edge-id="edge:S40O1S41I1" data-arrow-id="condition_stub:T1" data-transition-id="T1" data-condition-stub-id="condition_stub:T1"><tspan x="21.40" dy="0">range_and_url_resolved</tspan></text>
+<line class="gate" x1="19.00" y1="18.00" x2="21.00" y2="18.00" data-label-kind="condition-stub" data-edge-id="edge:G1O1S42I1" data-arrow-id="condition_stub:T2" data-transition-id="T2" data-condition-stub-id="condition_stub:T2"/>
+<text class="gate-label" x="21.40" y="18.00" data-label-kind="condition-stub" data-edge-id="edge:G1O1S42I1" data-arrow-id="condition_stub:T2" data-transition-id="T2" data-condition-stub-id="condition_stub:T2"><tspan x="21.40" dy="0">first_segment_206_ok</tspan></text>
+<line class="gate" x1="30.63" y1="18.00" x2="32.63" y2="18.00" data-label-kind="condition-stub" data-edge-id="edge:G1O2S43I1" data-arrow-id="condition_stub:T3" data-transition-id="T3" data-condition-stub-id="condition_stub:T3"/>
+<text class="gate-label" x="33.03" y="18.00" data-label-kind="condition-stub" data-edge-id="edge:G1O2S43I1" data-arrow-id="condition_stub:T3" data-transition-id="T3" data-condition-stub-id="condition_stub:T3"><tspan x="33.03" dy="0">NOT first_segment_206_ok</tspan></text>
+<line class="gate" x1="19.00" y1="25.00" x2="21.00" y2="25.00" data-label-kind="condition-stub" data-edge-id="edge:S42O1G2I1" data-arrow-id="condition_stub:T4" data-transition-id="T4" data-condition-stub-id="condition_stub:T4"/>
+<text class="gate-label-left" x="18.60" y="25.00" data-label-kind="condition-stub" data-edge-id="edge:S42O1G2I1" data-arrow-id="condition_stub:T4" data-transition-id="T4" data-condition-stub-id="condition_stub:T4"><tspan x="18.60" dy="0">=1</tspan></text>
+<line class="gate" x1="30.63" y1="25.00" x2="32.63" y2="25.00" data-label-kind="condition-stub" data-edge-id="edge:S43O1G2I2" data-arrow-id="condition_stub:T5" data-transition-id="T5" data-condition-stub-id="condition_stub:T5"/>
+<text class="gate-label" x="33.03" y="25.00" data-label-kind="condition-stub" data-edge-id="edge:S43O1G2I2" data-arrow-id="condition_stub:T5" data-transition-id="T5" data-condition-stub-id="condition_stub:T5"><tspan x="33.03" dy="0">retry_or_error_handled</tspan></text>
+<text class="gate-id gate-id-left" x="17.80" y="16.00" data-label-kind="gate-id" data-gate-id="gate:G1" data-gate-id-side="left">G1</text>
+<text class="gate-id gate-id-left" x="17.80" y="27.00" data-label-kind="gate-id" data-gate-id="gate:G2" data-gate-id-side="left">G2</text>
+</svg>

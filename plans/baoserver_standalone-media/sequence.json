@@ -1,0 +1,73 @@
+[
+  {
+    "title": "Public HTTPS Ingress via CT 509 Trusted Proxy (A1)",
+    "participants": [
+      "Browser",
+      "CT509Nginx",
+      "PortalHttpServer",
+      "ProxyModule",
+      "SessionStore"
+    ],
+    "messages": [
+      { "from": "Browser", "to": "CT509Nginx", "label": "HTTPS GET/POST https://baoserver.example.com/portal/" },
+      { "from": "CT509Nginx", "to": "PortalHttpServer", "label": "HTTP proxy_pass 192.168.50.12:8443 + X-Forwarded-Proto: https + XFF" },
+      { "from": "PortalHttpServer", "to": "ProxyModule", "label": "resolve_client_context(remote_ip=192.168.50.89, headers)" },
+      { "from": "ProxyModule", "to": "SessionStore", "label": "ClientOriginContext(via_trusted_proxy=true, is_https=true, cookie_secure=true)" },
+      { "from": "SessionStore", "to": "Browser", "label": "Set-Cookie: __Host-bao_sid=...; Secure; HttpOnly; SameSite=Lax; Path=/" }
+    ]
+  },
+  {
+    "title": "Owner User Governance & Member Media Prefs Setup (A2)",
+    "participants": [
+      "OwnerBrowser",
+      "MemberBrowser",
+      "UsersRoutes",
+      "MediaPrefsRoutes",
+      "PortalDBv6"
+    ],
+    "messages": [
+      { "from": "OwnerBrowser", "to": "UsersRoutes", "label": "PATCH /api/portal/admin/users/{id} {ytlite_entitled: true, host_quota_entitled: false}" },
+      { "from": "UsersRoutes", "to": "PortalDBv6", "label": "UPDATE users SET ytlite_entitled=? (strict D-13 isolation)" },
+      { "from": "MemberBrowser", "to": "MediaPrefsRoutes", "label": "POST /api/portal/media/channels {channel_input: '@taiwanbar', alias: '台灣吧'}" },
+      { "from": "MediaPrefsRoutes", "to": "PortalDBv6", "label": "Resolve UC... ID via yt-dlp/RSS and INSERT user_media_channels(user_id=ctx.user_id)" }
+    ]
+  },
+  {
+    "title": "Personalized Voice Turn with ~50ms Atom RSS & Blocklist Filter (A4/A3)",
+    "participants": [
+      "Speaker",
+      "NluDispatcher",
+      "LlmDirect",
+      "YtliteTool",
+      "RssClient",
+      "MediaQueue"
+    ],
+    "messages": [
+      { "from": "Speaker", "to": "NluDispatcher", "label": "Voice utterance: 播放台灣吧最新一集" },
+      { "from": "NluDispatcher", "to": "LlmDirect", "label": "Evaluate unified_membership (ytlite_entitled=1 && disabled_at IS NULL)" },
+      { "from": "LlmDirect", "to": "YtliteTool", "label": "Call play_audio_program with injected owner pinned channels/topics" },
+      { "from": "YtliteTool", "to": "RssClient", "label": "Match favorite alias '台灣吧' -> Atom RSS feeds/videos.xml (~50ms)" },
+      { "from": "RssClient", "to": "YtliteTool", "label": "Return up to 15 MediaTrack items" },
+      { "from": "YtliteTool", "to": "MediaQueue", "label": "Filter user_media_blocks, set_queue(), return /ainirobot/yt/{token}.m4a" },
+      { "from": "YtliteTool", "to": "Speaker", "label": "Return spoken title + LAN audio_url" }
+    ]
+  },
+  {
+    "title": "Concurrent Speaker Range Proxy, Coalescing & 403/410 Retry (A3)",
+    "participants": [
+      "RockFFPlayer",
+      "MainMediaProxy",
+      "RangeAudioProxy",
+      "YtDlpDeno",
+      "GooglevideoCDN"
+    ],
+    "messages": [
+      { "from": "RockFFPlayer", "to": "MainMediaProxy", "label": "2x parallel GET /ainirobot/yt/{token}.m4a (Range: bytes=0-)" },
+      { "from": "MainMediaProxy", "to": "RangeAudioProxy", "label": "Resolve token -> video_id; acquire per-videoId coalescing lock" },
+      { "from": "RangeAudioProxy", "to": "YtDlpDeno", "label": "Single extract_info(format=140) with /usr/local/bin/deno" },
+      { "from": "YtDlpDeno", "to": "RangeAudioProxy", "label": "Cached signed itag 140 CDN URL (TTL <= min(600s, expire-300s))" },
+      { "from": "RangeAudioProxy", "to": "GooglevideoCDN", "label": "Pre-header open 8 MiB segment (HTTP Range); retry once on 403/410" },
+      { "from": "RangeAudioProxy", "to": "RockFFPlayer", "label": "Commit 206 Partial Content headers and stream 64 KiB chunks" }
+    ]
+  }
+]

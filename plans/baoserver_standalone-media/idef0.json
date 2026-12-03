@@ -1,0 +1,351 @@
+{
+  "diagram_title": "baoserver 獨立整合媒體核心與公開發布系統 (Standalone Media Core)",
+  "node_reference": "A0",
+  "activities": [
+    {
+      "id": "A1",
+      "title": "公開入口可信代理與拆分",
+      "description": "Parse baoserver.toml standalone/proxy config, verify CT 509 (192.168.50.89) trusted proxy headers, serve dual-mode HTTPS/LAN cookies, and split web_app.py HTTP server plumbing into http_server.py.",
+      "decomposition": null,
+      "modules": [
+        {
+          "path": "baoserver/core/config.py",
+          "responsibility": "Load [portal] trusted_proxy_ips/public_origin/default_ytlite_entitled and [ytlite] engine_mode/deno_bin/RSS/cache bounds without requiring token_file in standalone mode.",
+          "exports": ["PortalConfig", "YtliteConfig", "load_config"]
+        },
+        {
+          "path": "baoserver/portal/proxy.py",
+          "responsibility": "Evaluate remote_ip in trusted_proxy_ips before honoring X-Forwarded-Proto, rightmost-untrusted X-Forwarded-For, and X-Real-IP headers.",
+          "exports": ["ClientOriginContext", "resolve_client_context"]
+        },
+        {
+          "path": "baoserver/portal/sessions.py",
+          "responsibility": "Bind cookie name (__Host-bao_sid vs bao_sid) and Secure/SameSite flags to verified dual-mode HTTPS/LAN context.",
+          "exports": ["request_is_https", "session_cookie_name", "SessionStore"]
+        },
+        {
+          "path": "baoserver/portal/http_server.py",
+          "responsibility": "Extracted ThreadingHTTPServer, TLS context, CSP header emission, and PortalHandler HTTP dispatching.",
+          "exports": ["PortalHttpResponse", "serve_portal", "build_csp_header"]
+        },
+        {
+          "path": "baoserver/portal/web_app.py",
+          "responsibility": "Slimmed PortalRouter SSR shell and topbar navigation (<900 LOC) delegating HTTP server lifecycle to http_server.py.",
+          "exports": ["PortalRouter", "register_portal_routes", "serve_portal"]
+        }
+      ]
+    },
+    {
+      "id": "A2",
+      "title": "Schema v6 治理與偏好管理",
+      "description": "Run idempotent v5->v6 SQLite migration (ytlite_entitled, user_media_channels/topics/blocks), expose owner-only /portal/users governance with D-13 isolation, and provide user-scoped /portal/media customization.",
+      "decomposition": null,
+      "modules": [
+        {
+          "path": "baoserver/portal/db.py",
+          "responsibility": "Execute _apply_v6_migration adding users.ytlite_entitled and per-user channels, topics, and blocks tables with indexes.",
+          "exports": ["PortalDatabase", "run_migrations"]
+        },
+        {
+          "path": "baoserver/portal/auth.py",
+          "responsibility": "Manage user listing, ytlite_entitled/host_quota_entitled independent toggles, atomic session revocation on disable, and last-owner protection.",
+          "exports": ["UserRecord", "AuthService"]
+        },
+        {
+          "path": "baoserver/portal/users_routes.py",
+          "responsibility": "Serve owner-only /portal/users SSR shell and /api/portal/admin/users/* REST APIs with CSRF and 403 member guard.",
+          "exports": ["handle_users_page", "handle_users_api"]
+        },
+        {
+          "path": "baoserver/portal/static/users.js",
+          "responsibility": "Render owner member-governance controls and independent D-13 quota/media toggles via strict DOM APIs.",
+          "exports": ["initUsersPage"]
+        },
+        {
+          "path": "baoserver/portal/media_prefs.py",
+          "responsibility": "CRUD store and input validator for per-user favorite YouTube channels, keyword/topic presets, and blocked channels/keywords scoped by ctx.user_id.",
+          "exports": ["MediaPrefsStore", "FavoriteChannel", "FavoriteTopic", "MediaBlockRule"]
+        },
+        {
+          "path": "baoserver/portal/media_prefs_routes.py",
+          "responsibility": "Serve user-facing /portal/media SSR page and /api/portal/media/* CRUD, handle resolve, and Atom RSS preview endpoints.",
+          "exports": ["handle_media_prefs_page", "handle_media_prefs_api"]
+        },
+        {
+          "path": "baoserver/portal/static/media_prefs.js",
+          "responsibility": "Render user-scoped favorite channels, RSS episode previews, topic presets, and blocklists via strict DOM APIs.",
+          "exports": ["initMediaPrefsPage"]
+        }
+      ]
+    },
+    {
+      "id": "A3",
+      "title": "獨立純 Python 音訊核心",
+      "description": "Deliver standalone YouTube search (yt-dlp extract_flat), Atom RSS channel feed (~50ms), itag 140 M4A resolution (yt-dlp + deno), and RFC 9110 Range proxy with 8 MiB chunk loop, per-videoId coalescing, and engine_mode routing.",
+      "decomposition": null,
+      "modules": [
+        {
+          "path": "baoserver/providers/media/range_proxy.py",
+          "responsibility": "Implement RFC 9110 parse_range, 8 MiB upstream segment fetch with 64 KiB reads, pre-header first-segment open, per-videoId lock coalescing, and single 403/410 re-resolve retry.",
+          "exports": ["parse_range", "RangeAudioProxy", "ResolvedUrlCache"]
+        },
+        {
+          "path": "baoserver/providers/media/rss_channels.py",
+          "responsibility": "Fetch and safely parse YouTube Atom XML feeds (feeds/videos.xml?channel_id=UC...) with 5-min TTL cache plus yt-dlp handle/URL resolution.",
+          "exports": ["RssChannelClient", "normalize_channel_id"]
+        },
+        {
+          "path": "baoserver/providers/media/standalone.py",
+          "responsibility": "Provide StandaloneMediaClient and engine_mode router (standalone/hybrid/external_ytlite) backed by yt-dlp and static deno.",
+          "exports": ["StandaloneMediaClient", "MediaRouterClient"]
+        },
+        {
+          "path": "baoserver/providers/media/ytlite.py",
+          "responsibility": "Preserve MediaTrack, UpstreamAudioStream, YtliteError, and optional CT 105 / invidious fallback HTTP transport contracts.",
+          "exports": ["MediaTrack", "UpstreamAudioStream", "YtliteClient", "YtliteError"]
+        },
+        {
+          "path": "baoserver/core/media_queue.py",
+          "responsibility": "Maintain thread-safe per-device queue state and opaque token -> video_id mapping for /ainirobot/yt/<token>.m4a.",
+          "exports": ["MediaQueueManager"]
+        },
+        {
+          "path": "baoserver/main.py",
+          "responsibility": "Wire MediaRouterClient into /ainirobot/yt/<token>.m4a Range/HEAD proxy without requiring CT 105 token_file in standalone mode.",
+          "exports": ["ytlite_media_proxy", "main"]
+        }
+      ]
+    },
+    {
+      "id": "A4",
+      "title": "個人化語音點播與授權策略",
+      "description": "Enforce unified_membership entitlement (ytlite_entitled && disabled_at IS NULL), inject user favorite channels/topics into voice turns with ~50ms RSS channel lookup, and filter blocked rules before queueing.",
+      "decomposition": null,
+      "modules": [
+        {
+          "path": "baoserver/agent/ytlite_tool.py",
+          "responsibility": "Resolve unified_membership policy, route matching favorite channel/topic hints to Atom RSS or expanded query, and strip blocked tracks pre-queue.",
+          "exports": ["YtliteTurnPolicy", "resolve_turn_ytlite_policy", "execute_play_audio_program"]
+        },
+        {
+          "path": "baoserver/agent/llm_direct.py",
+          "responsibility": "Inject speaker owner's compact favorite channels and topic names into LLM tool/system prompt context.",
+          "exports": ["LlmDirectAgent", "PLAY_AUDIO_PROGRAM_DECLARATION"]
+        },
+        {
+          "path": "baoserver/edge/nlu.py",
+          "responsibility": "Enforce unified_membership policy during auto_next and next/prev queue navigation turns.",
+          "exports": ["dispatch_turn"]
+        },
+        {
+          "path": "baoserver/portal/runtime.py",
+          "responsibility": "Expose speaker owner entitlement lookup and cached user media preference snapshots for turn policy hooks.",
+          "exports": ["PortalRuntime"]
+        }
+      ]
+    },
+    {
+      "id": "A5",
+      "title": "系統熱重載與即時診斷遙測",
+      "description": "Extend /portal/ytlite admin controls with live engine_mode switching, yt-dlp/deno/Atom RSS probe telemetry, cache hit/coalesce metrics, and owner audit logs.",
+      "decomposition": null,
+      "modules": [
+        {
+          "path": "baoserver/portal/ytlite_admin.py",
+          "responsibility": "Validate engine_mode, invidious_api_url, deno_bin, cache TTLs, and unified_membership layered TOML + SQLite overrides.",
+          "exports": ["EffectiveYtliteConfig", "YtliteSettingsStore", "validate_ytlite_config"]
+        },
+        {
+          "path": "baoserver/portal/ytlite_coordinator.py",
+          "responsibility": "Coordinate hot-reload switches, rate-limited standalone yt-dlp/deno/RSS probes, and fail-closed unified_membership policy evaluation.",
+          "exports": ["YtliteRuntimeCoordinator"]
+        },
+        {
+          "path": "baoserver/portal/ytlite_routes.py",
+          "responsibility": "Serve /portal/ytlite admin controls and diagnostics APIs strictly to owner accounts.",
+          "exports": ["handle_ytlite_page", "handle_ytlite_api", "require_owner"]
+        },
+        {
+          "path": "baoserver/portal/static/ytlite.js",
+          "responsibility": "Render engine_mode switcher, yt-dlp/deno binary health, RSS latency, and standalone cache probe UI via DOM APIs.",
+          "exports": ["initYtlitePage"]
+        },
+        {
+          "path": "baoserver/portal/static/app.js",
+          "responsibility": "Dispatch page modules including /portal/users and /portal/media in Portal SPA shell.",
+          "exports": ["apiJson", "setBanner", "confirmModal"]
+        }
+      ]
+    }
+  ],
+  "arrows": [
+    {
+      "id": "AR1",
+      "source": "EXTERNAL",
+      "target": "A1:input",
+      "type": "input",
+      "label": "TOML與HTTP請求"
+    },
+    {
+      "id": "AR2",
+      "source": "EXTERNAL",
+      "target": "A2:input",
+      "type": "input",
+      "label": "管理指令與偏好操作"
+    },
+    {
+      "id": "AR3",
+      "source": "EXTERNAL",
+      "target": "A3:input",
+      "type": "input",
+      "label": "媒體搜尋與串流請求"
+    },
+    {
+      "id": "AR4",
+      "source": "EXTERNAL",
+      "target": "A4:input",
+      "type": "input",
+      "label": "音箱語音與連播請求"
+    },
+    {
+      "id": "AR5",
+      "source": "EXTERNAL",
+      "target": "A5:input",
+      "type": "input",
+      "label": "熱重載與探測指令"
+    },
+    {
+      "id": "AR6",
+      "source": "EXTERNAL",
+      "target": "A1:control",
+      "type": "control",
+      "label": "安全規範與代理清單"
+    },
+    {
+      "id": "AR7",
+      "source": "EXTERNAL",
+      "target": "A3:control",
+      "type": "control",
+      "label": "緩衝與SSRF規範"
+    },
+    {
+      "id": "AR8",
+      "source": "EXTERNAL",
+      "target": "A5:control",
+      "type": "control",
+      "label": "探測限流與遮罩規則"
+    },
+    {
+      "id": "AR9",
+      "source": "A1:output",
+      "target": "A2:control",
+      "type": "control",
+      "label": "可信配置與會話"
+    },
+    {
+      "id": "AR10",
+      "source": "A1:output",
+      "target": "A3:control",
+      "type": "control",
+      "label": "可信配置與會話"
+    },
+    {
+      "id": "AR11",
+      "source": "A1:output",
+      "target": "A5:control",
+      "type": "control",
+      "label": "可信配置與會話"
+    },
+    {
+      "id": "AR12",
+      "source": "A2:output",
+      "target": "A4:control",
+      "type": "control",
+      "label": "授權與媒體偏好清單"
+    },
+    {
+      "id": "AR13",
+      "source": "A2:output",
+      "target": "A5:control",
+      "type": "control",
+      "label": "授權與媒體偏好清單"
+    },
+    {
+      "id": "AR14",
+      "source": "A3:output",
+      "target": "A4:input",
+      "type": "input",
+      "label": "音軌列表與M4A串流資料"
+    },
+    {
+      "id": "AR15",
+      "source": "A3:output",
+      "target": "EXTERNAL",
+      "type": "output",
+      "label": "音軌列表與M4A串流資料"
+    },
+    {
+      "id": "AR16",
+      "source": "A4:output",
+      "target": "EXTERNAL",
+      "type": "output",
+      "label": "語音播放與事件"
+    },
+    {
+      "id": "AR17",
+      "source": "A4:output",
+      "target": "A5:input",
+      "type": "input",
+      "label": "語音播放與事件"
+    },
+    {
+      "id": "AR18",
+      "source": "A5:output",
+      "target": "A3:control",
+      "type": "control",
+      "label": "系統遙測與稽核報告"
+    },
+    {
+      "id": "AR19",
+      "source": "A5:output",
+      "target": "EXTERNAL",
+      "type": "output",
+      "label": "系統遙測與稽核報告"
+    },
+    {
+      "id": "AR20",
+      "source": "EXTERNAL",
+      "target": "A1:mechanism",
+      "type": "mechanism",
+      "label": "Config與Proxy模組"
+    },
+    {
+      "id": "AR21",
+      "source": "EXTERNAL",
+      "target": "A2:mechanism",
+      "type": "mechanism",
+      "label": "Portal與Prefs模組"
+    },
+    {
+      "id": "AR22",
+      "source": "EXTERNAL",
+      "target": "A3:mechanism",
+      "type": "mechanism",
+      "label": "yt-dlp、deno與RSS"
+    },
+    {
+      "id": "AR23",
+      "source": "EXTERNAL",
+      "target": "A4:mechanism",
+      "type": "mechanism",
+      "label": "Agent與NLU管道"
+    },
+    {
+      "id": "AR24",
+      "source": "EXTERNAL",
+      "target": "A5:mechanism",
+      "type": "mechanism",
+      "label": "Admin協調與JS前端"
+    }
+  ]
+}

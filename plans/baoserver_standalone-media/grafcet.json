@@ -1,0 +1,410 @@
+[
+  {
+    "StepNumber": 0,
+    "ModuleRef": "A1",
+    "StepType": "initial",
+    "StepAction": "待機並載入獨立媒體核心配置與公開基址",
+    "LinkInputType": [
+      "track"
+    ],
+    "LinkInputNumber": [
+      5
+    ],
+    "LinkOutputNumber": [
+      1
+    ],
+    "LinkOutputType": "track",
+    "Condition": [
+      "portal_or_turn_ready"
+    ],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 1,
+    "ModuleRef": "A1",
+    "StepType": "normal",
+    "StepAction": "檢查來源IP是否屬於CT 509可信代理並切換雙模Cookie",
+    "LinkInputType": [
+      "track"
+    ],
+    "LinkInputNumber": [
+      0
+    ],
+    "LinkOutputNumber": [
+      2
+    ],
+    "LinkOutputType": "track",
+    "Condition": [
+      "origin_and_session_verified"
+    ],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 2,
+    "ModuleRef": "A2",
+    "StepType": "sub_grafcet",
+    "StepAction": "執行v6權限治理與使用者個人化媒體偏好管理",
+    "LinkInputType": [
+      "track"
+    ],
+    "LinkInputNumber": [
+      1
+    ],
+    "LinkOutputNumber": [
+      3
+    ],
+    "LinkOutputType": "track",
+    "Condition": [
+      "X24"
+    ],
+    "SubGrafcet": [
+      {
+        "StepNumber": 20,
+        "ModuleRef": "A2",
+        "StepType": "initial",
+        "StepAction": "確認v6遷移就緒且會話帳號未停用",
+        "LinkInputType": [],
+        "LinkInputNumber": [],
+        "LinkOutputNumber": [
+          21
+        ],
+        "LinkOutputType": "track",
+        "Condition": [
+          "db_v6_ready"
+        ],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 21,
+        "ModuleRef": "A2",
+        "StepType": "normal",
+        "StepAction": "依請求分流管理員帳號治理或個人媒體偏好設定",
+        "LinkInputType": [
+          "track"
+        ],
+        "LinkInputNumber": [
+          20
+        ],
+        "LinkOutputNumber": [
+          22,
+          23
+        ],
+        "LinkOutputType": "divergence_or",
+        "Condition": [
+          "is_owner_users_admin",
+          "NOT is_owner_users_admin"
+        ],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 22,
+        "ModuleRef": "A2",
+        "StepType": "normal",
+        "StepAction": "獨立切換ytlite/quota權限或停用帳號並撤銷會話",
+        "LinkInputType": [
+          "track"
+        ],
+        "LinkInputNumber": [
+          21
+        ],
+        "LinkOutputNumber": [
+          24
+        ],
+        "LinkOutputType": "track",
+        "Condition": [
+          "owner_governance_saved"
+        ],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 23,
+        "ModuleRef": "A2",
+        "StepType": "normal",
+        "StepAction": "寫入ctx.user_id隔離之最愛頻道、主題與封鎖清單",
+        "LinkInputType": [
+          "track"
+        ],
+        "LinkInputNumber": [
+          21
+        ],
+        "LinkOutputNumber": [
+          24
+        ],
+        "LinkOutputType": "track",
+        "Condition": [
+          "media_prefs_saved"
+        ],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 24,
+        "ModuleRef": "A2",
+        "StepType": "normal",
+        "StepAction": "回傳最新權限與使用者偏好快照",
+        "LinkInputType": [
+          "convergence_or"
+        ],
+        "LinkInputNumber": [
+          22,
+          23
+        ],
+        "LinkOutputNumber": [],
+        "LinkOutputType": "track",
+        "Condition": [],
+        "SubGrafcet": []
+      }
+    ]
+  },
+  {
+    "StepNumber": 3,
+    "ModuleRef": "A4",
+    "StepType": "sub_grafcet",
+    "StepAction": "解析語音點播偏好並以Atom RSS或Standalone搜尋建隊",
+    "LinkInputType": [
+      "track"
+    ],
+    "LinkInputNumber": [
+      2
+    ],
+    "LinkOutputNumber": [
+      4
+    ],
+    "LinkOutputType": "track",
+    "Condition": [
+      "X34"
+    ],
+    "SubGrafcet": [
+      {
+        "StepNumber": 30,
+        "ModuleRef": "A4",
+        "StepType": "initial",
+        "StepAction": "驗證裝置綁定者未停用且ytlite_entitled=1",
+        "LinkInputType": [],
+        "LinkInputNumber": [],
+        "LinkOutputNumber": [
+          31
+        ],
+        "LinkOutputType": "track",
+        "Condition": [
+          "entitlement_granted"
+        ],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 31,
+        "ModuleRef": "A4",
+        "StepType": "normal",
+        "StepAction": "比對使用者最愛頻道別名或預設搜尋條件",
+        "LinkInputType": [
+          "track"
+        ],
+        "LinkInputNumber": [
+          30
+        ],
+        "LinkOutputNumber": [
+          32,
+          33
+        ],
+        "LinkOutputType": "divergence_or",
+        "Condition": [
+          "matched_fav_channel",
+          "NOT matched_fav_channel"
+        ],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 32,
+        "ModuleRef": "A3",
+        "StepType": "normal",
+        "StepAction": "抓取YouTube Atom RSS並快取最新15集曲目",
+        "LinkInputType": [
+          "track"
+        ],
+        "LinkInputNumber": [
+          31
+        ],
+        "LinkOutputNumber": [
+          34
+        ],
+        "LinkOutputType": "track",
+        "Condition": [
+          "rss_tracks_ready"
+        ],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 33,
+        "ModuleRef": "A3",
+        "StepType": "normal",
+        "StepAction": "展開最愛主題關鍵字並執行yt-dlp extract_flat搜尋",
+        "LinkInputType": [
+          "track"
+        ],
+        "LinkInputNumber": [
+          31
+        ],
+        "LinkOutputNumber": [
+          34
+        ],
+        "LinkOutputType": "track",
+        "Condition": [
+          "search_tracks_ready"
+        ],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 34,
+        "ModuleRef": "A4",
+        "StepType": "normal",
+        "StepAction": "依user_media_blocks過濾後寫入MediaQueue並回傳播放網址",
+        "LinkInputType": [
+          "convergence_or"
+        ],
+        "LinkInputNumber": [
+          32,
+          33
+        ],
+        "LinkOutputNumber": [],
+        "LinkOutputType": "track",
+        "Condition": [],
+        "SubGrafcet": []
+      }
+    ]
+  },
+  {
+    "StepNumber": 4,
+    "ModuleRef": "A3",
+    "StepType": "sub_grafcet",
+    "StepAction": "以per-videoId鎖與8MiB區段代理itag 140 M4A串流",
+    "LinkInputType": [
+      "track"
+    ],
+    "LinkInputNumber": [
+      3
+    ],
+    "LinkOutputNumber": [
+      5
+    ],
+    "LinkOutputType": "track",
+    "Condition": [
+      "X44"
+    ],
+    "SubGrafcet": [
+      {
+        "StepNumber": 40,
+        "ModuleRef": "A3",
+        "StepType": "initial",
+        "StepAction": "檢視TTL快取並以per-videoId鎖呼叫yt-dlp+deno解析直連",
+        "LinkInputType": [],
+        "LinkInputNumber": [],
+        "LinkOutputNumber": [
+          41
+        ],
+        "LinkOutputType": "track",
+        "Condition": [
+          "range_and_url_resolved"
+        ],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 41,
+        "ModuleRef": "A3",
+        "StepType": "normal",
+        "StepAction": "在寫入回應表頭前預先開啟首段8MiB上游連線",
+        "LinkInputType": [
+          "track"
+        ],
+        "LinkInputNumber": [
+          40
+        ],
+        "LinkOutputNumber": [
+          42,
+          43
+        ],
+        "LinkOutputType": "divergence_or",
+        "Condition": [
+          "first_segment_206_ok",
+          "NOT first_segment_206_ok"
+        ],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 42,
+        "ModuleRef": "A3",
+        "StepType": "normal",
+        "StepAction": "送出200/206精確表頭並以64KiB迴圈持續串流至音箱",
+        "LinkInputType": [
+          "track"
+        ],
+        "LinkInputNumber": [
+          41
+        ],
+        "LinkOutputNumber": [
+          44
+        ],
+        "LinkOutputType": "track",
+        "Condition": [
+          "=1"
+        ],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 43,
+        "ModuleRef": "A3",
+        "StepType": "normal",
+        "StepAction": "遇403/410時清除快取單次重解析或於表頭前回傳502/504",
+        "LinkInputType": [
+          "track"
+        ],
+        "LinkInputNumber": [
+          41
+        ],
+        "LinkOutputNumber": [
+          44
+        ],
+        "LinkOutputType": "track",
+        "Condition": [
+          "retry_or_error_handled"
+        ],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 44,
+        "ModuleRef": "A3",
+        "StepType": "normal",
+        "StepAction": "盾護關閉上游socket並更新串流遙測計數器",
+        "LinkInputType": [
+          "convergence_or"
+        ],
+        "LinkInputNumber": [
+          42,
+          43
+        ],
+        "LinkOutputNumber": [],
+        "LinkOutputType": "track",
+        "Condition": [],
+        "SubGrafcet": []
+      }
+    ]
+  },
+  {
+    "StepNumber": 5,
+    "ModuleRef": "A5",
+    "StepType": "normal",
+    "StepAction": "處理engine_mode熱重載、yt-dlp/deno/RSS探測與稽核紀錄",
+    "LinkInputType": [
+      "track"
+    ],
+    "LinkInputNumber": [
+      4
+    ],
+    "LinkOutputNumber": [
+      0
+    ],
+    "LinkOutputType": "track",
+    "Condition": [
+      "=1"
+    ],
+    "SubGrafcet": []
+  }
+]

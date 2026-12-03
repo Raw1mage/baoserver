@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "state": "planned",
+  "profile": [],
+  "history": [
+    {
+      "from": null,
+      "to": "proposed",
+      "at": "2026-12-03T17:20:43.965Z",
+      "by": "pkcs12",
+      "mode": "new",
+      "reason": "initial spec created via plan-init.ts"
+    },
+    {
+      "from": "proposed",
+      "to": "designed",
+      "at": "2026-12-03T17:29:01.153Z",
+      "by": "pkcs12",
+      "mode": "promote",
+      "reason": "IDEF0 A1-A5, GRAFCET G0/S2/S3/S4 SVGs, architecture, schema v6, range proxy, and RSS channel contracts authored"
+    },
+    {
+      "from": "designed",
+      "to": "planned",
+      "at": "2026-12-03T17:29:01.276Z",
+      "by": "pkcs12",
+      "mode": "promote",
+      "reason": "Phased A1-A5 tasks (including web_app.py, llm_direct.py, app.js splits), open DD-1..DD-3, and CT 510/509 handoff contract authored"
+    }
+  ],
+  "tasks_contract": {
+    "version": "1"
+  },
+  "outcome_contract": {
+    "version": "1"
+  },
+  "module_contract": {
+    "version": "1"
+  }
+}

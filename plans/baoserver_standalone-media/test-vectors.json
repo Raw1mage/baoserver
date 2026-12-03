@@ -1,0 +1,164 @@
+[
+  {
+    "id": "TV-1",
+    "description": "Untrusted LAN peer attempting to spoof X-Forwarded-Proto and X-Forwarded-For is ignored",
+    "input": {
+      "trusted_proxy_ips": ["192.168.50.89"],
+      "remote_ip": "192.168.50.55",
+      "is_tls_conn": false,
+      "allow_insecure_http_dev": true,
+      "headers": {
+        "X-Forwarded-Proto": "https",
+        "X-Forwarded-For": "203.0.113.99"
+      }
+    },
+    "expected": {
+      "via_trusted_proxy": false,
+      "client_ip": "192.168.50.55",
+      "is_https": false,
+      "cookie_secure": false,
+      "session_cookie_name": "bao_sid"
+    }
+  },
+  {
+    "id": "TV-2",
+    "description": "Trusted CT 509 proxy forwards public HTTPS client IP with rightmost-untrusted XFF parse and Secure __Host- cookie",
+    "input": {
+      "trusted_proxy_ips": ["192.168.50.89"],
+      "remote_ip": "192.168.50.89",
+      "is_tls_conn": false,
+      "allow_insecure_http_dev": true,
+      "headers": {
+        "X-Forwarded-Proto": "https",
+        "X-Forwarded-For": "198.51.100.12, 192.168.50.89"
+      }
+    },
+    "expected": {
+      "via_trusted_proxy": true,
+      "client_ip": "198.51.100.12",
+      "is_https": true,
+      "cookie_secure": true,
+      "session_cookie_name": "__Host-bao_sid"
+    }
+  },
+  {
+    "id": "TV-3",
+    "description": "Member role requesting owner-only /portal/users or /api/portal/admin/users receives 403 fail-closed",
+    "input": {
+      "ctx_role": "member",
+      "method": "PATCH",
+      "path": "/api/portal/admin/users/u-target",
+      "body": { "ytlite_entitled": false }
+    },
+    "expected": {
+      "http_status": 403,
+      "error_code": "PORTAL_OWNER_REQUIRED",
+      "db_mutated": false
+    }
+  },
+  {
+    "id": "TV-4",
+    "description": "D-13 entitlement isolation and atomic session revocation when disabling user",
+    "input": {
+      "actor_role": "owner",
+      "target_initial": { "host_quota_entitled": 1, "ytlite_entitled": 1, "active_sessions": 2 },
+      "patch_1": { "ytlite_entitled": false },
+      "patch_2": { "disabled": true }
+    },
+    "expected": {
+      "after_patch_1": { "host_quota_entitled": 1, "ytlite_entitled": 0 },
+      "after_patch_2": { "disabled": true, "active_sessions": 0 },
+      "last_owner_disable_error": "PORTAL_LAST_OWNER_PROTECTED"
+    }
+  },
+  {
+    "id": "TV-5",
+    "description": "Per-user media preferences strict user_id tenant isolation on delete",
+    "input": {
+      "row_owner_user_id": "u-bob",
+      "caller_ctx_user_id": "u-alice",
+      "method": "DELETE",
+      "path": "/api/portal/media/channels/ch-row-1"
+    },
+    "expected": {
+      "http_status": 404,
+      "error_code": "PORTAL_NOT_FOUND",
+      "row_still_exists": true
+    }
+  },
+  {
+    "id": "TV-6",
+    "description": "RFC 9110 parse_range parses open, closed, suffix, and invalid ranges deterministically",
+    "input": {
+      "total_size": 10000000,
+      "headers": ["bytes=0-", "bytes=1024-2047", "bytes=-512", "bytes=10000000-"]
+    },
+    "expected": {
+      "statuses": [206, 206, 206, 416],
+      "ranges": [[0, 9999999], [1024, 2047], [9999488, 9999999], null],
+      "content_range_416": "bytes */10000000"
+    }
+  },
+  {
+    "id": "TV-7",
+    "description": "Concurrent RockFFPlayer Range: bytes=0- probes coalesce into single yt-dlp resolution and TTL cache caps at expire-300s",
+    "input": {
+      "video_id": "dQw4w9WgXcQ",
+      "parallel_requests": 2,
+      "ytdlp_cache_ttl_s": 600,
+      "url_expire_delta_s": 720
+    },
+    "expected": {
+      "extract_calls": 1,
+      "both_http_status": 206,
+      "effective_cache_ttl_s": 420
+    }
+  },
+  {
+    "id": "TV-8",
+    "description": "Upstream 403 triggers single cache invalidation + re-resolve before flushing headers; XXE DOCTYPE in RSS rejected",
+    "input": {
+      "cdn_first_status": 403,
+      "cdn_retry_status": 206,
+      "total_bytes_match": true,
+      "rss_xxe_payload": "<?xml version=\"1.0\"?><!DOCTYPE feed [<!ENTITY xxe SYSTEM \"file:///etc/passwd\">]><feed/>"
+    },
+    "expected": {
+      "stream_retry_count": 1,
+      "stream_http_status": 206,
+      "rss_error_code": "rss_unsafe_xml"
+    }
+  },
+  {
+    "id": "TV-9",
+    "description": "Voice turn fast-paths pinned channel via Atom RSS and removes blocked channel/keyword tracks pre-queue",
+    "input": {
+      "owner_user": { "disabled_at": null, "ytlite_entitled": 1 },
+      "favorite_channels": [{ "channel_id": "UC_TB_123456789012345678", "title": "Taiwan Bar", "alias": "台灣吧", "pinned": 1 }],
+      "blocks": [{ "block_type": "keyword", "pattern": "業配" }],
+      "utterance_query": "台灣吧",
+      "rss_items": [
+        { "video_id": "vid1", "title": "台灣吧 EP101", "author": "Taiwan Bar" },
+        { "video_id": "vid2", "title": "台灣吧 特別業配", "author": "Taiwan Bar" }
+      ]
+    },
+    "expected": {
+      "used_rss_fast_path": true,
+      "yt_dlp_search_called": false,
+      "queued_video_ids": ["vid1"]
+    }
+  },
+  {
+    "id": "TV-10",
+    "description": "Standalone config loads cleanly without token_file; hybrid SSRF check blocks cloud metadata invidious URL",
+    "input": {
+      "toml_ytlite": { "enabled": true, "engine_mode": "standalone", "token_file": "" },
+      "admin_patch": { "engine_mode": "hybrid", "invidious_api_url": "http://169.254.169.254" }
+    },
+    "expected": {
+      "standalone_config_loaded": true,
+      "admin_patch_status": 400,
+      "admin_patch_error_code": "PORTAL_INVALID_INPUT"
+    }
+  }
+]
