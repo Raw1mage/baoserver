@@ -52,6 +52,7 @@ _ALLOWED_METHODS = frozenset({"GET", "HEAD", "POST", "PATCH", "DELETE"})
 
 _DEV_STATUS_RX = re.compile(r"^/api/portal/devices/([^/]+)/status$")
 _DEV_SETTINGS_RX = re.compile(r"^/api/portal/devices/([^/]+)/settings$")
+_DEV_TRANSFER_RX = re.compile(r"^/api/portal/devices/([^/]+)/transfer-window$")
 _DEV_UNBIND_RX = re.compile(r"^/api/portal/devices/([^/]+)/unbind$")
 _DEV_HISTORY_RX = re.compile(r"^/api/portal/devices/([^/]+)/history$")
 _DEV_HISTORY_TURN_RX = re.compile(r"^/api/portal/devices/([^/]+)/history/([^/]+)$")
@@ -199,12 +200,12 @@ def _render_shell(
         '  <meta name="viewport" content="width=device-width, initial-scale=1">\n'
         f'  <meta name="csrf-token" content="{_esc(csrf_token)}">\n'
         f"  <title>{_esc(title)}</title>\n"
-        '  <link rel="stylesheet" href="/portal/static/style.css?v=3">\n'
+        '  <link rel="stylesheet" href="/portal/static/style.css?v=4">\n'
         "</head>\n"
         f'<body data-page="{_esc(page)}">\n'
         f"{topbar}\n"
         f"{body_html}\n"
-        '<script type="module" src="/portal/static/app.js?v=3"></script>\n'
+        '<script type="module" src="/portal/static/app.js?v=4"></script>\n'
         "</body>\n"
         "</html>\n"
     )
@@ -833,6 +834,34 @@ class PortalRouter:
                 client_ip=remote_ip,
             )
             return _json_response(200, {"ok": True, "device": claim.to_dict()})
+
+        m = _DEV_TRANSFER_RX.match(path)
+        if m:
+            devid = urllib.parse.unquote(m.group(1))
+            if method == "POST":
+                payload = _parse_json_body(body, headers, required=False)
+                raw_ttl = payload.get("ttl_s", 600)
+                if raw_ttl is None:
+                    raw_ttl = 600
+                rec = self.runtime.registry.open_transfer_window(
+                    devid,
+                    actor_user_id=ctx.user_id,
+                    ttl_s=raw_ttl,
+                )
+                return _json_response(
+                    200,
+                    {
+                        "ok": True,
+                        "devid": rec.devid,
+                        "transfer_allowed_until": rec.transfer_allowed_until,
+                    },
+                )
+            if method == "DELETE":
+                rec = self.runtime.registry.cancel_transfer_window(
+                    devid,
+                    actor_user_id=ctx.user_id,
+                )
+                return _json_response(200, {"ok": True, "devid": rec.devid})
 
         m = _DEV_UNBIND_RX.match(path)
         if m and method == "POST":

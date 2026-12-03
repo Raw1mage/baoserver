@@ -22,7 +22,7 @@ from baoserver.portal.db import (
     utc_now,
     utc_now_iso,
 )
-from baoserver.portal.devices import DeviceRecord, DeviceRegistry, clean_devid
+from baoserver.portal.devices import DeviceRecord, DeviceRegistry, clean_devid, is_transfer_window_active
 
 PAIRING_TTL_S = 300
 PAIRING_MAX_ATTEMPTS = 5
@@ -153,21 +153,33 @@ class PairingService:
 
         now_dt = self._now()
         now_s = utc_now_iso(now_dt)
-        expires_s = utc_now_iso(now_dt + timedelta(seconds=PAIRING_TTL_S))
+        expires_dt = now_dt + timedelta(seconds=PAIRING_TTL_S)
+        is_owned_transfer = False
 
         with self.db.transaction():
             dev_row = self.db.fetchone(
-                "SELECT devid, owner_user_id FROM devices WHERE devid = ?",
+                """
+                SELECT devid, owner_user_id, transfer_allowed_until, transfer_authorized_by
+                FROM devices
+                WHERE devid = ?
+                """,
                 (cleaned,),
             )
             if dev_row is not None and dev_row.get("owner_user_id") is not None:
-                self._emit({"kind": "portal.pairing.issue_refused_owned", "devid": cleaned})
-                return PairingIssueResult(
-                    ok=False,
-                    devid=cleaned,
-                    spoken_text=SPOKEN_ALREADY_OWNED,
-                    already_owned=True,
-                )
+                if not is_transfer_window_active(dev_row, now_dt):
+                    self._emit({"kind": "portal.pairing.issue_refused_owned", "devid": cleaned})
+                    return PairingIssueResult(
+                        ok=False,
+                        devid=cleaned,
+                        spoken_text=SPOKEN_ALREADY_OWNED,
+                        already_owned=True,
+                    )
+                is_owned_transfer = True
+                until_dt = parse_utc_iso(dev_row.get("transfer_allowed_until"))
+                assert until_dt is not None
+                expires_dt = min(expires_dt, until_dt)
+
+            expires_s = utc_now_iso(expires_dt)
 
             if dev_row is None:
                 self.db.execute(
@@ -209,13 +221,17 @@ class PairingService:
             )
 
         spoken_digits = "-".join(code)
-        spoken_text = f"您的裝置配對碼是 {spoken_digits}，五分鐘內有效，請在網頁輸入。"
+        if is_owned_transfer:
+            spoken_text = f"您的裝置移轉配對碼是 {spoken_digits}，請在移轉有效時間內於新帳號網頁輸入。"
+        else:
+            spoken_text = f"您的裝置配對碼是 {spoken_digits}，五分鐘內有效，請在網頁輸入。"
         self._emit(
             {
                 "kind": "portal.pairing.code_issued",
                 "devid": cleaned,
                 "challenge_id": challenge_id,
                 "expires_at": expires_s,
+                "transfer": is_owned_transfer,
             }
         )
         return PairingIssueResult(
@@ -266,10 +282,16 @@ class PairingService:
             if matched is not None:
                 devid = matched["devid"]
                 dev_row = self.db.fetchone(
-                    "SELECT devid, owner_user_id FROM devices WHERE devid = ?",
+                    """
+                    SELECT devid, owner_user_id, transfer_allowed_until, transfer_authorized_by
+                    FROM devices
+                    WHERE devid = ?
+                    """,
                     (devid,),
                 )
-                if dev_row is not None and dev_row.get("owner_user_id") is not None:
+                prev_owner = dev_row.get("owner_user_id") if dev_row is not None else None
+                is_transfer = prev_owner is not None
+                if is_transfer and not is_transfer_window_active(dev_row, now_dt):
                     self._emit(
                         {
                             "kind": "portal.pairing.hijack_blocked",
@@ -296,33 +318,51 @@ class PairingService:
                         "pairing code expired; ask speaker for a fresh code",
                     )
 
-                self.db.execute(
-                    """
-                    INSERT OR IGNORE INTO devices (devid, owner_user_id, nickname, legacy_mode, last_seen_at)
-                    VALUES (?, NULL, '', 0, ?)
-                    """,
-                    (devid, now_s),
-                )
-                self.db.execute(
-                    """
-                    INSERT OR IGNORE INTO device_telemetry (devid, last_seen_at, total_turns, error_count, latencies_json, updated_at)
-                    VALUES (?, ?, 0, 0, '[]', ?)
-                    """,
-                    (devid, now_s, now_s),
-                )
-                bound = self.db.execute(
-                    """
-                    UPDATE devices
-                    SET owner_user_id = ?, legacy_mode = 0, bound_at = ?
-                    WHERE devid = ? AND owner_user_id IS NULL
-                    """,
-                    (user_id, now_s, devid),
-                )
-                if bound != 1:
-                    raise PortalConflictError(
-                        "PAIR_DEVICE_ALREADY_OWNED",
-                        "device is already owned by another account",
+                if not is_transfer:
+                    self.db.execute(
+                        """
+                        INSERT OR IGNORE INTO devices (devid, owner_user_id, nickname, legacy_mode, last_seen_at)
+                        VALUES (?, NULL, '', 0, ?)
+                        """,
+                        (devid, now_s),
                     )
+                    self.db.execute(
+                        """
+                        INSERT OR IGNORE INTO device_telemetry (devid, last_seen_at, total_turns, error_count, latencies_json, updated_at)
+                        VALUES (?, ?, 0, 0, '[]', ?)
+                        """,
+                        (devid, now_s, now_s),
+                    )
+                    bound = self.db.execute(
+                        """
+                        UPDATE devices
+                        SET owner_user_id = ?, legacy_mode = 0, bound_at = ?,
+                            transfer_allowed_until = NULL, transfer_authorized_by = NULL
+                        WHERE devid = ? AND owner_user_id IS NULL
+                        """,
+                        (user_id, now_s, devid),
+                    )
+                    if bound != 1:
+                        raise PortalConflictError(
+                            "PAIR_DEVICE_ALREADY_OWNED",
+                            "device is already owned by another account",
+                        )
+                else:
+                    transferred = self.db.execute(
+                        """
+                        UPDATE devices
+                        SET owner_user_id = ?, legacy_mode = 0, bound_at = ?,
+                            transfer_allowed_until = NULL, transfer_authorized_by = NULL
+                        WHERE devid = ? AND owner_user_id = ?
+                        """,
+                        (user_id, now_s, devid, prev_owner),
+                    )
+                    if transferred != 1:
+                        raise PortalConflictError(
+                            "PAIR_DEVICE_ALREADY_OWNED",
+                            "device is already owned by another account",
+                        )
+
                 self.db.execute(
                     """
                     UPDATE pairing_codes
@@ -331,14 +371,25 @@ class PairingService:
                     """,
                     (user_id, now_s, matched["id"]),
                 )
-                self._emit(
-                    {
-                        "kind": "portal.pairing.claimed",
-                        "devid": devid,
-                        "user_id": user_id,
-                        "challenge_id": matched["id"],
-                    }
-                )
+                if is_transfer:
+                    self._emit(
+                        {
+                            "kind": "portal.device.transferred",
+                            "devid": devid,
+                            "from_user_id": prev_owner,
+                            "to_user_id": user_id,
+                            "challenge_id": matched["id"],
+                        }
+                    )
+                else:
+                    self._emit(
+                        {
+                            "kind": "portal.pairing.claimed",
+                            "devid": devid,
+                            "user_id": user_id,
+                            "challenge_id": matched["id"],
+                        }
+                    )
                 claim_res = PairingClaimResult(
                     devid=devid,
                     owner_user_id=user_id,

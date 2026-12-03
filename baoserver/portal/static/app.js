@@ -218,6 +218,28 @@ function initDashboardPage() {
         histLink.className = "btn btn-sm";
         histLink.href = `/portal/history?devid=${encodeURIComponent(dev.devid)}`;
         histLink.textContent = "對話紀錄";
+        const transferBtn = document.createElement("button");
+        transferBtn.type = "button";
+        transferBtn.className = "btn btn-sm";
+        transferBtn.textContent = "開放原地重新配對（10 分鐘）";
+        transferBtn.addEventListener("click", async () => {
+          try {
+            const res = await apiJson(
+              `/api/portal/devices/${encodeURIComponent(dev.devid)}/transfer-window`,
+              {
+                method: "POST",
+                body: JSON.stringify({ ttl_s: 600 }),
+              }
+            );
+            setBanner(
+              statusEl,
+              `已開放裝置 ${dev.devid} 原地移轉視窗（有效至 ${res.transfer_allowed_until || "10 分鐘內"}），請對小豹喊「進行配對」。`
+            );
+            await loadDevices();
+          } catch (err) {
+            setBanner(statusEl, err.message || "開放原地移轉失敗", true);
+          }
+        });
         const unbindBtn = document.createElement("button");
         unbindBtn.type = "button";
         unbindBtn.className = "btn btn-danger btn-sm";
@@ -241,10 +263,51 @@ function initDashboardPage() {
         });
         actions.appendChild(setLink);
         actions.appendChild(histLink);
+        actions.appendChild(transferBtn);
         actions.appendChild(unbindBtn);
 
         card.appendChild(head);
         card.appendChild(dl);
+        if (dev.transfer_active) {
+          const banner = document.createElement("div");
+          banner.className = "transfer-banner";
+          let expLabel = dev.transfer_allowed_until || "";
+          try {
+            const dt = new Date(expLabel);
+            if (!Number.isNaN(dt.getTime())) {
+              expLabel = dt.toLocaleTimeString([], {
+                hour: "2-digit",
+                minute: "2-digit",
+                second: "2-digit",
+              });
+            }
+          } catch (_) {
+            /* keep ISO fallback */
+          }
+          const msg = document.createElement("span");
+          msg.textContent = `原地移轉視窗開放中（有效至 ${expLabel}），請對小豹喊「進行配對」，再由新帳號輸入 6 位數；成功前原綁定不中斷。`;
+          const cancelBtn = document.createElement("button");
+          cancelBtn.type = "button";
+          cancelBtn.className = "btn btn-warn btn-sm";
+          cancelBtn.textContent = "取消移轉";
+          cancelBtn.addEventListener("click", async () => {
+            try {
+              await apiJson(
+                `/api/portal/devices/${encodeURIComponent(dev.devid)}/transfer-window`,
+                {
+                  method: "DELETE",
+                }
+              );
+              setBanner(statusEl, `已取消裝置 ${dev.devid} 的原地移轉視窗。`);
+              await loadDevices();
+            } catch (err) {
+              setBanner(statusEl, err.message || "取消移轉失敗", true);
+            }
+          });
+          banner.appendChild(msg);
+          banner.appendChild(cancelBtn);
+          card.appendChild(banner);
+        }
         card.appendChild(actions);
         listEl.appendChild(card);
       }

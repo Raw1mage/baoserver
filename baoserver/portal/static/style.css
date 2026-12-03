@@ -440,3 +440,28 @@ body {
   margin-bottom: 8px;
   resize: vertical;
 }
+
+.transfer-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #fffaeb;
+  color: #b54708;
+  border: 1px solid #fedf89;
+  font-size: 0.9rem;
+}
+
+.btn-warn {
+  background: #fff;
+  color: #b54708;
+  border: 1px solid #f79009;
+}
+
+.btn-warn:hover {
+  background: #fef0c7;
+}

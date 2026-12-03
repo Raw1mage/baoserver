@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 import re
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 
 from baoserver.core.config import BaoConfig
 from baoserver.portal.auth import UserRecord
@@ -12,10 +13,32 @@ from baoserver.portal.db import (
     PortalDatabase,
     PortalError,
     PortalValidationError,
+    parse_utc_iso,
+    utc_now,
     utc_now_iso,
 )
 
 DEVICE_ID_RX = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
+TRANSFER_WINDOW_MIN_S = 60
+TRANSFER_WINDOW_DEFAULT_S = 600
+TRANSFER_WINDOW_MAX_S = 900
+
+_DEVICE_COLS = (
+    "devid, owner_user_id, nickname, legacy_mode, last_seen_at, "
+    "last_turn_at, companion_online, bound_at, transfer_allowed_until, transfer_authorized_by"
+)
+
+
+def is_transfer_window_active(row: Mapping[str, Any] | None, now_dt: datetime) -> bool:
+    """Return True iff the owned device currently has an unexpired owner-authorized transfer window."""
+    if not row:
+        return False
+    owner_id = row.get("owner_user_id")
+    auth_by = row.get("transfer_authorized_by")
+    if not owner_id or not auth_by or auth_by != owner_id:
+        return False
+    until_dt = parse_utc_iso(row.get("transfer_allowed_until"))
+    return until_dt is not None and until_dt > now_dt
 
 
 def clean_devid(raw: Any) -> str | None:
@@ -38,6 +61,8 @@ class DeviceRecord:
     last_turn_at: str | None
     companion_online: bool
     bound_at: str | None
+    transfer_allowed_until: str | None = None
+    transfer_authorized_by: str | None = None
 
     @classmethod
     def from_row(cls, row: dict[str, Any]) -> "DeviceRecord":
@@ -50,6 +75,8 @@ class DeviceRecord:
             last_turn_at=row.get("last_turn_at"),
             companion_online=bool(row.get("companion_online")),
             bound_at=row.get("bound_at"),
+            transfer_allowed_until=row.get("transfer_allowed_until"),
+            transfer_authorized_by=row.get("transfer_authorized_by"),
         )
 
 
@@ -61,25 +88,44 @@ class DeviceRegistry:
         db: PortalDatabase,
         cfg: BaoConfig,
         *,
+        now_fn: Callable[[], datetime] | None = None,
         log_fn: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
         self.db = db
         self.cfg = cfg
+        self._now_fn = now_fn or utc_now
         self._log_fn = log_fn
 
-    def _emit_idor(self, user_id: str, devid: str, route: str) -> None:
+    def _now(self) -> datetime:
+        dt = self._now_fn()
+        if dt.tzinfo is None:
+            return dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+
+    def _emit(self, event: dict[str, Any]) -> None:
         if self._log_fn is not None:
             try:
-                self._log_fn(
-                    {
-                        "kind": "portal.security.idor_blocked",
-                        "user_id": user_id,
-                        "target_devid": devid,
-                        "route": route,
-                    }
-                )
+                self._log_fn(event)
             except Exception:
                 pass
+
+    def _emit_idor(self, user_id: str, devid: str, route: str) -> None:
+        self._emit(
+            {
+                "kind": "portal.security.idor_blocked",
+                "user_id": user_id,
+                "target_devid": devid,
+                "route": route,
+            }
+        )
+
+    def _assert_owner(self, devid: str, actor_user_id: str, route: str) -> dict[str, Any]:
+        try:
+            return self.db.assert_device_owner(devid, actor_user_id)
+        except PortalError as exc:
+            if exc.code == "PORTAL_TENANT_FORBIDDEN":
+                self._emit_idor(actor_user_id, devid, route)
+            raise
 
     def _find_legacy_owner_id(self) -> str | None:
         row = self.db.fetchone(
@@ -106,11 +152,7 @@ class DeviceRegistry:
         if not cleaned:
             return None
         row = self.db.fetchone(
-            """
-            SELECT devid, owner_user_id, nickname, legacy_mode, last_seen_at, last_turn_at, companion_online, bound_at
-            FROM devices
-            WHERE devid = ?
-            """,
+            f"SELECT {_DEVICE_COLS} FROM devices WHERE devid = ?",
             (cleaned,),
         )
         return DeviceRecord.from_row(row) if row is not None else None
@@ -118,8 +160,8 @@ class DeviceRegistry:
     def list_user_devices(self, user_id: str) -> list[DeviceRecord]:
         """Return all speakers owned strictly by user_id (1 user -> N speakers)."""
         rows = self.db.fetchall(
-            """
-            SELECT devid, owner_user_id, nickname, legacy_mode, last_seen_at, last_turn_at, companion_online, bound_at
+            f"""
+            SELECT {_DEVICE_COLS}
             FROM devices
             WHERE owner_user_id = ?
             ORDER BY COALESCE(bound_at, '') ASC, devid ASC
@@ -172,11 +214,7 @@ class DeviceRegistry:
         now_s = utc_now_iso()
         with self.db.transaction():
             row = self.db.fetchone(
-                """
-                SELECT devid, owner_user_id, nickname, legacy_mode, last_seen_at, last_turn_at, companion_online, bound_at
-                FROM devices
-                WHERE devid = ?
-                """,
+                f"SELECT {_DEVICE_COLS} FROM devices WHERE devid = ?",
                 (cleaned,),
             )
             eff_owner = owner_user_id
@@ -228,11 +266,7 @@ class DeviceRegistry:
                 (cleaned, now_s, now_s),
             )
             final_row = self.db.fetchone(
-                """
-                SELECT devid, owner_user_id, nickname, legacy_mode, last_seen_at, last_turn_at, companion_online, bound_at
-                FROM devices
-                WHERE devid = ?
-                """,
+                f"SELECT {_DEVICE_COLS} FROM devices WHERE devid = ?",
                 (cleaned,),
             )
         assert final_row is not None
@@ -262,7 +296,8 @@ class DeviceRegistry:
             updated = self.db.execute(
                 """
                 UPDATE devices
-                SET owner_user_id = ?, legacy_mode = 0, bound_at = ?
+                SET owner_user_id = ?, legacy_mode = 0, bound_at = ?,
+                    transfer_allowed_until = NULL, transfer_authorized_by = NULL
                 WHERE devid = ? AND owner_user_id IS NULL
                 """,
                 (user_id, now_s, cleaned),
@@ -270,13 +305,93 @@ class DeviceRegistry:
             if updated != 1:
                 raise PortalConflictError("PAIR_DEVICE_ALREADY_OWNED", "device is already owned by another account")
             row = self.db.fetchone(
-                """
-                SELECT devid, owner_user_id, nickname, legacy_mode, last_seen_at, last_turn_at, companion_online, bound_at
-                FROM devices
-                WHERE devid = ?
-                """,
+                f"SELECT {_DEVICE_COLS} FROM devices WHERE devid = ?",
                 (cleaned,),
             )
+        assert row is not None
+        return DeviceRecord.from_row(row)
+
+    def open_transfer_window(
+        self,
+        devid: str,
+        *,
+        actor_user_id: str,
+        ttl_s: int = TRANSFER_WINDOW_DEFAULT_S,
+    ) -> DeviceRecord:
+        """Open a time-limited in-place transfer window without unbinding the current owner."""
+        cleaned = clean_devid(devid)
+        if not cleaned:
+            raise PortalValidationError("PORTAL_INVALID_DEVID", "invalid device id")
+        if isinstance(ttl_s, bool):
+            raise PortalValidationError("PORTAL_INVALID_INPUT", "ttl_s must be an integer")
+        try:
+            eff_ttl = max(TRANSFER_WINDOW_MIN_S, min(TRANSFER_WINDOW_MAX_S, int(ttl_s)))
+        except (TypeError, ValueError) as exc:
+            raise PortalValidationError("PORTAL_INVALID_INPUT", "ttl_s must be an integer") from exc
+
+        now_dt = self._now()
+        until_s = utc_now_iso(now_dt + timedelta(seconds=eff_ttl))
+        with self.db.transaction():
+            self._assert_owner(cleaned, actor_user_id, "/api/portal/devices/{devid}/transfer-window")
+            self.db.execute(
+                """
+                UPDATE devices
+                SET transfer_allowed_until = ?, transfer_authorized_by = ?
+                WHERE devid = ? AND owner_user_id = ?
+                """,
+                (until_s, actor_user_id, cleaned, actor_user_id),
+            )
+            row = self.db.fetchone(
+                f"SELECT {_DEVICE_COLS} FROM devices WHERE devid = ?",
+                (cleaned,),
+            )
+        self._emit(
+            {
+                "kind": "portal.device.transfer_opened",
+                "devid": cleaned,
+                "actor_user_id": actor_user_id,
+                "transfer_allowed_until": until_s,
+                "ttl_s": eff_ttl,
+            }
+        )
+        assert row is not None
+        return DeviceRecord.from_row(row)
+
+    def cancel_transfer_window(self, devid: str, *, actor_user_id: str) -> DeviceRecord:
+        """Close the in-place transfer window and invalidate unconsumed pairing codes for devid."""
+        cleaned = clean_devid(devid)
+        if not cleaned:
+            raise PortalValidationError("PORTAL_INVALID_DEVID", "invalid device id")
+        now_s = utc_now_iso(self._now())
+        with self.db.transaction():
+            self._assert_owner(cleaned, actor_user_id, "/api/portal/devices/{devid}/transfer-window")
+            self.db.execute(
+                """
+                UPDATE devices
+                SET transfer_allowed_until = NULL, transfer_authorized_by = NULL
+                WHERE devid = ? AND owner_user_id = ?
+                """,
+                (cleaned, actor_user_id),
+            )
+            self.db.execute(
+                """
+                UPDATE pairing_codes
+                SET claimed_at = ?
+                WHERE devid = ? AND claimed_at IS NULL
+                """,
+                (now_s, cleaned),
+            )
+            row = self.db.fetchone(
+                f"SELECT {_DEVICE_COLS} FROM devices WHERE devid = ?",
+                (cleaned,),
+            )
+        self._emit(
+            {
+                "kind": "portal.device.transfer_cancelled",
+                "devid": cleaned,
+                "actor_user_id": actor_user_id,
+            }
+        )
         assert row is not None
         return DeviceRecord.from_row(row)
 
@@ -285,39 +400,36 @@ class DeviceRegistry:
         cleaned = clean_devid(devid)
         if not cleaned:
             raise PortalValidationError("PORTAL_INVALID_DEVID", "invalid device id")
+        now_s = utc_now_iso(self._now())
         with self.db.transaction():
-            try:
-                self.db.assert_device_owner(cleaned, actor_user_id)
-            except PortalError as exc:
-                if exc.code == "PORTAL_TENANT_FORBIDDEN":
-                    self._emit_idor(actor_user_id, cleaned, "/api/portal/devices/{devid}/unbind")
-                raise
+            self._assert_owner(cleaned, actor_user_id, "/api/portal/devices/{devid}/unbind")
             self.db.execute(
                 """
                 UPDATE devices
-                SET owner_user_id = NULL, legacy_mode = 0, bound_at = NULL
+                SET owner_user_id = NULL, legacy_mode = 0, bound_at = NULL,
+                    transfer_allowed_until = NULL, transfer_authorized_by = NULL
                 WHERE devid = ? AND owner_user_id = ?
                 """,
                 (cleaned, actor_user_id),
             )
-            row = self.db.fetchone(
+            self.db.execute(
                 """
-                SELECT devid, owner_user_id, nickname, legacy_mode, last_seen_at, last_turn_at, companion_online, bound_at
-                FROM devices
-                WHERE devid = ?
+                UPDATE pairing_codes
+                SET claimed_at = ?
+                WHERE devid = ? AND claimed_at IS NULL
                 """,
+                (now_s, cleaned),
+            )
+            row = self.db.fetchone(
+                f"SELECT {_DEVICE_COLS} FROM devices WHERE devid = ?",
                 (cleaned,),
             )
-        if self._log_fn is not None:
-            try:
-                self._log_fn(
-                    {
-                        "kind": "portal.device.unbound",
-                        "devid": cleaned,
-                        "actor_user_id": actor_user_id,
-                    }
-                )
-            except Exception:
-                pass
+        self._emit(
+            {
+                "kind": "portal.device.unbound",
+                "devid": cleaned,
+                "actor_user_id": actor_user_id,
+            }
+        )
         assert row is not None
         return DeviceRecord.from_row(row)

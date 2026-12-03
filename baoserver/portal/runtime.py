@@ -577,6 +577,7 @@ class PortalRuntime:
             self.history.record_turn(
                 turn_id=turn_id,
                 user_id=policy.owner_user_id,
+                owner_user_id=policy.owner_user_id,
                 devid=policy.devid,
                 sid=sid,
                 transcript=transcript,

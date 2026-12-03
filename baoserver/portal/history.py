@@ -33,11 +33,14 @@ class TurnHistoryRow:
     tts_ms: int
     total_ms: int
     created_at: str
+    owner_user_id: str = ""
 
     def to_dict(self) -> dict[str, Any]:
+        eff_owner = self.owner_user_id or self.user_id
         return {
             "turn_id": self.turn_id,
             "user_id": self.user_id,
+            "owner_user_id": eff_owner,
             "devid": self.devid,
             "sid": self.sid,
             "transcript": self.transcript,
@@ -61,6 +64,7 @@ def _row_to_history(row: dict[str, Any]) -> TurnHistoryRow:
             parsed_tools = []
     except Exception:
         parsed_tools = []
+    eff_owner = str(row.get("owner_user_id") or row["user_id"] or "")
     return TurnHistoryRow(
         turn_id=row["turn_id"],
         user_id=row["user_id"],
@@ -76,6 +80,7 @@ def _row_to_history(row: dict[str, Any]) -> TurnHistoryRow:
         tts_ms=int(row.get("tts_ms") or 0),
         total_ms=int(row.get("total_ms") or 0),
         created_at=row["created_at"],
+        owner_user_id=eff_owner,
     )
 
 
@@ -131,10 +136,12 @@ class HistoryStore:
         total_ms: int = 0,
         save_history: bool = True,
         created_at: str | None = None,
+        owner_user_id: str | None = None,
     ) -> str:
-        """Persist turn if save_history=True and user_id is bound; skip text write otherwise."""
+        """Persist turn if save_history=True and owner is bound; skip text write otherwise."""
         tid = (turn_id or "").strip() or str(uuid.uuid4())
-        if not save_history or not user_id:
+        eff_owner = (owner_user_id or user_id or "").strip()
+        if not save_history or not eff_owner:
             self._emit(
                 {
                     "kind": "portal.history.opt_out_skipped",
@@ -150,18 +157,20 @@ class HistoryStore:
 
         now = created_at or utc_now_iso()
         tools_json = json.dumps(list(tool_calls or []), ensure_ascii=False)
+        eff_uid = (user_id or eff_owner).strip()
         with self.db.transaction():
             self.db.execute(
                 """
                 INSERT OR REPLACE INTO turn_history (
-                    turn_id, user_id, devid, sid, transcript, reply_text,
+                    turn_id, user_id, owner_user_id, devid, sid, transcript, reply_text,
                     domain, intent, tool_calls_json, stt_ms, llm_ms, tts_ms, total_ms, created_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     tid,
-                    user_id,
+                    eff_uid,
+                    eff_owner,
                     devid,
                     (sid or "")[:128],
                     str(transcript or ""),
@@ -204,12 +213,16 @@ class HistoryStore:
         eff_offset = max(0, int(offset))
         clean_q = (query or "").strip()
 
+        owner_expr = "COALESCE(NULLIF(owner_user_id, ''), user_id)"
         if clean_q:
             pattern = f"%{_escape_like(clean_q)}%"
-            where = "user_id = ? AND devid = ? AND (transcript LIKE ? ESCAPE '\\' OR reply_text LIKE ? ESCAPE '\\')"
+            where = (
+                f"{owner_expr} = ? AND devid = ? "
+                "AND (transcript LIKE ? ESCAPE '\\' OR reply_text LIKE ? ESCAPE '\\')"
+            )
             params: tuple[Any, ...] = (user_id, devid, pattern, pattern)
         else:
-            where = "user_id = ? AND devid = ?"
+            where = f"{owner_expr} = ? AND devid = ?"
             params = (user_id, devid)
 
         total = int(
@@ -222,7 +235,7 @@ class HistoryStore:
         )
         rows = self.db.fetchall(
             f"""
-            SELECT turn_id, user_id, devid, sid, transcript, reply_text,
+            SELECT turn_id, user_id, owner_user_id, devid, sid, transcript, reply_text,
                    domain, intent, tool_calls_json, stt_ms, llm_ms, tts_ms, total_ms, created_at
             FROM turn_history
             WHERE {where}
@@ -241,7 +254,7 @@ class HistoryStore:
             return False
         with self.db.transaction():
             cnt = self.db.execute(
-                "DELETE FROM turn_history WHERE turn_id = ? AND devid = ? AND user_id = ?",
+                "DELETE FROM turn_history WHERE turn_id = ? AND devid = ? AND COALESCE(NULLIF(owner_user_id, ''), user_id) = ?",
                 (clean_tid, devid, user_id),
             )
         if cnt > 0:
@@ -260,7 +273,7 @@ class HistoryStore:
         self._assert_owner(user_id=user_id, devid=devid, route="/api/portal/devices/{devid}/history")
         with self.db.transaction():
             cnt = self.db.execute(
-                "DELETE FROM turn_history WHERE devid = ? AND user_id = ?",
+                "DELETE FROM turn_history WHERE devid = ? AND COALESCE(NULLIF(owner_user_id, ''), user_id) = ?",
                 (devid, user_id),
             )
         self._emit(

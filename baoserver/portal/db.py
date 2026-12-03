@@ -429,7 +429,8 @@ class PortalDatabase:
         row = self.fetchone(
             """
             SELECT devid, owner_user_id, nickname, legacy_mode, last_seen_at,
-                   last_turn_at, companion_online, bound_at
+                   last_turn_at, companion_online, bound_at,
+                   transfer_allowed_until, transfer_authorized_by
             FROM devices
             WHERE devid = ?
             """,
@@ -546,6 +547,34 @@ def _apply_v3_migration(db: PortalDatabase) -> None:
             db.execute("ALTER TABLE provider_credentials ADD COLUMN default_model TEXT NOT NULL DEFAULT ''")
 
 
+def _apply_v4_migration(db: PortalDatabase) -> None:
+    dev_cols = _table_columns(db, "devices")
+    if dev_cols:
+        if "transfer_allowed_until" not in dev_cols:
+            db.execute("ALTER TABLE devices ADD COLUMN transfer_allowed_until TEXT NULL")
+        if "transfer_authorized_by" not in dev_cols:
+            db.execute("ALTER TABLE devices ADD COLUMN transfer_authorized_by TEXT NULL")
+
+    hist_cols = _table_columns(db, "turn_history")
+    if hist_cols:
+        if "owner_user_id" not in hist_cols:
+            db.execute("ALTER TABLE turn_history ADD COLUMN owner_user_id TEXT NULL")
+        db.execute(
+            """
+            UPDATE turn_history
+            SET owner_user_id = COALESCE(
+                NULLIF(owner_user_id, ''),
+                NULLIF(user_id, ''),
+                (SELECT d.owner_user_id FROM devices d WHERE d.devid = turn_history.devid)
+            )
+            WHERE owner_user_id IS NULL OR owner_user_id = ''
+            """
+        )
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_turn_history_owner_dev ON turn_history(owner_user_id, devid, created_at DESC)"
+        )
+
+
 def run_migrations(db: PortalDatabase) -> int:
     """Apply idempotent schema migrations and restrict DB file mode to 0640."""
     with db.transaction():
@@ -580,6 +609,13 @@ def run_migrations(db: PortalDatabase) -> int:
                 (3, utc_now_iso()),
             )
             cur_ver = 3
+        if cur_ver < 4:
+            _apply_v4_migration(db)
+            db.execute(
+                "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+                (4, utc_now_iso()),
+            )
+            cur_ver = 4
     if not db.is_memory and os.path.isfile(db.db_path):
         try:
             os.chmod(db.db_path, 0o640)

@@ -14,6 +14,7 @@ from baoserver.portal.db import (
     utc_now,
     utc_now_iso,
 )
+from baoserver.portal.devices import is_transfer_window_active
 
 DEFAULT_ONLINE_WINDOW_S = 300.0
 MAX_LATENCY_SAMPLES = 200
@@ -46,6 +47,8 @@ class DeviceDashboardSnapshot:
     last_error: str | None
     p50_ms: int
     p95_ms: int
+    transfer_allowed_until: str | None = None
+    transfer_active: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -60,6 +63,8 @@ class DeviceDashboardSnapshot:
             "last_error": self.last_error,
             "p50_ms": self.p50_ms,
             "p95_ms": self.p95_ms,
+            "transfer_allowed_until": self.transfer_allowed_until,
+            "transfer_active": self.transfer_active,
         }
 
 
@@ -204,6 +209,9 @@ class DeviceTelemetry:
         except Exception:
             samples = []
 
+        transfer_active = is_transfer_window_active(dev_row, now_dt)
+        transfer_until = dev_row.get("transfer_allowed_until") if transfer_active else None
+
         return DeviceDashboardSnapshot(
             devid=dev_row["devid"],
             nickname=dev_row.get("nickname") or "",
@@ -216,6 +224,8 @@ class DeviceTelemetry:
             last_error=(tel_row or {}).get("last_error"),
             p50_ms=_percentile(samples, 50.0),
             p95_ms=_percentile(samples, 95.0),
+            transfer_allowed_until=transfer_until,
+            transfer_active=transfer_active,
         )
 
     def get_device_dashboard(self, *, user_id: str, devid: str) -> DeviceDashboardSnapshot:
@@ -240,6 +250,7 @@ class DeviceTelemetry:
             """
             SELECT d.devid, d.owner_user_id, d.nickname, d.legacy_mode,
                    d.last_seen_at, d.last_turn_at, d.companion_online,
+                   d.transfer_allowed_until, d.transfer_authorized_by,
                    t.total_turns, t.error_count, t.last_error, t.latencies_json
             FROM devices d
             LEFT JOIN device_telemetry t ON t.devid = d.devid
