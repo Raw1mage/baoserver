@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "state": "planned",
+  "state": "verified",
   "profile": [],
   "history": [
     {
@@ -44,6 +44,22 @@
         "baoserver/tests/test_portal_voices_byok_ux.py"
       ],
       "commit": "5da4d217b3598bc9aa6fb76cffb17dea01e90ab6"
+    },
+    {
+      "from": "planned",
+      "to": "implementing",
+      "at": "2026-12-03T16:15:06.307Z",
+      "by": "pkcs12",
+      "mode": "promote",
+      "reason": "DD-1..DD-3 signed off by pkcs12; starting Phases 1-3 implementation (IMP-baoserver-ytlite-control)"
+    },
+    {
+      "from": "implementing",
+      "to": "verified",
+      "at": "2026-12-03T16:31:39.878Z",
+      "by": "pkcs12",
+      "mode": "promote",
+      "reason": "All Phases 1-3 implemented cleanly; 136/136 unittests, check_vectors 24/24, leak_guard, and node --check passed"
     }
   ],
   "tasks_contract": {

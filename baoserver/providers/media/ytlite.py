@@ -8,7 +8,8 @@ import os
 import re
 import socket
 import threading
-from typing import Any, Iterator
+import time
+from typing import Any, Callable, Iterator
 import urllib.parse
 
 from baoserver.core.config import ConfigError, SecretPermissionError, check_secret_file
@@ -120,9 +121,14 @@ class YtliteClient:
         self,
         *,
         base_url: str,
-        token_file: str,
+        token_file: str = "",
         timeout_s: float = 10.0,
         search_limit: int = 5,
+        enabled: bool = True,
+        skip_live: bool = True,
+        min_duration_s: int = 0,
+        max_duration_s: int = 0,
+        token_resolver: Callable[[], str] | None = None,
     ):
         clean_base = (base_url or "").strip().rstrip("/")
         parsed = urllib.parse.urlsplit(clean_base)
@@ -133,6 +139,7 @@ class YtliteClient:
         if int(search_limit) < 1:
             raise YtliteError("invalid_config", f"ytlite.search_limit must be >= 1, got {search_limit}")
 
+        self._cfg_lock = threading.RLock()
         self.base_url = clean_base
         self._scheme = parsed.scheme
         self._host = parsed.hostname or ""
@@ -141,17 +148,110 @@ class YtliteClient:
         self.token_file = (token_file or "").strip()
         self.timeout_s = float(timeout_s)
         self.search_limit = int(search_limit)
+        self.enabled = bool(enabled)
+        self.skip_live = bool(skip_live)
+        self.min_duration_s = max(0, int(min_duration_s))
+        self.max_duration_s = max(0, int(max_duration_s))
+        self._token_resolver = token_resolver
 
         self._token_lock = threading.Lock()
         self._cached_token: str | None = None
         self._cached_stat: tuple[int, int] | None = None
 
+    def is_enabled(self) -> bool:
+        with self._cfg_lock:
+            return bool(self.enabled)
+
+    def configure_runtime(
+        self,
+        *,
+        enabled: bool | None = None,
+        base_url: str | None = None,
+        timeout_s: float | None = None,
+        search_limit: int | None = None,
+        skip_live: bool | None = None,
+        min_duration_s: int | None = None,
+        max_duration_s: int | None = None,
+        token_file: str | None = None,
+        token_resolver: Callable[[], str] | None = None,
+        clear_token_resolver: bool = False,
+    ) -> None:
+        """Atomically hot-reload client target, timeouts, filtering, and token source."""
+        with self._cfg_lock:
+            if base_url is not None:
+                clean_base = (base_url or "").strip().rstrip("/")
+                parsed = urllib.parse.urlsplit(clean_base)
+                if parsed.scheme not in ("http", "https") or not parsed.netloc:
+                    raise YtliteError("invalid_config", f"invalid ytlite.base_url: {base_url!r}")
+                self.base_url = clean_base
+                self._scheme = parsed.scheme
+                self._host = parsed.hostname or ""
+                self._port = parsed.port or (443 if parsed.scheme == "https" else 80)
+                self._base_path = parsed.path.rstrip("/")
+            if timeout_s is not None:
+                if float(timeout_s) <= 0:
+                    raise YtliteError("invalid_config", f"ytlite.timeout_s must be > 0, got {timeout_s}")
+                self.timeout_s = float(timeout_s)
+            if search_limit is not None:
+                if int(search_limit) < 1:
+                    raise YtliteError("invalid_config", f"ytlite.search_limit must be >= 1, got {search_limit}")
+                self.search_limit = int(search_limit)
+            if enabled is not None:
+                self.enabled = bool(enabled)
+            if skip_live is not None:
+                self.skip_live = bool(skip_live)
+            if min_duration_s is not None:
+                self.min_duration_s = max(0, int(min_duration_s))
+            if max_duration_s is not None:
+                self.max_duration_s = max(0, int(max_duration_s))
+            if token_file is not None or token_resolver is not None or clear_token_resolver:
+                with self._token_lock:
+                    if token_file is not None:
+                        self.token_file = (token_file or "").strip()
+                    if clear_token_resolver:
+                        self._token_resolver = None
+                    elif token_resolver is not None:
+                        self._token_resolver = token_resolver
+                    self._cached_token = None
+                    self._cached_stat = None
+
+    def _snapshot_cfg(self) -> tuple[str, int, str, float, int, bool, int, int, str, Callable[[], str] | None]:
+        with self._cfg_lock:
+            return (
+                self._scheme,
+                self._host,
+                self._port,
+                self._base_path,
+                self.timeout_s,
+                self.search_limit,
+                self.skip_live,
+                self.min_duration_s,
+                self.max_duration_s,
+                self.token_file,
+                self._token_resolver,
+            )
+
     def _load_token(self) -> str:
-        if not self.token_file:
+        with self._cfg_lock:
+            token_file = self.token_file
+            resolver = self._token_resolver
+
+        if resolver is not None:
+            try:
+                resolved_tok = (resolver() or "").strip()
+            except YtliteError:
+                raise
+            except Exception as exc:
+                raise YtliteError("token_unavailable", f"ytlite token resolver failed: {exc}", http_status=503) from exc
+            if not resolved_tok or any(ch in resolved_tok for ch in ("\r", "\n")):
+                raise YtliteError("token_invalid", "resolved ytlite token is empty or multi-line", http_status=503)
+            return resolved_tok
+
+        if not token_file:
             raise YtliteError("token_missing", "ytlite.token_file must not be empty", http_status=503)
         with self._token_lock:
             try:
-                check_secret_file(self.token_file, required=True)
+                check_secret_file(token_file, required=True)
             except SecretPermissionError as exc:
                 self._cached_token = None
                 self._cached_stat = None
@@ -162,11 +262,11 @@ class YtliteClient:
                 raise YtliteError("token_missing", str(exc), http_status=503) from exc
 
             try:
-                st = os.stat(self.token_file)
+                st = os.stat(token_file)
                 sig = (int(st.st_mtime_ns), int(st.st_size))
                 if self._cached_token is not None and self._cached_stat == sig:
                     return self._cached_token
-                with open(self.token_file, encoding="utf-8") as f:
+                with open(token_file, encoding="utf-8") as f:
                     token = f.read().strip()
             except OSError as exc:
                 raise YtliteError("token_read_error", f"failed to read ytlite token_file: {exc}", http_status=503) from exc
@@ -177,24 +277,42 @@ class YtliteClient:
             self._cached_stat = sig
             return token
 
+    @staticmethod
+    def _make_conn_for(scheme: str, host: str, port: int, timeout_s: float) -> http.client.HTTPConnection:
+        if scheme == "https":
+            return http.client.HTTPSConnection(host, port, timeout=timeout_s)
+        return http.client.HTTPConnection(host, port, timeout=timeout_s)
+
     def _make_conn(self) -> http.client.HTTPConnection:
-        if self._scheme == "https":
-            return http.client.HTTPSConnection(self._host, self._port, timeout=self.timeout_s)
-        return http.client.HTTPConnection(self._host, self._port, timeout=self.timeout_s)
+        with self._cfg_lock:
+            return self._make_conn_for(self._scheme, self._host, self._port, self.timeout_s)
 
     def search(self, query: str, limit: int | None = None) -> list[MediaTrack]:
         q = (query or "").strip()
         if not q:
             raise YtliteError("invalid_query", "search query must not be empty", http_status=422)
-        eff_limit = max(1, int(self.search_limit if limit is None else limit))
+        (
+            scheme,
+            host,
+            port,
+            base_path,
+            timeout_s,
+            default_limit,
+            skip_live,
+            min_duration_s,
+            max_duration_s,
+            _tok_file,
+            _resolver,
+        ) = self._snapshot_cfg()
+        eff_limit = max(1, int(default_limit if limit is None else limit))
         token = self._load_token()
         qs = urllib.parse.urlencode({"q": q, "limit": eff_limit})
-        path = f"{self._base_path}/api/audio/search?{qs}"
+        path = f"{base_path}/api/audio/search?{qs}"
         headers = {
             "Authorization": f"Bearer {token}",
             "Accept": "application/json",
         }
-        conn = self._make_conn()
+        conn = self._make_conn_for(scheme, host, port, timeout_s)
         try:
             conn.request("GET", path, headers=headers)
             resp = conn.getresponse()
@@ -203,7 +321,7 @@ class YtliteClient:
         except (TimeoutError, socket.timeout) as exc:
             raise YtliteError(
                 "timeout",
-                f"ytlite search timed out after {self.timeout_s}s: {exc}",
+                f"ytlite search timed out after {timeout_s}s: {exc}",
                 http_status=504,
             ) from exc
         except (http.client.HTTPException, OSError) as exc:
@@ -244,7 +362,7 @@ class YtliteClient:
             if not isinstance(item, dict):
                 continue
             live_now = bool(item.get("liveNow", False))
-            if live_now:
+            if live_now and skip_live:
                 saw_live = True
                 continue
             vid = str(item.get("videoId") or "").strip()
@@ -255,6 +373,10 @@ class YtliteClient:
                 length_s = max(0, int(item.get("lengthSeconds") or 0))
             except (TypeError, ValueError):
                 length_s = 0
+            if min_duration_s > 0 and not live_now and length_s < min_duration_s:
+                continue
+            if max_duration_s > 0 and not live_now and length_s > max_duration_s:
+                continue
             tracks.append(
                 MediaTrack(
                     video_id=vid,
@@ -263,7 +385,7 @@ class YtliteClient:
                     author_id=str(item.get("authorId") or "").strip(),
                     length_seconds=length_s,
                     thumbnail=str(item.get("thumbnail") or "").strip(),
-                    live_now=False,
+                    live_now=live_now,
                 )
             )
 
@@ -289,13 +411,14 @@ class YtliteClient:
         if norm_method not in ("GET", "HEAD"):
             raise YtliteError("invalid_method", f"unsupported method: {method!r}", http_status=405)
 
+        scheme, host, port, base_path, timeout_s, *_rest = self._snapshot_cfg()
         token = self._load_token()
         headers = {"Authorization": f"Bearer {token}"}
         if range_header and range_header.strip():
             headers["Range"] = range_header.strip()
 
-        path = f"{self._base_path}/api/audio/{urllib.parse.quote(vid, safe='')}"
-        conn = self._make_conn()
+        path = f"{base_path}/api/audio/{urllib.parse.quote(vid, safe='')}"
+        conn = self._make_conn_for(scheme, host, port, timeout_s)
         try:
             conn.request(norm_method, path, headers=headers)
             resp = conn.getresponse()
@@ -306,7 +429,7 @@ class YtliteClient:
                 pass
             raise YtliteError(
                 "timeout",
-                f"ytlite stream timed out after {self.timeout_s}s: {exc}",
+                f"ytlite stream timed out after {timeout_s}s: {exc}",
                 http_status=504,
             ) from exc
         except (http.client.HTTPException, OSError) as exc:
@@ -350,3 +473,21 @@ class YtliteClient:
             conn=conn,
             method=norm_method,
         )
+
+    def probe_stream_head(self, video_id: str) -> dict[str, Any]:
+        """Run a lightweight HEAD request against /api/audio/{videoId} for Admin diagnostics."""
+        t0 = time.monotonic()
+        stream = self.open_audio_stream(video_id, method="HEAD")
+        try:
+            latency_ms = int(round(max(0.0, (time.monotonic() - t0) * 1000.0)))
+            return {
+                "checked": True,
+                "video_id": video_id,
+                "http_status": stream.status,
+                "content_type": stream.content_type,
+                "content_length": stream.content_length,
+                "accept_ranges": stream.accept_ranges,
+                "latency_ms": latency_ms,
+            }
+        finally:
+            stream.close()

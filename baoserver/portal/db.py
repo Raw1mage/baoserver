@@ -575,6 +575,37 @@ def _apply_v4_migration(db: PortalDatabase) -> None:
         )
 
 
+def _apply_v5_migration(db: PortalDatabase) -> None:
+    db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS ytlite_settings (
+            settings_key TEXT PRIMARY KEY,
+            overrides_json TEXT NOT NULL DEFAULT '{}',
+            token_mode TEXT NOT NULL DEFAULT 'file',
+            token_masked TEXT NOT NULL DEFAULT '',
+            nonce_b64 TEXT NOT NULL DEFAULT '',
+            ciphertext_b64 TEXT NOT NULL DEFAULT '',
+            updated_by_user_id TEXT NULL REFERENCES users(user_id) ON DELETE SET NULL,
+            updated_at TEXT NOT NULL
+        )
+        """
+    )
+    db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS ytlite_audit_log (
+            audit_id TEXT PRIMARY KEY,
+            actor_user_id TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+            action TEXT NOT NULL,
+            summary_json TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL
+        )
+        """
+    )
+    db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_ytlite_audit_created ON ytlite_audit_log(created_at DESC)"
+    )
+
+
 def run_migrations(db: PortalDatabase) -> int:
     """Apply idempotent schema migrations and restrict DB file mode to 0640."""
     with db.transaction():
@@ -616,6 +647,13 @@ def run_migrations(db: PortalDatabase) -> int:
                 (4, utc_now_iso()),
             )
             cur_ver = 4
+        if cur_ver < 5:
+            _apply_v5_migration(db)
+            db.execute(
+                "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+                (5, utc_now_iso()),
+            )
+            cur_ver = 5
     if not db.is_memory and os.path.isfile(db.db_path):
         try:
             os.chmod(db.db_path, 0o640)

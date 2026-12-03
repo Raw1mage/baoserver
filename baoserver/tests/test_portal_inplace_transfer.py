@@ -163,10 +163,10 @@ class PortalInplaceTransferTest(unittest.TestCase):
 
             db = PortalDatabase(db_path)
             try:
-                self.assertEqual(run_migrations(db), 4)
-                self.assertEqual(run_migrations(db), 4)
+                self.assertEqual(run_migrations(db), 5)
+                self.assertEqual(run_migrations(db), 5)
                 vers = [r["version"] for r in db.fetchall("SELECT version FROM schema_migrations ORDER BY version")]
-                self.assertEqual(vers, [1, 2, 3, 4])
+                self.assertEqual(vers, [1, 2, 3, 4, 5])
 
                 dev_cols = {r["name"] for r in db.fetchall("PRAGMA table_info(devices)")}
                 self.assertIn("transfer_allowed_until", dev_cols)

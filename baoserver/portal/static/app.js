@@ -1232,4 +1232,11 @@ document.addEventListener("DOMContentLoaded", () => {
   else if (page === "dashboard") initDashboardPage();
   else if (page === "settings") initSettingsPage();
   else if (page === "history") initHistoryPage();
+  else if (page === "ytlite") {
+    import("/portal/static/ytlite.js?v=5").then(() => {
+      if (typeof globalThis.initYtlitePage === "function") {
+        globalThis.initYtlitePage({ apiJson, setBanner, confirmModal });
+      }
+    });
+  }
 });

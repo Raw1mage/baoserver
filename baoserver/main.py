@@ -50,12 +50,20 @@ MIME = {
 MEDIA_DIR = DEFAULT_MEDIA_DIR
 YTLITE_CLIENT: YtliteClient | None = None
 MEDIA_QUEUE: MediaQueueManager | None = None
+YTLITE_COORDINATOR = None
 
 
 @route("media", "GET", r"/ainirobot/yt/[A-Za-z0-9_-]+\.m4a")
 def ytlite_media_proxy(req):
-    if YTLITE_CLIENT is None or MEDIA_QUEUE is None:
-        return json_resp({"code": "503", "desc": "ytlite media proxy disabled"}, 503)
+    if (
+        YTLITE_CLIENT is None
+        or MEDIA_QUEUE is None
+        or (YTLITE_COORDINATOR is not None and not YTLITE_COORDINATOR.is_enabled())
+        or not YTLITE_CLIENT.is_enabled()
+    ):
+        if YTLITE_COORDINATOR is not None:
+            YTLITE_COORDINATOR.record_stream(False, 503, "", "YTLITE_DISABLED")
+        return json_resp({"code": "503", "error": "YTLITE_DISABLED", "desc": "ytlite media proxy disabled"}, 503)
     token = req.path[len("/ainirobot/yt/") : -len(".m4a")]
     video_id = MEDIA_QUEUE.resolve_token(token)
     if not video_id:
@@ -70,10 +78,14 @@ def ytlite_media_proxy(req):
         )
     except YtliteError as exc:
         status = exc.http_status or 502
+        if YTLITE_COORDINATOR is not None:
+            YTLITE_COORDINATOR.record_stream(False, status, video_id, exc.code)
         return json_resp({"code": str(status), "error": exc.code, "desc": exc.message}, status)
 
     hdrs = stream.response_headers()
     if stream.status not in (200, 206):
+        if YTLITE_COORDINATOR is not None:
+            YTLITE_COORDINATOR.record_stream(False, stream.status, video_id, f"http_{stream.status}")
         try:
             err_body = b"" if req.method == "HEAD" else stream._resp.read(65536)
         finally:
@@ -85,6 +97,9 @@ def ytlite_media_proxy(req):
             hdrs,
             content_length=stream.content_length if req.method == "HEAD" else None,
         )
+
+    if YTLITE_COORDINATOR is not None:
+        YTLITE_COORDINATOR.record_stream(True, stream.status, video_id, None)
 
     if req.method == "HEAD":
         stream.close()
@@ -216,7 +231,7 @@ def _load_effective_config(args) -> BaoConfig:
 
 
 def start_server(cfg: BaoConfig):
-    global MEDIA_DIR, YTLITE_CLIENT, MEDIA_QUEUE
+    global MEDIA_DIR, YTLITE_CLIENT, MEDIA_QUEUE, YTLITE_COORDINATOR
     MEDIA_DIR = cfg.media.dir
 
     with open(DEFAULT_PORTS_PATH, encoding="utf-8") as f:
@@ -242,16 +257,25 @@ def start_server(cfg: BaoConfig):
     ytlite_public_base = (cfg.ytlite.public_base_url or "").strip().rstrip("/")
     if not ytlite_public_base:
         ytlite_public_base = f"http://{cfg.media.host}:{role_ports['media']}" if cfg.listen.mode == "roles" else f"http://{cfg.media.host}"
-    if cfg.ytlite.enabled:
+    if cfg.ytlite.enabled or cfg.portal.enabled:
         ytlite_client = YtliteClient(
             base_url=cfg.ytlite.base_url,
             token_file=cfg.ytlite.token_file,
             timeout_s=cfg.ytlite.timeout_s,
             search_limit=cfg.ytlite.search_limit,
+            enabled=cfg.ytlite.enabled,
+            skip_live=cfg.ytlite.skip_live,
+            min_duration_s=cfg.ytlite.min_duration_s,
+            max_duration_s=cfg.ytlite.max_duration_s,
         )
-        media_queue = MediaQueueManager(ttl_s=float(cfg.ytlite.queue_ttl_s))
+        media_queue = MediaQueueManager(
+            ttl_s=float(cfg.ytlite.queue_ttl_s),
+            max_devices=cfg.ytlite.max_queue_devices,
+            max_tokens=cfg.ytlite.max_queue_tokens,
+        )
     YTLITE_CLIENT = ytlite_client
     MEDIA_QUEUE = media_queue
+    YTLITE_COORDINATOR = None
 
     rules_path = cfg.agent.rules_file or DEFAULT_RULES_PATH
     rt = RuleTableHook(path=rules_path, media_base=media_base)
@@ -315,8 +339,22 @@ def start_server(cfg: BaoConfig):
     portal_runtime = None
     portal_srv = None
     if cfg.portal.enabled:
-        portal_runtime = PortalRuntime(cfg, tts_provider=tts_provider, log_fn=log.write)
+        portal_runtime = PortalRuntime(
+            cfg,
+            tts_provider=tts_provider,
+            ytlite_client=ytlite_client,
+            media_queue=media_queue,
+            log_fn=log.write,
+        )
+        YTLITE_COORDINATOR = portal_runtime.ytlite_coordinator
         nlu.PORTAL = portal_runtime
+        nlu.YTLITE_COORDINATOR = portal_runtime.ytlite_coordinator
+        if hasattr(agent, "set_ytlite_runtime"):
+            agent.set_ytlite_runtime(
+                policy_fn=portal_runtime.resolve_llm_ytlite_policy,
+                search_telemetry_fn=portal_runtime.ytlite_coordinator.record_search,
+                denial_telemetry_fn=portal_runtime.ytlite_coordinator.record_denial,
+            )
         h2tts.PORTAL = portal_runtime
         h2tts.POLICY_RESOLVER = portal_runtime.resolve_tts_overrides
 

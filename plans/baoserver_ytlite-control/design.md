@@ -48,27 +48,18 @@ flowchart LR
 | `A4` Enforce Voice Turn Media Policy | Per-turn `enabled` & `member_access` check in `ytlite_tool` (`llm_direct`) & `nlu` with fail-closed spoken refusal | `baoserver/agent/ytlite_tool.py` (+ hook in `llm_direct.py`), `baoserver/edge/nlu.py` | `S2.S20`, `S2.S21`, `S2.S29` |
 | `A5` Run Probes, Telemetry & Queues | Rate-limited search/`HEAD` probe, latency/error counters, active device queue list & clear | `baoserver/core/media_queue.py`, `baoserver/portal/runtime.py` | `S1.S11.S112`, `S3` |
 
-### Open Design Decisions (`DD-1`..`DD-3` — Require `pkcs12` Sign-Off Before Implementation)
+### Locked Design Decisions (`DD-1`..`DD-3` — Signed Off by `pkcs12`)
 
-- **DD-1 (Open — `pkcs12` Sign-Off): Default `member_access` Policy (`"owner_only"` vs `"all_users"`)**
-  - *Context*: Invited `member` accounts have `host_quota_entitled = 0` (D-13 BYOK isolation for LLM/TTS), while `ytlite` runs on owner's LAN host CT 105 (`192.168.50.41:1214`).
-  - *Options*:
-    1. **`"owner_only"` (Recommended)**: Only speakers owned by `users.role == "owner"` (or `legacy_mode == 1` in Phase 1) may use `ytlite` search/playback by default; `member` accounts receive fail-closed spoken notice unless owner explicitly enables `"all_users"` in `/portal/ytlite`.
-    2. **`"all_users"`**: Any bound household speaker (including `member` accounts like `Raw`) can stream `ytlite` once `ytlite.enabled = true`.
-  - *Impact*: Runtime UI lets owner switch between both values anytime; DD-1 selects the out-of-the-box default when `ytlite_settings` has no explicit override.
+- **DD-1 (Locked — Interim Local Policy; Unified Membership Track Split Out): Default `member_access` Policy (`"owner_only"` default, extensible seam)**
+  - *Decision*: `pkcs12` locked `"owner_only"` as the out-of-the-box default (with `"all_users"` selectable in `/portal/ytlite` UI) as an **interim local policy**, and pulled out unifying `ytlite` membership with `baoserver` membership into a separate follow-up design track.
+  - *Architecture Seam*: `resolve_turn_ytlite_policy(...)` in `baoserver/agent/ytlite_tool.py` encapsulates per-turn / per-device entitlement resolution cleanly so future unified-membership checks can plug in without breaking SQLite schema `v5` or `/api/portal/admin/ytlite/*` contracts.
 
-- **DD-2 (Open — `pkcs12` Sign-Off): Admin API Route Naming (`/api/portal/admin/ytlite/*` vs `/api/portal/ytlite/*`)**
-  - *Context*: Existing owner-only endpoints in `baoserver/portal/web_app.py:729` live under `/api/portal/admin/*` (e.g., `/api/portal/admin/invites`). The control plane dispatch notes both `/api/portal/admin/ytlite/test` and `/api/portal/ytlite/probe`.
-  - *Options*:
-    1. **`/api/portal/admin/ytlite/*` canonical + `/api/portal/admin/ytlite/test` (`probe` alias) (Recommended)**: Matches existing `/api/portal/admin/invites` convention cleanly and groups all owner-only admin routes under `/api/portal/admin/*`.
-    2. **`/api/portal/ytlite/*` canonical**: Shorter prefix (with `/api/portal/ytlite/probe` as primary probe URL).
-  - *Impact*: Backend router & `app.js` tests bind identically once locked. Note both paths can share the same handler cleanly if desired, or pick one canonical prefix to keep surface minimal.
+- **DD-2 (Locked): Canonical Admin API Prefix (`/api/portal/admin/ytlite/*`)**
+  - *Decision*: Use `/api/portal/admin/ytlite/*` as the canonical owner-only API prefix, with `POST /api/portal/admin/ytlite/test` as primary probe route (and `POST /api/portal/admin/ytlite/probe` alias sharing the same handler), aligning with `/api/portal/admin/invites`.
 
-- **DD-3 (Open — `pkcs12` Sign-Off): Active Queue Behavior on Hot Kill-Switch & Default Probe Depth**
-  - *Context*: When `enabled` switches `true -> false`, or when owner triggers a connection probe:
-  - *Options*:
-    1. **Queue behavior on kill-switch**: **(A — Recommended)** Keep in-memory queue metadata visible in Admin Queue Inspector while immediately returning HTTP `503` on `/ainirobot/yt/*.m4a`, hiding `play_audio_program`, and blocking `auto_next`/nav (`clear` remains explicit or opt-in toggle); vs **(B)** Automatically wipe `MediaQueueManager.clear_all()` whenever `enabled` transitions to `false`.
-    2. **Probe depth**: **(A — Recommended)** Search `GET /api/audio/search` plus optional `check_stream: true` toggle executing `HEAD /api/audio/{videoId}` (`itag 140` header/content-length check) on first non-live hit; vs **(B)** Search-only without `HEAD`.
+- **DD-3 (Locked): Kill-Switch Queue Preservation & Optional `HEAD` Probe**
+  - *Decision (Queue Behavior)*: On hot kill-switch (`enabled = false`), preserve in-memory queue metadata visible in Admin Queue Inspector while immediately returning HTTP `503` on `/ainirobot/yt/*.m4a`, hiding `play_audio_program`, and blocking `auto_next`/queue navigation (queue clearing remains explicit / opt-in toggle).
+  - *Decision (Probe Depth)*: Default probe runs search (`GET /api/audio/search`) plus optional `check_stream: true` executing `HEAD /api/audio/{videoId}` (`itag 140` header/content-length check on first non-live hit).
 
 ### Locked Architecture Decisions (`DD-4`..`DD-7`)
 

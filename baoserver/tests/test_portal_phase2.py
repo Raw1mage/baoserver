@@ -118,8 +118,8 @@ class PortalSchemaV2AndInviteTest(unittest.TestCase):
 
             db = PortalDatabase(db_path)
             try:
-                self.assertEqual(run_migrations(db), 4)
-                self.assertEqual(run_migrations(db), 4)
+                self.assertEqual(run_migrations(db), 5)
+                self.assertEqual(run_migrations(db), 5)
                 # Verify existing owner survived upgrade and Phase 2 columns/tables exist
                 owner = db.fetchone("SELECT user_id, host_quota_entitled FROM users WHERE user_id = 'u1'")
                 self.assertIsNotNone(owner)

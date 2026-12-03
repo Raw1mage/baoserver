@@ -99,6 +99,11 @@
           "path": "baoserver/portal/runtime.py",
           "responsibility": "Coordinate ytlite hot-reload hook, live probe execution, runtime telemetry snapshots, queue admin ops, and voice policy attachment.",
           "exports": ["PortalRuntime"]
+        },
+        {
+          "path": "baoserver/portal/ytlite_coordinator.py",
+          "responsibility": "Thread-safe ytlite hot-reload coordinator, telemetry counters, rate-limited probe executor, and queue admin operations.",
+          "exports": ["YtliteRuntimeCoordinator"]
         }
       ]
     }

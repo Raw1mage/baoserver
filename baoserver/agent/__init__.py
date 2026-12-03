@@ -78,19 +78,27 @@ def build_agent(
             effective_weather_key_file = weather_key_file
         eff_ytlite_client = ytlite_client
         eff_media_queue = media_queue
-        if cfg.ytlite.enabled:
-            if eff_ytlite_client is None:
-                try:
-                    eff_ytlite_client = YtliteClient(
-                        base_url=cfg.ytlite.base_url,
-                        token_file=cfg.ytlite.token_file,
-                        timeout_s=cfg.ytlite.timeout_s,
-                        search_limit=cfg.ytlite.search_limit,
-                    )
-                except YtliteError as exc:
-                    raise AgentError(exc.code, str(exc), adapter="llm_direct") from exc
-            if eff_media_queue is None:
-                eff_media_queue = MediaQueueManager(ttl_s=float(cfg.ytlite.queue_ttl_s))
+        ytlite_public_base_url = cfg.ytlite.public_base_url
+        if eff_ytlite_client is None and cfg.ytlite.enabled:
+            try:
+                eff_ytlite_client = YtliteClient(
+                    base_url=cfg.ytlite.base_url,
+                    token_file=cfg.ytlite.token_file,
+                    timeout_s=cfg.ytlite.timeout_s,
+                    search_limit=cfg.ytlite.search_limit,
+                    enabled=cfg.ytlite.enabled,
+                    skip_live=cfg.ytlite.skip_live,
+                    min_duration_s=cfg.ytlite.min_duration_s,
+                    max_duration_s=cfg.ytlite.max_duration_s,
+                )
+            except YtliteError as exc:
+                raise AgentError(exc.code, str(exc), adapter="llm_direct") from exc
+        if eff_media_queue is None and cfg.ytlite.enabled:
+            eff_media_queue = MediaQueueManager(
+                ttl_s=float(cfg.ytlite.queue_ttl_s),
+                max_devices=cfg.ytlite.max_queue_devices,
+                max_tokens=cfg.ytlite.max_queue_tokens,
+            )
         return LlmDirectAgent(
             api=api,
             cmsgw_base_url=cfg.cmsgw.base_url,

@@ -40,14 +40,16 @@ from baoserver.portal.sessions import (
     verify_csrf,
     verify_pre_login_csrf,
 )
+from baoserver.portal.ytlite_routes import handle_ytlite_api, handle_ytlite_page
 
 MAX_JSON_BODY_BYTES = 65536
 _STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 _ALLOWED_STATIC: dict[str, str] = {
     "app.js": "application/javascript; charset=utf-8",
+    "ytlite.js": "application/javascript; charset=utf-8",
     "style.css": "text/css; charset=utf-8",
 }
-_PROTECTED_HTML_PATHS = frozenset({"/portal", "/portal/", "/portal/settings", "/portal/history"})
+_PROTECTED_HTML_PATHS = frozenset({"/portal", "/portal/", "/portal/settings", "/portal/history", "/portal/ytlite"})
 _ALLOWED_METHODS = frozenset({"GET", "HEAD", "POST", "PATCH", "DELETE"})
 
 _DEV_STATUS_RX = re.compile(r"^/api/portal/devices/([^/]+)/status$")
@@ -172,6 +174,7 @@ def _render_shell(
     csrf_token: str = "",
     username: str = "",
     active_nav: str = "",
+    role: str = "",
 ) -> str:
     nav_html = ""
     if username:
@@ -180,6 +183,8 @@ def _render_shell(
             ("settings", "/portal/settings", "系統設定"),
             ("history", "/portal/history", "對話紀錄"),
         ]
+        if (role or "").strip().lower() == "owner":
+            links.append(("ytlite", "/portal/ytlite", "ytlite 媒體"))
         items = []
         for key, href, label in links:
             cls = ' class="active"' if key == active_nav else ""
@@ -200,12 +205,12 @@ def _render_shell(
         '  <meta name="viewport" content="width=device-width, initial-scale=1">\n'
         f'  <meta name="csrf-token" content="{_esc(csrf_token)}">\n'
         f"  <title>{_esc(title)}</title>\n"
-        '  <link rel="stylesheet" href="/portal/static/style.css?v=4">\n'
+        '  <link rel="stylesheet" href="/portal/static/style.css?v=5">\n'
         "</head>\n"
         f'<body data-page="{_esc(page)}">\n'
         f"{topbar}\n"
         f"{body_html}\n"
-        '<script type="module" src="/portal/static/app.js?v=4"></script>\n'
+        '<script type="module" src="/portal/static/app.js?v=5"></script>\n'
         "</body>\n"
         "</html>\n"
     )
@@ -390,6 +395,7 @@ class PortalRouter:
                 csrf_token=ctx.csrf_token,
                 username=ctx.username,
                 active_nav="dashboard",
+                role=ctx.role,
             ),
         )
 
@@ -522,6 +528,7 @@ class PortalRouter:
                 csrf_token=ctx.csrf_token,
                 username=ctx.username,
                 active_nav="settings",
+                role=ctx.role,
             ),
         )
 
@@ -564,6 +571,7 @@ class PortalRouter:
                 csrf_token=ctx.csrf_token,
                 username=ctx.username,
                 active_nav="history",
+                role=ctx.role,
             ),
         )
 
@@ -600,7 +608,9 @@ class PortalRouter:
         path = split.path or "/"
         qparams = urllib.parse.parse_qs(split.query, keep_blank_values=False)
 
-        allow_put = m == "PUT" and bool(_CREDS_PROVIDER_RX.match(path))
+        allow_put = m == "PUT" and (
+            bool(_CREDS_PROVIDER_RX.match(path)) or path == "/api/portal/admin/ytlite/config"
+        )
         if m not in _ALLOWED_METHODS and not allow_put:
             return _json_response(
                 405,
@@ -648,6 +658,13 @@ class PortalRouter:
                 return self._render_settings_page(ctx, qparams)
             if path == "/portal/history":
                 return self._render_history_page(ctx, qparams)
+            if path == "/portal/ytlite":
+                return handle_ytlite_page(
+                    self,
+                    ctx,
+                    render_shell_fn=_render_shell,
+                    html_resp_fn=_html_response,
+                )
             raise PortalNotFoundError("PORTAL_NOT_FOUND", "page not found")
         except PortalError as exc:
             return _error_response(exc)
@@ -725,6 +742,20 @@ class PortalRouter:
         ctx = require_session(self.runtime.sessions, headers)
         if method in ("POST", "PUT", "PATCH", "DELETE"):
             verify_csrf(ctx, headers, log_fn=self._log_fn, route=path)
+
+        ytlite_resp = handle_ytlite_api(
+            self,
+            ctx,
+            method,
+            path,
+            qparams,
+            body,
+            headers,
+            parse_json_fn=_parse_json_body,
+            json_resp_fn=_json_response,
+        )
+        if ytlite_resp is not None:
+            return ytlite_resp
 
         if path == "/api/portal/admin/invites":
             if method == "GET":

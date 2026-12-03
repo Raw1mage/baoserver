@@ -22,6 +22,11 @@ from baoserver.agent.tools.weather import (
     GET_WEATHER_DECLARATION,
     WeatherToolError,
 )
+from baoserver.agent.ytlite_tool import (
+    YtliteTurnPolicy,
+    execute_play_audio_program,
+    resolve_turn_ytlite_policy,
+)
 from baoserver.core.config import (
     ConfigError,
     DEFAULT_RULES_PATH,
@@ -500,6 +505,9 @@ class LlmDirectAgent(BaseAgent):
         ytlite_client: YtliteClient | None = None,
         media_queue: MediaQueueManager | None = None,
         ytlite_public_base_url: str = "http://192.168.50.12",
+        ytlite_policy_fn: Callable[[TurnRequest], Any] | None = None,
+        ytlite_search_telemetry_fn: Callable[..., None] | None = None,
+        ytlite_denial_telemetry_fn: Callable[[str], None] | None = None,
     ):
         norm_api = (api or "").strip().lower()
         if norm_api not in ALLOWED_APIS:
@@ -618,6 +626,20 @@ class LlmDirectAgent(BaseAgent):
         self._media_queue = media_queue
         self.ytlite_public_base_url = (ytlite_public_base_url or "http://192.168.50.12").strip().rstrip("/")
         self.ytlite_enabled = ytlite_client is not None and media_queue is not None
+        self._ytlite_policy_fn = ytlite_policy_fn
+        self._ytlite_search_telemetry_fn = ytlite_search_telemetry_fn
+        self._ytlite_denial_telemetry_fn = ytlite_denial_telemetry_fn
+
+    def set_ytlite_runtime(
+        self,
+        *,
+        policy_fn: Callable[[TurnRequest], Any] | None = None,
+        search_telemetry_fn: Callable[..., None] | None = None,
+        denial_telemetry_fn: Callable[[str], None] | None = None,
+    ) -> None:
+        self._ytlite_policy_fn = policy_fn
+        self._ytlite_search_telemetry_fn = search_telemetry_fn
+        self._ytlite_denial_telemetry_fn = denial_telemetry_fn
 
     @property
     def rules_engine(self) -> RuleTableHook:
@@ -688,57 +710,37 @@ class LlmDirectAgent(BaseAgent):
             raise AgentError(f"weather_{e.code}", str(e), adapter=self.name) from e
         return res.to_dict()
 
-    def _execute_play_audio_program(self, args: dict[str, Any], *, device_id: str) -> TurnReply:
-        if not self.ytlite_enabled or self._ytlite_client is None or self._media_queue is None:
-            return TurnReply(
-                speak_text="抱歉，音樂串流服務目前未啟用。",
-                commands=[],
-                session="end_session",
-                domain=FREEFORM_DOMAIN,
-                intent=FREEFORM_INTENT,
-            )
-        query = str(args.get("query") or "").strip()
-        if not query:
-            return TurnReply(
-                speak_text="請告訴我想播放的歌曲或節目名稱。",
-                commands=[],
-                session="end_session",
-                domain=FREEFORM_DOMAIN,
-                intent=FREEFORM_INTENT,
-            )
-        try:
-            tracks = self._ytlite_client.search(query)
-        except YtliteError as exc:
-            if exc.code == "live_only":
-                spoken = f"抱歉，目前「{query}」只有直播串流，暫時不支援播放。"
-            else:
-                spoken = "抱歉，音樂串流服務暫時無法使用，請稍後再試。"
-            return TurnReply(
-                speak_text=spoken,
-                commands=[],
-                session="end_session",
-                domain=FREEFORM_DOMAIN,
-                intent=FREEFORM_INTENT,
-            )
-        if not tracks:
-            return TurnReply(
-                speak_text=f"抱歉，找不到「{query}」相關的歌曲或節目。",
-                commands=[],
-                session="end_session",
-                domain=FREEFORM_DOMAIN,
-                intent=FREEFORM_INTENT,
-            )
-        track, token, has_next = self._media_queue.set_queue(device_id, tracks)
-        audio_url = f"{self.ytlite_public_base_url}/ainirobot/yt/{token}.m4a"
-        spoken = _clean_spoken_text(f"為您播放{track.title}") or "為您播放音樂"
-        return TurnReply(
-            speak_text=spoken,
-            commands=[],
-            session="end_session",
-            audio_url=audio_url,
-            domain="music",
-            intent="play_audio",
-            has_next=has_next,
+    def _turn_ytlite_policy(self, request: TurnRequest | None = None) -> YtliteTurnPolicy:
+        static_en = bool(
+            self.ytlite_enabled
+            and self._ytlite_client is not None
+            and self._media_queue is not None
+            and self._ytlite_client.is_enabled()
+        )
+        return resolve_turn_ytlite_policy(
+            request,
+            policy_fn=self._ytlite_policy_fn,
+            static_enabled=static_en,
+            static_public_base_url=self.ytlite_public_base_url,
+        )
+
+    def _execute_play_audio_program(
+        self,
+        args: dict[str, Any],
+        *,
+        device_id: str,
+        request: TurnRequest | None = None,
+    ) -> TurnReply:
+        yt_pol = self._turn_ytlite_policy(request)
+        return execute_play_audio_program(
+            args,
+            device_id=device_id,
+            policy=yt_pol,
+            ytlite_client=self._ytlite_client,
+            media_queue=self._media_queue,
+            record_search_fn=self._ytlite_search_telemetry_fn,
+            record_denial_fn=self._ytlite_denial_telemetry_fn,
+            clean_spoken_fn=_clean_spoken_text,
         )
 
     def _resolve_turn_policy(self, request: TurnRequest) -> Any:
@@ -752,7 +754,8 @@ class LlmDirectAgent(BaseAgent):
             if override:
                 base_prompt = override
         parts = [base_prompt]
-        if self.ytlite_enabled and "play_audio_program" not in base_prompt:
+        yt_pol = self._turn_ytlite_policy(request)
+        if yt_pol.is_permitted and "play_audio_program" not in base_prompt:
             parts.append(YTLITE_PROMPT_INSTRUCTION)
         parts.append(_format_taipei_clock_context(self._now_fn()))
         if policy is not None and getattr(policy, "default_county", ""):
@@ -799,20 +802,21 @@ class LlmDirectAgent(BaseAgent):
                 )
         return content, texts, calls
 
-    def _vertex_function_declarations(self) -> list[dict[str, Any]]:
+    def _vertex_function_declarations(self, request: TurnRequest | None = None) -> list[dict[str, Any]]:
         decls = (
             list(VERTEX_FUNCTION_DECLARATIONS)
             if self.weather_enabled
             else [d for d in VERTEX_FUNCTION_DECLARATIONS if d.get("name") != "get_weather"]
         )
-        if self.ytlite_enabled:
+        if self._turn_ytlite_policy(request).is_permitted:
             decls.append(PLAY_AUDIO_PROGRAM_DECLARATION)
         return decls
 
-    def _openai_tool_definitions(self) -> list[dict[str, Any]]:
-        if self.weather_enabled and not self.ytlite_enabled:
+    def _openai_tool_definitions(self, request: TurnRequest | None = None) -> list[dict[str, Any]]:
+        yt_permitted = self._turn_ytlite_policy(request).is_permitted
+        if self.weather_enabled and not yt_permitted:
             return OPENAI_TOOL_DEFINITIONS
-        return [{"type": "function", "function": d} for d in self._vertex_function_declarations()]
+        return [{"type": "function", "function": d} for d in self._vertex_function_declarations(request)]
 
     def _handle_vertex(self, request: TurnRequest) -> TurnReply:
         client = self._get_vertex_client()
@@ -907,7 +911,7 @@ class LlmDirectAgent(BaseAgent):
         base_payload: dict[str, Any] = {
             "systemInstruction": {"parts": [{"text": self._build_system_prompt(request)}]},
             "contents": contents,
-            "tools": [{"functionDeclarations": self._vertex_function_declarations()}],
+            "tools": [{"functionDeclarations": self._vertex_function_declarations(request)}],
         }
         gen_cfg = self._vertex_generation_config()
         if gen_cfg is not None:
@@ -938,7 +942,7 @@ class LlmDirectAgent(BaseAgent):
             cname = fc["name"]
             cargs = fc["args"]
             if cname == "play_audio_program":
-                return self._execute_play_audio_program(cargs, device_id=request.device.id)
+                return self._execute_play_audio_program(cargs, device_id=request.device.id, request=request)
             if cname == "get_weather":
                 needs_followup = True
                 wdata = self._execute_get_weather(cargs, default_county=default_county)
@@ -1125,7 +1129,7 @@ class LlmDirectAgent(BaseAgent):
             {
                 "model": eff_model,
                 "messages": messages,
-                "tools": self._openai_tool_definitions(),
+                "tools": self._openai_tool_definitions(request),
             },
         )
         msg1 = (resp1["choices"][0] or {}).get("message") or {}
@@ -1164,7 +1168,7 @@ class LlmDirectAgent(BaseAgent):
                 raise AgentError("invalid_tool_args", f"unexpected tool args type: {type(raw_args).__name__}", adapter=self.name)
             tc_id = str(tc.get("id") or f"call_{idx}")
             if cname == "play_audio_program":
-                return self._execute_play_audio_program(cargs, device_id=request.device.id)
+                return self._execute_play_audio_program(cargs, device_id=request.device.id, request=request)
             if cname == "get_weather":
                 needs_followup = True
                 wdata = self._execute_get_weather(cargs, default_county=default_county)
@@ -1199,7 +1203,7 @@ class LlmDirectAgent(BaseAgent):
             {
                 "model": eff_model,
                 "messages": [*messages, msg1, *tool_msgs],
-                "tools": self._openai_tool_definitions(),
+                "tools": self._openai_tool_definitions(request),
             },
         )
         msg2 = (resp2["choices"][0] or {}).get("message") or {}

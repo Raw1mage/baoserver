@@ -295,6 +295,15 @@ class YtliteConfig:
     timeout_s: float = 10.0
     search_limit: int = 5
     queue_ttl_s: int = 7200
+    skip_live: bool = True
+    min_duration_s: int = 0
+    max_duration_s: int = 0
+    auto_next_enabled: bool = True
+    announce_track_title: bool = True
+    member_access: str = "owner_only"
+    probe_rate_limit_rpm: int = 10
+    max_queue_devices: int = 256
+    max_queue_tokens: int = 4096
 
 
 @dataclass
@@ -611,6 +620,41 @@ def load_config(config_path: str | None = None, *, require_config: bool = True) 
         cfg.ytlite.queue_ttl_s = int(ysec["queue_ttl_s"])
         if cfg.ytlite.queue_ttl_s < 1:
             raise ConfigError(f"invalid ytlite.queue_ttl_s: {cfg.ytlite.queue_ttl_s}")
+    if "skip_live" in ysec and ysec["skip_live"] is not None:
+        cfg.ytlite.skip_live = bool(ysec["skip_live"])
+    if "min_duration_s" in ysec and ysec["min_duration_s"] is not None:
+        cfg.ytlite.min_duration_s = int(ysec["min_duration_s"])
+        if cfg.ytlite.min_duration_s < 0 or cfg.ytlite.min_duration_s > 86400:
+            raise ConfigError(f"invalid ytlite.min_duration_s: {cfg.ytlite.min_duration_s}")
+    if "max_duration_s" in ysec and ysec["max_duration_s"] is not None:
+        cfg.ytlite.max_duration_s = int(ysec["max_duration_s"])
+        if cfg.ytlite.max_duration_s < 0 or cfg.ytlite.max_duration_s > 86400:
+            raise ConfigError(f"invalid ytlite.max_duration_s: {cfg.ytlite.max_duration_s}")
+    if cfg.ytlite.max_duration_s > 0 and cfg.ytlite.min_duration_s > cfg.ytlite.max_duration_s:
+        raise ConfigError(
+            f"invalid ytlite duration range: min_duration_s ({cfg.ytlite.min_duration_s}) > max_duration_s ({cfg.ytlite.max_duration_s})"
+        )
+    if "auto_next_enabled" in ysec and ysec["auto_next_enabled"] is not None:
+        cfg.ytlite.auto_next_enabled = bool(ysec["auto_next_enabled"])
+    if "announce_track_title" in ysec and ysec["announce_track_title"] is not None:
+        cfg.ytlite.announce_track_title = bool(ysec["announce_track_title"])
+    if "member_access" in ysec and ysec["member_access"] is not None:
+        raw_access = str(ysec["member_access"]).strip().lower()
+        if raw_access not in ("owner_only", "all_users"):
+            raise ConfigError(f"invalid ytlite.member_access: {raw_access}")
+        cfg.ytlite.member_access = raw_access
+    if "probe_rate_limit_rpm" in ysec and ysec["probe_rate_limit_rpm"] is not None:
+        cfg.ytlite.probe_rate_limit_rpm = int(ysec["probe_rate_limit_rpm"])
+        if cfg.ytlite.probe_rate_limit_rpm < 1 or cfg.ytlite.probe_rate_limit_rpm > 60:
+            raise ConfigError(f"invalid ytlite.probe_rate_limit_rpm: {cfg.ytlite.probe_rate_limit_rpm}")
+    if "max_queue_devices" in ysec and ysec["max_queue_devices"] is not None:
+        cfg.ytlite.max_queue_devices = int(ysec["max_queue_devices"])
+        if cfg.ytlite.max_queue_devices < 8 or cfg.ytlite.max_queue_devices > 1024:
+            raise ConfigError(f"invalid ytlite.max_queue_devices: {cfg.ytlite.max_queue_devices}")
+    if "max_queue_tokens" in ysec and ysec["max_queue_tokens"] is not None:
+        cfg.ytlite.max_queue_tokens = int(ysec["max_queue_tokens"])
+        if cfg.ytlite.max_queue_tokens < 64 or cfg.ytlite.max_queue_tokens > 16384:
+            raise ConfigError(f"invalid ytlite.max_queue_tokens: {cfg.ytlite.max_queue_tokens}")
 
     # Load and permission-check secrets.env
     sec_cfg = data.get("secrets") or {}

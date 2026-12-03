@@ -207,7 +207,7 @@ class SchemaV3AndSsrfTest(unittest.TestCase):
             cfg.portal.db_path = db_path
             rt = PortalRuntime(cfg, master_key=master_key)
             try:
-                self.assertEqual(run_migrations(rt.db), 4)
+                self.assertEqual(run_migrations(rt.db), 5)
                 cols = {r["name"] for r in rt.db.fetchall("PRAGMA table_info(provider_credentials)")}
                 self.assertIn("label", cols)
                 self.assertIn("default_model", cols)

@@ -35,6 +35,7 @@ DEVICE_LOCALE: str = "zh-TW"
 PORTAL: Any = None
 MEDIA_QUEUE: MediaQueueManager | None = None
 YTLITE_PUBLIC_BASE_URL: str = "http://192.168.50.12"
+YTLITE_COORDINATOR: Any = None
 HOLD_LINE_TEXT = DEFAULT_FILLER_TEXT
 PROVIDER_ERROR_LINE_TEXT = "語音服務暫時有問題"
 _FALLBACK_TURN_STORE = TurnStore()
@@ -131,9 +132,10 @@ def configure(
     portal: Any = None,
     media_queue: MediaQueueManager | None = None,
     ytlite_public_base_url: str = "http://192.168.50.12",
+    ytlite_coordinator: Any = None,
 ) -> None:
     global HOOK, AGENT, TURN_STORE, CONVERSATION, MAPPER, AGENT_DEADLINE_MS, DEVICE_ID, DEVICE_LOCALE, PORTAL
-    global MEDIA_QUEUE, YTLITE_PUBLIC_BASE_URL
+    global MEDIA_QUEUE, YTLITE_PUBLIC_BASE_URL, YTLITE_COORDINATOR
     AGENT = agent
     TURN_STORE = turn_store
     CONVERSATION = conversation
@@ -141,6 +143,7 @@ def configure(
     PORTAL = portal
     MEDIA_QUEUE = media_queue
     YTLITE_PUBLIC_BASE_URL = (ytlite_public_base_url or "http://192.168.50.12").strip().rstrip("/")
+    YTLITE_COORDINATOR = ytlite_coordinator or getattr(portal, "ytlite_coordinator", None)
     if hook is not None:
         HOOK = hook
     elif agent is not None:
@@ -209,9 +212,31 @@ def _match_queue_nav(text: str) -> str | None:
     return None
 
 
+def _active_ytlite_coordinator() -> Any:
+    if YTLITE_COORDINATOR is not None:
+        return YTLITE_COORDINATOR
+    return getattr(PORTAL, "ytlite_coordinator", None) if PORTAL is not None else None
+
+
 def _queue_nav_reply(device_id: str, action: str) -> TurnReply | None:
     if MEDIA_QUEUE is None or not MEDIA_QUEUE.has_active_queue(device_id):
         return None
+    coord = _active_ytlite_coordinator()
+    pub_base = YTLITE_PUBLIC_BASE_URL
+    announce_title = True
+    if coord is not None:
+        pol = coord.evaluate_device_policy(device_id, for_auto_next=False)
+        if not pol.is_permitted:
+            coord.record_denial(pol.denial_reason or "disabled")
+            return TurnReply(
+                speak_text=pol.refusal_text or "抱歉，此音箱目前未開放媒體串流功能，請聯絡管理員。",
+                commands=[],
+                session="end_session",
+                domain=FREEFORM_DOMAIN,
+                intent=FREEFORM_INTENT,
+            )
+        pub_base = pol.public_base_url or pub_base
+        announce_title = bool(pol.announce_track_title)
     if action == "next":
         res = MEDIA_QUEUE.next_track(device_id)
         if res is None:
@@ -235,11 +260,12 @@ def _queue_nav_reply(device_id: str, action: str) -> TurnReply | None:
     else:
         return None
     track, token, has_next = res
+    spoken = f"為您播放{track.title}" if announce_title else "為您播放音樂"
     return TurnReply(
-        speak_text=f"為您播放{track.title}",
+        speak_text=spoken,
         commands=[],
         session="end_session",
-        audio_url=f"{YTLITE_PUBLIC_BASE_URL}/ainirobot/yt/{token}.m4a",
+        audio_url=f"{pub_base}/ainirobot/yt/{token}.m4a",
         domain="music",
         intent="play_audio",
         has_next=has_next,
@@ -298,14 +324,26 @@ def dispatch_turn(
 
     clean_text = text or ""
     if not clean_text.strip() and _is_auto_next_intent(intent_raw) and MEDIA_QUEUE is not None:
-        nxt = MEDIA_QUEUE.next_track(eff_device_id)
+        coord = _active_ytlite_coordinator()
+        pub_base = YTLITE_PUBLIC_BASE_URL
+        announce_title = True
+        auto_permitted = True
+        if coord is not None:
+            pol = coord.evaluate_device_policy(eff_device_id, for_auto_next=True)
+            pub_base = pol.public_base_url or pub_base
+            announce_title = bool(pol.announce_track_title)
+            if not pol.is_permitted:
+                auto_permitted = False
+                coord.record_denial(pol.denial_reason or "disabled")
+        nxt = MEDIA_QUEUE.next_track(eff_device_id) if auto_permitted else None
         if nxt is not None:
             track, token, has_next = nxt
+            spoken = f"為您播放{track.title}" if announce_title else "為您播放音樂"
             auto_reply = TurnReply(
-                speak_text=f"為您播放{track.title}",
+                speak_text=spoken,
                 commands=[],
                 session="end_session",
-                audio_url=f"{YTLITE_PUBLIC_BASE_URL}/ainirobot/yt/{token}.m4a",
+                audio_url=f"{pub_base}/ainirobot/yt/{token}.m4a",
                 domain="music",
                 intent="play_audio",
                 has_next=has_next,

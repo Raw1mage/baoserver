@@ -15,7 +15,11 @@ import wave
 
 from baoserver.codec.kratos_opus import SAMPLE_RATE
 from baoserver.core.config import BaoConfig
+from baoserver.core.media_queue import MediaQueueManager
 from baoserver.portal.auth import AuthService
+from baoserver.portal.ytlite_admin import YtliteSettingsStore
+from baoserver.portal.ytlite_coordinator import YtliteRuntimeCoordinator
+from baoserver.providers.media.ytlite import YtliteClient
 from baoserver.portal.crypto import (
     ByokCrypto,
     CredentialStore,
@@ -107,6 +111,8 @@ class PortalRuntime:
         tts_provider: Any = None,
         tts_http_post: Callable[[str, bytes, dict[str, str], float], tuple[int, bytes]] | None = None,
         byok_http_fn: Callable[[str, str, dict[str, str], bytes | None, float], tuple[int, bytes]] | None = None,
+        ytlite_client: YtliteClient | None = None,
+        media_queue: MediaQueueManager | None = None,
         log_fn: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
         self.cfg = cfg
@@ -144,6 +150,66 @@ class PortalRuntime:
         self._lock = threading.Lock()
         self._sid_to_devid: dict[str, tuple[str, float]] = {}
         self._last_active_devid: str | None = None
+        eff_yt_client = ytlite_client or YtliteClient(
+            base_url=cfg.ytlite.base_url,
+            token_file=cfg.ytlite.token_file,
+            timeout_s=cfg.ytlite.timeout_s,
+            search_limit=cfg.ytlite.search_limit,
+            enabled=cfg.ytlite.enabled,
+            skip_live=cfg.ytlite.skip_live,
+            min_duration_s=cfg.ytlite.min_duration_s,
+            max_duration_s=cfg.ytlite.max_duration_s,
+        )
+        eff_media_queue = media_queue or MediaQueueManager(
+            ttl_s=float(cfg.ytlite.queue_ttl_s),
+            max_devices=cfg.ytlite.max_queue_devices,
+            max_tokens=cfg.ytlite.max_queue_tokens,
+        )
+        self.ytlite_client = eff_yt_client
+        self.media_queue = eff_media_queue
+        self.ytlite_store = YtliteSettingsStore(
+            self.db,
+            cfg.ytlite,
+            master_key_file=cfg.portal.master_key_file,
+            master_key_bytes=(self.crypto._master_key if self.crypto is not None else None),
+        )
+        self.ytlite_coordinator = YtliteRuntimeCoordinator(
+            store=self.ytlite_store,
+            client=eff_yt_client,
+            media_queue=eff_media_queue,
+            owner_lookup_fn=self.resolve_device_owner_info,
+            log_fn=log_fn,
+        )
+        self.ytlite_coordinator.apply_reload()
+
+    def resolve_device_owner_info(self, device_id: str) -> tuple[str | None, bool, str]:
+        """Return (owner_role, legacy_mode, owner_username) for a speaker devid."""
+        dev = (device_id or "").strip()
+        if not dev:
+            return None, False, ""
+        row = self.db.fetchone(
+            """
+            SELECT d.legacy_mode, u.role AS owner_role, COALESCE(u.username, '') AS owner_username
+            FROM devices d
+            LEFT JOIN users u ON u.user_id = d.owner_user_id
+            WHERE d.devid = ?
+            """,
+            (dev,),
+        )
+        if row is None:
+            return None, False, ""
+        return (
+            str(row["owner_role"]) if row["owner_role"] else None,
+            bool(row["legacy_mode"]),
+            str(row["owner_username"] or ""),
+        )
+
+    def resolve_ytlite_turn_policy(self, device_id: str, *, for_auto_next: bool = False) -> Any:
+        return self.ytlite_coordinator.evaluate_device_policy(device_id, for_auto_next=for_auto_next)
+
+    def resolve_llm_ytlite_policy(self, request: Any) -> Any:
+        dev_id = str(getattr(getattr(request, "device", None), "id", "") or "")
+        return self.ytlite_coordinator.evaluate_device_policy(dev_id, for_auto_next=False)
 
     def before_turn(self, *, device_id: str, sid: str = "") -> EffectiveDevicePolicy:
         """Ensure device registration (legacy Phase 1 or Phase 2 unbound) and resolve EffectiveDevicePolicy."""
