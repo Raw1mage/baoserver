@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import hashlib
 import hmac
+import re
 import secrets
 from typing import Any, Callable, Mapping
 
@@ -21,6 +22,7 @@ SESSION_COOKIE_SECURE = "__Host-bao_sid"
 SESSION_COOKIE_DEV = "bao_sid"
 PRE_CSRF_COOKIE_SECURE = "__Host-bao_pre_csrf"
 PRE_CSRF_COOKIE_DEV = "bao_pre_csrf"
+_PRE_CSRF_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{16,128}$")
 
 
 @dataclass(frozen=True)
@@ -75,7 +77,27 @@ def request_is_https(headers: Mapping[str, str], *, is_tls_conn: bool = False) -
     if is_tls_conn:
         return True
     proto = _get_header(headers, "X-Forwarded-Proto").lower()
-    return proto == "https"
+    first = proto.split(",", 1)[0].strip()
+    return first == "https"
+
+
+def _format_clear_cookies(names: tuple[str, str], *, secure: bool) -> list[str]:
+    out: list[str] = []
+    for name in names:
+        if name.startswith("__Host-") and not secure:
+            continue
+        attrs = [
+            f"{name}=",
+            "Path=/",
+            "HttpOnly",
+            "SameSite=Lax",
+            "Max-Age=0",
+            "Expires=Thu, 01 Jan 1970 00:00:00 GMT",
+        ]
+        if name.startswith("__Host-") or secure:
+            attrs.append("Secure")
+        out.append("; ".join(attrs))
+    return out
 
 
 def format_session_cookie(
@@ -100,22 +122,7 @@ def format_session_cookie(
 
 def format_clear_session_cookies(*, secure: bool) -> list[str]:
     """Return Set-Cookie values expiring both hardened and dev cookie names cleanly."""
-    out: list[str] = []
-    for name in (SESSION_COOKIE_SECURE, SESSION_COOKIE_DEV):
-        if name == SESSION_COOKIE_SECURE and not secure:
-            continue
-        attrs = [
-            f"{name}=",
-            "Path=/",
-            "HttpOnly",
-            "SameSite=Lax",
-            "Max-Age=0",
-            "Expires=Thu, 01 Jan 1970 00:00:00 GMT",
-        ]
-        if name == SESSION_COOKIE_SECURE or secure:
-            attrs.append("Secure")
-        out.append("; ".join(attrs))
-    return out
+    return _format_clear_cookies((SESSION_COOKIE_SECURE, SESSION_COOKIE_DEV), secure=secure)
 
 
 def format_pre_csrf_cookie(token: str, *, secure: bool) -> str:
@@ -130,6 +137,21 @@ def format_pre_csrf_cookie(token: str, *, secure: bool) -> str:
     if secure:
         attrs.append("Secure")
     return "; ".join(attrs)
+
+
+def format_clear_pre_csrf_cookies(*, secure: bool) -> list[str]:
+    """Return Set-Cookie values expiring pre-login CSRF cookies cleanly."""
+    return _format_clear_cookies((PRE_CSRF_COOKIE_SECURE, PRE_CSRF_COOKIE_DEV), secure=secure)
+
+
+def resolve_pre_csrf_token(headers: Mapping[str, str], *, secure: bool) -> str:
+    """Reuse valid same-security pre-login CSRF cookie token to prevent tab/prefetch races, or issue a new one."""
+    cookies = parse_cookies(headers)
+    name = PRE_CSRF_COOKIE_SECURE if secure else PRE_CSRF_COOKIE_DEV
+    existing = cookies.get(name, "")
+    if existing and _PRE_CSRF_TOKEN_RE.match(existing):
+        return existing
+    return secrets.token_urlsafe(24)
 
 
 class SessionStore:

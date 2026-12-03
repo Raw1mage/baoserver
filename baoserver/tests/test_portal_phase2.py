@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+import http.client
 import json
 import os
 import re
@@ -35,7 +36,7 @@ from baoserver.portal.devices import DeviceRegistry
 from baoserver.portal.pairing import PairingService, SPOKEN_ALREADY_OWNED, is_pairing_utterance
 from baoserver.portal.quota import QuotaGuard
 from baoserver.portal.runtime import PortalRuntime
-from baoserver.portal.web_app import PortalRouter
+from baoserver.portal.web_app import PortalRouter, serve_portal
 
 
 @contextmanager
@@ -692,6 +693,148 @@ class FailClosedQuotaGuardAndNluE2ETest(unittest.TestCase):
                 self.assertEqual(r_unbind.status, 200)
                 self.assertTrue(json.loads(r_unbind.body)["unbound"])
             finally:
+                rt.close()
+
+    def test_browser_plain_http_login_favicon_csrf_and_https_secure_cookies(self):
+        with _ScratchDir() as tmp:
+            cfg = _base_config(tmp, legacy_single_device=True)
+            rt = PortalRuntime(cfg, master_key=secrets.token_bytes(32))
+            owner = rt.auth.create_user("lan_owner", "LanOwner!123", role="owner", host_quota_entitled=True)
+            rt.settings.ensure_device("000000000000001", owner_user_id=owner.user_id)
+            srv = serve_portal("127.0.0.1", 0, rt)
+            port = srv.server_address[1]
+            jar: dict[str, str] = {}
+
+            def req(method: str, path: str, *, body: bytes | None = None, headers: dict[str, str] | None = None):
+                hdrs = dict(headers or {})
+                if jar and "Cookie" not in hdrs:
+                    hdrs["Cookie"] = "; ".join(f"{k}={v}" for k, v in jar.items())
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5.0)
+                try:
+                    conn.request(method, path, body=body, headers=hdrs)
+                    resp = conn.getresponse()
+                    data = resp.read()
+                    for sc in resp.headers.get_all("Set-Cookie") or []:
+                        nv = sc.split(";", 1)[0]
+                        if "=" in nv:
+                            cname, _, cval = nv.partition("=")
+                            if "Max-Age=0" in sc or cval == "":
+                                jar.pop(cname, None)
+                            else:
+                                jar[cname] = cval
+                    return resp.status, resp.headers, data
+                finally:
+                    conn.close()
+
+            try:
+                # 1. Dashboard redirect -> login sets bao_pre_csrf without Secure
+                st0, h0, _ = req("GET", "/portal/")
+                self.assertEqual(st0, 302)
+                self.assertEqual(h0.get("Location"), "/portal/login")
+
+                st_login, h_login, b_login = req("GET", "/portal/login")
+                self.assertEqual(st_login, 200)
+                sc_login = h_login.get_all("Set-Cookie") or []
+                self.assertEqual(len(sc_login), 1)
+                self.assertTrue(sc_login[0].startswith("bao_pre_csrf="), sc_login)
+                self.assertNotIn("Secure", sc_login[0])
+                pre_csrf = re.search(r'<meta name="csrf-token" content="([^"]+)"', b_login.decode("utf-8")).group(1)
+
+                # 2. Browser side-requests (/favicon.ico, /robots.txt, tab-2 /portal/register) must NOT clobber CSRF
+                st_fav, h_fav, _ = req("GET", "/favicon.ico")
+                self.assertEqual(st_fav, 204)
+                self.assertFalse(h_fav.get_all("Set-Cookie") or [])
+
+                st_rob, h_rob, _ = req("GET", "/robots.txt")
+                self.assertEqual(st_rob, 404)
+                self.assertFalse(h_rob.get_all("Set-Cookie") or [])
+
+                st_reg, _, b_reg = req("GET", "/portal/register")
+                self.assertEqual(st_reg, 200)
+                reg_csrf = re.search(r'<meta name="csrf-token" content="([^"]+)"', b_reg.decode("utf-8")).group(1)
+                self.assertEqual(reg_csrf, pre_csrf)
+
+                # 3. Login POST from Tab 1 succeeds, sets bao_sid (no Secure), clears bao_pre_csrf
+                st_post, h_post, b_post = req(
+                    "POST",
+                    "/api/portal/auth/login",
+                    body=json.dumps({"username": "lan_owner", "password": "LanOwner!123"}).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "X-CSRF-Token": pre_csrf},
+                )
+                self.assertEqual(st_post, 200, b_post.decode("utf-8", "replace"))
+                sc_post = h_post.get_all("Set-Cookie") or []
+                self.assertTrue(sc_post[0].startswith("bao_sid="), sc_post)
+                self.assertNotIn("Secure", sc_post[0])
+                self.assertIn("bao_sid", jar)
+                self.assertNotIn("bao_pre_csrf", jar)
+
+                # 4. Authenticated GET /portal/ and mutating POST/PUT/PATCH/DELETE with X-CSRF-Token work
+                st_dash, _, b_dash = req("GET", "/portal/")
+                self.assertEqual(st_dash, 200)
+                sess_csrf = re.search(r'<meta name="csrf-token" content="([^"]+)"', b_dash.decode("utf-8")).group(1)
+
+                st_put, _, _ = req(
+                    "PUT",
+                    "/api/portal/credentials/openai",
+                    body=json.dumps({"api_key": "sk-test-1234567890abcdef"}).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "X-CSRF-Token": sess_csrf},
+                )
+                self.assertEqual(st_put, 200)
+
+                st_patch, _, _ = req(
+                    "PATCH",
+                    "/api/portal/devices/000000000000001/settings",
+                    body=json.dumps({"nickname": "客廳小豹"}).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "X-CSRF-Token": sess_csrf},
+                )
+                self.assertEqual(st_patch, 200)
+
+                st_del, _, _ = req(
+                    "DELETE",
+                    "/api/portal/credentials/openai",
+                    headers={"X-CSRF-Token": sess_csrf},
+                )
+                self.assertEqual(st_del, 200)
+
+                st_out, _, _ = req(
+                    "POST",
+                    "/api/portal/auth/logout",
+                    body=b"{}",
+                    headers={"Content-Type": "application/json", "X-CSRF-Token": sess_csrf},
+                )
+                self.assertEqual(st_out, 200)
+                self.assertNotIn("bao_sid", jar)
+
+                # 5. X-Forwarded-Proto: https enforces __Host- + Secure even when allow_insecure_http_dev=True
+                st_tls_page, h_tls_page, b_tls_page = req(
+                    "GET",
+                    "/portal/login",
+                    headers={"Cookie": "", "X-Forwarded-Proto": "https"},
+                )
+                self.assertEqual(st_tls_page, 200)
+                sc_tls = h_tls_page.get_all("Set-Cookie") or []
+                self.assertTrue(sc_tls[0].startswith("__Host-bao_pre_csrf="), sc_tls)
+                self.assertIn("Secure", sc_tls[0])
+                tls_pre_csrf = re.search(r'<meta name="csrf-token" content="([^"]+)"', b_tls_page.decode("utf-8")).group(1)
+
+                st_tls_login, h_tls_login, _ = req(
+                    "POST",
+                    "/api/portal/auth/login",
+                    body=json.dumps({"username": "lan_owner", "password": "LanOwner!123"}).encode("utf-8"),
+                    headers={
+                        "Content-Type": "application/json",
+                        "X-Forwarded-Proto": "https",
+                        "Cookie": f"__Host-bao_pre_csrf={tls_pre_csrf}",
+                        "X-CSRF-Token": tls_pre_csrf,
+                    },
+                )
+                self.assertEqual(st_tls_login, 200)
+                sc_tls_login = h_tls_login.get_all("Set-Cookie") or []
+                self.assertTrue(sc_tls_login[0].startswith("__Host-bao_sid="), sc_tls_login)
+                self.assertIn("Secure", sc_tls_login[0])
+            finally:
+                srv.shutdown()
+                srv.server_close()
                 rt.close()
 
 

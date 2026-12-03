@@ -7,7 +7,6 @@ import html
 import json
 import os
 import re
-import secrets
 import ssl
 import threading
 from typing import Any, Mapping
@@ -27,11 +26,13 @@ from baoserver.portal.runtime import PortalRuntime
 from baoserver.portal.settings import ALLOWED_SETTINGS_PROVIDERS
 from baoserver.portal.sessions import (
     SessionContext,
+    format_clear_pre_csrf_cookies,
     format_clear_session_cookies,
     format_pre_csrf_cookie,
     format_session_cookie,
     request_is_https,
     require_session,
+    resolve_pre_csrf_token,
     verify_csrf,
     verify_pre_login_csrf,
 )
@@ -42,6 +43,7 @@ _ALLOWED_STATIC: dict[str, str] = {
     "app.js": "application/javascript; charset=utf-8",
     "style.css": "text/css; charset=utf-8",
 }
+_PROTECTED_HTML_PATHS = frozenset({"/portal", "/portal/", "/portal/settings", "/portal/history"})
 _ALLOWED_METHODS = frozenset({"GET", "HEAD", "POST", "PATCH", "DELETE"})
 
 _DEV_STATUS_RX = re.compile(r"^/api/portal/devices/([^/]+)/status$")
@@ -254,8 +256,8 @@ class PortalRouter:
         return f'<select id="{_esc(select_id)}">{"".join(opts)}</select>'
 
     def _render_login_page(self, headers: Mapping[str, str], *, is_tls_conn: bool) -> PortalHttpResponse:
-        pre_csrf = secrets.token_urlsafe(24)
         sec = self._cookie_secure(headers, is_tls_conn=is_tls_conn)
+        pre_csrf = resolve_pre_csrf_token(headers, secure=sec)
         cookie_hdr = format_pre_csrf_cookie(pre_csrf, secure=sec)
         body_html = (
             '<main class="login-wrap"><div class="card">'
@@ -278,8 +280,8 @@ class PortalRouter:
         )
 
     def _render_register_page(self, headers: Mapping[str, str], *, is_tls_conn: bool) -> PortalHttpResponse:
-        pre_csrf = secrets.token_urlsafe(24)
         sec = self._cookie_secure(headers, is_tls_conn=is_tls_conn)
+        pre_csrf = resolve_pre_csrf_token(headers, secure=sec)
         cookie_hdr = format_pre_csrf_cookie(pre_csrf, secure=sec)
         body_html = (
             '<main class="login-wrap"><div class="card">'
@@ -531,10 +533,19 @@ class PortalRouter:
                 return _json_response(405, {"ok": False, "error": {"code": "PORTAL_METHOD_NOT_ALLOWED", "message": "method not allowed"}})
             if path == "/":
                 return _redirect("/portal/")
+            if path == "/favicon.ico":
+                return PortalHttpResponse(
+                    status=204,
+                    body=b"",
+                    content_type="image/x-icon",
+                    headers={"Cache-Control": "public, max-age=3600"},
+                )
             if path == "/portal/login":
                 return self._render_login_page(hdrs, is_tls_conn=is_tls_conn)
             if path == "/portal/register":
                 return self._render_register_page(hdrs, is_tls_conn=is_tls_conn)
+            if path not in _PROTECTED_HTML_PATHS:
+                raise PortalNotFoundError("PORTAL_NOT_FOUND", "page not found")
 
             try:
                 ctx = require_session(self.runtime.sessions, hdrs)
@@ -590,7 +601,7 @@ class PortalRouter:
                     },
                     "csrf_token": ctx.csrf_token,
                 },
-                cookies=[cookie_hdr],
+                cookies=[cookie_hdr, *format_clear_pre_csrf_cookies(secure=secure)],
             )
 
         if path in ("/api/portal/auth/register", "/api/portal/register") and method == "POST":
@@ -825,7 +836,16 @@ def serve_portal(
                     return
                 if n > 0:
                     body = self.rfile.read(n)
-            hdr_dict = {k: v for k, v in self.headers.items()}
+            hdr_dict: dict[str, str] = {}
+            cookie_vals: list[str] = []
+            for k, v in self.headers.items():
+                if k.lower() == "cookie":
+                    if v:
+                        cookie_vals.append(str(v))
+                else:
+                    hdr_dict[k] = v
+            if cookie_vals:
+                hdr_dict["Cookie"] = "; ".join(cookie_vals)
             remote_ip = self.client_address[0] if self.client_address else "127.0.0.1"
             resp = router.handle(
                 method,
@@ -840,7 +860,8 @@ def serve_portal(
         def _write_response(self, resp: PortalHttpResponse, *, head_only: bool = False) -> None:
             self.send_response(resp.status)
             self.send_header("Content-Type", resp.content_type)
-            self.send_header("Content-Length", str(len(resp.body)))
+            if resp.status not in (204, 304):
+                self.send_header("Content-Length", str(len(resp.body)))
             self.send_header("Content-Security-Policy", _CSP_HEADER)
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("X-Frame-Options", "DENY")
