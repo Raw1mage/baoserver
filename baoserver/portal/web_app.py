@@ -16,6 +16,7 @@ import urllib.parse
 from baoserver.agent.llm_direct import ALLOWED_VERTEX_LLM_MODELS
 from baoserver.agent.tools.weather import CANONICAL_LOCATIONS
 from baoserver.portal.auth import SlidingWindowRateLimiter
+from baoserver.portal.crypto import ALLOWED_BYOK_PROVIDERS
 from baoserver.portal.db import (
     PortalAuthError,
     PortalError,
@@ -23,6 +24,7 @@ from baoserver.portal.db import (
     PortalValidationError,
 )
 from baoserver.portal.runtime import PortalRuntime
+from baoserver.portal.settings import ALLOWED_SETTINGS_PROVIDERS
 from baoserver.portal.sessions import (
     SessionContext,
     format_clear_session_cookies,
@@ -44,8 +46,10 @@ _ALLOWED_METHODS = frozenset({"GET", "HEAD", "POST", "PATCH", "DELETE"})
 
 _DEV_STATUS_RX = re.compile(r"^/api/portal/devices/([^/]+)/status$")
 _DEV_SETTINGS_RX = re.compile(r"^/api/portal/devices/([^/]+)/settings$")
+_DEV_UNBIND_RX = re.compile(r"^/api/portal/devices/([^/]+)/unbind$")
 _DEV_HISTORY_RX = re.compile(r"^/api/portal/devices/([^/]+)/history$")
 _DEV_HISTORY_TURN_RX = re.compile(r"^/api/portal/devices/([^/]+)/history/([^/]+)$")
+_CREDS_PROVIDER_RX = re.compile(r"^/api/portal/credentials/([^/]+)$")
 
 _CSP_HEADER = (
     "default-src 'self'; "
@@ -263,7 +267,8 @@ class PortalRouter:
             '<input id="username" name="username" type="text" autocomplete="username" required></div>'
             '<div class="field"><label for="password">密碼</label>'
             '<input id="password" name="password" type="password" autocomplete="current-password" required></div>'
-            '<button type="submit" class="btn btn-primary">登入</button>'
+            '<div class="actions"><button type="submit" class="btn btn-primary">登入</button>'
+            '<a class="btn" href="/portal/register">使用邀請碼註冊</a></div>'
             "</form></div></main>"
         )
         return _html_response(
@@ -272,12 +277,70 @@ class PortalRouter:
             cookies=[cookie_hdr],
         )
 
+    def _render_register_page(self, headers: Mapping[str, str], *, is_tls_conn: bool) -> PortalHttpResponse:
+        pre_csrf = secrets.token_urlsafe(24)
+        sec = self._cookie_secure(headers, is_tls_conn=is_tls_conn)
+        cookie_hdr = format_pre_csrf_cookie(pre_csrf, secure=sec)
+        body_html = (
+            '<main class="login-wrap"><div class="card">'
+            "<h1>註冊小豹管理帳號</h1>"
+            '<p class="muted">目前僅開放受邀註冊，註冊完成後請綁定您的自備 API 金鑰（BYOK）。</p>'
+            '<div id="register-status" class="status-banner hidden"></div>'
+            '<form id="register-form">'
+            '<div class="field"><label for="invite_code">邀請碼</label>'
+            '<input id="invite_code" name="invite_code" type="text" autocomplete="off" required placeholder="BAO-XXXX-XXXX-XXXX"></div>'
+            '<div class="field"><label for="reg_username">帳號（3–64 位小寫英文、數字或 ._-）</label>'
+            '<input id="reg_username" name="username" type="text" autocomplete="username" required></div>'
+            '<div class="field"><label for="reg_password">密碼（至少 8 字元）</label>'
+            '<input id="reg_password" name="password" type="password" autocomplete="new-password" required></div>'
+            '<div class="field"><label for="reg_confirm">確認密碼</label>'
+            '<input id="reg_confirm" name="confirm_password" type="password" autocomplete="new-password" required></div>'
+            '<div class="actions"><button type="submit" class="btn btn-primary">註冊</button>'
+            '<a class="btn" href="/portal/login">返回登入</a></div>'
+            "</form></div></main>"
+        )
+        return _html_response(
+            200,
+            _render_shell(title="註冊 - 小豹音箱管理後臺", page="register", body_html=body_html, csrf_token=pre_csrf),
+            cookies=[cookie_hdr],
+        )
+
     def _render_dashboard_page(self, ctx: SessionContext) -> PortalHttpResponse:
+        quota_notice = ""
+        if not ctx.host_quota_entitled:
+            quota_notice = (
+                '<div class="status-banner warn">'
+                '您的帳號需於「<a href="/portal/settings#byok-card">系統設定 → BYOK 金鑰</a>」設定自備 API 金鑰後才可進行 AI 語音對話。'
+                "</div>"
+            )
+        invite_card = ""
+        if ctx.role == "owner":
+            invite_card = (
+                '<section class="card section-gap">'
+                "<h2>成員邀請碼管理（僅限 Owner）</h2>"
+                '<p class="muted">邀請碼為單次使用，註冊帳號將強制採用 BYOK 配額隔離（不共用主機額度）。</p>'
+                '<div id="invite-status" class="status-banner hidden"></div>'
+                '<div class="actions"><button type="button" id="create-invite-btn" class="btn btn-primary btn-sm">產生單次邀請碼</button></div>'
+                '<div id="invite-created-box" class="invite-code-box hidden"></div>'
+                '<div id="invite-list" class="section-gap"></div>'
+                "</section>"
+            )
         body_html = (
             '<main class="container">'
             "<h1>裝置總覽</h1>"
+            f"{quota_notice}"
             '<div id="dashboard-status" class="status-banner hidden"></div>'
+            '<section class="card section-gap">'
+            "<h2>語音配對新音箱（免 ADB）</h2>"
+            '<p class="muted">對著未綁定的小豹音箱說「配對」，於 5 分鐘內輸入音箱播報的 6 位數字配對碼。</p>'
+            '<div id="pair-status" class="status-banner hidden"></div>'
+            '<form id="pair-form" class="toolbar">'
+            '<div class="field"><label for="pair_code">6 位數配對碼</label>'
+            '<input id="pair_code" type="text" inputmode="numeric" maxlength="12" placeholder="123456" required></div>'
+            '<button type="submit" class="btn btn-primary">綁定音箱</button>'
+            "</form></section>"
             '<div id="device-grid" class="grid"></div>'
+            f"{invite_card}"
             "</main>"
         )
         return _html_response(
@@ -302,7 +365,13 @@ class PortalRouter:
             f'<option value="{_esc(c)}">{_esc(c)}</option>' for c in CANONICAL_LOCATIONS
         )
         model_opts = "".join(
-            f'<option value="{_esc(m)}">{_esc(m)}</option>' for m in ALLOWED_VERTEX_LLM_MODELS
+            f'<option value="{_esc(m)}"></option>' for m in ALLOWED_VERTEX_LLM_MODELS
+        )
+        provider_opts = "".join(
+            f'<option value="{_esc(p)}">{_esc(p)}</option>' for p in ALLOWED_SETTINGS_PROVIDERS
+        )
+        byok_opts = "".join(
+            f'<option value="{_esc(p)}">{_esc(p)}</option>' for p in ALLOWED_BYOK_PROVIDERS
         )
         select_html = self._device_select_html(
             select_id="device-select",
@@ -322,8 +391,10 @@ class PortalRouter:
             '<input id="tts_voice" type="text" maxlength="64" required></div>'
             '<div class="field"><label for="tts_speed">語速倍率 (0.5 - 2.0)</label>'
             '<input id="tts_speed" type="number" step="0.05" min="0.5" max="2.0" required></div>'
+            '<div class="field"><label for="llm_provider">LLM 提供者</label>'
+            f'<select id="llm_provider">{provider_opts}</select></div>'
             '<div class="field"><label for="llm_model">LLM 模型</label>'
-            f'<select id="llm_model">{model_opts}</select></div>'
+            f'<input id="llm_model" type="text" list="vertex-models-list" required><datalist id="vertex-models-list">{model_opts}</datalist></div>'
             '<div class="field"><label for="default_county">預設天氣縣市</label>'
             f'<select id="default_county">{county_opts}</select></div>'
             '<div class="field"><label for="system_prompt">自訂系統提示詞（留空則使用系統預設）</label>'
@@ -333,7 +404,22 @@ class PortalRouter:
             '<label for="save_history">儲存語音對話紀錄（關閉後不寫入逐字稿與回覆內容）</label>'
             "</div>"
             '<div class="actions"><button type="submit" class="btn btn-primary">儲存設定</button></div>'
-            "</form></div></main>"
+            "</form></div>"
+            '<section id="byok-card" class="card section-gap">'
+            "<h2>自備 API 金鑰（BYOK，AES-256-GCM 加密儲存）</h2>"
+            '<p class="muted">金鑰以個人帳號隔離加密，儲存後僅顯示遮罩末四碼，絕不回傳明文。</p>'
+            '<div id="byok-status" class="status-banner hidden"></div>'
+            '<form id="byok-form">'
+            '<div class="field"><label for="byok_provider">API 提供者</label>'
+            f'<select id="byok_provider">{byok_opts}</select></div>'
+            '<div class="field"><label for="byok_base_url">自訂 Base URL（openai_compat 必填，其餘可留空）</label>'
+            '<input id="byok_base_url" type="url" placeholder="https://api.openai.com/v1"></div>'
+            '<div class="field"><label for="byok_api_key">API 金鑰</label>'
+            '<input id="byok_api_key" type="password" autocomplete="off" required placeholder="輸入金鑰後將加密儲存"></div>'
+            '<div class="actions"><button type="submit" class="btn btn-primary">儲存金鑰</button></div>'
+            "</form>"
+            '<div id="byok-list" class="section-gap"></div>'
+            "</section></main>"
         )
         return _html_response(
             200,
@@ -418,15 +504,16 @@ class PortalRouter:
         """Dispatch one HTTP request and return PortalHttpResponse with security headers."""
         hdrs = headers or {}
         m = (method or "GET").upper()
-        if m not in _ALLOWED_METHODS:
+        split = urllib.parse.urlsplit(raw_path or "/")
+        path = split.path or "/"
+        qparams = urllib.parse.parse_qs(split.query, keep_blank_values=False)
+
+        allow_put = m == "PUT" and bool(_CREDS_PROVIDER_RX.match(path))
+        if m not in _ALLOWED_METHODS and not allow_put:
             return _json_response(
                 405,
                 {"ok": False, "error": {"code": "PORTAL_METHOD_NOT_ALLOWED", "message": "method not allowed"}},
             )
-
-        split = urllib.parse.urlsplit(raw_path or "/")
-        path = split.path or "/"
-        qparams = urllib.parse.parse_qs(split.query, keep_blank_values=False)
 
         if path.startswith("/portal/static/"):
             if m not in ("GET", "HEAD"):
@@ -446,6 +533,8 @@ class PortalRouter:
                 return _redirect("/portal/")
             if path == "/portal/login":
                 return self._render_login_page(hdrs, is_tls_conn=is_tls_conn)
+            if path == "/portal/register":
+                return self._render_register_page(hdrs, is_tls_conn=is_tls_conn)
 
             try:
                 ctx = require_session(self.runtime.sessions, hdrs)
@@ -504,9 +593,73 @@ class PortalRouter:
                 cookies=[cookie_hdr],
             )
 
+        if path in ("/api/portal/auth/register", "/api/portal/register") and method == "POST":
+            verify_pre_login_csrf(
+                headers,
+                allow_insecure_http_dev=self.runtime.cfg.portal.allow_insecure_http_dev,
+            )
+            payload = _parse_json_body(body, headers, required=True)
+            invite_code = str(payload.get("invite_code") or "")
+            username = str(payload.get("username") or "")
+            password = str(payload.get("password") or "")
+            user = self.runtime.auth.register_with_invite(
+                invite_code=invite_code,
+                username=username,
+                password=password,
+                remote_ip=remote_ip,
+            )
+            return _json_response(
+                201,
+                {
+                    "ok": True,
+                    "user": {
+                        "user_id": user.user_id,
+                        "username": user.username,
+                        "role": user.role,
+                        "host_quota_entitled": user.host_quota_entitled,
+                    },
+                },
+            )
+
         ctx = require_session(self.runtime.sessions, headers)
-        if method in ("POST", "PATCH", "DELETE"):
+        if method in ("POST", "PUT", "PATCH", "DELETE"):
             verify_csrf(ctx, headers, log_fn=self._log_fn, route=path)
+
+        if path == "/api/portal/admin/invites":
+            if method == "GET":
+                invites = self.runtime.auth.list_invites(actor_user_id=ctx.user_id)
+                return _json_response(200, {"ok": True, "invites": invites})
+            if method == "POST":
+                payload = _parse_json_body(body, headers, required=False)
+                raw_ttl = payload.get("ttl_s", 7 * 86400)
+                try:
+                    ttl_s = int(raw_ttl)
+                except (TypeError, ValueError) as exc:
+                    raise PortalValidationError("PORTAL_INVALID_INPUT", "ttl_s must be an integer") from exc
+                inv = self.runtime.auth.create_invite(created_by_user_id=ctx.user_id, ttl_s=ttl_s)
+                return _json_response(201, {"ok": True, "invite": inv})
+
+        if path == "/api/portal/credentials" and method == "GET":
+            creds = [c.to_dict() for c in self.runtime.credentials.list_masked_credentials(ctx.user_id)]
+            return _json_response(200, {"ok": True, "credentials": creds})
+
+        m = _CREDS_PROVIDER_RX.match(path)
+        if m:
+            provider_id = urllib.parse.unquote(m.group(1))
+            if method == "PUT":
+                payload = _parse_json_body(body, headers, required=True)
+                api_key = str(payload.get("api_key") or "")
+                base_url = str(payload.get("base_url") or "")
+                saved = self.runtime.credentials.save_credential(
+                    user_id=ctx.user_id,
+                    provider_id=provider_id,
+                    api_key=api_key,
+                    base_url=base_url,
+                )
+                return _json_response(200, {"ok": True, "credential": saved.to_dict()})
+            if method == "DELETE":
+                self.runtime.credentials.delete_credential(user_id=ctx.user_id, provider_id=provider_id)
+                return _json_response(200, {"ok": True, "deleted": True, "provider_id": provider_id})
 
         if path in ("/api/portal/auth/logout", "/api/portal/logout") and method == "POST":
             self.runtime.sessions.revoke_user_sessions(ctx.user_id)
@@ -536,6 +689,22 @@ class PortalRouter:
             items = [d.to_dict() for d in self.runtime.telemetry.list_devices_dashboard(user_id=ctx.user_id)]
             return _json_response(200, {"ok": True, "devices": items})
 
+        if path == "/api/portal/devices/pair" and method == "POST":
+            payload = _parse_json_body(body, headers, required=True)
+            code = str(payload.get("code") or "")
+            claim = self.runtime.pairing.claim_device_code(
+                user_id=ctx.user_id,
+                code=code,
+                client_ip=remote_ip,
+            )
+            return _json_response(200, {"ok": True, "device": claim.to_dict()})
+
+        m = _DEV_UNBIND_RX.match(path)
+        if m and method == "POST":
+            devid = urllib.parse.unquote(m.group(1))
+            self.runtime.registry.unbind_device(devid, actor_user_id=ctx.user_id)
+            return _json_response(200, {"ok": True, "devid": devid, "unbound": True})
+
         m = _DEV_STATUS_RX.match(path)
         if m and method == "GET":
             devid = urllib.parse.unquote(m.group(1))
@@ -556,6 +725,8 @@ class PortalRouter:
                         "options": {
                             "counties": list(CANONICAL_LOCATIONS),
                             "vertex_models": list(ALLOWED_VERTEX_LLM_MODELS),
+                            "llm_providers": list(ALLOWED_SETTINGS_PROVIDERS),
+                            "byok_providers": list(ALLOWED_BYOK_PROVIDERS),
                         },
                     },
                 )

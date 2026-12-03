@@ -14,10 +14,10 @@
 
 ## 2. Phase 2 — Multi-User Membership, Voice Pairing & BYOK Isolation (Owner: ◆baoserver_web-portal Security Worker)
 
-- [ ] 2.1 Replace global `DEVICE_ID = "bao-01"` with per-request `devid` extraction from `h2asr` `user_semantics.deviceid` and multi-tenant `DeviceRegistry` — artifact: baoserver/portal/devices.py
-- [ ] 2.2 Implement zero-ADB 6-digit TTS voice pairing (`issue_voice_code`, 5m TTL, 5-attempt cap, atomic `claim_device_code`, anti-hijack lock, unbind) — artifact: baoserver/portal/pairing.py
-- [ ] 2.3 Implement AES-256-GCM BYOK secret encryption bound to `0640` `/etc/baoserver/portal-master.key` — artifact: baoserver/portal/crypto.py
-- [ ] 2.4 Implement fail-closed D-13 `QuotaGuard` guaranteeing non-host tenants cannot route to host `cmsgw` / `raw.example.com` quota — artifact: baoserver/portal/quota.py
+- [x] 2.1 Replace global `DEVICE_ID = "bao-01"` with per-request `devid` extraction from `h2asr` `user_semantics.deviceid` and multi-tenant `DeviceRegistry` — artifact: baoserver/portal/devices.py
+- [x] 2.2 Implement zero-ADB 6-digit TTS voice pairing (`issue_voice_code`, 5m TTL, 5-attempt cap, atomic `claim_device_code`, anti-hijack lock, unbind) — artifact: baoserver/portal/pairing.py
+- [x] 2.3 Implement AES-256-GCM BYOK secret encryption bound to `0640` `/etc/baoserver/portal-master.key` — artifact: baoserver/portal/crypto.py
+- [x] 2.4 Implement fail-closed D-13 `QuotaGuard` guaranteeing non-host tenants cannot route to host `cmsgw` / `raw.example.com` quota — artifact: baoserver/portal/quota.py
 
 ## 3. Phase 3 — Zero-ADB Control Channel, Revival Wizard & Hardening (Owner: ◆baoserver_web-portal Systems Worker)
 

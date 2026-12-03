@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 from collections import defaultdict, deque
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 import hashlib
 import hmac
 import re
@@ -16,8 +17,11 @@ import uuid
 from baoserver.portal.db import (
     PortalAuthError,
     PortalDatabase,
+    PortalForbiddenError,
     PortalRateLimitError,
     PortalValidationError,
+    parse_utc_iso,
+    utc_now,
     utc_now_iso,
 )
 
@@ -165,7 +169,7 @@ class SlidingWindowRateLimiter:
                     retry_after=retry_after,
                 )
 
-    def consume(self, key: str) -> None:
+    def consume(self, key: str, *, error_code: str = "PORTAL_RATE_LIMITED") -> None:
         """Record an event and raise PortalRateLimitError if already over threshold."""
         now = float(self._now_fn())
         with self._lock:
@@ -174,7 +178,7 @@ class SlidingWindowRateLimiter:
             if len(bucket) >= self.max_attempts:
                 retry_after = max(1, int(bucket[0] + self.window_s - now) + 1)
                 raise PortalRateLimitError(
-                    "PORTAL_RATE_LIMITED",
+                    error_code,
                     "rate limit exceeded",
                     retry_after=retry_after,
                 )
@@ -225,13 +229,23 @@ class AuthService:
         *,
         login_limiter: SlidingWindowRateLimiter | None = None,
         ip_limiter: SlidingWindowRateLimiter | None = None,
+        register_limiter: SlidingWindowRateLimiter | None = None,
+        now_fn: Callable[[], datetime] | None = None,
         log_fn: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
         self.db = db
         self.login_limiter = login_limiter or SlidingWindowRateLimiter(max_attempts=5, window_s=300.0)
         self.ip_limiter = ip_limiter or SlidingWindowRateLimiter(max_attempts=20, window_s=300.0)
+        self.register_limiter = register_limiter or SlidingWindowRateLimiter(max_attempts=10, window_s=300.0)
+        self._now_fn = now_fn or utc_now
         self._log_fn = log_fn
         # TODO(security): Integrate OAuth2/OIDC and optional MFA in Phase 2 public deployment (design DD-7/DD-8).
+
+    def _now(self) -> datetime:
+        dt = self._now_fn()
+        if dt.tzinfo is None:
+            return dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
 
     def _emit(self, event: dict[str, Any]) -> None:
         if self._log_fn is not None:
@@ -408,4 +422,225 @@ class AuthService:
             role=row["role"],
             host_quota_entitled=bool(row["host_quota_entitled"]),
             created_at=row["created_at"],
+        )
+
+    def get_user_by_id(self, user_id: str) -> UserRecord | None:
+        clean_id = (user_id or "").strip()
+        if not clean_id:
+            return None
+        row = self.db.fetchone(
+            """
+            SELECT user_id, username, role, host_quota_entitled, created_at, disabled_at
+            FROM users
+            WHERE user_id = ? AND disabled_at IS NULL
+            """,
+            (clean_id,),
+        )
+        if row is None:
+            return None
+        return UserRecord(
+            user_id=row["user_id"],
+            username=row["username"],
+            role=row["role"],
+            host_quota_entitled=bool(row["host_quota_entitled"]),
+            created_at=row["created_at"],
+        )
+
+    def get_user_by_username(self, username: str) -> UserRecord | None:
+        norm_user = validate_username(username)
+        row = self.db.fetchone(
+            """
+            SELECT user_id, username, role, host_quota_entitled, created_at, disabled_at
+            FROM users
+            WHERE username = ? AND disabled_at IS NULL
+            """,
+            (norm_user,),
+        )
+        if row is None:
+            return None
+        return UserRecord(
+            user_id=row["user_id"],
+            username=row["username"],
+            role=row["role"],
+            host_quota_entitled=bool(row["host_quota_entitled"]),
+            created_at=row["created_at"],
+        )
+
+    @staticmethod
+    def _hash_invite_code(raw_code: str) -> str:
+        clean = (raw_code or "").strip().upper()
+        return hashlib.sha256(clean.encode("utf-8")).hexdigest()
+
+    def _require_active_owner(self, actor_user_id: str) -> dict[str, Any]:
+        clean_id = (actor_user_id or "").strip()
+        row = self.db.fetchone(
+            "SELECT user_id, username, role, disabled_at FROM users WHERE user_id = ?",
+            (clean_id,),
+        )
+        if row is None or row.get("disabled_at") is not None:
+            raise PortalAuthError("PORTAL_USER_NOT_FOUND", "active user not found")
+        if row.get("role") != "owner":
+            raise PortalForbiddenError("PORTAL_OWNER_REQUIRED", "owner role required for invite management")
+        return row
+
+    def create_invite(
+        self,
+        *,
+        created_by_user_id: str,
+        ttl_s: int = 7 * 86400,
+        role: str = "member",
+    ) -> dict[str, Any]:
+        """Generate a single-use invite code (owner-only, member role locked by DD-8.3)."""
+        self._require_active_owner(created_by_user_id)
+        norm_role = (role or "member").strip().lower()
+        if norm_role != "member":
+            raise PortalValidationError("PORTAL_INVALID_ROLE", "invite codes may only grant member role")
+        eff_ttl = int(ttl_s)
+        if eff_ttl < 60 or eff_ttl > 30 * 86400:
+            raise PortalValidationError("PORTAL_INVALID_INPUT", "invite ttl_s must be within 60..2592000")
+
+        now_dt = self._now()
+        now_s = utc_now_iso(now_dt)
+        expires_s = utc_now_iso(now_dt + timedelta(seconds=eff_ttl))
+        raw_code = f"BAO-{secrets.token_hex(4).upper()}-{secrets.token_hex(4).upper()}-{secrets.token_hex(4).upper()}"
+        code_hash = self._hash_invite_code(raw_code)
+        invite_id = str(uuid.uuid4())
+
+        with self.db.transaction():
+            self.db.execute(
+                """
+                INSERT INTO invite_codes (
+                    id, code_hash, created_by_user_id, role, expires_at, used_by_user_id, used_at, created_at
+                )
+                VALUES (?, ?, ?, 'member', ?, NULL, NULL, ?)
+                """,
+                (invite_id, code_hash, created_by_user_id, expires_s, now_s),
+            )
+        self._emit(
+            {
+                "kind": "portal.invite.created",
+                "invite_id": invite_id,
+                "created_by_user_id": created_by_user_id,
+                "expires_at": expires_s,
+            }
+        )
+        return {
+            "invite_id": invite_id,
+            "code": raw_code,
+            "role": "member",
+            "expires_at": expires_s,
+            "created_at": now_s,
+        }
+
+    def list_invites(self, *, actor_user_id: str) -> list[dict[str, Any]]:
+        """List invite metadata (owner-only RBAC; never exposes raw codes or hashes)."""
+        self._require_active_owner(actor_user_id)
+        now_dt = self._now()
+        rows = self.db.fetchall(
+            """
+            SELECT i.id, i.role, i.expires_at, i.used_by_user_id, i.used_at, i.created_at,
+                   u.username AS used_by_username
+            FROM invite_codes i
+            LEFT JOIN users u ON u.user_id = i.used_by_user_id
+            WHERE i.created_by_user_id = ?
+            ORDER BY i.created_at DESC
+            LIMIT 100
+            """,
+            (actor_user_id,),
+        )
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            exp_dt = parse_utc_iso(r.get("expires_at"))
+            if r.get("used_at"):
+                status = "used"
+            elif exp_dt is None or exp_dt <= now_dt:
+                status = "expired"
+            else:
+                status = "active"
+            out.append(
+                {
+                    "invite_id": r["id"],
+                    "role": r["role"],
+                    "status": status,
+                    "expires_at": r["expires_at"],
+                    "used_at": r.get("used_at"),
+                    "used_by_username": r.get("used_by_username"),
+                    "created_at": r["created_at"],
+                }
+            )
+        return out
+
+    def register_with_invite(
+        self,
+        *,
+        invite_code: str,
+        username: str,
+        password: str,
+        remote_ip: str = "127.0.0.1",
+    ) -> UserRecord:
+        """Consume a single-use invite atomically and register a member user (host_quota_entitled=0)."""
+        clean_ip = (remote_ip or "127.0.0.1").strip()
+        self.register_limiter.consume(f"reg_ip:{clean_ip}")
+        clean_code = (invite_code or "").strip().upper()
+        if not clean_code or len(clean_code) > 128:
+            raise PortalValidationError("PORTAL_INVITE_INVALID", "invite code is invalid, expired, or already used")
+        norm_user = validate_username(username)
+        pw_hash = hash_password(password)
+        code_hash = self._hash_invite_code(clean_code)
+        now_dt = self._now()
+        now_s = utc_now_iso(now_dt)
+        user_id = str(uuid.uuid4())
+
+        with self.db.transaction():
+            inv = self.db.fetchone(
+                """
+                SELECT id, role, expires_at, used_at
+                FROM invite_codes
+                WHERE code_hash = ?
+                """,
+                (code_hash,),
+            )
+            if inv is None or inv.get("used_at") is not None or inv.get("role") != "member":
+                raise PortalValidationError("PORTAL_INVITE_INVALID", "invite code is invalid, expired, or already used")
+            exp_dt = parse_utc_iso(inv.get("expires_at"))
+            if exp_dt is None or exp_dt <= now_dt:
+                raise PortalValidationError("PORTAL_INVITE_INVALID", "invite code is invalid, expired, or already used")
+
+            existing = self.db.fetchone("SELECT user_id FROM users WHERE username = ?", (norm_user,))
+            if existing is not None:
+                raise PortalValidationError("PORTAL_USERNAME_EXISTS", "username already exists")
+
+            self.db.execute(
+                """
+                INSERT INTO users (user_id, username, password_hash, role, host_quota_entitled, created_at, disabled_at)
+                VALUES (?, ?, ?, 'member', 0, ?, NULL)
+                """,
+                (user_id, norm_user, pw_hash, now_s),
+            )
+            burned = self.db.execute(
+                """
+                UPDATE invite_codes
+                SET used_by_user_id = ?, used_at = ?
+                WHERE id = ? AND used_at IS NULL
+                """,
+                (user_id, now_s, inv["id"]),
+            )
+            if burned != 1:
+                raise PortalValidationError("PORTAL_INVITE_INVALID", "invite code is invalid, expired, or already used")
+
+        self._emit(
+            {
+                "kind": "portal.auth.register_ok",
+                "user_id": user_id,
+                "role": "member",
+                "host_quota_entitled": False,
+                "remote_subnet": _scrub_remote(clean_ip),
+            }
+        )
+        return UserRecord(
+            user_id=user_id,
+            username=norm_user,
+            role="member",
+            host_quota_entitled=False,
+            created_at=now_s,
         )

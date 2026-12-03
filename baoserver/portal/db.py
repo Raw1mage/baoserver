@@ -116,6 +116,33 @@ class PortalValidationError(PortalError):
         super().__init__(code, message, http_status=400)
 
 
+class PortalConflictError(PortalError):
+    """Raised when resource state conflicts (e.g. device already bound)."""
+
+    def __init__(self, code: str = "PORTAL_CONFLICT", message: str = "resource conflict") -> None:
+        super().__init__(code, message, http_status=409)
+
+
+class PortalGoneError(PortalError):
+    """Raised when an ephemeral challenge or token has expired."""
+
+    def __init__(self, code: str = "PORTAL_GONE", message: str = "resource expired") -> None:
+        super().__init__(code, message, http_status=410)
+
+
+class PortalQuotaError(PortalError):
+    """Raised when D-13 tenant quota / BYOK requirements fail closed."""
+
+    def __init__(
+        self,
+        code: str = "QUOTA_BYOK_REQUIRED",
+        message: str = "BYOK API credential required",
+        *,
+        http_status: int = 402,
+    ) -> None:
+        super().__init__(code, message, http_status=http_status)
+
+
 _MIGRATION_V1_STATEMENTS: tuple[str, ...] = (
     """
     CREATE TABLE IF NOT EXISTS users (
@@ -428,6 +455,88 @@ class PortalDatabase:
                 self._local.conn = None
 
 
+def _table_columns(db: PortalDatabase, table_name: str) -> set[str]:
+    rows = db.fetchall(f"PRAGMA table_info({table_name})")
+    return {str(r["name"]) for r in rows if r.get("name")}
+
+
+def _apply_v2_migration(db: PortalDatabase) -> None:
+    user_cols = _table_columns(db, "users")
+    if user_cols and "host_quota_entitled" not in user_cols:
+        db.execute("ALTER TABLE users ADD COLUMN host_quota_entitled INTEGER NOT NULL DEFAULT 0")
+
+    db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS invite_codes (
+            id TEXT PRIMARY KEY,
+            code_hash TEXT UNIQUE NOT NULL,
+            created_by_user_id TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+            role TEXT NOT NULL DEFAULT 'member',
+            expires_at TEXT NOT NULL,
+            used_by_user_id TEXT NULL REFERENCES users(user_id) ON DELETE SET NULL,
+            used_at TEXT NULL,
+            created_at TEXT NOT NULL
+        )
+        """
+    )
+    db.execute("CREATE INDEX IF NOT EXISTS idx_invite_codes_hash ON invite_codes(code_hash)")
+
+    pair_cols = _table_columns(db, "pairing_codes")
+    if pair_cols and "code_hash" not in pair_cols:
+        db.execute("DROP TABLE IF EXISTS pairing_codes")
+        pair_cols = set()
+    if not pair_cols:
+        db.execute(
+            """
+            CREATE TABLE IF NOT EXISTS pairing_codes (
+                id TEXT PRIMARY KEY,
+                devid TEXT NOT NULL,
+                code_hash TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                attempts INTEGER NOT NULL DEFAULT 0,
+                max_attempts INTEGER NOT NULL DEFAULT 5,
+                claimed_by_user_id TEXT NULL REFERENCES users(user_id) ON DELETE SET NULL,
+                claimed_at TEXT NULL,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+    db.execute("CREATE INDEX IF NOT EXISTS idx_pairing_codes_devid ON pairing_codes(devid)")
+    db.execute("CREATE INDEX IF NOT EXISTS idx_pairing_codes_hash ON pairing_codes(code_hash)")
+
+    cred_cols = _table_columns(db, "provider_credentials")
+    if cred_cols and "provider_id" not in cred_cols:
+        db.execute("DROP TABLE IF EXISTS provider_credentials")
+        cred_cols = set()
+    if not cred_cols:
+        db.execute(
+            """
+            CREATE TABLE IF NOT EXISTS provider_credentials (
+                id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+                provider_id TEXT NOT NULL,
+                base_url TEXT NOT NULL DEFAULT '',
+                key_masked TEXT NOT NULL,
+                nonce_b64 TEXT NOT NULL,
+                ciphertext_b64 TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                UNIQUE(user_id, provider_id)
+            )
+            """
+        )
+    db.execute("CREATE INDEX IF NOT EXISTS idx_provider_creds_user ON provider_credentials(user_id)")
+
+    db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS portal_meta (
+            meta_key TEXT PRIMARY KEY,
+            meta_value TEXT NOT NULL
+        )
+        """
+    )
+
+
 def run_migrations(db: PortalDatabase) -> int:
     """Apply idempotent schema migrations and restrict DB file mode to 0640."""
     with db.transaction():
@@ -439,17 +548,25 @@ def run_migrations(db: PortalDatabase) -> int:
             )
             """
         )
-        cur_ver = db.scalar("SELECT COALESCE(MAX(version), 0) FROM schema_migrations", default=0) or 0
-        if int(cur_ver) < 1:
+        cur_ver = int(db.scalar("SELECT COALESCE(MAX(version), 0) FROM schema_migrations", default=0) or 0)
+        if cur_ver < 1:
             for stmt in _MIGRATION_V1_STATEMENTS:
                 db.execute(stmt)
             db.execute(
                 "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
                 (1, utc_now_iso()),
             )
+            cur_ver = 1
+        if cur_ver < 2:
+            _apply_v2_migration(db)
+            db.execute(
+                "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+                (2, utc_now_iso()),
+            )
+            cur_ver = 2
     if not db.is_memory and os.path.isfile(db.db_path):
         try:
             os.chmod(db.db_path, 0o640)
         except OSError:
             pass
-    return 1
+    return cur_ver

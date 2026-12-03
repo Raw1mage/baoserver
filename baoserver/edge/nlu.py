@@ -20,6 +20,8 @@ from baoserver.core.rules import parse_device_command, parse_volume_command
 from baoserver.core.turns import TurnReply, TurnRequest, TurnStore
 from baoserver.edge import http1, stubs
 from baoserver.edge.http1 import json_resp, route, shape
+from baoserver.portal.db import PortalQuotaError, PortalRateLimitError
+from baoserver.portal.pairing import is_pairing_utterance
 from baoserver.portal.settings import extract_device_id
 
 HOOK = None  # legacy RuleTableHook / AgentHookBridge (set by baoserver.main)
@@ -337,7 +339,73 @@ def dispatch_turn(
             return mapped.intent_protocol, meta
 
     t_turn_start = time.monotonic()
+    if PORTAL is not None and is_pairing_utterance(clean_text):
+        PORTAL.registry.register_or_touch(eff_device_id, touch_turn=False)
+        try:
+            issue_res = PORTAL.pairing.issue_voice_code(eff_device_id)
+            spoken = issue_res.spoken_text
+        except PortalRateLimitError:
+            spoken = "配對碼請求太頻繁，請稍後再試。"
+        PORTAL.telemetry.record_heartbeat(devid=eff_device_id)
+        pair_reply = TurnReply(
+            speak_text=spoken,
+            commands=[],
+            session="end_session",
+            domain=FREEFORM_DOMAIN,
+            intent=FREEFORM_INTENT,
+        )
+        mapped = MAPPER.map_with_meta(pair_reply, sid=sid, transcript=clean_text)
+        meta = {
+            "reply_kind": mapped.reply_kind,
+            "command_intent": mapped.command_intent,
+            "dropped_commands": list(mapped.dropped_commands),
+            "turn_id": None,
+            "turn_status": "portal_pairing",
+            "agent_adapter": "portal_pairing",
+        }
+        return mapped.intent_protocol, meta
+
     policy = PORTAL.before_turn(device_id=eff_device_id, sid=sid) if PORTAL is not None else None
+    llm_target = None
+    if PORTAL is not None and clean_text.strip():
+        try:
+            llm_target = PORTAL.resolve_llm_execution(eff_device_id, policy=policy)
+        except PortalQuotaError as qexc:
+            llm_ms = int(round(max(0.0, (time.monotonic() - t_turn_start) * 1000.0)))
+            if policy is not None:
+                PORTAL.record_turn_result(
+                    policy=policy,
+                    turn_id=None,
+                    sid=sid,
+                    transcript=clean_text,
+                    reply_text=qexc.message,
+                    domain=FREEFORM_DOMAIN,
+                    intent=FREEFORM_INTENT,
+                    stt_ms=max(0, int(stt_ms)),
+                    llm_ms=llm_ms,
+                    tts_ms=0,
+                    total_ms=max(0, int(stt_ms)) + llm_ms,
+                    is_error=True,
+                    error_code=qexc.code,
+                )
+            quota_reply = TurnReply(
+                speak_text=qexc.message,
+                commands=[],
+                session="end_session",
+                domain=FREEFORM_DOMAIN,
+                intent=FREEFORM_INTENT,
+            )
+            mapped = MAPPER.map_with_meta(quota_reply, sid=sid, transcript=clean_text)
+            meta = {
+                "reply_kind": mapped.reply_kind,
+                "command_intent": mapped.command_intent,
+                "dropped_commands": list(mapped.dropped_commands),
+                "turn_id": None,
+                "turn_status": "quota_denied",
+                "error_code": qexc.code,
+                "agent_adapter": "portal_quota",
+            }
+            return mapped.intent_protocol, meta
 
     def _record_portal_ok(mapped_res: Any, tid: str | None, cmds: list[Any] | None = None) -> None:
         if PORTAL is None or policy is None:
@@ -425,6 +493,8 @@ def dispatch_turn(
         )
         if policy is not None:
             setattr(turn_req, "_runtime_policy", policy)
+        if llm_target is not None:
+            setattr(turn_req, "_llm_execution_target", llm_target)
         turn_id = AGENT.submit(turn_req, store)
 
         if conv is not None:

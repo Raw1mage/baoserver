@@ -19,8 +19,8 @@ from baoserver.portal.db import (
     PortalValidationError,
     utc_now_iso,
 )
+from baoserver.portal.devices import DEVICE_ID_RX, DeviceRegistry, clean_devid as _clean_devid
 
-DEVICE_ID_RX = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
 VOICE_RX = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 MODEL_RX = re.compile(r"^[A-Za-z0-9._:/-]{1,128}$")
 _CONTROL_CHARS_RX = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
@@ -30,21 +30,20 @@ ALLOWED_SETTINGS_KEYS: frozenset[str] = frozenset(
         "nickname",
         "tts_voice",
         "tts_speed",
+        "llm_provider",
         "llm_model",
         "system_prompt",
         "default_county",
         "save_history",
     }
 )
-
-
-def _clean_devid(raw: Any) -> str | None:
-    if raw is None:
-        return None
-    s = str(raw).strip()
-    if not s or not DEVICE_ID_RX.match(s):
-        return None
-    return s
+ALLOWED_SETTINGS_PROVIDERS: tuple[str, ...] = (
+    "auto",
+    "vertex",
+    "gemini_ai_studio",
+    "openai",
+    "openai_compat",
+)
 
 
 def _extract_devid_from_semantics(raw: Any) -> str | None:
@@ -150,10 +149,12 @@ class SettingsStore:
         db: PortalDatabase,
         cfg: BaoConfig,
         *,
+        registry: DeviceRegistry | None = None,
         log_fn: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
         self.db = db
         self.cfg = cfg
+        self.registry = registry or DeviceRegistry(db, cfg, log_fn=log_fn)
         self._log_fn = log_fn
 
     def _emit_idor(self, user_id: str, devid: str, route: str) -> None:
@@ -191,18 +192,6 @@ class SettingsStore:
             updated_at="",
         )
 
-    def _find_legacy_owner_id(self) -> str | None:
-        row = self.db.fetchone(
-            """
-            SELECT user_id
-            FROM users
-            WHERE disabled_at IS NULL AND role = 'owner'
-            ORDER BY created_at ASC
-            LIMIT 1
-            """
-        )
-        return row["user_id"] if row else None
-
     def ensure_device(
         self,
         devid: str,
@@ -210,66 +199,23 @@ class SettingsStore:
         owner_user_id: str | None = None,
         legacy_single_device: bool | None = None,
     ) -> dict[str, Any]:
-        """Ensure device (+ telemetry row) exists; in Phase 1 legacy mode bind unclaimed LAN speaker to owner."""
-        clean_devid = _clean_devid(devid)
-        if not clean_devid:
-            raise PortalValidationError("PORTAL_INVALID_DEVID", "invalid device id")
-        legacy_mode = (
-            self.cfg.portal.legacy_single_device
-            if legacy_single_device is None
-            else bool(legacy_single_device)
+        """Ensure device (+ telemetry row) exists; delegate cleanly to DeviceRegistry."""
+        rec = self.registry.register_or_touch(
+            devid,
+            owner_user_id=owner_user_id,
+            legacy_single_device=legacy_single_device,
+            touch_turn=False,
         )
-        now_s = utc_now_iso()
-        with self.db.transaction():
-            row = self.db.fetchone(
-                """
-                SELECT devid, owner_user_id, nickname, legacy_mode, last_seen_at, last_turn_at, companion_online, bound_at
-                FROM devices
-                WHERE devid = ?
-                """,
-                (clean_devid,),
-            )
-            eff_owner = owner_user_id
-            if eff_owner is None and legacy_mode:
-                eff_owner = self._find_legacy_owner_id()
-
-            if row is None:
-                self.db.execute(
-                    """
-                    INSERT INTO devices (
-                        devid, owner_user_id, nickname, legacy_mode, last_seen_at, bound_at
-                    )
-                    VALUES (?, ?, '', ?, ?, ?)
-                    """,
-                    (
-                        clean_devid,
-                        eff_owner,
-                        1 if (legacy_mode and eff_owner is not None) else 0,
-                        now_s,
-                        now_s if eff_owner is not None else None,
-                    ),
-                )
-                row = self.db.fetchone("SELECT * FROM devices WHERE devid = ?", (clean_devid,))
-            elif row.get("owner_user_id") is None and eff_owner is not None and legacy_mode:
-                self.db.execute(
-                    """
-                    UPDATE devices
-                    SET owner_user_id = ?, legacy_mode = 1, bound_at = COALESCE(bound_at, ?), last_seen_at = ?
-                    WHERE devid = ? AND owner_user_id IS NULL
-                    """,
-                    (eff_owner, now_s, now_s, clean_devid),
-                )
-                row = self.db.fetchone("SELECT * FROM devices WHERE devid = ?", (clean_devid,))
-
-            self.db.execute(
-                """
-                INSERT OR IGNORE INTO device_telemetry (devid, last_seen_at, total_turns, error_count, latencies_json, updated_at)
-                VALUES (?, ?, 0, 0, '[]', ?)
-                """,
-                (clean_devid, now_s, now_s),
-            )
-        assert row is not None
-        return row
+        return {
+            "devid": rec.devid,
+            "owner_user_id": rec.owner_user_id,
+            "nickname": rec.nickname,
+            "legacy_mode": 1 if rec.legacy_mode else 0,
+            "last_seen_at": rec.last_seen_at,
+            "last_turn_at": rec.last_turn_at,
+            "companion_online": 1 if rec.companion_online else 0,
+            "bound_at": rec.bound_at,
+        }
 
     def resolve_effective(
         self,
@@ -302,6 +248,12 @@ class SettingsStore:
         )
         if set_row is None:
             return base
+        raw_prov = str((set_row or {}).get("llm_provider") or "").strip().lower()
+        eff_llm_provider = (
+            raw_prov
+            if raw_prov in ("vertex", "gemini_ai_studio", "openai", "openai_compat")
+            else base.llm_provider
+        )
         return EffectiveDevicePolicy(
             devid=clean_devid,
             owner_user_id=base.owner_user_id,
@@ -309,7 +261,7 @@ class SettingsStore:
             tts_provider=base.tts_provider,
             tts_voice=(set_row.get("tts_voice") or base.tts_voice).strip(),
             tts_speed=(float(set_row["tts_speed"]) if set_row.get("tts_speed") is not None else base.tts_speed),
-            llm_provider=base.llm_provider,
+            llm_provider=eff_llm_provider,
             llm_model=(set_row.get("llm_model") or base.llm_model).strip(),
             system_prompt=(set_row["system_prompt"] if set_row.get("system_prompt") is not None else base.system_prompt),
             default_county=(
@@ -343,11 +295,20 @@ class SettingsStore:
             "nickname": current.nickname,
             "tts_voice": current.tts_voice,
             "tts_speed": current.tts_speed if current.tts_speed is not None else 1.0,
+            "llm_provider": current.llm_provider,
             "llm_model": current.llm_model,
             "system_prompt": current.system_prompt,
             "default_county": current.default_county,
             "save_history": current.save_history,
         }
+        if "llm_provider" in updates:
+            raw_lp = str(updates["llm_provider"] or "").strip().lower() or "auto"
+            if raw_lp not in ALLOWED_SETTINGS_PROVIDERS:
+                raise PortalValidationError(
+                    "PORTAL_INVALID_PROVIDER",
+                    f"unsupported llm_provider {raw_lp!r}; allowed: {ALLOWED_SETTINGS_PROVIDERS}",
+                )
+            out["llm_provider"] = self.cfg.llm_direct.api if raw_lp == "auto" else raw_lp
         if "nickname" in updates:
             val = _CONTROL_CHARS_RX.sub("", str(updates["nickname"] or "")).strip()
             if len(val) > 64:
@@ -386,7 +347,7 @@ class SettingsStore:
                 raw_m = self._default_llm_model()
             if not MODEL_RX.match(raw_m):
                 raise PortalValidationError("PORTAL_INVALID_INPUT", "llm_model contains invalid characters")
-            if (self.cfg.llm_direct.api or "vertex").lower() == "vertex":
+            if out["llm_provider"] == "vertex" and (self.cfg.llm_direct.api or "vertex").lower() == "vertex":
                 if raw_m in FORBIDDEN_VERTEX_LLM_MODELS or raw_m not in ALLOWED_VERTEX_LLM_MODELS:
                     raise PortalValidationError(
                         "PORTAL_INVALID_MODEL",
@@ -474,7 +435,7 @@ class SettingsStore:
                     current.tts_provider,
                     validated["tts_voice"],
                     float(validated["tts_speed"]),
-                    current.llm_provider,
+                    validated["llm_provider"],
                     validated["llm_model"],
                     validated["system_prompt"],
                     validated["default_county"],

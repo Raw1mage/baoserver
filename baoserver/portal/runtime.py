@@ -7,8 +7,12 @@ from typing import Any, Callable
 
 from baoserver.core.config import BaoConfig
 from baoserver.portal.auth import AuthService
+from baoserver.portal.crypto import ByokCrypto, CredentialStore
 from baoserver.portal.db import PortalDatabase
+from baoserver.portal.devices import DeviceRegistry
 from baoserver.portal.history import HistoryStore
+from baoserver.portal.pairing import PairingService
+from baoserver.portal.quota import LlmExecutionTarget, QuotaGuard
 from baoserver.portal.sessions import SessionStore
 from baoserver.portal.settings import EffectiveDevicePolicy, SettingsStore
 from baoserver.portal.telemetry import DeviceTelemetry
@@ -17,13 +21,15 @@ _SESSION_POLICY_TTL_S = 180.0
 
 
 class PortalRuntime:
-    """In-process facade coordinating DB, auth, sessions, settings, history, and telemetry."""
+    """In-process facade coordinating DB, auth, pairing, BYOK, quota, settings, history, and telemetry."""
 
     def __init__(
         self,
         cfg: BaoConfig,
         *,
         db_path: str | None = None,
+        master_key: bytes | None = None,
+        crypto: ByokCrypto | None = None,
         log_fn: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
         self.cfg = cfg
@@ -35,7 +41,22 @@ class PortalRuntime:
             idle_s=cfg.portal.session_idle_s,
             allow_insecure_http_dev=cfg.portal.allow_insecure_http_dev,
         )
-        self.settings = SettingsStore(self.db, cfg, log_fn=log_fn)
+        eff_crypto = crypto
+        if eff_crypto is None and master_key is not None:
+            eff_crypto = ByokCrypto(master_key)
+        elif eff_crypto is None and cfg.portal.master_key_file:
+            eff_crypto = ByokCrypto.from_key_file(cfg.portal.master_key_file)
+        self.crypto = eff_crypto
+        self.registry = DeviceRegistry(self.db, cfg, log_fn=log_fn)
+        self.credentials = CredentialStore(self.db, self.crypto, log_fn=log_fn)
+        self.pairing = PairingService(
+            self.db,
+            self.registry,
+            hmac_key=(self.crypto._master_key if self.crypto is not None else None),
+            log_fn=log_fn,
+        )
+        self.quota = QuotaGuard(self.registry, self.credentials, cfg, log_fn=log_fn)
+        self.settings = SettingsStore(self.db, cfg, registry=self.registry, log_fn=log_fn)
         self.history = HistoryStore(self.db, log_fn=log_fn)
         self.telemetry = DeviceTelemetry(self.db, log_fn=log_fn)
         self._lock = threading.Lock()
@@ -43,8 +64,9 @@ class PortalRuntime:
         self._last_active_devid: str | None = None
 
     def before_turn(self, *, device_id: str, sid: str = "") -> EffectiveDevicePolicy:
-        """Ensure device registration (legacy Phase 1) and resolve live EffectiveDevicePolicy."""
-        policy = self.settings.resolve_effective(device_id, ensure_device_row=True)
+        """Ensure device registration (legacy Phase 1 or Phase 2 unbound) and resolve EffectiveDevicePolicy."""
+        self.registry.register_or_touch(device_id, touch_turn=True)
+        policy = self.settings.resolve_effective(device_id, ensure_device_row=False)
         now = time.monotonic()
         with self._lock:
             self._last_active_devid = policy.devid
@@ -55,6 +77,18 @@ class PortalRuntime:
                 for k in expired:
                     self._sid_to_devid.pop(k, None)
         return policy
+
+    def resolve_llm_execution(
+        self,
+        device_id: str,
+        *,
+        policy: EffectiveDevicePolicy | None = None,
+    ) -> LlmExecutionTarget:
+        """Resolve fail-closed D-13 LLM execution target for device_id."""
+        pref = None
+        if policy is not None and policy.llm_provider in ("gemini_ai_studio", "openai", "openai_compat"):
+            pref = policy.llm_provider
+        return self.quota.resolve_llm_execution(device_id, preferred_provider_id=pref)
 
     def resolve_policy_for_device(self, device_id: str) -> EffectiveDevicePolicy:
         return self.settings.resolve_effective(device_id, ensure_device_row=False)
@@ -79,7 +113,7 @@ class PortalRuntime:
         return policy.tts_voice, policy.tts_speed
 
     def record_business_heartbeat(self, *, device_id: str) -> None:
-        self.settings.ensure_device(device_id)
+        self.registry.register_or_touch(device_id, touch_turn=False)
         self.telemetry.record_heartbeat(devid=device_id)
 
     def record_turn_result(

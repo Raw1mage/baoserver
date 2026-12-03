@@ -116,6 +116,7 @@ legacy_single_device = true
 public_base_url = ""
 # tls_cert_file = ""
 # tls_key_file = ""
+# master_key_file = "/etc/baoserver/portal-master.key"
 
 [ytlite]
 enabled = false

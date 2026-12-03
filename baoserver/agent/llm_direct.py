@@ -493,6 +493,7 @@ class LlmDirectAgent(BaseAgent):
         openai_api_key_file: str = "/etc/baoserver/llm.key",
         openai_model: str = "",
         openai_http_post: OpenAiPostFn | None = None,
+        gemini_http_post: OpenAiPostFn | None = None,
         rules_engine: RuleTableHook | None = None,
         rules_path: str = DEFAULT_RULES_PATH,
         media_base: str = "",
@@ -603,6 +604,7 @@ class LlmDirectAgent(BaseAgent):
         self.openai_api_key_file = (openai_api_key_file or "").strip()
         self.openai_model = (openai_model or "").strip() or self.model
         self._openai_http_post = openai_http_post or _default_openai_post
+        self._gemini_http_post = gemini_http_post or openai_http_post or _default_openai_post
         self._openai_key_lock = threading.Lock()
         self._cached_openai_key: str | None = None
         self._cached_openai_stat: tuple[int, int] | None = None
@@ -824,6 +826,71 @@ class LlmDirectAgent(BaseAgent):
                 and cand_model not in FORBIDDEN_VERTEX_LLM_MODELS
             ):
                 eff_model = cand_model
+
+        def _call_vertex(payload: dict[str, Any]) -> dict[str, Any]:
+            try:
+                return client.generate_content(
+                    payload,
+                    location=self.location,
+                    model=eff_model,
+                    timeout_s=self.timeout_s,
+                )
+            except VertexTransportError as e:
+                raise AgentError(e.code, str(e), adapter=self.name) from e
+
+        return self._run_gemini_generate(request, generate_fn=_call_vertex)
+
+    def _handle_gemini_ai_studio(
+        self,
+        request: TurnRequest,
+        *,
+        api_key: str,
+        base_url: str = "",
+    ) -> TurnReply:
+        if not api_key:
+            raise AgentError("QUOTA_BYOK_REQUIRED", "Gemini AI Studio BYOK api_key missing", adapter=self.name)
+        policy = self._resolve_turn_policy(request)
+        eff_model = (
+            str(getattr(policy, "llm_model", "") or "").strip() or self.model
+            if policy is not None
+            else self.model
+        )
+        base = (base_url or "https://generativelanguage.googleapis.com").strip().rstrip("/")
+        parsed = urllib.parse.urlparse(base)
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            raise AgentError("invalid_config", f"invalid gemini base_url: {base!r}", adapter=self.name)
+        url = f"{base}/v1beta/models/{urllib.parse.quote(eff_model, safe='')}:generateContent"
+
+        def _call_ai_studio(payload: dict[str, Any]) -> dict[str, Any]:
+            body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            headers = {
+                "x-goog-api-key": api_key,
+                "Content-Type": "application/json; charset=utf-8",
+                "Accept": "application/json",
+            }
+            status, raw = self._gemini_http_post(url, body, headers, self.timeout_s)
+            if status != 200:
+                detail = raw.decode("utf-8", "replace")[:200]
+                if api_key and api_key in detail:
+                    detail = detail.replace(api_key, "<REDACTED>")
+                raise AgentError(f"http_{status}", f"Gemini AI Studio HTTP {status}: {detail}", adapter=self.name)
+            try:
+                decoded = json.loads(raw.decode("utf-8"))
+            except Exception as e:
+                raise AgentError("bad_payload", f"Gemini AI Studio response is not valid JSON: {e}", adapter=self.name) from e
+            if not isinstance(decoded, dict):
+                raise AgentError("bad_payload", "Gemini AI Studio response must be a JSON object", adapter=self.name)
+            return decoded
+
+        return self._run_gemini_generate(request, generate_fn=_call_ai_studio)
+
+    def _run_gemini_generate(
+        self,
+        request: TurnRequest,
+        *,
+        generate_fn: Callable[[dict[str, Any]], dict[str, Any]],
+    ) -> TurnReply:
+        policy = self._resolve_turn_policy(request)
         default_county = str(getattr(policy, "default_county", "") or "").strip() if policy is not None else ""
         contents: list[dict[str, Any]] = []
         for item in request.context.history:
@@ -840,15 +907,7 @@ class LlmDirectAgent(BaseAgent):
         if gen_cfg is not None:
             base_payload["generationConfig"] = gen_cfg
 
-        try:
-            resp1 = client.generate_content(
-                base_payload,
-                location=self.location,
-                model=eff_model,
-                timeout_s=self.timeout_s,
-            )
-        except VertexTransportError as e:
-            raise AgentError(e.code, str(e), adapter=self.name) from e
+        resp1 = generate_fn(base_payload)
 
         model_content, texts1, calls1 = self._extract_vertex_parts(resp1)
         commands: list[CommandAction] = []
@@ -934,15 +993,7 @@ class LlmDirectAgent(BaseAgent):
         }
         if gen_cfg is not None:
             followup_payload["generationConfig"] = gen_cfg
-        try:
-            resp2 = client.generate_content(
-                followup_payload,
-                location=self.location,
-                model=eff_model,
-                timeout_s=self.timeout_s,
-            )
-        except VertexTransportError as e:
-            raise AgentError(e.code, str(e), adapter=self.name) from e
+        resp2 = generate_fn(followup_payload)
 
         _, texts2, calls2 = self._extract_vertex_parts(resp2)
         for fc in calls2:
@@ -1000,8 +1051,8 @@ class LlmDirectAgent(BaseAgent):
             self._cached_openai_stat = sig
             return key
 
-    def _openai_endpoint_url(self) -> str:
-        base = self.openai_base_url
+    def _openai_endpoint_url(self, base_url_override: str | None = None) -> str:
+        base = (base_url_override if base_url_override is not None else self.openai_base_url).strip().rstrip("/")
         if not base:
             raise AgentError("invalid_config", "openai_base_url must not be empty", adapter=self.name)
         parsed = urllib.parse.urlparse(base)
@@ -1034,9 +1085,15 @@ class LlmDirectAgent(BaseAgent):
             raise AgentError("bad_payload", "OpenAI response missing choices", adapter=self.name)
         return decoded
 
-    def _handle_openai(self, request: TurnRequest) -> TurnReply:
-        url = self._openai_endpoint_url()
-        key = self._load_openai_key()
+    def _handle_openai(
+        self,
+        request: TurnRequest,
+        *,
+        api_key_override: str | None = None,
+        base_url_override: str | None = None,
+    ) -> TurnReply:
+        url = self._openai_endpoint_url(base_url_override)
+        key = api_key_override if api_key_override is not None else self._load_openai_key()
         policy = self._resolve_turn_policy(request)
         eff_model = (
             str(getattr(policy, "llm_model", "") or "").strip() or self.openai_model
@@ -1162,6 +1219,23 @@ class LlmDirectAgent(BaseAgent):
         clean = (request.transcript.text or "").strip()
         if not clean:
             return TurnReply(speak_text="", commands=[], session="end_session")
+        target = getattr(request, "_llm_execution_target", None)
+        if target is not None:
+            mode = getattr(target, "mode", "host_default")
+            if mode == "byok_gemini_ai_studio":
+                return self._handle_gemini_ai_studio(
+                    request,
+                    api_key=target.api_key,
+                    base_url=target.base_url,
+                )
+            if mode == "byok_openai":
+                return self._handle_openai(
+                    request,
+                    api_key_override=target.api_key,
+                    base_url_override=target.base_url or "https://api.openai.com/v1",
+                )
+            if not getattr(target, "host_quota_entitled", False):
+                raise AgentError("QUOTA_BYOK_REQUIRED", "BYOK API credential required", adapter=self.name)
         if self.api == "vertex":
             return self._handle_vertex(request)
         return self._handle_openai(request)

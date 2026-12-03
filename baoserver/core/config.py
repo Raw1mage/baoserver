@@ -23,6 +23,7 @@ _SECRET_FILE_KEYS = {
     "token_file",
     "key_file",
     "tls_key_file",
+    "master_key_file",
     "ed25519_key_file",
     "sa_file",
     "gcp_sa_file",
@@ -282,6 +283,7 @@ class PortalConfig:
     public_base_url: str = ""
     tls_cert_file: str = ""
     tls_key_file: str = ""
+    master_key_file: str = ""
 
 
 @dataclass
@@ -584,6 +586,8 @@ def load_config(config_path: str | None = None, *, require_config: bool = True) 
         cfg.portal.tls_cert_file = _resolve_path(base_dir, str(psec["tls_cert_file"]))
     if psec.get("tls_key_file"):
         cfg.portal.tls_key_file = _resolve_path(base_dir, str(psec["tls_key_file"]))
+    if psec.get("master_key_file"):
+        cfg.portal.master_key_file = _resolve_path(base_dir, str(psec["master_key_file"]))
 
     ysec = data.get("ytlite") or {}
     if "enabled" in ysec:
@@ -625,6 +629,7 @@ def load_config(config_path: str | None = None, *, require_config: bool = True) 
         required_here = (
             key_name == "tls.key_file"
             or (key_name == "portal.tls_key_file" and cfg.portal.enabled)
+            or (key_name == "portal.master_key_file" and bool(cfg.portal.master_key_file))
             or (key_name == "ytlite.token_file" and cfg.ytlite.enabled)
             or key_name.startswith(f"agent.{cfg.agent.adapter}.")
         )

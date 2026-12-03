@@ -311,3 +311,37 @@ body {
   color: var(--muted);
   font-size: 0.9rem;
 }
+
+.section-gap {
+  margin-top: 16px;
+}
+
+.status-banner.warn {
+  background: #fffaeb;
+  color: #b54708;
+  border: 1px solid #fedf89;
+}
+
+.invite-code-box {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: #eff8ff;
+  border: 1px solid #b2ddff;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.92rem;
+  word-break: break-all;
+}
+
+.cred-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  margin-top: 8px;
+  background: #fcfdff;
+  flex-wrap: wrap;
+}
