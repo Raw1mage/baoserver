@@ -7,7 +7,12 @@ import urllib.parse
 
 from baoserver.agent.base import AgentError, TurnReply, TurnRequest
 from baoserver.providers.vertex_auth import mint_gcp_sa_access_token
-from baoserver.providers.vertex_transport import VertexGenerateContentClient, VertexTransportError
+from baoserver.providers.vertex_transport import (
+    VertexGenerateContentClient,
+    VertexTransportError,
+    build_vertex_generate_content_url,
+    resolve_vertex_location,
+)
 
 
 def dispatch_slot_cmsgw_relay(agent: Any, request: TurnRequest, target: Any) -> TurnReply:
@@ -15,11 +20,12 @@ def dispatch_slot_cmsgw_relay(agent: Any, request: TurnRequest, target: Any) -> 
     base_url = str(getattr(target, "base_url", "") or "").strip()
     if not base_url:
         raise AgentError("QUOTA_BYOK_REQUIRED", "cmsgw_relay slot base_url missing", adapter=agent.name)
-    loc = str(getattr(target, "gcp_location", "") or agent.location or "global").strip()
     policy = agent._resolve_turn_policy(request)
     policy_model = str(getattr(policy, "llm_model", "") or "").strip() if policy is not None else ""
     slot_model = str(getattr(target, "default_model", "") or "").strip()
     eff_model = policy_model or slot_model or agent.model
+    configured_loc = str(getattr(target, "gcp_location", "") or agent.location or "global").strip()
+    loc = resolve_vertex_location(eff_model, configured_loc, default_location="global")
     proj = str(getattr(target, "gcp_project", "") or "").strip()
 
     def _fallback_http_post():
@@ -77,11 +83,12 @@ def dispatch_slot_gcp_vertex(agent: Any, request: TurnRequest, target: Any) -> T
     project = str(getattr(target, "gcp_project", "") or sa.get("project_id") or "").strip()
     if not project:
         raise AgentError("invalid_config", "gcp_vertex slot project missing", adapter=agent.name)
-    loc = str(getattr(target, "gcp_location", "") or agent.location or "us-central1").strip()
     policy = agent._resolve_turn_policy(request)
     policy_model = str(getattr(policy, "llm_model", "") or "").strip() if policy is not None else ""
     slot_model = str(getattr(target, "default_model", "") or "").strip()
     eff_model = policy_model or slot_model or agent.model
+    configured_loc = str(getattr(target, "gcp_location", "") or agent.location or "us-central1").strip()
+    url, loc = build_vertex_generate_content_url(project, eff_model, configured_loc, default_location="us-central1")
 
     try:
         tok, _exp = mint_gcp_sa_access_token(
@@ -91,13 +98,6 @@ def dispatch_slot_gcp_vertex(agent: Any, request: TurnRequest, target: Any) -> T
         )
     except VertexTransportError as exc:
         raise AgentError(exc.code, str(exc), adapter=agent.name) from exc
-
-    host = "aiplatform.googleapis.com" if loc == "global" else f"{loc}-aiplatform.googleapis.com"
-    url = (
-        f"https://{host}/v1beta1/projects/{urllib.parse.quote(project, safe='')}"
-        f"/locations/{urllib.parse.quote(loc, safe='')}/publishers/google/models/"
-        f"{urllib.parse.quote(eff_model, safe='')}:generateContent"
-    )
 
     def _call(payload: dict[str, Any]) -> dict[str, Any]:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")

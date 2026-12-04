@@ -256,6 +256,51 @@ def _validate_model(model: str, *, strict_model_check: bool = True) -> str:
     return m
 
 
+def is_gemini3_model(model: str) -> bool:
+    """Return True when `model` targets Gemini 3 (which requires Vertex `location='global'`)."""
+    clean = (model or "").strip().lower()
+    if "/" in clean:
+        clean = clean.rsplit("/", 1)[-1]
+    return clean.startswith("gemini-3")
+
+
+def resolve_vertex_location(
+    model: str,
+    configured_location: str = "",
+    *,
+    default_location: str = "us-central1",
+) -> str:
+    """Resolve effective Vertex location for `model` vs configured/slot region.
+
+    Gemini 3 models (`gemini-3*`, e.g. `gemini-3-flash-preview`, `gemini-3.1-pro-preview`)
+    only exist on Vertex AI `location='global'` and return HTTP 404 on regional endpoints
+    such as `us-central1`, even when sharing a Vault slot whose stored `gcp_location` is
+    `us-central1` for Gemini 2.5 TTS. Regional models keep `configured_location`.
+    """
+    if is_gemini3_model(model):
+        return "global"
+    return (configured_location or "").strip() or (default_location or "us-central1").strip()
+
+
+def build_vertex_generate_content_url(
+    project: str,
+    model: str,
+    configured_location: str = "",
+    *,
+    default_location: str = "us-central1",
+) -> tuple[str, str]:
+    """Build direct Vertex AI `:generateContent` URL and return `(url, resolved_location)`."""
+    eff_model = (model or "").strip()
+    loc = resolve_vertex_location(eff_model, configured_location, default_location=default_location)
+    host = "aiplatform.googleapis.com" if loc == "global" else f"{loc}-aiplatform.googleapis.com"
+    url = (
+        f"https://{host}/v1beta1/projects/{urllib.parse.quote((project or '').strip(), safe='')}"
+        f"/locations/{urllib.parse.quote(loc, safe='')}/publishers/google/models/"
+        f"{urllib.parse.quote(eff_model, safe='')}:generateContent"
+    )
+    return url, loc
+
+
 def _b64url(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
 
@@ -379,11 +424,12 @@ class VertexGenerateContentClient:
         location: str | None = None,
         model: str | None = None,
     ) -> str:
-        eff_loc = _validate_location(location if location is not None else self.location)
         eff_model = _validate_model(
             model if model is not None else self.model,
             strict_model_check=self.strict_model_check,
         )
+        raw_loc = _validate_location(location if location is not None else self.location)
+        eff_loc = _validate_location(resolve_vertex_location(eff_model, raw_loc, default_location=self.location))
         try:
             url = self.endpoint_template.format(
                 base_url=self.base_url,
@@ -495,11 +541,12 @@ class VertexGenerateContentClient:
                 mode=self.mode,
             )
 
-        eff_loc = _validate_location(location if location is not None else self.location)
         eff_model = _validate_model(
             model if model is not None else self.model,
             strict_model_check=self.strict_model_check,
         )
+        raw_loc = _validate_location(location if location is not None else self.location)
+        eff_loc = _validate_location(resolve_vertex_location(eff_model, raw_loc, default_location=self.location))
         eff_timeout = self.timeout_s if timeout_s is None else float(timeout_s)
         if eff_timeout <= 0:
             raise VertexTransportError(
@@ -666,5 +713,8 @@ __all__ = [
     "VertexGenerateContentClient",
     "VertexTransportError",
     "build_ed25519_signing_string",
+    "build_vertex_generate_content_url",
+    "is_gemini3_model",
+    "resolve_vertex_location",
     "sign_ext_ed25519_headers",
 ]

@@ -25,6 +25,9 @@ from baoserver.providers.vertex_transport import (
     VertexGenerateContentClient,
     VertexTransportError,
     build_ed25519_signing_string,
+    build_vertex_generate_content_url,
+    is_gemini3_model,
+    resolve_vertex_location,
 )
 
 
@@ -321,9 +324,15 @@ class VertexTransportTest(unittest.TestCase):
             c_ok.generate_content({"contents": []}, location="us-central1", model="gemini-3.1-pro-preview")
             self.assertEqual(calls[0][2]["Authorization"], f"Bearer {tok_val}")
             sent = json.loads(calls[0][1].decode("utf-8"))
-            self.assertEqual(sent["location"], "us-central1")
+            self.assertEqual(sent["location"], "global")
             self.assertEqual(sent["model"], "gemini-3.1-pro-preview")
             self.assertEqual(sent["body"], {"contents": []})
+
+            # Non-Gemini-3 models (e.g. Gemini 2.5 TTS) keep configured regional location
+            c_ok.generate_content({"contents": []}, location="us-central1", model="gemini-2.5-flash-preview-tts")
+            sent_tts = json.loads(calls[1][1].decode("utf-8"))
+            self.assertEqual(sent_tts["location"], "us-central1")
+            self.assertEqual(sent_tts["model"], "gemini-2.5-flash-preview-tts")
 
             def fake_post_reflect(url, body, headers, timeout_s, max_bytes):
                 del url, body, headers, timeout_s, max_bytes
@@ -432,6 +441,28 @@ class VertexTransportTest(unittest.TestCase):
                 with self.assertRaises(VertexTransportError) as ctx_to:
                     client.generate_content({"contents": []})
                 self.assertEqual(ctx_to.exception.code, "timeout")
+
+    def test_gemini3_resolves_global_while_regional_models_keep_location(self):
+        self.assertTrue(is_gemini3_model("gemini-3-flash-preview"))
+        self.assertTrue(is_gemini3_model("gemini-3.1-pro-preview"))
+        self.assertFalse(is_gemini3_model("gemini-2.5-flash-preview-tts"))
+
+        self.assertEqual(resolve_vertex_location("gemini-3-flash-preview", "us-central1"), "global")
+        self.assertEqual(resolve_vertex_location("gemini-3.1-pro-preview", "us-central1"), "global")
+        self.assertEqual(resolve_vertex_location("gemini-2.5-flash-preview-tts", "us-central1"), "us-central1")
+
+        url_g3, loc_g3 = build_vertex_generate_content_url("proj-1", "gemini-3-flash-preview", "us-central1")
+        self.assertEqual(loc_g3, "global")
+        self.assertEqual(
+            url_g3,
+            "https://aiplatform.googleapis.com/v1beta1/projects/proj-1/locations/global/publishers/google/models/gemini-3-flash-preview:generateContent",
+        )
+        url_tts, loc_tts = build_vertex_generate_content_url("proj-1", "gemini-2.5-flash-preview-tts", "us-central1")
+        self.assertEqual(loc_tts, "us-central1")
+        self.assertEqual(
+            url_tts,
+            "https://us-central1-aiplatform.googleapis.com/v1beta1/projects/proj-1/locations/us-central1/publishers/google/models/gemini-2.5-flash-preview-tts:generateContent",
+        )
 
 
 if __name__ == "__main__":

@@ -86,6 +86,7 @@ from baoserver.providers.vertex_transport import (
     PINNED_GCP_PROJECT,
     VertexGenerateContentClient,
     VertexTransportError,
+    resolve_vertex_location,
 )
 
 
@@ -295,7 +296,7 @@ class LlmDirectAgent(BaseAgent):
                 ed25519_key_file=self.cmsgw_ed25519_key_file,
                 token_file=self.cmsgw_token_file,
                 project=self.project,
-                location=self.location,
+                location=resolve_vertex_location(self.model, self.location, default_location="global"),
                 model=self.model,
                 timeout_s=self.timeout_s,
                 max_response_bytes=self.cmsgw_max_response_bytes,
@@ -444,11 +445,13 @@ class LlmDirectAgent(BaseAgent):
             ):
                 eff_model = cand_model
 
+        eff_loc = resolve_vertex_location(eff_model, self.location, default_location="global")
+
         def _call_vertex(payload: dict[str, Any]) -> dict[str, Any]:
             try:
                 return client.generate_content(
                     payload,
-                    location=self.location,
+                    location=eff_loc,
                     model=eff_model,
                     timeout_s=self.timeout_s,
                 )

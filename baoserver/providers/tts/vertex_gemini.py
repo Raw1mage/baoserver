@@ -36,6 +36,8 @@ from baoserver.providers.vertex_transport import (
     PINNED_GCP_PROJECT,
     VertexGenerateContentClient,
     VertexTransportError,
+    build_vertex_generate_content_url,
+    resolve_vertex_location,
 )
 
 DEFAULT_VERTEX_PROJECT = PINNED_GCP_PROJECT
@@ -452,17 +454,16 @@ class VertexGeminiTtsProvider(BaseTtsProvider):
             return False, str(e)
 
     def endpoint_url(self) -> str:
+        eff_loc = resolve_vertex_location(self.model, self.location, default_location=DEFAULT_VERTEX_LOCATION)
         if self.transport == "cmsgw_relay":
-            return self._get_vertex_client().endpoint_url(location=self.location, model=self.model)
-        # Vertex URL convention: global uses aiplatform.googleapis.com; regional uses {location}-aiplatform.googleapis.com
-        if self.location == "global":
-            host = "aiplatform.googleapis.com"
-        else:
-            host = f"{self.location}-aiplatform.googleapis.com"
-        return (
-            f"https://{host}/v1beta1/projects/{self.project}"
-            f"/locations/{self.location}/publishers/google/models/{self.model}:generateContent"
+            return self._get_vertex_client().endpoint_url(location=eff_loc, model=self.model)
+        url, _ = build_vertex_generate_content_url(
+            self.project,
+            self.model,
+            eff_loc,
+            default_location=DEFAULT_VERTEX_LOCATION,
         )
+        return url
 
     def _load_service_account(self) -> dict[str, Any]:
         if self.gcp_sa_json:
@@ -641,10 +642,11 @@ class VertexGeminiTtsProvider(BaseTtsProvider):
                 ) from e
         elif self.transport == "cmsgw_relay":
             client = self._get_vertex_client()
+            eff_loc = resolve_vertex_location(self.model, self.location, default_location=DEFAULT_VERTEX_LOCATION)
             try:
                 payload = client.generate_content(
                     req_obj,
-                    location=self.location,
+                    location=eff_loc,
                     model=self.model,
                     timeout_s=self.timeout_s,
                 )

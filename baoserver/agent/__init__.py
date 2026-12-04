@@ -11,7 +11,12 @@ from baoserver.agent.tools.weather import CwaWeatherTool
 from baoserver.core.config import BaoConfig, DEFAULT_RULES_PATH
 from baoserver.core.media_queue import MediaQueueManager
 from baoserver.providers.media.ytlite import YtliteClient, YtliteError
-from baoserver.providers.vertex_transport import PINNED_GCP_PROJECT, VertexGenerateContentClient, VertexTransportError
+from baoserver.providers.vertex_transport import (
+    PINNED_GCP_PROJECT,
+    VertexGenerateContentClient,
+    VertexTransportError,
+    resolve_vertex_location,
+)
 
 AGENT_ADAPTERS: dict[str, type[BaseAgent]] = {
     "rules": RulesAgent,
@@ -47,6 +52,8 @@ def build_agent(
         return HttpAgent(cfg.agent.hook_url)
     if adapter == "llm_direct":
         api = (cfg.llm_direct.api or "vertex").strip().lower()
+        llm_model = cfg.llm_direct.model or "gemini-3-flash-preview"
+        llm_location = resolve_vertex_location(llm_model, cfg.llm_direct.location or "global", default_location="global")
         vertex_client = None
         if api == "vertex" and (cfg.cmsgw.base_url or "").strip():
             try:
@@ -59,8 +66,8 @@ def build_agent(
                     ed25519_key_file=cfg.cmsgw.ed25519_key_file,
                     token_file=cfg.cmsgw.token_file,
                     project=PINNED_GCP_PROJECT,
-                    location=cfg.llm_direct.location or "global",
-                    model=cfg.llm_direct.model or "gemini-3-flash-preview",
+                    location=llm_location,
+                    model=llm_model,
                     timeout_s=cfg.llm_direct.timeout_s or cfg.cmsgw.timeout_s,
                     max_response_bytes=cfg.cmsgw.max_response_bytes,
                 )
@@ -109,8 +116,8 @@ def build_agent(
             cmsgw_endpoint_template=cfg.cmsgw.endpoint_template,
             cmsgw_max_response_bytes=cfg.cmsgw.max_response_bytes,
             vertex_client=vertex_client,
-            location=cfg.llm_direct.location or "global",
-            model=cfg.llm_direct.model or "gemini-3-flash-preview",
+            location=llm_location,
+            model=llm_model,
             system_prompt=cfg.llm_direct.system_prompt,
             max_tool_rounds=cfg.llm_direct.max_tool_rounds,
             timeout_s=cfg.llm_direct.timeout_s,

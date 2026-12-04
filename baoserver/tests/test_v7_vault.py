@@ -7,13 +7,21 @@ import secrets
 import tempfile
 import unittest
 
+from unittest import mock
+
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from baoserver.agent.base import TurnRequest
+from baoserver.agent.llm_direct import LlmDirectAgent
+from baoserver.core.config import BaoConfig
+from baoserver.core.conversation import ConversationManager
+from baoserver.core.turns import TurnStore
+from baoserver.edge import nlu
 from baoserver.portal.auth import AuthService
 from baoserver.portal.crypto import ByokCrypto, CredentialStore
 from baoserver.portal.db import PortalDatabase, PortalValidationError
+from baoserver.portal.runtime import PortalRuntime
 from baoserver.providers.tts.vertex_gemini import VertexGeminiTtsProvider
 from baoserver.providers.vertex_transport import VertexGenerateContentClient
 
@@ -218,6 +226,181 @@ class V7MultiSlotVaultTest(unittest.TestCase):
         )
         ok_tts, err_tts = tts.probe()
         self.assertTrue(ok_tts, err_tts)
+
+    def test_shared_us_central1_slot_sends_global_for_gemini3_llm_and_us_central1_for_tts(self):
+        import base64
+
+        pem = _gen_ed25519_pem()
+        sa_json = _gen_rsa_sa_json("proj-shared-42")
+        pcm_b64 = base64.b64encode(b"\x01\x00" * 48).decode("ascii")
+
+        with tempfile.TemporaryDirectory() as td:
+            cfg = BaoConfig()
+            cfg.portal.enabled = True
+            cfg.portal.db_path = os.path.join(td, "portal.db")
+            cfg.portal.legacy_single_device = False
+            rt = PortalRuntime(cfg, master_key=secrets.token_bytes(32))
+            orig_nlu = (nlu.AGENT, nlu.TURN_STORE, nlu.CONVERSATION, nlu.HOOK, nlu.PORTAL, nlu.DEVICE_ID)
+            try:
+                owner = rt.auth.create_user("raw", "RawStrongPass!1", role="owner")
+                devid = "000000000000001"
+                rt.registry.bind_device(devid, user_id=owner.user_id)
+
+                # Single shared cmsgw_relay slot stored with gcp_location="us-central1" (like Host cmsgw Slot)
+                relay_slot = rt.credentials.create_slot(
+                    user_id=owner.user_id,
+                    provider_kind="cmsgw_relay",
+                    label="Host cmsgw Slot",
+                    base_url="https://cmsgw.example.internal",
+                    client_id="baoserver",
+                    auth_mode="ed25519",
+                    ed25519_private_key_pem=pem,
+                    account_mode="pinned",
+                    pinned_account_id="gemini-cli-subscription-raw-sob-com-tw--b0b",
+                    gcp_project="project-79748e66-c07c-48d1-b0b",
+                    gcp_location="us-central1",
+                    default_model="gemini-3-flash-preview",
+                )
+                rt.settings.update_settings(
+                    user_id=owner.user_id,
+                    devid=devid,
+                    updates={
+                        "llm_provider": "vertex",
+                        "llm_model": "gemini-3-flash-preview",
+                        "llm_slot_id": relay_slot.slot_id,
+                        "tts_provider": "slot",
+                        "tts_slot_id": relay_slot.slot_id,
+                    },
+                )
+
+                relay_llm_envelopes: list[dict] = []
+                relay_tts_envelopes: list[dict] = []
+
+                def fake_relay_llm_post(url, body, headers, timeout_s, max_bytes):
+                    del url, headers, timeout_s, max_bytes
+                    relay_llm_envelopes.append(json.loads(body.decode("utf-8")))
+                    resp = {"candidates": [{"content": {"role": "model", "parts": [{"text": "你好，今天天氣很好。"}]}}]}
+                    return 200, json.dumps(resp).encode("utf-8")
+
+                def fake_relay_tts_post(url, body, headers, timeout_s):
+                    del url, headers, timeout_s
+                    relay_tts_envelopes.append(json.loads(body.decode("utf-8")))
+                    resp = {
+                        "candidates": [
+                            {"content": {"parts": [{"inlineData": {"mimeType": "audio/L16;rate=24000;channels=1", "data": pcm_b64}}]}}
+                        ]
+                    }
+                    return 200, json.dumps(resp).encode("utf-8")
+
+                rt._tts_http_post = fake_relay_tts_post
+                agent = LlmDirectAgent(api="vertex", model="gemini-3-flash-preview", location="us-central1", weather_key_file="")
+                agent._vertex_http_post = fake_relay_llm_post
+                nlu.configure(agent=agent, turn_store=TurnStore(), conversation=ConversationManager(), device_id=devid, portal=rt)
+
+                # 1) cmsgw_relay LLM calls send location="global" for both gemini-3-flash-preview & gemini-3.1-pro-preview
+                _, m1 = nlu.dispatch_turn(sid="s-g3f", source="h2asr", text="你好", device_id=devid)
+                self.assertEqual(m1["turn_status"], "completed")
+                self.assertEqual(relay_llm_envelopes[-1]["model"], "gemini-3-flash-preview")
+                self.assertEqual(relay_llm_envelopes[-1]["location"], "global")
+
+                rt.settings.update_settings(user_id=owner.user_id, devid=devid, updates={"llm_model": "gemini-3.1-pro-preview"})
+                _, m2 = nlu.dispatch_turn(sid="s-g3p", source="h2asr", text="再說一次", device_id=devid)
+                self.assertEqual(m2["turn_status"], "completed")
+                self.assertEqual(relay_llm_envelopes[-1]["model"], "gemini-3.1-pro-preview")
+                self.assertEqual(relay_llm_envelopes[-1]["location"], "global")
+
+                # 2) Same shared cmsgw_relay slot sends location="us-central1" for gemini-2.5-flash-preview-tts
+                _, tts_target = rt.resolve_tts_execution(form={"deviceid": devid})
+                rt.synthesize_byok_gemini_tts("你好測試", {"_tts_target": tts_target})
+                self.assertEqual(relay_tts_envelopes[-1]["model"], "gemini-2.5-flash-preview-tts")
+                self.assertEqual(relay_tts_envelopes[-1]["location"], "us-central1")
+
+                # 3) Vault credential test matches live location resolution per model
+                t_llm = rt.test_byok_credential(user_id=owner.user_id, provider_id="cmsgw_relay", slot_id=relay_slot.slot_id, model="gemini-3-flash-preview")
+                self.assertTrue(t_llm["ok"])
+                self.assertEqual(t_llm["location"], "global")
+                t_tts = rt.test_byok_credential(user_id=owner.user_id, provider_id="cmsgw_relay", slot_id=relay_slot.slot_id, model="gemini-2.5-flash-preview-tts")
+                self.assertTrue(t_tts["ok"])
+                self.assertEqual(t_tts["location"], "us-central1")
+
+                # 4) Direct gcp_vertex slot with gcp_location="us-central1" also routes Gemini 3 -> global and TTS -> us-central1
+                vertex_slot = rt.credentials.create_slot(
+                    user_id=owner.user_id,
+                    provider_kind="gcp_vertex",
+                    label="Vertex Shared Slot",
+                    sa_json=sa_json,
+                    gcp_project="proj-shared-42",
+                    gcp_location="us-central1",
+                    default_model="gemini-3-flash-preview",
+                )
+                rt.settings.update_settings(
+                    user_id=owner.user_id,
+                    devid=devid,
+                    updates={"llm_model": "gemini-3-flash-preview", "llm_slot_id": vertex_slot.slot_id, "tts_slot_id": vertex_slot.slot_id},
+                )
+                sa_urls: list[str] = []
+
+                def fake_sa_llm_post(url, body, headers, timeout_s):
+                    del body, headers, timeout_s
+                    sa_urls.append(url)
+                    return 200, json.dumps({"candidates": [{"content": {"role": "model", "parts": [{"text": "Vertex SA OK"}]}}]}).encode("utf-8")
+
+                def fake_sa_tts_post(url, body, headers, timeout_s):
+                    del body, headers, timeout_s
+                    sa_urls.append(url)
+                    return 200, json.dumps({"candidates": [{"content": {"parts": [{"inlineData": {"mimeType": "audio/L16;rate=24000;channels=1", "data": pcm_b64}}]}}]}).encode("utf-8")
+
+                agent._gemini_http_post = fake_sa_llm_post
+                rt._tts_http_post = fake_sa_tts_post
+                with mock.patch("baoserver.agent.llm_slot_dispatch.mint_gcp_sa_access_token", return_value=("tok-llm", 9999999999.0)):
+                    _, m3 = nlu.dispatch_turn(sid="s-vtx-g3", source="h2asr", text="哈囉", device_id=devid)
+                self.assertEqual(m3["turn_status"], "completed")
+                self.assertEqual(
+                    sa_urls[-1],
+                    "https://aiplatform.googleapis.com/v1beta1/projects/proj-shared-42/locations/global/publishers/google/models/gemini-3-flash-preview:generateContent",
+                )
+                _, tts_vtx_target = rt.resolve_tts_execution(form={"deviceid": devid})
+                with mock.patch("baoserver.providers.tts.vertex_gemini.mint_gcp_sa_access_token", return_value=("tok-tts", 9999999999.0)):
+                    rt.synthesize_byok_gemini_tts("你好語音", {"_tts_target": tts_vtx_target})
+                self.assertEqual(
+                    sa_urls[-1],
+                    "https://us-central1-aiplatform.googleapis.com/v1beta1/projects/proj-shared-42/locations/us-central1/publishers/google/models/gemini-2.5-flash-preview-tts:generateContent",
+                )
+
+                # 5) Legacy non-slot LlmDirectAgent initialized with location="us-central1" + Gemini 3 also sends location="global"
+                direct_sent: list[dict] = []
+
+                def fake_direct_post(url, body, headers, timeout_s, max_bytes):
+                    del url, headers, timeout_s, max_bytes
+                    direct_sent.append(json.loads(body.decode("utf-8")))
+                    return 200, json.dumps({"candidates": [{"content": {"role": "model", "parts": [{"text": "Direct OK"}]}}]}).encode("utf-8")
+
+                direct_vc = VertexGenerateContentClient(
+                    mode="cmsgw_relay",
+                    base_url="https://cmsgw.example.internal",
+                    ed25519_key_file="",
+                    ed25519_private_key_pem=pem,
+                    location="us-central1",
+                    model="gemini-3-flash-preview",
+                    http_post=fake_direct_post,
+                )
+                direct_agent = LlmDirectAgent(api="vertex", model="gemini-3-flash-preview", location="us-central1", vertex_client=direct_vc, weather_key_file="")
+                direct_agent._handle_vertex(
+                    TurnRequest.from_dict(
+                        {
+                            "turn_id": "t-dir-g3",
+                            "device": {"id": devid},
+                            "session": {"id": "s-dir"},
+                            "transcript": {"text": "hi"},
+                            "context": {},
+                        }
+                    )
+                )
+                self.assertEqual(direct_sent[-1]["location"], "global")
+                self.assertEqual(direct_sent[-1]["model"], "gemini-3-flash-preview")
+            finally:
+                nlu.configure(agent=orig_nlu[0], turn_store=orig_nlu[1], conversation=orig_nlu[2], hook=orig_nlu[3], device_id=orig_nlu[5], portal=orig_nlu[4])
+                rt.close()
 
 
 if __name__ == "__main__":

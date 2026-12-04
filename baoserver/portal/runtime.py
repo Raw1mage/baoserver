@@ -54,6 +54,7 @@ from baoserver.portal.settings import (
 )
 from baoserver.portal.telemetry import DeviceTelemetry
 from baoserver.providers.tts import TtsProviderError, VertexGeminiTtsProvider, build_tts_provider
+from baoserver.providers.vertex_transport import resolve_vertex_location
 
 from baoserver.portal.vault_types import probe_byok_http_endpoint
 
@@ -376,11 +377,16 @@ class PortalRuntime:
         """Synthesize a single h2tts chunk through user vault TTS slot (AI Studio / cmsgw / Vertex SA)."""
         target = params.get("_tts_target")
         if target is not None and getattr(target, "mode", "") in ("slot_cmsgw_relay", "slot_gcp_vertex"):
+            tts_loc = resolve_vertex_location(
+                self.cfg.tts.model,
+                target.gcp_location or "us-central1",
+                default_location="us-central1",
+            )
             if target.mode == "slot_gcp_vertex":
                 prov = VertexGeminiTtsProvider(
                     transport="vertex_sa",
                     project=target.gcp_project or "vertex",
-                    location=target.gcp_location or "us-central1",
+                    location=tts_loc,
                     model=self.cfg.tts.model,
                     voice=self.cfg.tts.voice,
                     timeout_s=min(10.0, float(self.cfg.tts.timeout_s or 8.0)),
@@ -393,7 +399,7 @@ class PortalRuntime:
                 prov = VertexGeminiTtsProvider(
                     transport="cmsgw_relay",
                     project=target.gcp_project or "",
-                    location=target.gcp_location or "us-central1",
+                    location=tts_loc,
                     model=self.cfg.tts.model,
                     voice=self.cfg.tts.voice,
                     timeout_s=min(10.0, float(self.cfg.tts.timeout_s or 8.0)),
@@ -701,12 +707,18 @@ class PortalRuntime:
             eff_url = _validate_base_url(clean_pid, raw_url) if raw_url else cred.base_url
             eff_model = clean_model or cred.default_model
             if clean_pid in ("cmsgw_relay", "gcp_vertex"):
+                eff_loc = resolve_vertex_location(
+                    eff_model,
+                    raw_loc or cred.gcp_location,
+                    default_location="us-central1",
+                )
                 return {
                     "ok": True,
                     "provider_id": clean_pid,
                     "slot_id": cred.slot_id,
                     "endpoint": eff_url or "vertex-sa",
                     "model": eff_model,
+                    "location": eff_loc,
                     "latency_ms": 0,
                     "status_code": 200,
                     "message": f"憑證槽位 {cred.label}（{cred.provider_kind} / {cred.account_mode}）格式與解密驗證通過。",
@@ -722,12 +734,18 @@ class PortalRuntime:
                     if cred is not None:
                         eff_url = _validate_base_url(clean_pid, raw_url) if raw_url else cred.base_url
                         eff_model = clean_model or cred.default_model
+                        eff_loc = resolve_vertex_location(
+                            eff_model,
+                            raw_loc or cred.gcp_location,
+                            default_location="us-central1",
+                        )
                         return {
                             "ok": True,
                             "provider_id": clean_pid,
                             "slot_id": cred.slot_id,
                             "endpoint": eff_url or "vertex-sa",
                             "model": eff_model,
+                            "location": eff_loc,
                             "latency_ms": 0,
                             "status_code": 200,
                             "message": f"憑證槽位 {cred.label} 解密驗證通過。",
@@ -748,11 +766,17 @@ class PortalRuntime:
                     gcp_location=raw_loc,
                     sa_json=raw_sa,
                 )
+                eff_loc = resolve_vertex_location(
+                    built["default_model"],
+                    str(built["secret_payload"].get("gcp_location") or ""),
+                    default_location="us-central1",
+                )
                 return {
                     "ok": True,
                     "provider_id": clean_pid,
                     "endpoint": built["base_url"] or "vertex-sa",
                     "model": built["default_model"],
+                    "location": eff_loc,
                     "latency_ms": 0,
                     "status_code": 200,
                     "message": f"{clean_pid} 憑證與設定格式驗證通過。",
