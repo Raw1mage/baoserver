@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import re
 import secrets
 import threading
 import time
 from typing import Any, Callable, Sequence
 
 from baoserver.providers.media.ytlite import MediaTrack
+
+_YT_VIDEO_ID_RX = re.compile(r"^[A-Za-z0-9_-]{11}$")
 
 
 @dataclass
@@ -100,6 +103,22 @@ class MediaQueueManager:
             first = items[0]
             has_next = len(items) > 1
             return first.track, first.token, has_next
+
+    def issue_preview_token(self, video_id: str, *, ttl_s: float = 300.0) -> str:
+        """Issue an ephemeral stream token for a YouTube video without modifying any device queue."""
+        vid = str(video_id or "").strip()
+        if not _YT_VIDEO_ID_RX.fullmatch(vid):
+            raise ValueError(f"invalid video_id: {video_id!r}")
+        if float(ttl_s) <= 0:
+            raise ValueError(f"ttl_s must be > 0, got {ttl_s}")
+        now = self._clock()
+        expires_at = now + float(ttl_s)
+        with self._lock:
+            self._evict_locked(now)
+            tok = self._new_token_locked()
+            self._tokens[tok] = _TokenEntry(video_id=vid, expires_at=expires_at)
+            self._evict_locked(now)
+            return tok
 
     def has_active_queue(self, device_id: str) -> bool:
         dev = (device_id or "").strip()

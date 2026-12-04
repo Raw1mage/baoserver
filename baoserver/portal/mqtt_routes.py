@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import secrets
 from typing import Any, Callable, Mapping
 import urllib.parse
 
@@ -14,8 +15,10 @@ from baoserver.edge.mqtt_broker import (
     build_inverse_control_push,
     check_tls_san,
 )
+from baoserver.portal.box_controls import parse_youtube_alarm_video_id
 from baoserver.portal.db import PortalError, PortalValidationError, utc_now_iso
 from baoserver.portal.sessions import SessionContext
+from baoserver.providers.media.ytlite import YtliteError
 
 _MQTT_STATUS_RX = re.compile(r"^/api/portal/devices/([^/]+)/mqtt/status$")
 _MQTT_CONTROL_RX = re.compile(r"^/api/portal/devices/([^/]+)/mqtt/control$")
@@ -195,6 +198,95 @@ def try_push_alarm(
         return {"pushed": True, "packet_count": len(seq), **res}
     except MqttBrokerError as exc:
         return {"pushed": False, "reason": exc.code, "message": _localize_mqtt_push_error(exc.code, exc.message)}
+
+
+def trigger_alarm_ringtone_preview(
+    runtime: Any,
+    *,
+    user_id: str,
+    devid: str,
+    ringtone_source: str,
+    ringtone_title: str = "",
+) -> dict[str, Any]:
+    """Pre-flight probe YouTube audio stream, issue non-destructive preview token, and push speaker trigger."""
+    runtime.db.assert_device_owner(devid, user_id)
+    vid = parse_youtube_alarm_video_id(ringtone_source)
+
+    broker = getattr(runtime, "mqtt_broker", None)
+    if not _is_broker_push_ready(broker, devid):
+        unsub_hint = "not subscribed" if (broker is not None and broker.is_device_online(devid)) else "offline"
+        raise PortalError(
+            "MQTT_DEVICE_OFFLINE",
+            _localize_mqtt_push_error("MQTT_DEVICE_OFFLINE", unsub_hint),
+            http_status=409,
+        )
+
+    yt_client = getattr(runtime, "ytlite_client", None)
+    media_queue = getattr(runtime, "media_queue", None)
+    if (
+        yt_client is None
+        or not getattr(yt_client, "enabled", True)
+        or not hasattr(yt_client, "open_audio_stream")
+        or media_queue is None
+    ):
+        raise PortalError(
+            "YTLITE_UNAVAILABLE",
+            "目前未啟用 YouTube 音訊預聽服務，無法測試播放。",
+            http_status=503,
+        )
+
+    try:
+        stream = yt_client.open_audio_stream(vid, method="GET", range_header="bytes=0-1023")
+    except YtliteError as exc:
+        http_st = exc.http_status if isinstance(getattr(exc, "http_status", None), int) and 400 <= exc.http_status < 600 else 502
+        raise PortalError(
+            "YT_PREVIEW_PROBE_FAILED",
+            f"無法取得該 YouTube 音訊串流（{exc.message}）",
+            http_status=http_st,
+        ) from exc
+    except Exception as exc:
+        raise PortalError(
+            "YT_PREVIEW_PROBE_FAILED",
+            f"無法取得該 YouTube 音訊串流（{exc}）",
+            http_status=502,
+        ) from exc
+
+    try:
+        status_code = int(getattr(stream, "status", 0) or 0)
+        if status_code not in (200, 206):
+            raise PortalError(
+                "YT_PREVIEW_PROBE_FAILED",
+                f"無法取得該 YouTube 音訊串流（HTTP {status_code or 'unknown'}）",
+                http_status=502,
+            )
+    finally:
+        close_fn = getattr(stream, "close", None)
+        if callable(close_fn):
+            try:
+                close_fn()
+            except Exception:
+                pass
+
+    token = media_queue.issue_preview_token(vid, ttl_s=300.0)
+    audio_url = f"{_resolve_alarm_public_base(runtime)}/ainirobot/yt/{token}.m4a"
+    nonce = secrets.token_urlsafe(12)
+    sentinel = f"{h2tts.YT_PREVIEW_SENTINEL_PREFIX}{nonce}"
+    h2tts.register_pending_yt_preview(
+        sentinel,
+        audio_url,
+        title=str(ringtone_title or vid).strip(),
+        ttl_s=30.0,
+    )
+    dom, intent, data = build_inverse_control_push("tts_broadcast", text=sentinel)
+    try:
+        push_res = broker.publish_push_protocol(devid, domain=dom, intent=intent, data=data)
+    except MqttBrokerError as exc:
+        raise PortalError(exc.code, exc.message, http_status=exc.http_status) from exc
+    return {
+        "video_id": vid,
+        "audio_url": audio_url,
+        "mqtt_push": {"pushed": True, **push_res},
+    }
 
 
 def try_push_dnd(

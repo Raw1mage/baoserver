@@ -553,6 +553,46 @@ def text2audio(req):
 
 _PENDING_TTS_BROADCASTS: deque[tuple[str, float]] = deque(maxlen=64)
 _PENDING_TTS_LOCK = threading.Lock()
+YT_PREVIEW_SENTINEL_PREFIX = "__bao_yt_preview__:"
+_PENDING_YT_PREVIEWS: deque[tuple[str, str, str, float]] = deque(maxlen=64)
+_PENDING_PREVIEW_LOCK = threading.Lock()
+
+
+def register_pending_yt_preview(
+    text_sentinel: str,
+    audio_url: str,
+    *,
+    title: str = "",
+    ttl_s: float = 30.0,
+) -> None:
+    """Register an ephemeral sentinel so action=13 /text-asr/v1 serves direct audio without TTS/LLM."""
+    clean_sentinel = (text_sentinel or "").strip()
+    clean_url = (audio_url or "").strip()
+    if not clean_sentinel.startswith(YT_PREVIEW_SENTINEL_PREFIX) or not clean_url:
+        return
+    exp = time.monotonic() + max(5.0, float(ttl_s))
+    with _PENDING_PREVIEW_LOCK:
+        _PENDING_YT_PREVIEWS.append((clean_sentinel, clean_url, str(title or "").strip(), exp))
+
+
+def _consume_pending_yt_preview(text: str) -> tuple[str, str] | None:
+    clean = (text or "").strip()
+    if not clean:
+        return None
+    now = time.monotonic()
+    with _PENDING_PREVIEW_LOCK:
+        kept: list[tuple[str, str, str, float]] = []
+        matched: tuple[str, str] | None = None
+        for item_sentinel, audio_url, title, exp in _PENDING_YT_PREVIEWS:
+            if exp <= now:
+                continue
+            if matched is None and item_sentinel == clean:
+                matched = (audio_url, title)
+                continue
+            kept.append((item_sentinel, audio_url, title, exp))
+        _PENDING_YT_PREVIEWS.clear()
+        _PENDING_YT_PREVIEWS.extend(kept)
+        return matched
 
 
 def register_pending_tts_broadcast(text: str, *, ttl_s: float = 60.0) -> None:
@@ -592,9 +632,26 @@ def text_asr(req):
     except Exception:
         body = {}
     sid, text = str(body.get("sid", "")), body.get("text") or ""
+    clean_text = str(text).strip()
     req.note.update(json_keys=sorted(body), text_len=len(text))
-    if _consume_pending_tts_broadcast(text):
-        reply = {"kind": "speak", "domain": "chat", "intent": "chat", "text": str(text).strip()}
+    preview_hit = _consume_pending_yt_preview(clean_text)
+    if preview_hit is not None:
+        audio_url, preview_title = preview_hit
+        reply = {
+            "kind": "play",
+            "audio_url": audio_url,
+            "text": "",
+            "domain": "music",
+            "intent": "play_audio",
+            "title": preview_title,
+            "has_next": False,
+        }
+        req.note["reply_kind"] = "yt_preview"
+    elif clean_text.startswith(YT_PREVIEW_SENTINEL_PREFIX):
+        reply = {"kind": "none", "domain": "music", "intent": "noop"}
+        req.note["reply_kind"] = "yt_preview_expired"
+    elif _consume_pending_tts_broadcast(text):
+        reply = {"kind": "speak", "domain": "chat", "intent": "chat", "text": clean_text}
         req.note["reply_kind"] = "tts_broadcast"
     else:
         reply = nlu.HOOK.handle(utterance(sid, "text_query", text))

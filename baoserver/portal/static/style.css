@@ -826,6 +826,9 @@ body {
 .alarm-cell-input:focus, .alarm-cell-select:focus { border-color: var(--primary); background: #fff; }
 .alarm-cell-input:disabled { color: var(--muted); background: #f6f8fa; cursor: not-allowed; opacity: 0.78; }
 .alarm-cell-check { width: 16px; height: 16px; cursor: pointer; accent-color: var(--primary); }
+.alarm-yt-cell-wrap { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.alarm-yt-cell-wrap .alarm-cell-yt { flex: 1 1 auto; min-width: 110px; }
+.alarm-yt-preview-btn, .alarm-yt-stop-btn { padding: 3px 7px; font-size: 0.78rem; white-space: nowrap; flex: 0 0 auto; }
 .alarm-yt-sub { font-size: 0.75rem; color: var(--muted); padding: 1px 5px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 240px; }
 .alarm-cell-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
 .alarm-cell-status { font-size: 0.75rem; color: var(--muted); white-space: nowrap; }

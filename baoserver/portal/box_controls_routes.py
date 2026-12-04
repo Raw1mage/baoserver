@@ -5,10 +5,11 @@ import re
 from typing import Any, Callable, Mapping
 import urllib.parse
 
-from baoserver.portal.mqtt_routes import try_push_alarm
+from baoserver.portal.mqtt_routes import trigger_alarm_ringtone_preview, try_push_alarm
 from baoserver.portal.sessions import SessionContext
 
 _ALARMS_RX = re.compile(r"^/api/portal/devices/([^/]+)/alarms$")
+_ALARM_PREVIEW_RX = re.compile(r"^/api/portal/devices/([^/]+)/alarms/preview-ringtone$")
 _ALARM_ITEM_RX = re.compile(r"^/api/portal/devices/([^/]+)/alarms/([^/]+)$")
 _TIMERS_RX = re.compile(r"^/api/portal/devices/([^/]+)/timers$")
 _TIMER_ITEM_RX = re.compile(r"^/api/portal/devices/([^/]+)/timers/([^/]+)$")
@@ -53,6 +54,22 @@ def handle_box_controls_api(
                 else {"pushed": False, "reason": "disabled"}
             )
             return json_resp_fn(201, {"ok": True, "devid": devid, "alarm": item, "mqtt_push": push_res})
+
+    m_al_prev = _ALARM_PREVIEW_RX.match(path)
+    if m_al_prev and method == "POST":
+        devid = urllib.parse.unquote(m_al_prev.group(1))
+        payload = parse_json_fn(body, headers, required=True)
+        raw_src = payload.get("ringtone_source")
+        if raw_src is None or str(raw_src).strip() == "":
+            raw_src = payload.get("input", "")
+        preview_res = trigger_alarm_ringtone_preview(
+            router.runtime,
+            user_id=ctx.user_id,
+            devid=devid,
+            ringtone_source=str(raw_src or ""),
+            ringtone_title=str(payload.get("ringtone_title") or ""),
+        )
+        return json_resp_fn(200, {"ok": True, "devid": devid, **preview_res})
 
     m_al_it = _ALARM_ITEM_RX.match(path)
     if m_al_it:

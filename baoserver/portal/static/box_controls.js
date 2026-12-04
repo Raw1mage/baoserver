@@ -213,6 +213,85 @@
       return sel;
     }
 
+    function formatPreviewError(err, fallback) {
+      const msg = String((err && err.message) || "");
+      const code = String((err && err.code) || "");
+      if (code === "YT_PREVIEW_PROBE_FAILED" || code === "YTLITE_UNAVAILABLE" || (err && err.status === 502 && msg)) {
+        return msg || fallback;
+      }
+      return mapMqttErr(err, fallback);
+    }
+
+    function buildYtCellGroup(ytInp, getTitleFn, onState) {
+      const rowWrap = el("div", "alarm-yt-cell-wrap");
+      const previewBtn = el("button", "btn btn-sm alarm-yt-preview-btn", "▶ 預聽");
+      previewBtn.type = "button";
+      previewBtn.title = "傳送到小豹音箱試聽此 YouTube 音訊";
+      const stopBtn = el("button", "btn btn-sm alarm-yt-stop-btn", "⏹");
+      stopBtn.type = "button";
+      stopBtn.title = "停止預聽";
+      rowWrap.appendChild(ytInp);
+      rowWrap.appendChild(previewBtn);
+      rowWrap.appendChild(stopBtn);
+
+      function syncBtns(isYt) {
+        previewBtn.disabled = !isYt;
+        stopBtn.disabled = !isYt;
+        setElVisible(previewBtn, isYt);
+        setElVisible(stopBtn, isYt);
+      }
+
+      previewBtn.addEventListener("click", async () => {
+        if (!currentDevid) return;
+        const src = String(ytInp.value || "").trim();
+        if (!src) {
+          if (onState) onState("pending", "待貼連結");
+          setBanner(statusEl, "請先貼上 YouTube 連結或 11 碼影片 ID 再預聽。", true);
+          if (typeof ytInp.focus === "function") ytInp.focus();
+          return;
+        }
+        await runBusy(previewBtn, "送出中…", async () => {
+          try {
+            if (onState) onState("saving", "送出中…");
+            const res = await apiJson(
+              `/api/portal/devices/${encodeURIComponent(currentDevid)}/alarms/preview-ringtone`,
+              {
+                method: "POST",
+                body: JSON.stringify({
+                  ringtone_source: src,
+                  ringtone_title: typeof getTitleFn === "function" ? getTitleFn() : "",
+                }),
+              }
+            );
+            if (onState) onState("saved", "已送預聽");
+            setBanner(statusEl, `已傳送預聽至小豹（${(res && res.video_id) || src}）`);
+          } catch (err) {
+            if (onState) onState("err", "⚠ 失敗");
+            setBanner(statusEl, formatPreviewError(err, "無法傳送 YouTube 預聽至小豹"), true);
+          }
+        });
+      });
+
+      stopBtn.addEventListener("click", async () => {
+        if (!currentDevid) return;
+        await runBusy(stopBtn, "…", async () => {
+          try {
+            await apiJson(`/api/portal/devices/${encodeURIComponent(currentDevid)}/mqtt/control`, {
+              method: "POST",
+              body: JSON.stringify({ command: "pause" }),
+            });
+            if (onState) onState("saved", "已停播");
+            setBanner(statusEl, "已送出停止預聽指令至小豹。");
+          } catch (err) {
+            if (onState) onState("err", "⚠ 失敗");
+            setBanner(statusEl, mapMqttErr(err, "停止預聽失敗"), true);
+          }
+        });
+      });
+
+      return { rowWrap, previewBtn, stopBtn, syncBtns };
+    }
+
     function buildAlarmSheetRow(al) {
       const tr = el("tr", "alarm-row");
       tr.setAttribute("data-alarm-id", String(al.alarm_id || ""));
@@ -256,7 +335,15 @@
       const ytInp = mkSheetInput("alarm-cell-input alarm-cell-yt", "YouTube 連結", "", 0, "", "");
       const ytSub = el("div", "alarm-yt-sub hidden");
       ytSub.hidden = true;
-      tdYt.appendChild(ytInp);
+      function setRowState(kind, labelText) {
+        tr.classList.remove("is-err", "is-pending");
+        if (kind === "err") tr.classList.add("is-err");
+        else if (kind === "pending") tr.classList.add("is-pending");
+        cellStatus.className = "alarm-cell-status" + (kind ? ` is-${kind}` : "");
+        cellStatus.textContent = labelText;
+      }
+      const ytGroup = buildYtCellGroup(ytInp, () => saved.ringtone_title, setRowState);
+      tdYt.appendChild(ytGroup.rowWrap);
       tdYt.appendChild(ytSub);
 
       const tdAct = el("td", "col-act");
@@ -285,7 +372,9 @@
       }
 
       function applyRingtoneUi(rtype, sourceVal, titleVal) {
-        if (rtype === "youtube") {
+        const isYt = rtype === "youtube";
+        ytGroup.syncBtns(isYt);
+        if (isYt) {
           ytInp.disabled = false;
           ytInp.placeholder = "貼上連結或 11 碼 ID";
           ytInp.value = sourceVal || "";
@@ -296,14 +385,6 @@
           ytInp.value = "";
           syncYtSub("", false);
         }
-      }
-
-      function setRowState(kind, labelText) {
-        tr.classList.remove("is-err", "is-pending");
-        if (kind === "err") tr.classList.add("is-err");
-        else if (kind === "pending") tr.classList.add("is-pending");
-        cellStatus.className = "alarm-cell-status" + (kind ? ` is-${kind}` : "");
-        cellStatus.textContent = labelText;
       }
 
       applyRingtoneUi(saved.ringtone_type, saved.ringtone_source, saved.ringtone_title);
@@ -442,6 +523,7 @@
             applyRingtoneUi(saved.ringtone_type, saved.ringtone_source, saved.ringtone_title);
           });
         }
+        ytGroup.syncBtns(true);
         ytInp.disabled = false;
         ytInp.placeholder = "貼上連結或 11 碼 ID";
         if (!String(ytInp.value || "").trim()) {
@@ -557,7 +639,8 @@
       const tdAddYt = el("td", "col-yt");
       const ytUrlInp = mkSheetInput("alarm-cell-input alarm-cell-yt", "新增 YouTube 連結", "原廠預設", 0, "alarm-yt-url", "alarm-create-form");
       ytUrlInp.disabled = true;
-      tdAddYt.appendChild(ytUrlInp);
+      const addYtGroup = buildYtCellGroup(ytUrlInp, () => "", null);
+      tdAddYt.appendChild(addYtGroup.rowWrap);
 
       const tdAddAct = el("td", "col-act");
       const addActs = el("div", "alarm-cell-actions");
@@ -580,6 +663,7 @@
 
       function syncAddRingtone(focusUrl) {
         const isYt = ringtoneSel.value === "youtube";
+        addYtGroup.syncBtns(isYt);
         ytUrlInp.disabled = !isYt;
         ytUrlInp.required = isYt;
         ytUrlInp.placeholder = isYt ? "貼上連結或 11 碼 ID" : "原廠預設";
@@ -641,21 +725,10 @@
       timersPanel.replaceChildren();
       timersPanel.appendChild(el("h3", null, "倒數計時器"));
       const form = el("form", "actions section-gap-sm");
-      const secInp = document.createElement("input");
-      secInp.type = "number";
-      secInp.min = "1";
-      secInp.max = "86400";
-      secInp.value = "300";
-      secInp.required = true;
-      const lblInp = document.createElement("input");
-      lblInp.type = "text";
-      lblInp.placeholder = "計時用途（例如：泡麵 5 分鐘）";
-      lblInp.maxLength = 64;
-      const addBtn = el("button", "btn btn-sm btn-primary", "啟動計時（秒）");
-      addBtn.type = "submit";
-      form.appendChild(secInp);
-      form.appendChild(lblInp);
-      form.appendChild(addBtn);
+      const secInp = Object.assign(document.createElement("input"), { type: "number", min: "1", max: "86400", value: "300", required: true });
+      const lblInp = Object.assign(document.createElement("input"), { type: "text", placeholder: "計時用途（例如：泡麵 5 分鐘）", maxLength: 64 });
+      const addBtn = Object.assign(el("button", "btn btn-sm btn-primary", "啟動計時（秒）"), { type: "submit" });
+      for (const ch of [secInp, lblInp, addBtn]) form.appendChild(ch);
 
       const listDiv = el("div", "section-gap-sm");
       listDiv.id = "box-timers-list";
@@ -691,96 +764,62 @@
 
     function renderMqttStatus(mqtt) {
       const online = Boolean(mqtt && mqtt.online);
-      const subscribed =
-        mqtt && Object.prototype.hasOwnProperty.call(mqtt, "subscribed") ? Boolean(mqtt.subscribed) : online;
+      const subscribed = mqtt && Object.prototype.hasOwnProperty.call(mqtt, "subscribed") ? Boolean(mqtt.subscribed) : online;
       const pushReady = online && subscribed;
       setElVisible(mqttPanel, pushReady);
       setElVisible(mqttOfflineNotice, !pushReady);
       if (mqttOfflineNotice && !pushReady) {
         const spanEl = mqttOfflineNotice.querySelector ? mqttOfflineNotice.querySelector("span") : null;
-        const targetNotice = spanEl || mqttOfflineNotice;
-        targetNotice.textContent = online
+        (spanEl || mqttOfflineNotice).textContent = online
           ? "音箱已連線（MQTT :1883），但尚未完成遠端推播訂閱，請稍候幾秒後再點「重新檢查連線」。下方的「勿擾時段」仍可先編輯並儲存。"
           : "音箱目前尚未連上遠端遙控通道，待音箱上線後即可在這裡遙控音量、播放或請它說話。下方的「勿擾時段」仍可先編輯並儲存。";
       }
       if (mqttBadge) {
-        if (pushReady) {
-          mqttBadge.textContent = "線上 · MQTT :1883";
-          mqttBadge.className = "badge badge-ok";
-        } else if (online) {
-          mqttBadge.textContent = "線上 · 推播未訂閱";
-          mqttBadge.className = "badge badge-warn";
-        } else {
-          mqttBadge.textContent = "離線";
-          mqttBadge.className = "badge badge-off";
-        }
+        const [txt, cls] = pushReady ? ["線上 · MQTT :1883", "badge badge-ok"] : online ? ["線上 · 推播未訂閱", "badge badge-warn"] : ["離線", "badge badge-off"];
+        mqttBadge.textContent = txt;
+        mqttBadge.className = cls;
       }
       if (dndSyncHint) {
-        if (pushReady) {
-          dndSyncHint.textContent = "音箱目前在線，儲存後將立即透過 MQTT 推播勿擾時段。";
-        } else if (online) {
-          dndSyncHint.textContent = "音箱已連線但尚未完成推播訂閱，儲存後將寫入資料庫並於就緒後同步。";
-        } else {
-          dndSyncHint.textContent = "音箱目前 MQTT 離線，儲存後將先寫入資料庫並於連線後同步。";
-        }
+        dndSyncHint.textContent = pushReady
+          ? "音箱目前在線，儲存後將立即透過 MQTT 推播勿擾時段。"
+          : online ? "音箱已連線但尚未完成推播訂閱，儲存後將寫入資料庫並於就緒後同步。" : "音箱目前 MQTT 離線，儲存後將先寫入資料庫並於連線後同步。";
       }
       if (mqttMetaEl && mqtt) {
         const seen = mqtt.last_seen_at || "尚無紀錄";
-        const host = mqtt.endpoint_host || "";
         const sanTxt = mqtt.tls_san && mqtt.tls_san.ok ? "SAN 憑證相符" : "請確認 TLS SAN 與 DNS";
-        mqttMetaEl.textContent = `主題：${mqtt.sub_topic || "-"} · 主機：${host}（${sanTxt}）· 最近心跳：${seen}`;
+        mqttMetaEl.textContent = `主題：${mqtt.sub_topic || "-"} · 主機：${mqtt.endpoint_host || ""}（${sanTxt}）· 最近心跳：${seen}`;
       }
       return { online, subscribed, pushReady };
     }
 
     if (mqttRefreshBtn) {
-      mqttRefreshBtn.addEventListener("click", async () => {
-        await runBusy(mqttRefreshBtn, "檢查中…", async () => {
-          const devEl = document.getElementById("device-select");
-          const targetDevid = currentDevid || (devEl && devEl.value) || "";
-          if (!targetDevid) {
-            if (mqttStatusEl) {
-              setBanner(mqttStatusEl, "尚未選擇任何音箱，請先選擇要檢查的音箱。", true);
-            }
-            return;
+      mqttRefreshBtn.addEventListener("click", () => runBusy(mqttRefreshBtn, "檢查中…", async () => {
+        const devEl = document.getElementById("device-select");
+        const targetDevid = currentDevid || (devEl && devEl.value) || "";
+        if (!targetDevid) {
+          if (mqttStatusEl) setBanner(mqttStatusEl, "尚未選擇任何音箱，請先選擇要檢查的音箱。", true);
+          return;
+        }
+        currentDevid = targetDevid;
+        if (mqttStatusEl) setBanner(mqttStatusEl, "");
+        try {
+          const mRes = await apiJson(`/api/portal/devices/${encodeURIComponent(targetDevid)}/mqtt/status`);
+          const mqtt = (mRes && mRes.mqtt) || { online: false, subscribed: false };
+          const state = renderMqttStatus(mqtt);
+          if (mqttStatusEl) {
+            const seen = mqtt.last_seen_at ? ` · 最近心跳：${mqtt.last_seen_at}` : "";
+            const msg = state.pushReady
+              ? `遠端連線正常（MQTT :1883 已連線且推播已就緒${seen}），可使用下方遙控功能。`
+              : state.online
+                ? `音箱已連上 MQTT（:1883），但尚未完成推播訂閱（無法接收遠端指令${seen}）。請稍候幾秒後再點「重新檢查連線」。`
+                : `音箱目前 MQTT 離線（尚未連線至遠端推播服務${seen}），請確認音箱已開機並連網後再按「重新檢查連線」。`;
+            setBanner(mqttStatusEl, msg, !state.pushReady);
           }
-          currentDevid = targetDevid;
-          if (mqttStatusEl) setBanner(mqttStatusEl, "");
-          try {
-            const mRes = await apiJson(
-              `/api/portal/devices/${encodeURIComponent(targetDevid)}/mqtt/status`
-            );
-            const mqtt = (mRes && mRes.mqtt) || { online: false, subscribed: false };
-            const state = renderMqttStatus(mqtt);
-            if (mqttStatusEl) {
-              const seen = mqtt.last_seen_at ? ` · 最近心跳：${mqtt.last_seen_at}` : "";
-              if (state.pushReady) {
-                setBanner(
-                  mqttStatusEl,
-                  `遠端連線正常（MQTT :1883 已連線且推播已就緒${seen}），可使用下方遙控功能。`
-                );
-              } else if (state.online) {
-                setBanner(
-                  mqttStatusEl,
-                  `音箱已連上 MQTT（:1883），但尚未完成推播訂閱（無法接收遠端指令${seen}）。請稍候幾秒後再點「重新檢查連線」。`,
-                  true
-                );
-              } else {
-                setBanner(
-                  mqttStatusEl,
-                  `音箱目前 MQTT 離線（尚未連線至遠端推播服務${seen}），請確認音箱已開機並連網後再按「重新檢查連線」。`,
-                  true
-                );
-              }
-            }
-            await loadForDevice(targetDevid);
-          } catch (err) {
-            if (mqttStatusEl) {
-              setBanner(mqttStatusEl, mapMqttErr(err, "檢查遠端連線狀態失敗，請稍後再試。"), true);
-            }
-          }
-        });
-      });
+          await loadForDevice(targetDevid);
+        } catch (err) {
+          if (mqttStatusEl) setBanner(mqttStatusEl, mapMqttErr(err, "檢查遠端連線狀態失敗，請稍後再試。"), true);
+        }
+      }));
     }
 
     buildRemoteScaffold();
@@ -817,28 +856,19 @@
         if (tmList) {
           tmList.replaceChildren();
           const timers = tRes.timers || [];
-          if (!timers.length) {
-            tmList.appendChild(el("p", "muted", "目前無進行中或歷史計時器。"));
-          } else {
-            for (const tm of timers) {
-              const row = el("div", "cred-item");
-              row.appendChild(
-                el("span", null, `${tm.duration_sec}s · ${tm.status} · ${tm.label || "計時"} (${tm.fire_at})`)
-              );
-              if (tm.status === "armed") {
-                const canBtn = el("button", "btn btn-danger btn-sm", "取消");
-                canBtn.type = "button";
-                canBtn.addEventListener("click", async () => {
-                  await apiJson(
-                    `/api/portal/devices/${encodeURIComponent(currentDevid)}/timers/${encodeURIComponent(tm.timer_id)}`,
-                    { method: "DELETE" }
-                  );
-                  await loadForDevice(currentDevid);
-                });
-                row.appendChild(canBtn);
-              }
-              tmList.appendChild(row);
+          if (!timers.length) tmList.appendChild(el("p", "muted", "目前無進行中或歷史計時器。"));
+          for (const tm of timers) {
+            const row = el("div", "cred-item");
+            row.appendChild(el("span", null, `${tm.duration_sec}s · ${tm.status} · ${tm.label || "計時"} (${tm.fire_at})`));
+            if (tm.status === "armed") {
+              const canBtn = Object.assign(el("button", "btn btn-danger btn-sm", "取消"), { type: "button" });
+              canBtn.addEventListener("click", async () => {
+                await apiJson(`/api/portal/devices/${encodeURIComponent(currentDevid)}/timers/${encodeURIComponent(tm.timer_id)}`, { method: "DELETE" });
+                await loadForDevice(currentDevid);
+              });
+              row.appendChild(canBtn);
             }
+            tmList.appendChild(row);
           }
         }
       } catch (err) {
