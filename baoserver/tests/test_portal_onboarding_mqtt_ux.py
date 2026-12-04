@@ -52,19 +52,19 @@ class PortalOnboardingPairAndMqttUxTest(unittest.TestCase):
                     html.index("</details>"),
                 )
 
-                # 2) Cache-buster v=13 across HTML and app.js + discrete alarm time picker assets
-                self.assertIn("style.css?v=13", html)
-                self.assertIn("app.js?v=13", html)
-                self.assertNotIn("?v=10", html)
+                # 2) Cache-buster v=14 across HTML and app.js + Excel inline alarm sheet assets
+                self.assertIn("style.css?v=14", html)
+                self.assertIn("app.js?v=14", html)
                 self.assertNotIn("?v=11", html)
                 self.assertNotIn("?v=12", html)
+                self.assertNotIn("?v=13", html)
                 r_app = router.handle("GET", "/portal/static/app.js")
                 self.assertEqual(r_app.status, 200)
                 app_txt = r_app.body.decode("utf-8")
-                self.assertNotIn("?v=10", app_txt)
                 self.assertNotIn("?v=11", app_txt)
                 self.assertNotIn("?v=12", app_txt)
-                for mod in ("portal_common.js?v=13", "dashboard.js?v=13", "box_controls.js?v=13", "credentials.js?v=13", "settings_dirty.js?v=13", "media_prefs.js?v=13"):
+                self.assertNotIn("?v=13", app_txt)
+                for mod in ("portal_common.js?v=14", "dashboard.js?v=14", "box_controls.js?v=14", "credentials.js?v=14", "settings_dirty.js?v=14", "media_prefs.js?v=14"):
                     self.assertIn(mod, app_txt)
                 r_set = router.handle("GET", "/portal/settings", {"Cookie": f"bao_sid={tok}"})
                 self.assertEqual(r_set.status, 200)
@@ -76,13 +76,16 @@ class PortalOnboardingPairAndMqttUxTest(unittest.TestCase):
                 self.assertEqual(r_box.status, 200)
                 box_txt = r_box.body.decode("utf-8")
                 self.assertNotIn('.type = "time"', box_txt)
+                self.assertNotIn("enterEditAlarm", box_txt)
+                self.assertNotIn("alarm-edit-cancel-btn", box_txt)
+                self.assertNotIn("alarm-yt-title", box_txt)
+                self.assertIn("alarm-sheet", box_txt)
                 self.assertIn("alarm-hour", box_txt)
-                self.assertIn("alarm-minute", box_txt)
-                self.assertIn("alarm-quick-midnight", box_txt)
+                self.assertIn("alarm-min", box_txt)
                 r_css = router.handle("GET", "/portal/static/style.css")
                 self.assertEqual(r_css.status, 200)
                 css_txt = r_css.body.decode("utf-8")
-                for cls_rule in (".alarm-create-form", ".alarm-time-picker", ".alarm-unit-select", ".alarm-step-btn"):
+                for cls_rule in (".alarm-create-form", ".alarm-sheet-wrap", ".alarm-sheet", ".alarm-cell-input", ".alarm-cell-select", ".alarm-add-row"):
                     self.assertIn(cls_rule, css_txt)
             finally:
                 rt.close()
@@ -215,6 +218,8 @@ class MockEl {
   replaceChildren(...ns) { this.children = []; this._text = ''; ns.forEach((n) => this.appendChild(n)); }
   addEventListener(t, fn) { (this._listeners[t] ||= []).push(fn); }
   focus() { this.focused = true; if (globalThis.document) globalThis.document.activeElement = this; }
+  blur() { if (globalThis.document && globalThis.document.activeElement === this) globalThis.document.activeElement = null; }
+  select() {}
   scrollIntoView() {}
   querySelector() { return null; }
   querySelectorAll() { return []; }
@@ -341,64 +346,91 @@ async function main() {
     const res = await runBoxControls(process.argv[5]);
     const allNodes = walkNodes(res.panel);
     assert(!allNodes.some((n) => n.tagName === 'INPUT' && n.type === 'time'), 'must not use flaky native input[type=time]');
-    const hourSel = document.getElementById('alarm-hour-select');
-    const minSel = document.getElementById('alarm-minute-select');
-    const hourDec = document.getElementById('alarm-hour-dec');
-    const hourInc = document.getElementById('alarm-hour-inc');
-    const minDec = document.getElementById('alarm-minute-dec');
-    const quickMidnight = document.getElementById('alarm-quick-midnight');
+    assert(!document.getElementById('alarm-edit-cancel-btn'), 'separate cancel-edit button must be removed');
+    assert(!document.getElementById('alarm-yt-title'), 'separate title input must be removed');
+    const sheetTable = allNodes.find((n) => n.tagName === 'TABLE' && n.classList.contains('alarm-sheet'));
+    assert(Boolean(sheetTable), 'Excel-style alarm-sheet table rendered');
+    const hourSel = document.getElementById('alarm-hour');
+    const minSel = document.getElementById('alarm-min');
+    const repSel = document.getElementById('alarm-repeat');
     const alarmForm = document.getElementById('alarm-create-form');
-    const lblInp = document.getElementById('alarm-label-input');
-    const quick00 = allNodes.find((n) => n.getAttribute && n.getAttribute('data-quick-min') === '00');
-    assert(hourSel && hourSel.children.length === 24 && hourSel.value === '07', 'hour select has 24 discrete options defaulting to 07');
-    assert(minSel && minSel.children.length === 60 && minSel.value === '30', 'minute select has 60 discrete options defaulting to 30');
-    assert(hourSel.children[0].value === '00' && minSel.children[0].value === '00', '00 is directly selectable in both hour and minute selects');
+    const lblInp = document.getElementById('alarm-label');
+    const rtypeSel = document.getElementById('alarm-ringtone-type');
+    const ytUrl = document.getElementById('alarm-yt-url');
+    assert(hourSel && hourSel.children.length === 24 && hourSel.value === '07', 'add-row hour select defaults to 07');
+    assert(minSel && minSel.children.length === 60 && minSel.value === '30', 'add-row minute select defaults to 30');
+    assert(rtypeSel && ytUrl && ytUrl.disabled === true, 'add-row YT URL cell disabled by default');
 
-    // Quick-select 00:00 and submit -> persists exact 00:00 without scrolling
-    await quickMidnight.trigger('click');
-    assert(hourSel.value === '00' && minSel.value === '00', 'quick midnight selects 00:00 cleanly');
+    // Add 00:00 and 23:59 default alarms via single add-row
+    hourSel.value = '00';
+    minSel.value = '00';
     lblInp.value = '午夜測試';
     await alarmForm.trigger('submit');
     assert(!res.docStatus.classList.contains('err'), '00:00 alarm submit succeeded: ' + res.docStatus.textContent);
-    const listEl = document.getElementById('box-alarms-list');
-    assert(listEl && listEl.textContent.includes('00:00'), 'alarm list shows 00:00: ' + (listEl && listEl.textContent));
 
-    // Deterministic +/- steppers (00 -> 23 -> 00) & quick 00-minute chip
-    await hourDec.trigger('click');
-    await minDec.trigger('click');
-    assert(hourSel.value === '23' && minSel.value === '59', 'steppers step deterministically to 23:59');
+    hourSel.value = '23';
+    minSel.value = '59';
     lblInp.value = '睡前提醒';
     await alarmForm.trigger('submit');
-    assert(listEl.textContent.includes('23:59'), 'alarm list shows 23:59: ' + listEl.textContent);
-    await hourInc.trigger('click');
-    await quick00.trigger('click');
-    assert(hourSel.value === '00' && minSel.value === '00', 'hour+1 wraps 23->00 and quick 00 min chip snaps minute to 00');
+    assert(!res.docStatus.classList.contains('err'), '23:59 alarm submit succeeded');
 
-    // Ringtone selector default vs YouTube URL + edit badge flow
-    const rtypeSel = document.getElementById('alarm-ringtone-type');
-    const ytGrp = document.getElementById('alarm-yt-group');
-    const ytUrl = document.getElementById('alarm-yt-url');
-    const ytTitle = document.getElementById('alarm-yt-title');
-    assert(rtypeSel && ytGrp && ytUrl && ytTitle, 'ringtone selector controls present');
-    assert(ytGrp.hidden === true, 'YouTube input hidden when ringtone=default');
+    // Add 06:00 YT alarm via single add-row
     rtypeSel.value = 'youtube';
     await rtypeSel.trigger('change');
-    assert(ytGrp.hidden === false, 'YouTube input revealed when ringtone=youtube');
+    assert(ytUrl.disabled === false && ytUrl.focused === true, 'add-row YT input unlocks & focuses on switch');
     hourSel.value = '06';
     minSel.value = '00';
     ytUrl.value = 'https://youtu.be/dQw4w9WgXcQ';
-    ytTitle.value = '早安輕音樂';
     lblInp.value = 'YT 鬧鐘';
     await alarmForm.trigger('submit');
-    assert(listEl.textContent.includes('YouTube：早安輕音樂'), 'alarm list shows YouTube ringtone badge: ' + listEl.textContent);
-    assert(listEl.textContent.includes('原廠鈴聲'), 'default alarms show 原廠鈴聲 badge');
-    const editBtns = walkNodes(listEl).filter((n) => n.tagName === 'BUTTON' && n.textContent === '編輯');
-    assert(editBtns.length === 3, 'edit button rendered for each alarm');
-    await editBtns[1].trigger('click');
-    assert(rtypeSel.value === 'youtube' && ytUrl.value.includes('dQw4w9WgXcQ'), 'edit populates YT ringtone fields');
-    ytTitle.value = '晨光音樂';
-    await alarmForm.trigger('submit');
-    assert(listEl.textContent.includes('YouTube：晨光音樂'), 'edited YT ringtone title updated');
+    assert(!res.docStatus.classList.contains('err'), 'YT alarm submit succeeded');
+
+    const tbody = document.getElementById('box-alarms-tbody');
+    const rows = tbody.children.filter((n) => n.tagName === 'TR' && n.classList.contains('alarm-row'));
+    assert(rows.length === 3, 'three alarm rows rendered in tbody: ' + rows.length);
+    assert(!walkNodes(tbody).some((n) => n.tagName === 'BUTTON' && n.textContent === '編輯'), 'zero separate edit buttons in table');
+
+    // Excel inline editing on Row 0 (00:00): default -> youtube, focus URL cell without premature 400, Enter saves
+    const r0Nodes = walkNodes(rows[0]);
+    const r0Rtype = r0Nodes.find((n) => n.tagName === 'SELECT' && n.classList.contains('alarm-cell-rtype'));
+    const r0Yt = r0Nodes.find((n) => n.tagName === 'INPUT' && n.classList.contains('alarm-cell-yt'));
+    const r0St = r0Nodes.find((n) => n.tagName === 'SPAN' && n.classList.contains('alarm-cell-status'));
+    assert(r0Yt.disabled === true, 'row 0 YT URL disabled while default');
+    r0Rtype.value = 'youtube';
+    await r0Rtype.trigger('change');
+    assert(r0Yt.disabled === false && r0Yt.focused === true, 'row 0 YT URL unlocks & focuses inline');
+    assert(!res.docStatus.classList.contains('err'), 'switching dropdown alone must not trigger 400 error');
+    assert(r0St.textContent.includes('待貼連結'), 'row 0 displays pending cue before URL entry: ' + r0St.textContent);
+    r0Yt.value = 'https://www.youtube.com/shorts/9bZkp7q19f0';
+    await r0Yt.trigger('keydown', { key: 'Enter', preventDefault() {} });
+    assert(!res.docStatus.classList.contains('err') && r0St.textContent.includes('已存'), 'row 0 Enter saved inline YT ringtone');
+    assert(r0Yt.value === 'https://www.youtube.com/watch?v=9bZkp7q19f0', 'row 0 URL canonicalized: ' + r0Yt.value);
+
+    // Excel inline editing on Row 1 (06:00): edit label + repeat + revert YT -> default directly in place
+    const r1Nodes = walkNodes(rows[1]);
+    const r1Lbl = r1Nodes.find((n) => n.tagName === 'INPUT' && n.classList.contains('alarm-cell-label'));
+    const r1Rep = r1Nodes.find((n) => n.tagName === 'SELECT' && n.classList.contains('alarm-cell-rep'));
+    const r1Rtype = r1Nodes.find((n) => n.tagName === 'SELECT' && n.classList.contains('alarm-cell-rtype'));
+    const r1Yt = r1Nodes.find((n) => n.tagName === 'INPUT' && n.classList.contains('alarm-cell-yt'));
+    r1Lbl.value = '早安晨曲';
+    await r1Lbl.trigger('blur');
+    r1Rep.value = 'daily';
+    await r1Rep.trigger('change');
+    r1Rtype.value = 'default';
+    await r1Rtype.trigger('change');
+    assert(r1Yt.disabled === true && r1Yt.value === '', 'switching back to default disables and clears YT URL cell');
+
+    // Excel inline editing on Row 2 (23:59): toggle enabled checkbox + edit HH:MM inline -> 22:45
+    const r2Nodes = walkNodes(rows[2]);
+    const r2En = r2Nodes.find((n) => n.tagName === 'INPUT' && n.classList.contains('alarm-cell-check'));
+    const r2Hr = r2Nodes.find((n) => n.tagName === 'SELECT' && n.classList.contains('alarm-cell-hour'));
+    const r2Mn = r2Nodes.find((n) => n.tagName === 'SELECT' && n.classList.contains('alarm-cell-min'));
+    r2En.checked = false;
+    await r2En.trigger('change');
+    r2Hr.value = '22';
+    r2Mn.value = '45';
+    await r2Mn.trigger('change');
+    assert(!res.docStatus.classList.contains('err'), 'row 2 inline enabled & time edits succeeded');
   } else if (mode === 'mqtt_refresh_offline' || mode === 'mqtt_refresh_unsub' || mode === 'mqtt_refresh_ready') {
     const res = await runBoxControls(process.argv[5]);
     const refreshBtn = res.bn['mqtt-refresh-btn'];
@@ -595,15 +627,19 @@ main().catch((e) => { console.error(e); process.exit(1); });
                 self.assertEqual(r3.returncode, 0, r3.stderr + r3.stdout)
                 self.assertIn("ONBOARDING_MQTT_E2E_OK:mqtt_errors", r3.stdout)
 
-                # 4) Discrete zero-skip alarm picker selects 00:00 and 23:59 cleanly into SQLite
+                # 4) Excel-style inline alarm sheet creates and edits rows directly into SQLite
                 r4 = subprocess.run([node, "-e", driver, base_url, static_dir, auth_arg, "alarm_picker", devid], capture_output=True, text=True, check=False)
                 self.assertEqual(r4.returncode, 0, r4.stderr + r4.stdout)
                 self.assertIn("ONBOARDING_MQTT_E2E_OK:alarm_picker", r4.stdout)
                 saved_alarms = rt.box_controls.list_alarms(user_id=owner.user_id, devid=devid)
-                self.assertEqual([a["time_hhmm"] for a in saved_alarms], ["00:00", "06:00", "23:59"])
-                self.assertEqual(saved_alarms[1]["ringtone_type"], "youtube")
-                self.assertEqual(saved_alarms[1]["ringtone_video_id"], "dQw4w9WgXcQ")
-                self.assertEqual(saved_alarms[1]["ringtone_title"], "晨光音樂")
+                self.assertEqual([a["time_hhmm"] for a in saved_alarms], ["00:00", "06:00", "22:45"])
+                self.assertEqual(saved_alarms[0]["ringtone_type"], "youtube")
+                self.assertEqual(saved_alarms[0]["ringtone_video_id"], "9bZkp7q19f0")
+                self.assertEqual(saved_alarms[1]["label"], "早安晨曲")
+                self.assertEqual(saved_alarms[1]["repeat_mask"], "daily")
+                self.assertEqual(saved_alarms[1]["ringtone_type"], "default")
+                self.assertEqual(saved_alarms[1]["ringtone_video_id"], "")
+                self.assertFalse(saved_alarms[2]["enabled"])
 
                 # 5) #mqtt-refresh-btn shows busy feedback & visible status banner on offline, unsubscribed, AND ready states
                 r5a = subprocess.run([node, "-e", driver, base_url, static_dir, auth_arg, "mqtt_refresh_offline", devid], capture_output=True, text=True, check=False)

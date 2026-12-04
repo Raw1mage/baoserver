@@ -604,7 +604,7 @@ class PortalYtliteControlTest(unittest.TestCase):
                     self.assertNotIn(unsafe, txt)
                 r_app = router.handle("GET", "/portal/static/app.js")
                 self.assertEqual(r_app.status, 200)
-                self.assertIn("ytlite.js?v=13", r_app.body.decode("utf-8"))
+                self.assertIn("ytlite.js?v=14", r_app.body.decode("utf-8"))
             finally:
                 rt.close()
 
