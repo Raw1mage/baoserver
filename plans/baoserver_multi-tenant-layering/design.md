@@ -80,6 +80,7 @@ In `baoserver/edge/nlu.py` (`dispatch_turn`):
 ### DD-9: Read-Only Turn History Isolation on `devid` Transfer (`A3` + `A5`, Q2 LOCKED)
 **Q2 LOCKED**: When `DeviceRegistry` transfers `devid` ownership from User A to User B (`pairing.py` / `devices.py`), User A's `turn_history` rows are **retained read-only** under `(user_id=A, devid)` with binding-period isolation (`bound_at` / `owner_user_id`). User B's queries filter strictly by `user_id=B` and `created_at >= current_binding.bound_at`, so User B never sees User A's turns while User A retains read-only access to their own historical turns.
 - **DD-10**: Locked Q1-Q4 by pkcs12: (Q1) inline AES-256-GCM encrypted Ed25519 PEM in user_credentials; (Q2) read-only prior-owner turn_history isolation on devid transfer; (Q3) newly paired boxes default to sherpa_local; (Q4) full scope includes :1883 Aliyun MQTT TLSv1.2 downlink broker, Portal remote control UI, and OPENCODE-ext-client-gemini-cli-pool cross-repo dependency.
+- **DD-11**: Reorganize /portal/settings by causal effectiveness with top-level Box vs User Vault switcher (#portal-main-views) and 4 per-box category tabs (Zero-AI + clock_24h dependency + save_history + alarms/timers; LLM slot causal gate hiding llm_model/system_prompt/max_history_turns/default_county until valid llm_slot_id selected; TTS causal gate hiding tts_slot_id & cloud Gemini voices under sherpa_local and hiding cloud voices until valid tts_slot_id selected; MQTT remote panel hidden when offline while DND schedule remains editable).
 
 ## Risks / Trade-offs
 

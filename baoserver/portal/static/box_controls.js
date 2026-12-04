@@ -20,9 +20,12 @@
     const alarmsPanel = document.getElementById("box-alarms-panel");
     const timersPanel = document.getElementById("box-timers-panel");
     const mqttPanel = document.getElementById("mqtt-remote-panel");
+    const mqttOfflineNotice = document.getElementById("mqtt-offline-notice");
+    const mqttRefreshBtn = document.getElementById("mqtt-refresh-btn");
     const mqttBadge = document.getElementById("mqtt-online-badge");
     const mqttMetaEl = document.getElementById("mqtt-status-meta");
     const mqttStatusEl = document.getElementById("mqtt-remote-status");
+    const dndSyncHint = document.getElementById("dnd-sync-hint");
     if (!alarmsPanel || !timersPanel) return null;
 
     let currentDevid = "";
@@ -220,12 +223,25 @@
       });
     }
 
+    function setElVisible(node, visible) {
+      if (!node) return;
+      node.hidden = !visible;
+      if (visible) node.classList.remove("hidden");
+      else node.classList.add("hidden");
+    }
+
     function renderMqttStatus(mqtt) {
-      if (!mqttBadge && !mqttMetaEl) return;
       const online = Boolean(mqtt && mqtt.online);
+      setElVisible(mqttPanel, online);
+      setElVisible(mqttOfflineNotice, !online);
       if (mqttBadge) {
         mqttBadge.textContent = online ? "線上 · MQTT :1883" : "離線";
         mqttBadge.className = online ? "badge badge-ok" : "badge badge-off";
+      }
+      if (dndSyncHint) {
+        dndSyncHint.textContent = online
+          ? "音箱目前在線，儲存後將立即透過 MQTT 推播勿擾時段。"
+          : "音箱目前 MQTT 離線，儲存後將先寫入資料庫並於連線後同步。";
       }
       if (mqttMetaEl && mqtt) {
         const seen = mqtt.last_seen_at || "尚無紀錄";
@@ -235,9 +251,16 @@
       }
     }
 
+    if (mqttRefreshBtn) {
+      mqttRefreshBtn.addEventListener("click", () => {
+        if (currentDevid) loadForDevice(currentDevid);
+      });
+    }
+
     buildRemoteScaffold();
     buildAlarmScaffold();
     buildTimerScaffold();
+    renderMqttStatus({ online: false });
 
     async function loadForDevice(devid) {
       currentDevid = devid || "";

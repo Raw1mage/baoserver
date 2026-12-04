@@ -282,7 +282,53 @@ function initSettingsPage() {
   const routingTtsVoice = document.getElementById("routing-tts-voice");
 
   let savedCredsByProvider = {};
+  let loadedSlots = [];
   let lastPreviewObjectUrl = "";
+
+  function setVisible(node, visible) {
+    if (!node) return;
+    node.hidden = !visible;
+    if (visible) node.classList.remove("hidden");
+    else node.classList.add("hidden");
+  }
+
+  function activateTabGroup(tabButtons, targetKey, attrName) {
+    tabButtons.forEach((btn) => {
+      const active = btn.getAttribute(attrName) === targetKey;
+      btn.setAttribute("aria-selected", active ? "true" : "false");
+      const panelId = btn.getAttribute("aria-controls");
+      const panel = panelId ? document.getElementById(panelId) : null;
+      setVisible(panel, active);
+    });
+  }
+
+  const mainTabBtns = Array.from(document.querySelectorAll("[data-main-view]"));
+  const boxTabBtns = Array.from(document.querySelectorAll("[data-box-tab]"));
+  if (mainTabBtns.length) {
+    mainTabBtns.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        activateTabGroup(mainTabBtns, btn.getAttribute("data-main-view"), "data-main-view");
+      });
+    });
+  }
+  if (boxTabBtns.length) {
+    boxTabBtns.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        activateTabGroup(boxTabBtns, btn.getAttribute("data-box-tab"), "data-box-tab");
+      });
+    });
+  }
+  document.querySelectorAll(".js-open-vault").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (mainTabBtns.length) {
+        activateTabGroup(mainTabBtns, "vault", "data-main-view");
+      }
+      const vaultCard = document.getElementById("byok-card");
+      if (vaultCard && typeof vaultCard.scrollIntoView === "function") {
+        vaultCard.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    });
+  });
 
   function isPresetVoice(val) {
     if (!voiceSelect || !val) return false;
@@ -388,16 +434,90 @@ function initSettingsPage() {
     }
   }
 
+  const llmSlotEl = document.getElementById("llm_slot_id");
+  const ttsProvEl = document.getElementById("tts_provider");
+  const ttsSlotEl = document.getElementById("tts_slot_id");
+  const clockCheckbox = document.querySelector('[data-zai-key="clock"]');
+  const clock24hWrap = document.getElementById("clock-24h-wrap");
+  const llmDisabledNotice = document.getElementById("llm-disabled-notice");
+  const llmDependentFields = document.getElementById("llm-dependent-fields");
+  const ttsLocalNotice = document.getElementById("tts-local-notice");
+  const ttsSlotGroup = document.getElementById("tts-slot-group");
+  const ttsSlotRequiredNotice = document.getElementById("tts-slot-required-notice");
+  const ttsCloudVoiceGroup = document.getElementById("tts-cloud-voice-group");
+
+  function findSlotById(slotId) {
+    if (!slotId || slotId === "none") return null;
+    return loadedSlots.find((s) => s.slot_id === slotId) || null;
+  }
+
+  function syncZeroAiCausalVisibility() {
+    if (clock24hWrap && clockCheckbox) {
+      setVisible(clock24hWrap, Boolean(clockCheckbox.checked));
+    }
+  }
+
+  function syncLlmCausalVisibility() {
+    const slotId = llmSlotEl ? llmSlotEl.value : "none";
+    const slot = findSlotById(slotId);
+    const active = Boolean(slot);
+    setVisible(llmDependentFields, active);
+    setVisible(llmDisabledNotice, !active);
+    if (active && llmProviderEl) {
+      const kindToLegacy = {
+        cmsgw_relay: "vertex",
+        gcp_vertex: "vertex",
+        gemini_ai_studio: "gemini_ai_studio",
+        openai: "openai",
+        openai_compat: "openai_compat",
+      };
+      if (kindToLegacy[slot.provider_kind]) {
+        llmProviderEl.value = kindToLegacy[slot.provider_kind];
+      }
+    }
+    updateByokModelHint();
+  }
+
+  function syncTtsCausalVisibility() {
+    const prov = ttsProvEl ? ttsProvEl.value : "sherpa_local";
+    const isLocal = prov === "sherpa_local" || prov === "auto";
+    if (isLocal) {
+      setVisible(ttsLocalNotice, true);
+      setVisible(ttsSlotGroup, false);
+      setVisible(ttsSlotRequiredNotice, false);
+      setVisible(ttsCloudVoiceGroup, false);
+      return;
+    }
+    setVisible(ttsLocalNotice, false);
+    setVisible(ttsSlotGroup, true);
+    const ttsSlotId = ttsSlotEl ? ttsSlotEl.value : "none";
+    const slotValid = Boolean(findSlotById(ttsSlotId));
+    setVisible(ttsCloudVoiceGroup, slotValid);
+    setVisible(ttsSlotRequiredNotice, !slotValid);
+  }
+
+  function syncAllCausalVisibility() {
+    syncZeroAiCausalVisibility();
+    syncLlmCausalVisibility();
+    syncTtsCausalVisibility();
+  }
+
+  if (clockCheckbox) clockCheckbox.addEventListener("change", syncZeroAiCausalVisibility);
+  if (llmSlotEl) llmSlotEl.addEventListener("change", syncLlmCausalVisibility);
+  if (ttsProvEl) ttsProvEl.addEventListener("change", syncTtsCausalVisibility);
+  if (ttsSlotEl) ttsSlotEl.addEventListener("change", syncTtsCausalVisibility);
+
   function updateByokModelHint() {
     if (!byokModelRow || !llmProviderEl || !byokModelHint) return;
+    const selectedSlot = findSlotById(llmSlotEl ? llmSlotEl.value : "none");
     const lp = llmProviderEl.value;
-    const cred = savedCredsByProvider[lp];
+    const cred = selectedSlot || savedCredsByProvider[lp];
     if (cred && cred.default_model) {
-      byokModelHint.textContent = `${lp} 已儲存預設模型：${cred.default_model}（模型欄留空時也會自動使用此模型）`;
-      byokModelRow.className = "hint-row";
+      byokModelHint.textContent = `${cred.label || lp} 已設定預設模型：${cred.default_model}（模型欄留空時也會自動使用此模型）`;
+      setVisible(byokModelRow, true);
     } else {
       byokModelHint.textContent = "";
-      byokModelRow.className = "hint-row hidden";
+      setVisible(byokModelRow, false);
     }
   }
 
@@ -406,7 +526,9 @@ function initSettingsPage() {
   }
   if (applyByokModelBtn && llmProviderEl && llmModelEl) {
     applyByokModelBtn.addEventListener("click", () => {
-      const cred = savedCredsByProvider[llmProviderEl.value];
+      const cred =
+        findSlotById(llmSlotEl ? llmSlotEl.value : "none") ||
+        savedCredsByProvider[llmProviderEl.value];
       if (cred && cred.default_model) {
         llmModelEl.value = cred.default_model;
       }
@@ -441,9 +563,10 @@ function initSettingsPage() {
         setBanner,
         confirmModal,
         onSlotsChanged: (slots) => {
+          loadedSlots = Array.isArray(slots) ? slots : [];
           savedCredsByProvider = {};
-          for (const c of slots || []) savedCredsByProvider[c.provider_id] = c;
-          updateByokModelHint();
+          for (const c of loadedSlots) savedCredsByProvider[c.provider_id] = c;
+          syncAllCausalVisibility();
         },
       });
       if (vaultCtrl) await vaultCtrl.loadSlots();
@@ -488,13 +611,14 @@ function initSettingsPage() {
 
   if (previewBtn && previewAudio) {
     previewBtn.addEventListener("click", async () => {
-      const voice = getSelectedVoice();
+      const ttsProvVal = ttsProvEl ? ttsProvEl.value : "sherpa_local";
+      const isCloudVoice = ttsProvVal !== "sherpa_local" && ttsProvVal !== "auto";
+      const voice = isCloudVoice ? getSelectedVoice() : (getSelectedVoice() || "Kore");
       if (!voice) {
         if (previewStatus) previewStatus.textContent = "請先選擇或輸入 TTS 音色名稱。";
         return;
       }
       const speedVal = Number(document.getElementById("tts_speed").value || 1.0);
-      const ttsProvEl = document.getElementById("tts_provider");
       const devid = selectEl ? selectEl.value : "";
       const txt = previewText ? previewText.value.trim() : "";
       previewBtn.disabled = true;
@@ -586,7 +710,7 @@ function initSettingsPage() {
       if (data.routing) {
         renderRoutingSummary(data.routing);
       }
-      updateByokModelHint();
+      syncAllCausalVisibility();
       if (boxControlsCtrl) {
         await boxControlsCtrl.loadForDevice(devid);
       }
@@ -607,9 +731,10 @@ function initSettingsPage() {
     const maxHistEl = document.getElementById("max_history_turns");
     const locEl = document.getElementById("locale");
     const clkEl = document.getElementById("clock_24h");
-    const chosenVoice = getSelectedVoice();
-    if (!chosenVoice) {
-      setBanner(statusEl, "請選擇或輸入有效的 TTS 音色名稱。", true);
+    const chosenVoice = getSelectedVoice() || "Kore";
+    const spdNum = Number(document.getElementById("tts_speed").value);
+    if (!Number.isFinite(spdNum) || spdNum < 0.5 || spdNum > 2.0) {
+      setBanner(statusEl, "語速倍率須介於 0.5 與 2.0 之間。", true);
       return;
     }
     const zeroAiControls = {};
@@ -660,6 +785,7 @@ function initSettingsPage() {
     }
   });
 
+  syncAllCausalVisibility();
   initModularPanels();
 }
 

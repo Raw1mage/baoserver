@@ -207,7 +207,6 @@
                 await apiJson(`/api/portal/credentials/slots/${encodeURIComponent(s.slot_id)}`, { method: "DELETE" });
                 setBanner(byokStatus, `已刪除槽位 ${s.label}。`);
                 await loadSlots();
-                if (typeof onSlotsChanged === "function") await onSlotsChanged(slots);
               } catch (err) {
                 setBanner(byokStatus, err.message || "刪除槽位失敗", true);
               }

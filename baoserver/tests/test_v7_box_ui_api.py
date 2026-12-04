@@ -1,9 +1,12 @@
 """Unit tests for T6: Per-Box UI SSR/static hygiene, Layer 4 settings & slot ownership, alarms/timers CRUD."""
 from __future__ import annotations
 
+from html.parser import HTMLParser
 import json
 import os
 import secrets
+import shutil
+import subprocess
 import tempfile
 import unittest
 
@@ -152,6 +155,188 @@ class T6PerBoxSettingsAndControlsTest(unittest.TestCase):
                 self.assertEqual(r_al_del.status, 200)
             finally:
                 rt.close()
+
+    def test_settings_ssr_causal_tabs_non_nested_forms_and_js_visibility_engine(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = BaoConfig()
+            cfg.portal.enabled = True
+            cfg.portal.db_path = os.path.join(td, "portal.db")
+            cfg.portal.allow_insecure_http_dev = True
+            rt = PortalRuntime(cfg, master_key=secrets.token_bytes(32))
+            router = PortalRouter(rt)
+            try:
+                alice = rt.auth.create_user("alice_ui", "AlicePass!123", role="owner")
+                dev_a = "000000000000001"
+                rt.registry.bind_device(dev_a, user_id=alice.user_id)
+                tok_a, _ctx_a = rt.sessions.create_session(alice.user_id)
+
+                r_page = router.handle("GET", "/portal/settings", {"Cookie": f"bao_sid={tok_a}"})
+                self.assertEqual(r_page.status, 200)
+                html_txt = r_page.body.decode("utf-8")
+
+                # 1. Main view switcher + 4 causal per-box category tabs
+                for needle in (
+                    'id="portal-main-views"',
+                    'id="view-box-settings"',
+                    'id="view-vault"',
+                    'id="portal-settings-tabs"',
+                    'id="panel-zero-ai"',
+                    'id="panel-llm"',
+                    'id="panel-tts"',
+                    'id="panel-mqtt"',
+                    'id="clock-24h-wrap"',
+                    'id="llm-disabled-notice"',
+                    'id="llm-dependent-fields" class="hidden"',
+                    'id="tts-local-notice"',
+                    'id="tts-slot-group" class="field hidden"',
+                    'id="tts-cloud-voice-group" class="field hidden"',
+                    'id="mqtt-offline-notice"',
+                    'id="mqtt-remote-panel" class="section-gap-sm hidden"',
+                    'form="settings-form"',
+                    '<form id="settings-form" class="settings-save-bar" novalidate>',
+                ):
+                    self.assertIn(needle, html_txt)
+
+                # 2. Verify zero nested <form> tags in SSR settings page HTML
+                class _FormDepthParser(HTMLParser):
+                    def __init__(self) -> None:
+                        super().__init__()
+                        self.depth = 0
+                        self.max_depth = 0
+
+                    def handle_starttag(self, tag: str, attrs) -> None:
+                        if tag == "form":
+                            self.depth += 1
+                            self.max_depth = max(self.max_depth, self.depth)
+
+                    def handle_endtag(self, tag: str) -> None:
+                        if tag == "form":
+                            self.depth = max(0, self.depth - 1)
+
+                parser = _FormDepthParser()
+                parser.feed(html_txt)
+                self.assertEqual(parser.max_depth, 1)
+            finally:
+                rt.close()
+
+        # 3. Execute JS causal visibility functions cleanly in Node harness
+        node = shutil.which("node")
+        if not node:
+            return
+        static_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "portal", "static")
+        app_js = os.path.join(static_dir, "app.js")
+        driver = """
+const fs = require('fs');
+const src = fs.readFileSync(process.argv[1], 'utf8');
+function makeNode(id, init = {}) {
+  const classes = new Set((init.className || '').split(/\\s+/).filter(Boolean));
+  const listeners = {};
+  return Object.assign({
+    id,
+    value: init.value ?? '',
+    checked: Boolean(init.checked),
+    hidden: classes.has('hidden'),
+    textContent: '',
+    options: init.options || [],
+    disabled: false,
+    classList: {
+      add(c) { classes.add(c); },
+      remove(c) { classes.delete(c); },
+      contains(c) { return classes.has(c); },
+    },
+    addEventListener(ev, fn) { (listeners[ev] ||= []).push(fn); },
+    dispatch(ev) { (listeners[ev] || []).forEach((fn) => fn()); },
+    getAttribute(k) { return (init.attrs || {})[k] ?? null; },
+    setAttribute(k, v) { (init.attrs ||= {})[k] = v; },
+    querySelectorAll() { return []; },
+  }, init);
+}
+const nodes = {
+  'settings-form': makeNode('settings-form'),
+  'device-select': makeNode('device-select', { value: 'dev1' }),
+  'settings-status': makeNode('settings-status'),
+  'byok-form': makeNode('byok-form'),
+  'byok-status': makeNode('byok-status'),
+  'byok-list': makeNode('byok-list'),
+  'llm_slot_id': makeNode('llm_slot_id', { value: 'none' }),
+  'llm_provider': makeNode('llm_provider', { value: 'auto' }),
+  'llm_model': makeNode('llm_model', { value: '' }),
+  'llm-model-byok-row': makeNode('llm-model-byok-row', { className: 'hint-row hidden' }),
+  'llm-model-byok-hint': makeNode('llm-model-byok-hint'),
+  'apply-byok-model-btn': makeNode('apply-byok-model-btn'),
+  'tts_provider': makeNode('tts_provider', { value: 'sherpa_local' }),
+  'tts_slot_id': makeNode('tts_slot_id', { value: 'none' }),
+  'clock-24h-wrap': makeNode('clock-24h-wrap'),
+  'llm-disabled-notice': makeNode('llm-disabled-notice'),
+  'llm-dependent-fields': makeNode('llm-dependent-fields', { className: 'hidden' }),
+  'tts-local-notice': makeNode('tts-local-notice'),
+  'tts-slot-group': makeNode('tts-slot-group', { className: 'field hidden' }),
+  'tts-slot-required-notice': makeNode('tts-slot-required-notice', { className: 'causal-notice hidden' }),
+  'tts-cloud-voice-group': makeNode('tts-cloud-voice-group', { className: 'field hidden' }),
+  'tts_speed': makeNode('tts_speed', { value: '1.0' }),
+  'tts_voice_select': makeNode('tts_voice_select', { value: 'Kore', options: [{ value: 'Kore' }] }),
+  'tts_voice_custom': makeNode('tts_voice_custom', { className: 'hidden' }),
+  'tts-preview-btn': makeNode('tts-preview-btn'),
+  'tts-preview-status': makeNode('tts-preview-status'),
+  'tts-preview-audio': makeNode('tts-preview-audio'),
+};
+const clockCb = makeNode('clock_cb', { checked: true, attrs: { 'data-zai-key': 'clock' } });
+globalThis.document = {
+  getElementById(id) { return nodes[id] || null; },
+  querySelector(sel) { return sel === '[data-zai-key="clock"]' ? clockCb : null; },
+  querySelectorAll() { return []; },
+  addEventListener() {},
+};
+globalThis.BaoPortalCommon = {
+  setBanner() {},
+  apiJson: async () => ({ slots: [{ slot_id: 'slot-1', provider_kind: 'gemini_ai_studio', label: 'Gem1', default_model: 'gemini-2.5-flash', key_masked: 'AIza...1234' }], settings: { nickname: 'A', llm_slot_id: 'none', tts_provider: 'sherpa_local', tts_slot_id: 'none', zero_ai_controls: { clock: true }, dnd_config: {} } }),
+  confirmModal: async () => true,
+};
+const slice = src.slice(0, src.indexOf('  initModularPanels();')) + '\\n  return { syncAllCausalVisibility };\\n}';
+const mod = new Function('globalThis', 'document', slice + '; return initSettingsPage;')(globalThis, globalThis.document);
+// Verify direct causal state transitions without async import
+const api = new Function('document', 'nodes', 'clockCb', `
+  const loadedSlots = [{ slot_id: 'slot-1', provider_kind: 'gemini_ai_studio', label: 'Gem1', default_model: 'gemini-2.5-flash' }];
+  ` + src.slice(src.indexOf('function setVisible'), src.indexOf('  function isPresetVoice')).replace(/\\ndocument\\.querySelectorAll\\("[\\s\\S]*?\\}\\);\\n/, '\\n') + `
+  const llmSlotEl = document.getElementById('llm_slot_id');
+  const ttsProvEl = document.getElementById('tts_provider');
+  const ttsSlotEl = document.getElementById('tts_slot_id');
+  const llmProviderEl = document.getElementById('llm_provider');
+  const byokModelRow = document.getElementById('llm-model-byok-row');
+  const byokModelHint = document.getElementById('llm-model-byok-hint');
+  const savedCredsByProvider = {};
+  const clockCheckbox = clockCb;
+  const clock24hWrap = document.getElementById('clock-24h-wrap');
+  const llmDisabledNotice = document.getElementById('llm-disabled-notice');
+  const llmDependentFields = document.getElementById('llm-dependent-fields');
+  const ttsLocalNotice = document.getElementById('tts-local-notice');
+  const ttsSlotGroup = document.getElementById('tts-slot-group');
+  const ttsSlotRequiredNotice = document.getElementById('tts-slot-required-notice');
+  const ttsCloudVoiceGroup = document.getElementById('tts-cloud-voice-group');
+  ` + src.slice(src.indexOf('function findSlotById'), src.indexOf('if (clockCheckbox) clockCheckbox.addEventListener')) + `
+  function updateByokModelHint() {}
+  syncAllCausalVisibility();
+  if (!llmDependentFields.hidden || llmDisabledNotice.hidden) throw new Error('LLM none must hide dependent fields');
+  if (!ttsSlotGroup.hidden || !ttsCloudVoiceGroup.hidden || ttsLocalNotice.hidden) throw new Error('sherpa_local must hide slot & voice');
+  if (clock24hWrap.hidden) throw new Error('clock=true must show clock_24h');
+  clockCb.checked = false;
+  llmSlotEl.value = 'slot-1';
+  ttsProvEl.value = 'slot';
+  ttsSlotEl.value = 'none';
+  syncAllCausalVisibility();
+  if (!clock24hWrap.hidden) throw new Error('clock=false must hide clock_24h');
+  if (llmDependentFields.hidden || !llmDisabledNotice.hidden) throw new Error('valid LLM slot must show dependent fields');
+  if (ttsSlotGroup.hidden || !ttsCloudVoiceGroup.hidden || ttsSlotRequiredNotice.hidden) throw new Error('slot mode without valid tts_slot_id must hide cloud voice');
+  ttsSlotEl.value = 'slot-1';
+  syncAllCausalVisibility();
+  if (ttsCloudVoiceGroup.hidden || !ttsSlotRequiredNotice.hidden) throw new Error('valid tts_slot_id must show cloud voice');
+  return 'CAUSAL_JS_OK';
+`)(globalThis.document, nodes, clockCb);
+console.log(api);
+"""
+        res = subprocess.run([node, "-e", driver, app_js], capture_output=True, text=True, check=False)
+        self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+        self.assertIn("CAUSAL_JS_OK", res.stdout)
 
 
 if __name__ == "__main__":
