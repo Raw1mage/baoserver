@@ -15,7 +15,8 @@ ADB="${ADB:-/mnt/d/Users/user/Projects/adb/adb.exe}"
 SERIAL="${SERIAL:-192.168.50.64:9876}"
 MD5_ORIG=655229278d7cfeb89681ab8a9348abdd   # stock /system/etc/hosts (25 B)
 MD5_10=c19ca77a208bbd11aeaadba3eca6d615     # R1 step-2 .10 hosts (271 B)
-MD5_112=f5fa6214f0aa03c144866c12786da54a    # P4 cutover B .112 hosts (277 B)
+MD5_112_PREV=f5fa6214f0aa03c144866c12786da54a # prior P4 cutover B .112 hosts (277 B)
+MD5_112=980ae1b1ab4a28b0c586520266630f0d    # P4 cutover B .112 hosts + xb.asr (314 B)
 MD5_CA=c3defcb3b2809f0b0f59580dbded8eee     # installed replica CA 1bbc61a8.0
 CA_PATH=/system/etc/security/cacerts/1bbc61a8.0
 H=/system/etc/hosts
@@ -111,6 +112,7 @@ data = (
     b"192.168.50.12\tjp-h2asr.ainirobot.com\n"
     b"192.168.50.12\tjp-h2tts.ainirobot.com\n"
     b"192.168.50.12\tjp-api.update.ainirobot.com\n"
+    b"192.168.50.12\txb.asr.ainirobot.com\n"
 )
 got = hashlib.md5(data).hexdigest()
 if got != exp_md5:
@@ -182,7 +184,12 @@ preflight() {
   dev pre_mounts   "cat /proc/mounts";      SM=$(sysmode); note "system mode pre = $SM"
   [ "$SM" = ro ]                                                                              || finish failed pre_mounts "${SM:-unknown}" 1
   dev pre_h_md5    "md5 $H";                m0=$(md5of); note "hosts md5 pre = $m0"
-  [ "$RC" = 0 ] && [ "$m0" = "$MD5_10" ]                                                      || finish failed pre_hosts_md5 "$SM" 1
+  if [ "$RC" = 0 ] && [ "$m0" = "$MD5_112_PREV" ]; then
+    dev pre_h_bk_chk "su 0 md5 $BK_112/hosts"
+    [ "$RC" = 0 ] && [ "$(md5of)" = "$MD5_10" ]                                                || finish failed pre_hosts_md5_bk "$SM" 1
+  else
+    [ "$RC" = 0 ] && [ "$m0" = "$MD5_10" ]                                                      || finish failed pre_hosts_md5 "$SM" 1
+  fi
   dev pre_h_ls     "ls -lZ $H";             [ "$RC" = 0 ] && grep -Eq -- "$ATTR_RE" "$OUTF"  || finish failed pre_hosts_attrs "$SM" 1
   dev pre_ca_md5   "md5 $CA_PATH";          mca=$(md5of); note "ca md5 pre = $mca"
   [ "$RC" = 0 ] && [ "$mca" = "$MD5_CA" ]                                                     || finish failed pre_ca_md5 "$SM" 1
@@ -213,7 +220,7 @@ manual_rollback() {
   dev rb_bk_md5  "su 0 md5 $BK_112/hosts"; [ "$RC" = 0 ] && [ "$(md5of)" = "$MD5_10" ] || finish failed rb_backup_md5 "$SM" 1
   dev rb_h_md5   "md5 $H";                [ "$RC" = 0 ]                              || finish failed rb_hosts_md5 "$SM" 5
   mh=$(md5of)
-  if   [ "$mh" = "$MD5_112" ]; then MUT_HOSTS=1
+  if   [ "$mh" = "$MD5_112" ] || [ "$mh" = "$MD5_112_PREV" ]; then MUT_HOSTS=1
   elif [ "$mh" = "$MD5_10"  ]; then MUT_HOSTS=0
   else finish failed rb_foreign_hosts "$SM" 5; fi
   dev rb_new_ls "su 0 ls -ld $NEW"
@@ -254,11 +261,14 @@ if [ "$RC" != 0 ] && absent; then
   dev chm_bk112 "su 0 chmod 700 $BK_112";  [ "$RC" = 0 ] || finish failed chm_bk112 "$SM" 1
   dev cho_bk112 "su 0 chown root:root $BK_112"; [ "$RC" = 0 ] || finish failed cho_bk112 "$SM" 1
 fi
-dev cp_bk112  "su 0 cp $H $BK_112/hosts";          [ "$RC" = 0 ] || finish failed cp_bk112 "$SM" 1
-dev cho_bkf   "su 0 chown root:root $BK_112/hosts"; [ "$RC" = 0 ] || finish failed cho_bkf "$SM" 1
-dev chm_bkf   "su 0 chmod 600 $BK_112/hosts";       [ "$RC" = 0 ] || finish failed chm_bkf "$SM" 1
-dev md5_bk112 "su 0 md5 $BK_112/hosts"
-[ "$RC" = 0 ] && [ "$(md5of)" = "$MD5_10" ] || finish failed md5_bk112 "$SM" 1
+dev pre112_f_chk "su 0 md5 $BK_112/hosts"
+if [ "$RC" != 0 ] || [ "$(md5of)" != "$MD5_10" ]; then
+  dev cp_bk112  "su 0 cp $H $BK_112/hosts";          [ "$RC" = 0 ] || finish failed cp_bk112 "$SM" 1
+  dev cho_bkf   "su 0 chown root:root $BK_112/hosts"; [ "$RC" = 0 ] || finish failed cho_bkf "$SM" 1
+  dev chm_bkf   "su 0 chmod 600 $BK_112/hosts";       [ "$RC" = 0 ] || finish failed chm_bkf "$SM" 1
+  dev md5_bk112 "su 0 md5 $BK_112/hosts"
+  [ "$RC" = 0 ] && [ "$(md5of)" = "$MD5_10" ] || finish failed md5_bk112 "$SM" 1
+fi
 
 MUT_STG=1
 dev mk_stg "mkdir $STG";                                   [ "$RC" = 0 ] || { FAIL_AT=mk_stg; rollback_changes; }

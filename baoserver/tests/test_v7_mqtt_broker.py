@@ -328,6 +328,7 @@ class T8T9MqttBrokerAndRemoteControlTest(unittest.TestCase):
                         self.assertNotIn(env["messageId"], seen_mids)
                         seen_mids.add(env["messageId"])
                         self.assertEqual(env["domain"], exp_dom)
+                        self.assertEqual(env["english_domain"], exp_dom)
                         self.assertEqual(env["intent"], exp_int)
                         self.assertEqual(env["data"]["action"], exp_act)
                         if exp_val_sub:
@@ -347,7 +348,7 @@ class T8T9MqttBrokerAndRemoteControlTest(unittest.TestCase):
                     self.assertIsNotNone(d_add["alarm"]["synced_at"])
                     alarm_id = d_add["alarm"]["alarm_id"]
                     env_set = _recv_push()
-                    self.assertEqual((env_set["domain"], env_set["intent"]), ("BizSchedule", "set_alarm"))
+                    self.assertEqual((env_set["domain"], env_set["english_domain"], env_set["intent"]), ("BizSchedule", "BizSchedule", "set_alarm"))
                     self.assertEqual(env_set["data"]["time"], {"hour": 8, "minute": 15, "second": 0})
                     self.assertEqual(env_set["data"]["week"], [1, 2, 3, 4, 5])
 
@@ -382,7 +383,7 @@ class T8T9MqttBrokerAndRemoteControlTest(unittest.TestCase):
                     self.assertEqual(r_dnd.status, 200)
                     self.assertTrue(json.loads(r_dnd.body)["mqtt_push"]["pushed"])
                     env_dnd = _recv_push()
-                    self.assertEqual((env_dnd["domain"], env_dnd["intent"]), ("BizPush", "doNotDisturbConfig"))
+                    self.assertEqual((env_dnd["domain"], env_dnd["english_domain"], env_dnd["intent"]), ("BizPush", "BizPush", "doNotDisturbConfig"))
                     self.assertEqual(env_dnd["data"]["status"], 1)
                     self.assertEqual(env_dnd["data"]["config"]["from"], {"hour": 22, "minute": 30})
                     self.assertEqual(env_dnd["data"]["config"]["to"], {"hour": 6, "minute": 45})
@@ -434,10 +435,58 @@ class T8T9MqttBrokerAndRemoteControlTest(unittest.TestCase):
         prov = build_tts_provider(cfg, warm_phrases=())
         self.assertIsInstance(prov, SherpaVitsTtsProvider)
 
-        # 3. tts_push_activity builds BizPush/speaker PushActivityBean payload
+        # 3. tts_push_activity + build_push_protocol_envelope english_domain + /text-asr/v1 tts_broadcast correlation
+        from baoserver.edge.mqtt_broker import build_alarm_push, build_dnd_push, build_push_protocol_envelope
+        from baoserver.edge.http1 import Request
+        from baoserver.edge import nlu
+
         dom, intent, data = build_inverse_control_push("tts_push_activity", text="早安新聞推播")
         self.assertEqual((dom, intent), ("BizPush", "speaker"))
-        self.assertEqual(data["ttsContent"], "早安新闻推播".replace("新闻", "新聞"))
+        self.assertEqual(data["ttsContent"], "早安新聞推播")
+
+        for helper_res in (
+            build_inverse_control_push("pause"),
+            build_inverse_control_push("tts_broadcast", text="吃晚餐囉"),
+            build_alarm_push("set_alarm", {"alarm_id": "a1", "time_hhmm": "07:00"}),
+            build_dnd_push({"enabled": True, "start_hhmm": "23:00", "end_hhmm": "07:00"}),
+        ):
+            env = build_push_protocol_envelope(domain=helper_res[0], intent=helper_res[1], data=helper_res[2])
+            self.assertEqual(env["domain"], helper_res[0])
+            self.assertEqual(env["english_domain"], helper_res[0])
+            self.assertTrue(env["english_domain"])
+
+        nlu_calls: list[str] = []
+        orig_hook = nlu.HOOK
+        class _TrackHook:
+            def handle(self, utt):
+                nlu_calls.append(utt["text"])
+                return {"kind": "speak", "domain": "chat", "intent": "chat", "text": f"NLU:{utt['text']}"}
+        nlu.HOOK = _TrackHook()
+        try:
+            h2tts.register_pending_tts_broadcast("吃晚餐囉", ttl_s=60.0)
+            req_bc = Request(
+                "tts", "xb.asr.ainirobot.com", "POST", "/text-asr/v1", {}, {},
+                json.dumps({"sid": "writing_123", "text": "吃晚餐囉"}).encode("utf-8"),
+                "application/json", {},
+            )
+            r_bc = h2tts.text_asr(req_bc)
+            self.assertEqual(r_bc.status, 200)
+            res_bc = json.loads(json.loads(r_bc.body)["asr_content"]["resource"])
+            self.assertEqual(res_bc["answer"]["text"], "吃晚餐囉")
+            self.assertEqual(nlu_calls, [])
+
+            req_q = Request(
+                "tts", "xb.asr.ainirobot.com", "POST", "/text-asr/v1", {}, {},
+                json.dumps({"sid": "writing_124", "text": "今天天氣如何"}).encode("utf-8"),
+                "application/json", {},
+            )
+            r_q = h2tts.text_asr(req_q)
+            self.assertEqual(r_q.status, 200)
+            res_q = json.loads(json.loads(r_q.body)["asr_content"]["resource"])
+            self.assertEqual(res_q["answer"]["text"], "NLU:今天天氣如何")
+            self.assertEqual(nlu_calls, ["今天天氣如何"])
+        finally:
+            nlu.HOOK = orig_hook
 
         # 4. Main BACKEND=SherpaVitsTtsProvider coexists cleanly with cmsgw_relay gemini_cli_pool slot
         class _DummySherpa(SherpaVitsTtsProvider):

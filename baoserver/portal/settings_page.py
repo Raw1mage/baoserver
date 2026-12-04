@@ -238,10 +238,13 @@ def render_settings_body_html(*, select_html: str, esc_fn: Callable[[Any], str])
         "</fieldset>"
         "</div>"
         "</section>"
-        # Unified save bar for settings-form
+        # Unified save bar for settings-form (hidden when clean; paired Save + Cancel when dirty)
         '<form id="settings-form" class="settings-save-bar" novalidate>'
-        '<span class="muted">按下儲存後立即套用到這台音箱，不需重新啟動。</span>'
-        '<button type="submit" class="btn btn-primary">💾 儲存此音箱設定</button>'
+        '<span id="settings-dirty-hint" class="muted hidden">有尚未儲存的設定變更（按下儲存後立即套用到這台音箱）。</span>'
+        '<div id="box-settings-actions" class="actions hidden" hidden>'
+        '<button type="submit" id="box-settings-save-btn" class="btn btn-primary">💾 儲存此音箱設定</button>'
+        '<button type="button" id="box-settings-cancel-btn" class="btn">取消</button>'
+        "</div>"
         "</form>"
         "</div>"
         # Separated User-Level AI Service Connections Panel (Consumer-first + Progressive Disclosure)

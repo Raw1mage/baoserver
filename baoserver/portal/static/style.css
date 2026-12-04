@@ -733,6 +733,10 @@ body {
   max-width: 100%;
 }
 
+.settings-save-bar:not(.is-dirty) {
+  display: none;
+}
+
 .field,
 .actions,
 .toolbar,
@@ -741,7 +745,11 @@ body {
 .causal-notice,
 .routing-box,
 .sub-setting,
-.legacy-details {
+.legacy-details,
+.alarm-create-form,
+.alarm-time-picker,
+.alarm-unit-group,
+.alarm-quick-row {
   min-width: 0;
   max-width: 100%;
 }
@@ -768,66 +776,26 @@ body {
   max-width: 100%;
 }
 
-.step-title {
-  margin-bottom: 6px;
-}
+.step-title { margin-bottom: 6px; }
+.pill-row { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
+.history-tech-details { margin-top: 8px; font-size: 0.82rem; color: var(--muted); }
+.history-tech-details summary { cursor: pointer; }
+.site-footer { margin-top: 0; padding-top: 0; }
+.onboarding-details { min-width: 0; max-width: 100%; }
+.onboarding-summary { cursor: pointer; min-width: 0; }
+.onboarding-summary-title { font-size: 1.05rem; font-weight: 700; margin-right: 8px; }
+.onboarding-summary-sub { display: block; margin-top: 4px; font-size: 0.9rem; }
+.device-grid-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; max-width: 100%; }
+.device-grid-head h2 { margin: 0; }
 
-.pill-row {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-  margin: 8px 0;
-}
-
-.history-tech-details {
-  margin-top: 8px;
-  font-size: 0.82rem;
-  color: var(--muted);
-}
-
-.history-tech-details summary {
-  cursor: pointer;
-}
-
-.site-footer {
-  margin-top: 0;
-  padding-top: 0;
-}
-
-.onboarding-details {
-  min-width: 0;
-  max-width: 100%;
-}
-
-.onboarding-summary {
-  cursor: pointer;
-  min-width: 0;
-}
-
-.onboarding-summary-title {
-  font-size: 1.05rem;
-  font-weight: 700;
-  margin-right: 8px;
-}
-
-.onboarding-summary-sub {
-  display: block;
-  margin-top: 4px;
-  font-size: 0.9rem;
-}
-
-.device-grid-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  min-width: 0;
-  max-width: 100%;
-}
-
-.device-grid-head h2 {
-  margin: 0;
-}
-
+.alarm-create-form { display: flex; flex-direction: column; gap: 10px; }
+.alarm-time-picker { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
+.alarm-unit-group { display: flex; flex-direction: column; gap: 4px; }
+.alarm-unit-label, .alarm-quick-label { font-size: 0.85rem; font-weight: 600; color: var(--muted); }
+.alarm-stepper { display: inline-flex; align-items: center; gap: 4px; }
+.alarm-step-btn { min-width: 30px; min-height: 36px; padding: 4px 6px; font-weight: 700; font-size: 1rem; line-height: 1; touch-action: manipulation; }
+.alarm-unit-select { min-width: 58px; min-height: 36px; padding: 6px 8px; font-size: 1rem; font-weight: 700; font-variant-numeric: tabular-nums; border: 1px solid var(--border); border-radius: 8px; background: #fff; color: var(--ink); }
+.alarm-time-colon { font-size: 1.25rem; font-weight: 700; padding-bottom: 6px; color: var(--muted); }
+.alarm-quick-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.alarm-quick-chip.is-active { background: var(--accent); color: #fff; border-color: var(--accent); }
 

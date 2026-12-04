@@ -1,3 +1,7 @@
+function getCsrfToken() {
+  return globalThis.BaoPortalCommon.getCsrfToken();
+}
+
 function setBanner(el, msg, isError = false) {
   return globalThis.BaoPortalCommon.setBanner(el, msg, isError);
 }
@@ -528,38 +532,43 @@ function initSettingsPage() {
         savedCredsByProvider[llmProviderEl.value];
       if (cred && cred.default_model) {
         llmModelEl.value = cred.default_model;
+        if (dirtyCtrl) dirtyCtrl.evaluate();
       }
     });
   }
 
-  async function runByokTest(payload) {
-    setBanner(byokStatus, "正在測試 API 連線，請稍候…");
-    try {
-      const res = await apiJson("/api/portal/credentials/test", {
-        method: "POST",
-        body: JSON.stringify(payload),
-      });
-      const detail = `${res.provider_id} · ${res.endpoint || "-"} · HTTP ${res.status_code} · ${res.latency_ms} ms${res.message ? ` — ${res.message}` : ""}`;
-      setBanner(byokStatus, detail, !res.ok);
-    } catch (err) {
-      setBanner(byokStatus, err.message || "連線測試失敗", true);
-    }
-  }
-
   let vaultCtrl = null;
   let boxControlsCtrl = null;
+  let dirtyCtrl = null;
 
   async function initModularPanels() {
     try {
       await Promise.all([
-        import("/portal/static/credentials.js?v=10"),
-        import("/portal/static/box_controls.js?v=10"),
+        import("/portal/static/credentials.js?v=11"),
+        import("/portal/static/box_controls.js?v=11"),
+        import("/portal/static/settings_dirty.js?v=11"),
       ]);
     } catch (err) {
       const msg = `載入設定模組失敗：${(err && err.message) || String(err || "未知錯誤")}`;
       setBanner(statusEl, msg, true);
       setBanner(byokStatus, msg, true);
       return;
+    }
+    if (typeof globalThis.createSettingsDirtyController === "function" && form) {
+      dirtyCtrl = globalThis.createSettingsDirtyController({
+        form,
+        actionsEl: document.getElementById("box-settings-actions"),
+        hintEl: document.getElementById("settings-dirty-hint"),
+        cancelBtn: document.getElementById("box-settings-cancel-btn"),
+        saveBtn: document.getElementById("box-settings-save-btn"),
+        statusEl,
+        selectEl,
+        setVisible,
+        setBanner,
+        getSelectedVoice,
+        syncVoiceControls,
+        syncAllCausalVisibility,
+      });
     }
     if (typeof globalThis.initCredentialsVault === "function") {
       vaultCtrl = globalThis.initCredentialsVault({
@@ -580,6 +589,7 @@ function initSettingsPage() {
       boxControlsCtrl = globalThis.initBoxControls({
         apiJson,
         setBanner,
+        withButtonBusy,
         formatMqttError: globalThis.BaoPortalCommon && globalThis.BaoPortalCommon.formatMqttError,
       });
     }
@@ -630,48 +640,57 @@ function initSettingsPage() {
       const speedVal = Number(document.getElementById("tts_speed").value || 1.0);
       const devid = selectEl ? selectEl.value : "";
       const txt = previewText ? previewText.value.trim() : "";
-      previewBtn.disabled = true;
-      if (previewStatus) previewStatus.textContent = `正在以 ${voice} 合成試聽音訊…`;
-      try {
-        const resp = await fetch("/api/portal/tts/preview", {
-          method: "POST",
-          credentials: "same-origin",
-          headers: {
-            "Content-Type": "application/json",
-            "X-CSRF-Token": getCsrfToken(),
-          },
-          body: JSON.stringify({
-            devid,
-            voice,
-            speed: speedVal,
-            tts_provider: ttsProvEl ? ttsProvEl.value : "auto",
-            text: txt,
-          }),
-        });
-        if (!resp.ok) {
-          let errPayload = {};
-          try {
-            errPayload = await resp.json();
-          } catch {
-            errPayload = {};
-          }
-          const msg = (errPayload.error && errPayload.error.message) || `試聽失敗 (HTTP ${resp.status})`;
-          throw new Error(msg);
-        }
-        const blob = await resp.blob();
-        if (lastPreviewObjectUrl) {
-          URL.revokeObjectURL(lastPreviewObjectUrl);
-        }
-        lastPreviewObjectUrl = URL.createObjectURL(blob);
-        previewAudio.src = lastPreviewObjectUrl;
-        previewAudio.className = "preview-audio";
-        previewAudio.play().catch(() => {});
-        if (previewStatus) previewStatus.textContent = `試聽就緒：${voice}（可點擊播放鍵重聽）`;
-      } catch (err) {
-        if (previewStatus) previewStatus.textContent = err.message || "音色試聽失敗";
-      } finally {
-        previewBtn.disabled = false;
+      if (previewStatus) {
+        previewStatus.className = "muted";
+        previewStatus.textContent = `正在以 ${voice} 合成試聽音訊…`;
       }
+      await withButtonBusy(previewBtn, "合成試聽中…", async () => {
+        try {
+          const resp = await fetch("/api/portal/tts/preview", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: {
+              "Content-Type": "application/json",
+              "X-CSRF-Token": getCsrfToken(),
+            },
+            body: JSON.stringify({
+              devid,
+              voice,
+              speed: speedVal,
+              tts_provider: ttsProvEl ? ttsProvEl.value : "auto",
+              tts_slot_id: ttsSlotEl ? ttsSlotEl.value : "none",
+              text: txt,
+            }),
+          });
+          if (!resp.ok) {
+            let errPayload = {};
+            try {
+              errPayload = await resp.json();
+            } catch {
+              errPayload = {};
+            }
+            const msg = (errPayload.error && errPayload.error.message) || `試聽失敗 (HTTP ${resp.status})`;
+            throw new Error(msg);
+          }
+          const blob = await resp.blob();
+          if (lastPreviewObjectUrl) {
+            URL.revokeObjectURL(lastPreviewObjectUrl);
+          }
+          lastPreviewObjectUrl = URL.createObjectURL(blob);
+          previewAudio.src = lastPreviewObjectUrl;
+          previewAudio.className = "preview-audio";
+          previewAudio.play().catch(() => {});
+          if (previewStatus) {
+            previewStatus.className = "status-banner ok";
+            previewStatus.textContent = `試聽就緒：${voice}（可點擊播放鍵重聽）`;
+          }
+        } catch (err) {
+          if (previewStatus) {
+            previewStatus.className = "status-banner err";
+            previewStatus.textContent = err.message || "音色試聽失敗";
+          }
+        }
+      });
     });
   }
 
@@ -683,43 +702,18 @@ function initSettingsPage() {
     try {
       const data = await apiJson(`/api/portal/devices/${encodeURIComponent(devid)}/settings`);
       const s = data.settings || {};
-      document.getElementById("nickname").value = s.nickname || "";
-      const llmSlotEl = document.getElementById("llm_slot_id");
-      if (llmSlotEl) llmSlotEl.value = s.llm_slot_id || "none";
-      const ttsProvEl = document.getElementById("tts_provider");
-      if (ttsProvEl) ttsProvEl.value = s.tts_provider || "sherpa_local";
-      const ttsSlotEl = document.getElementById("tts_slot_id");
-      if (ttsSlotEl) ttsSlotEl.value = s.tts_slot_id || "none";
-      syncVoiceControls(s.tts_voice || "Kore");
-      document.getElementById("tts_speed").value = s.tts_speed ?? 1.0;
-      if (llmProviderEl) llmProviderEl.value = s.llm_provider || "auto";
-      if (llmModelEl) llmModelEl.value = s.llm_model || "";
-      document.getElementById("default_county").value = s.default_county || "臺北市";
-      document.getElementById("system_prompt").value = s.system_prompt || "";
-      document.getElementById("save_history").checked = Boolean(s.save_history);
-      const maxHistEl = document.getElementById("max_history_turns");
-      if (maxHistEl) maxHistEl.value = s.max_history_turns ?? 10;
-      const locEl = document.getElementById("locale");
-      if (locEl) locEl.value = s.locale || "zh-TW";
-      const clkEl = document.getElementById("clock_24h");
-      if (clkEl) clkEl.checked = s.clock_24h !== false;
-      const zctl = s.zero_ai_controls || {};
-      document.querySelectorAll("[data-zai-key]").forEach((cb) => {
-        const k = cb.getAttribute("data-zai-key");
-        if (k) cb.checked = zctl[k] !== false;
-      });
-      const dnd = s.dnd_config || {};
-      const dndEn = document.getElementById("dnd_enabled");
-      const dndSt = document.getElementById("dnd_start_hhmm");
-      const dndEd = document.getElementById("dnd_end_hhmm");
-      if (dndEn) dndEn.checked = Boolean(dnd.enabled);
-      if (dndSt) dndSt.value = dnd.start_hhmm || "23:00";
-      if (dndEd) dndEd.value = dnd.end_hhmm || "07:00";
-
+      if (dirtyCtrl) {
+        dirtyCtrl.applySettingsToDom(s);
+      } else {
+        syncVoiceControls(s.tts_voice || "Kore");
+      }
       if (data.routing) {
         renderRoutingSummary(data.routing);
       }
       syncAllCausalVisibility();
+      if (dirtyCtrl) {
+        dirtyCtrl.captureBaseline();
+      }
       if (boxControlsCtrl) {
         await boxControlsCtrl.loadForDevice(devid);
       }
@@ -729,69 +723,36 @@ function initSettingsPage() {
   }
 
   selectEl.addEventListener("change", () => loadDeviceSettings(selectEl.value));
+  const saveBtn = document.getElementById("box-settings-save-btn") || form.querySelector('button[type="submit"]');
   form.addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const devid = selectEl.value;
-    if (!devid) return;
+    if (!devid || !dirtyCtrl) return;
     setBanner(statusEl, "");
-    const ttsProvEl = document.getElementById("tts_provider");
-    const llmSlotEl = document.getElementById("llm_slot_id");
-    const ttsSlotEl = document.getElementById("tts_slot_id");
-    const maxHistEl = document.getElementById("max_history_turns");
-    const locEl = document.getElementById("locale");
-    const clkEl = document.getElementById("clock_24h");
-    const chosenVoice = getSelectedVoice() || "Kore";
-    const spdNum = Number(document.getElementById("tts_speed").value);
-    if (!Number.isFinite(spdNum) || spdNum < 0.5 || spdNum > 2.0) {
+    const payload = dirtyCtrl.readFormPayload();
+    if (!Number.isFinite(payload.tts_speed) || payload.tts_speed < 0.5 || payload.tts_speed > 2.0) {
       setBanner(statusEl, "語速倍率須介於 0.5 與 2.0 之間。", true);
       return;
     }
-    const zeroAiControls = {};
-    document.querySelectorAll("[data-zai-key]").forEach((cb) => {
-      const k = cb.getAttribute("data-zai-key");
-      if (k) zeroAiControls[k] = Boolean(cb.checked);
+    await withButtonBusy(saveBtn, "儲存中…", async () => {
+      try {
+        const res = await apiJson(`/api/portal/devices/${encodeURIComponent(devid)}/settings`, {
+          method: "PATCH",
+          body: JSON.stringify(payload),
+        });
+        if (res.routing) {
+          renderRoutingSummary(res.routing);
+        }
+        let msg = "設定已儲存並即時生效（無需重啟服務）。";
+        if (res.mqtt_push) {
+          msg += res.mqtt_push.pushed ? "勿擾設定已同步推播至音箱。" : "勿擾設定已儲存（音箱目前 MQTT 離線）。";
+        }
+        setBanner(statusEl, msg);
+        dirtyCtrl.captureBaseline();
+      } catch (err) {
+        setBanner(statusEl, err.message || "儲存設定失敗", true);
+      }
     });
-    const dndEn = document.getElementById("dnd_enabled");
-    const dndSt = document.getElementById("dnd_start_hhmm");
-    const dndEd = document.getElementById("dnd_end_hhmm");
-    const payload = {
-      nickname: document.getElementById("nickname").value,
-      llm_slot_id: llmSlotEl ? llmSlotEl.value : "none",
-      tts_provider: ttsProvEl ? ttsProvEl.value : "sherpa_local",
-      tts_slot_id: ttsSlotEl ? ttsSlotEl.value : "none",
-      tts_voice: chosenVoice,
-      tts_speed: Number(document.getElementById("tts_speed").value),
-      llm_provider: llmProviderEl ? llmProviderEl.value : "auto",
-      llm_model: llmModelEl ? llmModelEl.value : "",
-      default_county: document.getElementById("default_county").value,
-      system_prompt: document.getElementById("system_prompt").value,
-      save_history: document.getElementById("save_history").checked,
-      max_history_turns: maxHistEl ? Number(maxHistEl.value) : 10,
-      locale: locEl ? locEl.value : "zh-TW",
-      clock_24h: clkEl ? Boolean(clkEl.checked) : true,
-      zero_ai_controls: zeroAiControls,
-      dnd_config: {
-        enabled: dndEn ? Boolean(dndEn.checked) : false,
-        start_hhmm: dndSt ? dndSt.value : "23:00",
-        end_hhmm: dndEd ? dndEd.value : "07:00",
-      },
-    };
-    try {
-      const res = await apiJson(`/api/portal/devices/${encodeURIComponent(devid)}/settings`, {
-        method: "PATCH",
-        body: JSON.stringify(payload),
-      });
-      if (res.routing) {
-        renderRoutingSummary(res.routing);
-      }
-      let msg = "設定已儲存並即時生效（無需重啟服務）。";
-      if (res.mqtt_push) {
-        msg += res.mqtt_push.pushed ? "勿擾設定已同步推播至音箱。" : "勿擾設定已儲存（音箱目前 MQTT 離線）。";
-      }
-      setBanner(statusEl, msg);
-    } catch (err) {
-      setBanner(statusEl, err.message || "儲存設定失敗", true);
-    }
   });
 
   syncAllCausalVisibility();
@@ -844,7 +805,7 @@ function mountPageScript(scriptUrl, initGlobalName, statusIds, label) {
 
 document.addEventListener("DOMContentLoaded", async () => {
   try {
-    await import("/portal/static/portal_common.js?v=10");
+    await import("/portal/static/portal_common.js?v=11");
   } catch (err) {
     surfaceImportError(["settings-status", "media-status", "users-status", "ytlite-status", "dashboard-status"], "portal_common.js", err);
     return;
@@ -853,10 +814,10 @@ document.addEventListener("DOMContentLoaded", async () => {
   common.bindLogout();
   const page = document.body.getAttribute("data-page") || "";
   const pageScripts = {
-    dashboard: ["/portal/static/dashboard.js?v=10", "initDashboardPage", ["dashboard-status"], "dashboard.js"],
-    ytlite: ["/portal/static/ytlite.js?v=10", "initYtlitePage", ["ytlite-status"], "ytlite.js"],
-    users: ["/portal/static/users.js?v=10", "initUsersPage", ["users-status"], "users.js"],
-    media: ["/portal/static/media_prefs.js?v=10", "initMediaPage", ["media-status", "mc-inline-status"], "media_prefs.js"],
+    dashboard: ["/portal/static/dashboard.js?v=11", "initDashboardPage", ["dashboard-status"], "dashboard.js"],
+    ytlite: ["/portal/static/ytlite.js?v=11", "initYtlitePage", ["ytlite-status"], "ytlite.js"],
+    users: ["/portal/static/users.js?v=11", "initUsersPage", ["users-status"], "users.js"],
+    media: ["/portal/static/media_prefs.js?v=11", "initMediaPage", ["media-status", "mc-inline-status"], "media_prefs.js"],
   };
   if (page === "login") common.initLoginPage();
   else if (page === "register") common.initRegisterPage();

@@ -1,6 +1,7 @@
 """h2tts edge handler: jp-h2tts /text2audio (multi-chunk per design §8) and xb.asr /text-asr/v1."""
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass, field
 import json
 import re
@@ -550,6 +551,40 @@ def text2audio(req):
     )
 
 
+_PENDING_TTS_BROADCASTS: deque[tuple[str, float]] = deque(maxlen=64)
+_PENDING_TTS_LOCK = threading.Lock()
+
+
+def register_pending_tts_broadcast(text: str, *, ttl_s: float = 60.0) -> None:
+    """Record a recent Portal tts_broadcast text so action=13 /text-asr/v1 speaks it verbatim."""
+    clean = (text or "").strip()
+    if not clean:
+        return
+    exp = time.monotonic() + max(5.0, float(ttl_s))
+    with _PENDING_TTS_LOCK:
+        _PENDING_TTS_BROADCASTS.append((clean, exp))
+
+
+def _consume_pending_tts_broadcast(text: str) -> bool:
+    clean = (text or "").strip()
+    if not clean:
+        return False
+    now = time.monotonic()
+    with _PENDING_TTS_LOCK:
+        kept: list[tuple[str, float]] = []
+        matched = False
+        for item_text, exp in _PENDING_TTS_BROADCASTS:
+            if exp <= now:
+                continue
+            if not matched and item_text == clean:
+                matched = True
+                continue
+            kept.append((item_text, exp))
+        _PENDING_TTS_BROADCASTS.clear()
+        _PENDING_TTS_BROADCASTS.extend(kept)
+        return matched
+
+
 @route("tts", "POST", r"/text-asr/v1")
 def text_asr(req):
     try:
@@ -558,8 +593,12 @@ def text_asr(req):
         body = {}
     sid, text = str(body.get("sid", "")), body.get("text") or ""
     req.note.update(json_keys=sorted(body), text_len=len(text))
-    reply = nlu.HOOK.handle(utterance(sid, "text_query", text))
-    req.note["reply_kind"] = reply.get("kind")
+    if _consume_pending_tts_broadcast(text):
+        reply = {"kind": "speak", "domain": "chat", "intent": "chat", "text": str(text).strip()}
+        req.note["reply_kind"] = "tts_broadcast"
+    else:
+        reply = nlu.HOOK.handle(utterance(sid, "text_query", text))
+        req.note["reply_kind"] = reply.get("kind")
     ip = nlu.build_intent_protocol(reply, sid, text)
     return json_resp(
         {

@@ -5,6 +5,7 @@ import re
 from typing import Any, Callable, Mapping
 import urllib.parse
 
+from baoserver.edge import h2tts
 from baoserver.edge.mqtt_broker import (
     MqttBrokerError,
     build_alarm_push,
@@ -108,6 +109,8 @@ def send_device_mqtt_control(
         except MqttBrokerError as exc:
             raise PortalError(exc.code, exc.message, http_status=exc.http_status) from exc
 
+    if cmd == "tts_broadcast":
+        h2tts.register_pending_tts_broadcast(str((data.get("value") or {}).get("text") or ""))
     try:
         res = broker.publish_push_protocol(devid, domain=dom, intent=intent, data=data)
     except MqttBrokerError as exc:

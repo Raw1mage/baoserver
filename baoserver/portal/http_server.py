@@ -21,6 +21,7 @@ _ALLOWED_STATIC: dict[str, str] = {
     "dashboard.js": "application/javascript; charset=utf-8",
     "credentials.js": "application/javascript; charset=utf-8",
     "box_controls.js": "application/javascript; charset=utf-8",
+    "settings_dirty.js": "application/javascript; charset=utf-8",
     "ytlite.js": "application/javascript; charset=utf-8",
     "users.js": "application/javascript; charset=utf-8",
     "media_prefs.js": "application/javascript; charset=utf-8",
@@ -244,13 +245,13 @@ def _render_shell(
         '  <meta name="viewport" content="width=device-width, initial-scale=1">\n'
         f'  <meta name="csrf-token" content="{_esc(csrf_token)}">\n'
         f"  <title>{_esc(title)}</title>\n"
-        '  <link rel="stylesheet" href="/portal/static/style.css?v=10">\n'
+        '  <link rel="stylesheet" href="/portal/static/style.css?v=11">\n'
         "</head>\n"
         f'<body data-page="{_esc(page)}">\n'
         f"{topbar}\n"
         f"{body_html}\n"
         f"{footer_html}"
-        '<script type="module" src="/portal/static/app.js?v=10"></script>\n'
+        '<script type="module" src="/portal/static/app.js?v=11"></script>\n'
         "</body>\n"
         "</html>\n"
     )

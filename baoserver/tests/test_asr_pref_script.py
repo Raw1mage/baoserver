@@ -425,6 +425,17 @@ class AsrPrefScriptTest(unittest.TestCase):
         self.assertEqual(st["write_events"], [])
         self.assertEqual(st["killed_pids"], [])
 
+    def test_hosts_repoint_script_syntax_and_xb_asr_md5(self):
+        hosts_script = os.path.join(REPO_ROOT, "scripts", "device", "hosts-repoint.sh")
+        self.assertTrue(os.path.isfile(hosts_script))
+        syn = subprocess.run(["bash", "-n", hosts_script], capture_output=True, text=True, check=False)
+        self.assertEqual(syn.returncode, 0, syn.stderr)
+        with open(hosts_script, encoding="utf-8") as f:
+            txt = f.read()
+        self.assertIn("192.168.50.12\\txb.asr.ainirobot.com", txt)
+        self.assertIn("MD5_112=980ae1b1ab4a28b0c586520266630f0d", txt)
+        self.assertIn("MD5_112_PREV=f5fa6214f0aa03c144866c12786da54a", txt)
+
 
 if __name__ == "__main__":
     unittest.main()

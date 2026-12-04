@@ -16,6 +16,7 @@ from baoserver.edge.h2asr import _sanitize_provider_error_detail
 from baoserver.edge.mqtt_broker import MqttBrokerError
 from baoserver.portal.runtime import PortalRuntime
 from baoserver.portal.web_app import PortalRouter
+from baoserver.providers.tts.base import TtsResult
 
 
 class PortalOnboardingPairAndMqttUxTest(unittest.TestCase):
@@ -51,16 +52,34 @@ class PortalOnboardingPairAndMqttUxTest(unittest.TestCase):
                     html.index("</details>"),
                 )
 
-                # 2) Cache-buster v=10 across HTML and app.js
-                self.assertIn("style.css?v=10", html)
-                self.assertIn("app.js?v=10", html)
-                self.assertNotIn("?v=9", html)
+                # 2) Cache-buster v=11 across HTML and app.js + discrete alarm time picker assets
+                self.assertIn("style.css?v=11", html)
+                self.assertIn("app.js?v=11", html)
+                self.assertNotIn("?v=10", html)
                 r_app = router.handle("GET", "/portal/static/app.js")
                 self.assertEqual(r_app.status, 200)
                 app_txt = r_app.body.decode("utf-8")
-                self.assertNotIn("?v=9", app_txt)
-                for mod in ("portal_common.js?v=10", "dashboard.js?v=10", "box_controls.js?v=10", "credentials.js?v=10"):
+                self.assertNotIn("?v=10", app_txt)
+                for mod in ("portal_common.js?v=11", "dashboard.js?v=11", "box_controls.js?v=11", "credentials.js?v=11", "settings_dirty.js?v=11"):
                     self.assertIn(mod, app_txt)
+                r_set = router.handle("GET", "/portal/settings", {"Cookie": f"bao_sid={tok}"})
+                self.assertEqual(r_set.status, 200)
+                set_html = r_set.body.decode("utf-8")
+                self.assertIn('id="box-settings-actions" class="actions hidden" hidden', set_html)
+                self.assertIn('id="box-settings-save-btn"', set_html)
+                self.assertIn('id="box-settings-cancel-btn"', set_html)
+                r_box = router.handle("GET", "/portal/static/box_controls.js")
+                self.assertEqual(r_box.status, 200)
+                box_txt = r_box.body.decode("utf-8")
+                self.assertNotIn('.type = "time"', box_txt)
+                self.assertIn("alarm-hour", box_txt)
+                self.assertIn("alarm-minute", box_txt)
+                self.assertIn("alarm-quick-midnight", box_txt)
+                r_css = router.handle("GET", "/portal/static/style.css")
+                self.assertEqual(r_css.status, 200)
+                css_txt = r_css.body.decode("utf-8")
+                for cls_rule in (".alarm-create-form", ".alarm-time-picker", ".alarm-unit-select", ".alarm-step-btn"):
+                    self.assertIn(cls_rule, css_txt)
             finally:
                 rt.close()
 
@@ -74,6 +93,44 @@ class PortalOnboardingPairAndMqttUxTest(unittest.TestCase):
         self.assertNotIn("AIzaSySecretKey12345678", detail)
         self.assertNotIn("secretQ1", detail)
         self.assertLessEqual(len(detail), 512)
+
+    def test_static_js_zero_undeclared_common_helper_calls(self):
+        static_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "portal", "static")
+        with open(os.path.join(static_dir, "app.js"), encoding="utf-8") as f:
+            app_src = f.read()
+        for helper in ("getCsrfToken", "setBanner", "apiJson", "confirmModal", "withButtonBusy", "activateTabGroup"):
+            self.assertIn(f"function {helper}(", app_src, f"app.js missing wrapper for {helper}")
+
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node binary unavailable")
+        audit_js = r"""
+const fs = require('fs');
+const path = require('path');
+const dir = process.argv[1];
+const commonFns = ['getCsrfToken','setBanner','withButtonBusy','activateTabGroup','bindTabGroup','formatMqttError','apiJson','confirmModal','escHtml'];
+for (const fname of fs.readdirSync(dir).filter(x => x.endsWith('.js')).sort()) {
+  if (fname === 'portal_common.js') continue;
+  const src = fs.readFileSync(path.join(dir, fname), 'utf8');
+  const decls = new Set();
+  for (const m of src.matchAll(/(?:async\s+)?function\s+([A-Za-z_$][\w$]*)/g)) decls.add(m[1]);
+  for (const m of src.matchAll(/(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=/g)) decls.add(m[1]);
+  for (const m of src.matchAll(/(?:const|let|var)\s*\{\s*([^}]+)\s*\}/g)) {
+    for (const part of m[1].split(',')) { const k = part.split(':').pop().split('=')[0].trim(); if (k) decls.add(k); }
+  }
+  const initM = src.match(/init[A-Za-z]+\s*(?:=\s*function[^(]*)?\(\s*\{\s*([^}]+)\s*\}/);
+  if (initM) { for (const part of initM[1].split(',')) { const k = part.split(':').pop().split('=')[0].trim(); if (k) decls.add(k); } }
+  for (const sym of commonFns) {
+    if (decls.has(sym)) continue;
+    const rx = new RegExp('(?<![.\\w$])' + sym + '\\s*\\(');
+    if (rx.test(src)) throw new Error('UNDECLARED_' + sym + '_IN_' + fname);
+  }
+}
+console.log('STATIC_JS_HELPER_AUDIT_OK');
+"""
+        res = subprocess.run([node, "-e", audit_js, static_dir], capture_output=True, text=True, check=False)
+        self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+        self.assertIn("STATIC_JS_HELPER_AUDIT_OK", res.stdout)
 
     def test_node_e2e_collapsible_onboarding_and_mqtt_error_sanitization(self):
         with tempfile.TemporaryDirectory() as td:
@@ -106,6 +163,7 @@ class PortalOnboardingPairAndMqttUxTest(unittest.TestCase):
 
                     def do_GET(self): self._dispatch("GET")
                     def do_POST(self): self._dispatch("POST")
+                    def do_PATCH(self): self._dispatch("PATCH")
 
                 srv = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
                 th = threading.Thread(target=srv.serve_forever, daemon=True)
@@ -125,6 +183,8 @@ const auth = JSON.parse(authJson);
 const commonSrc = fs.readFileSync(path.join(staticDir, 'portal_common.js'), 'utf8');
 const dashSrc = fs.readFileSync(path.join(staticDir, 'dashboard.js'), 'utf8');
 const boxSrc = fs.readFileSync(path.join(staticDir, 'box_controls.js'), 'utf8');
+const dirtySrc = fs.readFileSync(path.join(staticDir, 'settings_dirty.js'), 'utf8');
+const appSrc = fs.readFileSync(path.join(staticDir, 'app.js'), 'utf8');
 function assert(c, m) { if (!c) throw new Error('ASSERT_FAIL: ' + m); }
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (u, opts = {}) => {
@@ -150,17 +210,39 @@ class MockEl {
   appendChild(c) { if (c && typeof c === 'object') this.children.push(c); return c; }
   replaceChildren(...ns) { this.children = []; this._text = ''; ns.forEach((n) => this.appendChild(n)); }
   addEventListener(t, fn) { (this._listeners[t] ||= []).push(fn); }
-  focus() { this.focused = true; }
+  focus() { this.focused = true; if (globalThis.document) globalThis.document.activeElement = this; }
   scrollIntoView() {}
   querySelector() { return null; }
   querySelectorAll() { return []; }
   async trigger(t, ev = { preventDefault() {} }) { for (const fn of (this._listeners[t] || [])) await fn(ev); }
 }
+function findById(root, id) {
+  if (!root || typeof root !== 'object') return null;
+  if (root.id === id) return root;
+  for (const ch of (root.children || [])) {
+    const hit = findById(ch, id);
+    if (hit) return hit;
+  }
+  return null;
+}
+function walkNodes(root, out = []) {
+  if (!root || typeof root !== 'object') return out;
+  out.push(root);
+  for (const ch of (root.children || [])) walkNodes(ch, out);
+  return out;
+}
 function mkDoc(nodes) {
   globalThis.document = {
     createElement: (t) => new MockEl(t),
     createTextNode: (t) => { const n = new MockEl('#text'); n.textContent = t; return n; },
-    getElementById: (id) => nodes[id] || null,
+    getElementById: (id) => {
+      if (nodes[id]) return nodes[id];
+      for (const root of Object.values(nodes)) {
+        const hit = findById(root, id);
+        if (hit) return hit;
+      }
+      return null;
+    },
     querySelector: (s) => (s.includes('csrf-token') ? { getAttribute: () => auth.csrf } : null),
     querySelectorAll: () => [],
   };
@@ -201,6 +283,7 @@ async function runDash(nodes) {
 
 async function runBoxControls(devid) {
   const bn = {
+    'device-select': new MockEl('select', 'device-select'),
     'box-controls-status': new MockEl('div', 'box-controls-status'),
     'box-alarms-panel': new MockEl('div', 'box-alarms-panel'),
     'box-timers-panel': new MockEl('div', 'box-timers-panel'),
@@ -212,19 +295,22 @@ async function runBoxControls(devid) {
     'mqtt-remote-status': new MockEl('div', 'mqtt-remote-status'),
     'dnd-sync-hint': new MockEl('p', 'dnd-sync-hint'),
   };
+  bn['mqtt-refresh-btn'].textContent = '重新檢查連線';
+  bn['device-select'].value = devid;
   mkDoc(bn);
   new Function(commonSrc)();
   new Function(boxSrc)();
   const ctrl = globalThis.initBoxControls({
     apiJson: globalThis.BaoPortalCommon.apiJson,
     setBanner: globalThis.BaoPortalCommon.setBanner,
+    withButtonBusy: globalThis.BaoPortalCommon.withButtonBusy,
     formatMqttError: globalThis.BaoPortalCommon.formatMqttError,
   });
   await ctrl.loadForDevice(devid);
   const pauseBtn = bn['mqtt-remote-panel'].children[0].children.find((b) => b.getAttribute('data-mqtt-cmd') === 'pause');
   assert(Boolean(pauseBtn), 'pause button built in box_controls');
   await pauseBtn.trigger('click');
-  return bn['mqtt-remote-status'];
+  return { statusEl: bn['mqtt-remote-status'], panel: bn['box-alarms-panel'], docStatus: bn['box-controls-status'], bn, ctrl };
 }
 
 async function main() {
@@ -241,11 +327,204 @@ async function main() {
     await n['toggle-onboarding-pair-btn'].trigger('click');
     assert(n['onboarding-details'].open === true && n['pair_code'].focused === true, 'toggle button opens onboarding and focuses pair_code');
   } else if (mode === 'mqtt_errors') {
-    const st = await runBoxControls(process.argv[5]);
+    const res = await runBoxControls(process.argv[5]);
+    const st = res.statusEl;
     const txt = st.textContent;
     assert(st.classList.contains('err'), 'mqtt error banner sets err class');
     assert(!txt.includes('speaker MQTT session') && !txt.includes('not subscribed') && !txt.includes('push topic'), 'zero English push topic leak: ' + txt);
     assert(txt.includes('尚未完成遠端推播訂閱'), 'shows plain Chinese unsubscribed guidance: ' + txt);
+  } else if (mode === 'alarm_picker') {
+    const res = await runBoxControls(process.argv[5]);
+    const allNodes = walkNodes(res.panel);
+    assert(!allNodes.some((n) => n.tagName === 'INPUT' && n.type === 'time'), 'must not use flaky native input[type=time]');
+    const hourSel = document.getElementById('alarm-hour-select');
+    const minSel = document.getElementById('alarm-minute-select');
+    const hourDec = document.getElementById('alarm-hour-dec');
+    const hourInc = document.getElementById('alarm-hour-inc');
+    const minDec = document.getElementById('alarm-minute-dec');
+    const quickMidnight = document.getElementById('alarm-quick-midnight');
+    const alarmForm = document.getElementById('alarm-create-form');
+    const lblInp = document.getElementById('alarm-label-input');
+    const quick00 = allNodes.find((n) => n.getAttribute && n.getAttribute('data-quick-min') === '00');
+    assert(hourSel && hourSel.children.length === 24 && hourSel.value === '07', 'hour select has 24 discrete options defaulting to 07');
+    assert(minSel && minSel.children.length === 60 && minSel.value === '30', 'minute select has 60 discrete options defaulting to 30');
+    assert(hourSel.children[0].value === '00' && minSel.children[0].value === '00', '00 is directly selectable in both hour and minute selects');
+
+    // Quick-select 00:00 and submit -> persists exact 00:00 without scrolling
+    await quickMidnight.trigger('click');
+    assert(hourSel.value === '00' && minSel.value === '00', 'quick midnight selects 00:00 cleanly');
+    lblInp.value = '午夜測試';
+    await alarmForm.trigger('submit');
+    assert(!res.docStatus.classList.contains('err'), '00:00 alarm submit succeeded: ' + res.docStatus.textContent);
+    const listEl = document.getElementById('box-alarms-list');
+    assert(listEl && listEl.textContent.includes('00:00'), 'alarm list shows 00:00: ' + (listEl && listEl.textContent));
+
+    // Deterministic +/- steppers (00 -> 23 -> 00) & quick 00-minute chip
+    await hourDec.trigger('click');
+    await minDec.trigger('click');
+    assert(hourSel.value === '23' && minSel.value === '59', 'steppers step deterministically to 23:59');
+    lblInp.value = '睡前提醒';
+    await alarmForm.trigger('submit');
+    assert(listEl.textContent.includes('23:59'), 'alarm list shows 23:59: ' + listEl.textContent);
+    await hourInc.trigger('click');
+    await quick00.trigger('click');
+    assert(hourSel.value === '00' && minSel.value === '00', 'hour+1 wraps 23->00 and quick 00 min chip snaps minute to 00');
+  } else if (mode === 'mqtt_refresh_offline' || mode === 'mqtt_refresh_unsub' || mode === 'mqtt_refresh_ready') {
+    const res = await runBoxControls(process.argv[5]);
+    const refreshBtn = res.bn['mqtt-refresh-btn'];
+    let busySeen = false;
+    const origSetAttr = refreshBtn.setAttribute.bind(refreshBtn);
+    refreshBtn.setAttribute = (k, v) => { if (k === 'aria-busy' && v === 'true') busySeen = true; return origSetAttr(k, v); };
+    await refreshBtn.trigger('click');
+    assert(busySeen, 'mqtt refresh button shows busy state');
+    assert(refreshBtn.textContent === '重新檢查連線' && !refreshBtn.disabled, 'mqtt refresh button restored');
+    assert(!res.statusEl.classList.contains('hidden'), 'mqtt-remote-status visible after refresh click');
+    if (mode === 'mqtt_refresh_offline') {
+      assert(res.statusEl.classList.contains('err') && res.statusEl.textContent.includes('離線'), 'offline refresh shows explicit offline banner: ' + res.statusEl.textContent);
+      assert(res.bn['mqtt-online-badge'].textContent === '離線', 'badge shows offline');
+    } else if (mode === 'mqtt_refresh_unsub') {
+      assert(res.statusEl.classList.contains('err') && res.statusEl.textContent.includes('尚未完成推播訂閱'), 'unsubscribed refresh shows explicit banner: ' + res.statusEl.textContent);
+      assert(res.bn['mqtt-online-badge'].textContent === '線上 · 推播未訂閱', 'badge shows unsubscribed');
+    } else {
+      assert(!res.statusEl.classList.contains('err') && res.statusEl.textContent.includes('遠端連線正常'), 'ready refresh shows green confirmation: ' + res.statusEl.textContent);
+      assert(!res.bn['mqtt-remote-panel'].hidden && res.bn['mqtt-offline-notice'].hidden, 'ready refresh reveals remote panel');
+    }
+  } else if (mode === 'settings_preview') {
+    const sn = {
+      'device-select': new MockEl('select', 'device-select'),
+      'tts_provider': new MockEl('select', 'tts_provider'),
+      'tts_slot_id': new MockEl('select', 'tts_slot_id'),
+      'tts_voice_select': new MockEl('select', 'tts_voice_select'),
+      'tts_voice_custom': new MockEl('input', 'tts_voice_custom'),
+      'tts_preview_text': new MockEl('input', 'tts_preview_text'),
+      'tts-preview-btn': new MockEl('button', 'tts-preview-btn'),
+      'tts-preview-status': new MockEl('div', 'tts-preview-status'),
+      'tts-preview-audio': new MockEl('audio', 'tts-preview-audio'),
+      'tts_speed': new MockEl('input', 'tts_speed'),
+    };
+    sn['device-select'].value = process.argv[5];
+    sn['tts_provider'].value = 'sherpa_local';
+    sn['tts_slot_id'].value = 'none';
+    sn['tts_voice_select'].value = 'Kore';
+    sn['tts_voice_select'].options = [{ value: 'Kore' }];
+    sn['tts_speed'].value = '1.0';
+    sn['tts_preview_text'].value = '你好試聽測試';
+    sn['tts-preview-btn'].textContent = '🔊 試聽聲音';
+    sn['tts-preview-audio'].play = () => Promise.resolve();
+    mkDoc(sn);
+    globalThis.URL.createObjectURL = () => 'blob:test-audio';
+    globalThis.URL.revokeObjectURL = () => {};
+    new Function(commonSrc)();
+    const cleanApp = appSrc.replace(/document\.addEventListener\("DOMContentLoaded"[\s\S]*$/, '');
+    new Function(cleanApp + '; globalThis.__initSettingsPage = initSettingsPage;')();
+    globalThis.__initSettingsPage();
+    await sn['tts-preview-btn'].trigger('click');
+    assert(!sn['tts-preview-status'].textContent.includes('ReferenceError') && !sn['tts-preview-status'].textContent.includes('not defined'), 'no ReferenceError in preview: ' + sn['tts-preview-status'].textContent);
+    assert(sn['tts-preview-status'].textContent.includes('試聽就緒：Kore'), 'preview completed with CSRF token cleanly: ' + sn['tts-preview-status'].textContent);
+    assert(sn['tts-preview-audio'].src === 'blob:test-audio', 'audio src populated from preview WAV response');
+  } else if (mode === 'settings_dirty') {
+    const zaiClock = new MockEl('input', 'zai_clock'); zaiClock.type = 'checkbox'; zaiClock.checked = true; zaiClock.setAttribute('data-zai-key', 'clock');
+    const sn = {
+      'device-select': new MockEl('select', 'device-select'),
+      'settings-form': new MockEl('form', 'settings-form'),
+      'settings-status': new MockEl('div', 'settings-status'),
+      'settings-dirty-hint': new MockEl('span', 'settings-dirty-hint'),
+      'box-settings-actions': new MockEl('div', 'box-settings-actions'),
+      'box-settings-save-btn': new MockEl('button', 'box-settings-save-btn'),
+      'box-settings-cancel-btn': new MockEl('button', 'box-settings-cancel-btn'),
+      'tab-btn-zero-ai': new MockEl('button', 'tab-btn-zero-ai'),
+      'nickname': new MockEl('input', 'nickname'),
+      'llm_slot_id': new MockEl('select', 'llm_slot_id'),
+      'llm_provider': new MockEl('select', 'llm_provider'),
+      'llm_model': new MockEl('input', 'llm_model'),
+      'default_county': new MockEl('select', 'default_county'),
+      'system_prompt': new MockEl('textarea', 'system_prompt'),
+      'max_history_turns': new MockEl('input', 'max_history_turns'),
+      'locale': new MockEl('select', 'locale'),
+      'clock_24h': new MockEl('input', 'clock_24h'),
+      'save_history': new MockEl('input', 'save_history'),
+      'tts_provider': new MockEl('select', 'tts_provider'),
+      'tts_slot_id': new MockEl('select', 'tts_slot_id'),
+      'tts_voice_select': new MockEl('select', 'tts_voice_select'),
+      'tts_voice_custom': new MockEl('input', 'tts_voice_custom'),
+      'tts_speed': new MockEl('input', 'tts_speed'),
+      'dnd_enabled': new MockEl('input', 'dnd_enabled'),
+      'dnd_start_hhmm': new MockEl('input', 'dnd_start_hhmm'),
+      'dnd_end_hhmm': new MockEl('input', 'dnd_end_hhmm'),
+    };
+    sn['device-select'].value = process.argv[5];
+    sn['tts_voice_select'].options = [{ value: 'Kore' }, { value: 'Aoede' }, { value: '__custom__' }];
+    sn['tab-btn-zero-ai'].setAttribute('aria-selected', 'true');
+    sn['box-settings-save-btn'].textContent = '💾 儲存此音箱設定';
+    sn['settings-form'].appendChild(sn['box-settings-save-btn']);
+    sn['box-settings-actions'].appendChild(sn['box-settings-save-btn']);
+    sn['box-settings-actions'].appendChild(sn['box-settings-cancel-btn']);
+    sn['box-settings-actions'].contains = (t) => t === sn['box-settings-save-btn'] || t === sn['box-settings-cancel-btn'];
+    mkDoc(sn);
+    document.querySelector = (s) => {
+      if (s.includes('csrf-token')) return { getAttribute: () => auth.csrf };
+      if (s === '[data-zai-key="clock"]') return zaiClock;
+      if (s.includes('tab-btn')) return sn['tab-btn-zero-ai'];
+      return null;
+    };
+    document.querySelectorAll = (s) => (s === '[data-zai-key]' ? [zaiClock] : []);
+    new Function(commonSrc)();
+    new Function(dirtySrc)();
+    let settingsLoaded = false;
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = async (u, o) => {
+      const r = await origFetch(u, o);
+      if (String(u).endsWith('/settings') && (!o || !o.method || o.method === 'GET')) settingsLoaded = true;
+      return r;
+    };
+    const cleanApp = appSrc
+      .replace(/document\.addEventListener\("DOMContentLoaded"[\s\S]*$/, '')
+      .replace(/import\([^)]+\)/g, 'Promise.resolve()');
+    new Function(cleanApp + '; globalThis.__initSettingsPage = initSettingsPage;')();
+    globalThis.__initSettingsPage();
+    for (let i = 0; i < 100 && !settingsLoaded; i += 1) {
+      await new Promise((r) => setTimeout(r, 15));
+    }
+    await new Promise((r) => setTimeout(r, 20));
+    assert(settingsLoaded, 'GET /settings completed before assertions: ' + sn['settings-status'].textContent);
+
+    // Initially clean -> action bar & Save/Cancel hidden
+    assert(sn['box-settings-actions'].classList.contains('hidden') && sn['box-settings-actions'].hidden === true, 'initial actions bar hidden when clean');
+    assert(!sn['settings-form'].classList.contains('is-dirty'), 'form starts clean');
+
+    // Editing nickname -> both Save & Cancel appear cleanly
+    sn['nickname'].value = '書房小豹';
+    await sn['nickname'].trigger('input');
+    assert(!sn['box-settings-actions'].classList.contains('hidden') && sn['box-settings-actions'].hidden === false, 'dirty edit shows Save + Cancel bar');
+    assert(sn['settings-form'].classList.contains('is-dirty'), 'form gains is-dirty class');
+
+    // Editing back to baseline -> bar hides automatically
+    sn['nickname'].value = '';
+    await sn['nickname'].trigger('input');
+    assert(sn['box-settings-actions'].classList.contains('hidden') && sn['box-settings-actions'].hidden === true, 'reverting change hides Save + Cancel bar');
+
+    // Multiple edits + Cancel focused -> restores baseline values, clears banner, moves focus, hides bar
+    sn['nickname'].value = '臥室音箱';
+    await sn['nickname'].trigger('input');
+    sn['tts_voice_select'].value = '__custom__';
+    sn['tts_voice_custom'].value = 'MyCustomVoice';
+    await sn['tts_voice_select'].trigger('change');
+    zaiClock.checked = false;
+    await zaiClock.trigger('change');
+    assert(!sn['box-settings-actions'].hidden, 'dirty before cancel');
+    document.activeElement = sn['box-settings-cancel-btn'];
+    await sn['box-settings-cancel-btn'].trigger('click');
+    assert(sn['nickname'].value === '' && sn['tts_voice_select'].value === 'Kore' && sn['tts_voice_custom'].value === '' && zaiClock.checked === true, 'cancel restores all baseline values cleanly');
+    assert(document.activeElement !== sn['box-settings-cancel-btn'] && sn['tab-btn-zero-ai'].focused === true, 'focus moves out of hidden cancel button');
+    assert(sn['box-settings-actions'].hidden === true && !sn['settings-form'].classList.contains('is-dirty'), 'bar hidden cleanly after cancel');
+
+    // Edit and Save -> PATCH persists & bar hides after save
+    sn['nickname'].value = '客廳新名稱';
+    await sn['nickname'].trigger('input');
+    assert(!sn['box-settings-actions'].hidden, 'dirty before save');
+    await sn['settings-form'].trigger('submit');
+    assert(sn['settings-status'].textContent.includes('設定已儲存'), 'save status shown: ' + sn['settings-status'].textContent);
+    assert(sn['box-settings-actions'].hidden === true && !sn['settings-form'].classList.contains('is-dirty'), 'save resets baseline and hides Save + Cancel bar');
   }
   console.log('ONBOARDING_MQTT_E2E_OK:' + mode);
 }
@@ -265,8 +544,14 @@ main().catch((e) => { console.error(e); process.exit(1); });
 
                 # 3) box_controls.js sanitizes real HTTP 409 "speaker MQTT session has not subscribed to push topic"
                 class _UnsubscribedBroker:
+                    def is_listening(self):
+                        return True
+
                     def is_device_online(self, did):
                         return did == devid
+
+                    def is_device_subscribed(self, did):
+                        return False
 
                     def publish_push_protocol(self, did, *, domain="", intent="", data=None):
                         raise MqttBrokerError(
@@ -279,6 +564,52 @@ main().catch((e) => { console.error(e); process.exit(1); });
                 r3 = subprocess.run([node, "-e", driver, base_url, static_dir, auth_arg, "mqtt_errors", devid], capture_output=True, text=True, check=False)
                 self.assertEqual(r3.returncode, 0, r3.stderr + r3.stdout)
                 self.assertIn("ONBOARDING_MQTT_E2E_OK:mqtt_errors", r3.stdout)
+
+                # 4) Discrete zero-skip alarm picker selects 00:00 and 23:59 cleanly into SQLite
+                r4 = subprocess.run([node, "-e", driver, base_url, static_dir, auth_arg, "alarm_picker", devid], capture_output=True, text=True, check=False)
+                self.assertEqual(r4.returncode, 0, r4.stderr + r4.stdout)
+                self.assertIn("ONBOARDING_MQTT_E2E_OK:alarm_picker", r4.stdout)
+                saved_alarms = rt.box_controls.list_alarms(user_id=owner.user_id, devid=devid)
+                self.assertEqual([a["time_hhmm"] for a in saved_alarms], ["00:00", "23:59"])
+
+                # 5) #mqtt-refresh-btn shows busy feedback & visible status banner on offline, unsubscribed, AND ready states
+                r5a = subprocess.run([node, "-e", driver, base_url, static_dir, auth_arg, "mqtt_refresh_offline", devid], capture_output=True, text=True, check=False)
+                self.assertEqual(r5a.returncode, 0, r5a.stderr + r5a.stdout)
+                self.assertIn("ONBOARDING_MQTT_E2E_OK:mqtt_refresh_offline", r5a.stdout)
+
+                rt.mqtt_store.provision_device(devid)
+                r5b = subprocess.run([node, "-e", driver, base_url, static_dir, auth_arg, "mqtt_refresh_unsub", devid], capture_output=True, text=True, check=False)
+                self.assertEqual(r5b.returncode, 0, r5b.stderr + r5b.stdout)
+                self.assertIn("ONBOARDING_MQTT_E2E_OK:mqtt_refresh_unsub", r5b.stdout)
+
+                class _ReadyBroker:
+                    def is_listening(self): return True
+                    def is_device_online(self, did): return did == devid
+                    def is_device_subscribed(self, did): return did == devid
+                    def publish_push_protocol(self, did, *, domain="", intent="", data=None): return {"message_id": "mid-ready-1"}
+
+                rt.set_mqtt_broker(_ReadyBroker())
+                r6 = subprocess.run([node, "-e", driver, base_url, static_dir, auth_arg, "mqtt_refresh_ready", devid], capture_output=True, text=True, check=False)
+                self.assertEqual(r6.returncode, 0, r6.stderr + r6.stdout)
+                self.assertIn("ONBOARDING_MQTT_E2E_OK:mqtt_refresh_ready", r6.stdout)
+
+                # 6) /portal/settings voice preview button calls getCsrfToken() without ReferenceError & plays audio
+                class _StubTtsProv:
+                    sample_rate = 16000
+                    def synthesize_pcm(self, text, *, voice="Kore", speed=1.0):
+                        return TtsResult(ok=True, pcm_s16le_16k=b"\x01\x00" * 160, source_format="pcm16k", latency_ms=1.0, engine="stub")
+
+                rt._fallback_host_tts = _StubTtsProv()
+                r7 = subprocess.run([node, "-e", driver, base_url, static_dir, auth_arg, "settings_preview", devid], capture_output=True, text=True, check=False)
+                self.assertEqual(r7.returncode, 0, r7.stderr + r7.stdout)
+                self.assertIn("ONBOARDING_MQTT_E2E_OK:settings_preview", r7.stdout)
+
+                # 7) Dirty-state Save/Cancel bar on /portal/settings
+                r8 = subprocess.run([node, "-e", driver, base_url, static_dir, auth_arg, "settings_dirty", devid], capture_output=True, text=True, check=False)
+                self.assertEqual(r8.returncode, 0, r8.stderr + r8.stdout)
+                self.assertIn("ONBOARDING_MQTT_E2E_OK:settings_dirty", r8.stdout)
+                saved_pol = rt.settings.get_settings_for_user(user_id=owner.user_id, devid=devid)
+                self.assertEqual(saved_pol.nickname, "客廳新名稱")
             finally:
                 if srv is not None:
                     srv.shutdown()

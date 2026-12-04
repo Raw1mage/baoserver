@@ -367,7 +367,7 @@ console.log(api);
                     txt = resp.body.decode("utf-8")
                     self.assertIn("不用 API 金鑰也可直接使用音量、報時、藍牙、音樂控制、鬧鐘與免費本機語音", txt)
                     self.assertNotIn("請綁定您的自備 API 金鑰（BYOK）", txt)
-                    self.assertIn("?v=10", txt)
+                    self.assertIn("?v=11", txt)
 
                 # 2) Nav redesign & admin maintenance warning banner
                 r_dash = router.handle("GET", "/portal/", {"Cookie": f"bao_sid={tok_owner}"})

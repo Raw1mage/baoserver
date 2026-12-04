@@ -247,6 +247,7 @@ def build_push_protocol_envelope(
         "expiredDt": base_now + max(10, int(ttl_s)),
         "messageId": mid,
         "domain": domain,
+        "english_domain": domain,
         "intent": intent,
         "data": data,
     }

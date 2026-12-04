@@ -245,7 +245,7 @@ class V6UsersAndMediaPrefsTest(unittest.TestCase):
             os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "portal", "static")
         )
         unsafe_rx = re.compile(r"(innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\()")
-        for fname in ("app.js", "ytlite.js", "users.js", "media_prefs.js", "portal_common.js", "dashboard.js", "credentials.js", "box_controls.js"):
+        for fname in ("app.js", "ytlite.js", "users.js", "media_prefs.js", "portal_common.js", "dashboard.js", "credentials.js", "box_controls.js", "settings_dirty.js"):
             p = os.path.join(static_dir, fname)
             self.assertTrue(os.path.isfile(p), fname)
             with open(p, encoding="utf-8") as f:

@@ -111,10 +111,10 @@ function formatMqttError(err, opts = {}) {
     return rawMsg;
   }
   if (isUnsubscribed) {
-    return "音箱已連線但尚未完成遠端推播訂閱，暫時無法從網頁遙控。請稍候幾秒後點「重新整理狀態」，或確認音箱遠端控制通道已就緒。";
+    return "音箱已連線但尚未完成遠端推播訂閱，暫時無法從網頁遙控。請稍候幾秒後點「重新檢查連線」，或確認音箱遠端控制通道已就緒。";
   }
   if (isMqttOffline) {
-    return "音箱目前尚未連上遠端推播服務，暫時無法執行遙控指令。請確認音箱已開機並連網，或稍後點「重新整理狀態」再試。";
+    return "音箱目前尚未連上遠端推播服務，暫時無法執行遙控指令。請確認音箱已開機並連網，或稍後點「重新檢查連線」再試。";
   }
   if (/tts broadcast text must be 1..200/i.test(rawMsg)) {
     return "請輸入 1 到 200 字的語音廣播內容後再試一次。";
