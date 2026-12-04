@@ -1,0 +1,65 @@
+[
+  {
+    "id": "TV-1",
+    "layer": "A1",
+    "name": "Host TOML rejects tenant keys in strict multi-tenant mode",
+    "input": {"toml_sections": {"cmsgw": {"pinned_account_id": "raw-sob"}, "gcp": {"project": "proj-1"}}},
+    "expected": {"status": "failed", "error_code": "HOST_TENANT_KEY_FORBIDDEN"}
+  },
+  {
+    "id": "TV-2",
+    "layer": "A2",
+    "name": "Admin PATCH rejects retired host_quota_entitled",
+    "input": {"actor_role": "owner", "patch": {"host_quota_entitled": true}},
+    "expected": {"http_status": 400, "error_code": "PORTAL_INVALID_INPUT"}
+  },
+  {
+    "id": "TV-3",
+    "layer": "A3",
+    "name": "Cross-tenant isolation: member_b never inherits raw's cmsgw_relay slot",
+    "input": {"raw_slots": ["cmsgw_relay:raw-sob"], "member_b_slots": [], "devid": "dev-b", "owner": "member_b"},
+    "expected": {"resolve_llm": "QUOTA_BYOK_REQUIRED", "cross_tenant_leak": false}
+  },
+  {
+    "id": "TV-4",
+    "layer": "A3",
+    "name": "devid ownership transfer retains prior owner turn_history read-only and hides from new owner",
+    "input": {"devid": "dev-x", "prior_owner": "raw", "new_owner": "member_b", "prior_turns": 3},
+    "expected": {"member_b_visible_turns": 0, "raw_readonly_turns": 3}
+  },
+  {
+    "id": "TV-5",
+    "layer": "A4",
+    "name": "Newly paired box defaults to tts_provider='sherpa_local' with zero API keys",
+    "input": {"devid": "dev-new", "owner_slots": []},
+    "expected": {"default_tts_provider": "sherpa_local", "effective_tts_engine": "sherpa_vits_aishell3"}
+  },
+  {
+    "id": "TV-6",
+    "layer": "A5",
+    "name": "Zero-AI volume command succeeds before LLM quota check",
+    "input": {"devid": "dev-b", "owner_slots": [], "transcript": "音量調大兩格"},
+    "expected": {"turn_status": "zero_ai_local", "domain": "general_command", "intent": "up_command", "command_value": 2, "tts_provider": "sherpa_local"}
+  },
+  {
+    "id": "TV-7",
+    "layer": "A5",
+    "name": "Open-ended LLM query without slot speaks quota prompt via sherpa_local instead of 502 silence",
+    "input": {"devid": "dev-b", "owner_slots": [], "tts_provider": "slot", "transcript": "幫我寫一首詩"},
+    "expected": {"nlu_status": "quota_denied", "error_code": "QUOTA_BYOK_REQUIRED", "h2tts_fallback": "sherpa_local", "http_status": 200}
+  },
+  {
+    "id": "TV-8",
+    "layer": "A3",
+    "name": "CT 510 migration extracts raw slot with inline AES-GCM Ed25519 PEM and binds 000000000000001",
+    "input": {"username": "raw", "devid": "000000000000001", "gcp_project": "project-79748e66-c07c-48d1-b0b"},
+    "expected": {"slot_created": true, "inline_ed25519_encrypted": true, "device_bound": true}
+  },
+  {
+    "id": "TV-9",
+    "layer": "A5",
+    "name": "Aliyun MQTT :1883 hmacsha1 CONNECT auth and PushProtocol mic mute (action=7)",
+    "input": {"devid": "000000000000001", "command": "mic_mute", "action": 7},
+    "expected": {"connack": 0, "topic": "/<productKey>/<deviceName>/data", "domain": "BizInverseControl", "intent": "pushAction", "action": 7}
+  }
+]

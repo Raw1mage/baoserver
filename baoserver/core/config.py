@@ -168,12 +168,12 @@ class DeviceConfig:
 @dataclass
 class CmsgwConfig:
     base_url: str = ""
-    client_id: str = "baoserver"
+    client_id: str = ""
     auth_mode: str = "ed25519"  # "ed25519" | "bearer"
-    ed25519_key_file: str = "/etc/baoserver/cmsgw-ed25519.key"
-    token_file: str = "/etc/baoserver/cmsgw.token"
+    ed25519_key_file: str = ""
+    token_file: str = ""
     endpoint_template: str = "{base_url}/api/v2/ext/{client_id}/model/generateContent"
-    pinned_account_id: str = "gemini-cli-subscription-raw-sob-com-tw--b0b"
+    pinned_account_id: str = ""
     timeout_s: float = 60.0
     max_response_bytes: int = 16 * 1024 * 1024
 
@@ -211,8 +211,8 @@ class SttConfig:
 
 @dataclass
 class GcpConfig:
-    sa_file: str = "/etc/baoserver/gcp-sa.json"
-    project: str = "project-79748e66-c07c-48d1-b0b"
+    sa_file: str = ""
+    project: str = ""
     location: str = "us-central1"
 
 
@@ -288,6 +288,19 @@ class PortalConfig:
     trusted_proxy_ips: list[str] = field(default_factory=lambda: ["192.168.50.89"])
     public_origin: str = ""
     default_ytlite_entitled: bool = True
+    strict_multi_tenant: bool = False
+
+
+@dataclass
+class MqttBrokerConfig:
+    enabled: bool = False
+    bind: str = "0.0.0.0"
+    port: int = 1883
+    product_key: str = "a1baoserver"
+    endpoint_host: str = ""
+    tls_cert_file: str = ""
+    tls_key_file: str = ""
+    keepalive_s: int = 60
 
 
 @dataclass
@@ -334,12 +347,75 @@ class BaoConfig:
     health: HealthConfig = field(default_factory=HealthConfig)
     portal: PortalConfig = field(default_factory=PortalConfig)
     ytlite: YtliteConfig = field(default_factory=YtliteConfig)
+    mqtt_broker: MqttBrokerConfig = field(default_factory=MqttBrokerConfig)
+    strict_multi_tenant: bool = False
     secrets: dict[str, str] = field(default_factory=dict, repr=False)
     secret_files: dict[str, str] = field(default_factory=dict)
     raw: dict[str, Any] = field(default_factory=dict)
 
 
-def load_config(config_path: str | None = None, *, require_config: bool = True) -> BaoConfig:
+def _find_forbidden_host_tenant_keys(data: dict[str, Any]) -> list[str]:
+    """Return dotted host config keys containing tenant/box credentials."""
+    bad: list[str] = []
+    csec = data.get("cmsgw")
+    if isinstance(csec, dict):
+        for k in ("base_url", "client_id", "ed25519_key_file", "token_file", "pinned_account_id"):
+            val = csec.get(k)
+            if val is not None and str(val).strip():
+                bad.append(f"cmsgw.{k}")
+    gsec = data.get("gcp")
+    if isinstance(gsec, dict):
+        for k in ("sa_file", "project"):
+            val = gsec.get(k)
+            if val is not None and str(val).strip():
+                bad.append(f"gcp.{k}")
+    ttssec = data.get("tts")
+    if isinstance(ttssec, dict):
+        for k in ("gcp_sa_file", "project"):
+            val = ttssec.get(k)
+            if val is not None and str(val).strip():
+                bad.append(f"tts.{k}")
+    return bad
+
+
+def extract_legacy_host_slot(
+    config_path: str | None = None,
+    *,
+    data: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Read legacy host [cmsgw]/[gcp]/[tts] sections for one-shot vault migration only."""
+    if data is None:
+        path = config_path or os.environ.get("BAOSERVER_CONFIG") or DEFAULT_CONFIG_PATH
+        path = os.path.abspath(os.path.expanduser(path))
+        if not os.path.exists(path):
+            raise ConfigError(f"config file not found: {path}")
+        with open(path, "rb") as f:
+            parsed = tomllib.load(f)
+        base_dir = os.path.dirname(path)
+    else:
+        parsed = data
+        base_dir = os.path.dirname(os.path.abspath(config_path)) if config_path else os.getcwd()
+
+    csec = dict(parsed.get("cmsgw") or {})
+    gsec = dict(parsed.get("gcp") or {})
+    tsec = dict(parsed.get("tts") or {})
+    if csec.get("ed25519_key_file"):
+        csec["ed25519_key_file"] = _resolve_path(base_dir, str(csec["ed25519_key_file"]))
+    if csec.get("token_file"):
+        csec["token_file"] = _resolve_path(base_dir, str(csec["token_file"]))
+    if gsec.get("sa_file"):
+        gsec["sa_file"] = _resolve_path(base_dir, str(gsec["sa_file"]))
+    if tsec.get("gcp_sa_file"):
+        tsec["gcp_sa_file"] = _resolve_path(base_dir, str(tsec["gcp_sa_file"]))
+    return {"cmsgw": csec, "gcp": gsec, "tts": tsec}
+
+
+def load_config(
+    config_path: str | None = None,
+    *,
+    require_config: bool = True,
+    strict_multi_tenant: bool | None = None,
+) -> BaoConfig:
     """Load TOML config and validate/load companion secrets."""
     path = config_path or os.environ.get("BAOSERVER_CONFIG") or DEFAULT_CONFIG_PATH
     path = os.path.abspath(os.path.expanduser(path))
@@ -354,6 +430,25 @@ def load_config(config_path: str | None = None, *, require_config: bool = True) 
         base_dir = os.getcwd()
 
     cfg = BaoConfig(config_path=path if os.path.exists(path) else "", raw=data)
+    psec_early = data.get("portal") or {}
+    msec_early = data.get("multi_tenant") or {}
+    if strict_multi_tenant is not None:
+        strict_mt = bool(strict_multi_tenant)
+    elif "strict_multi_tenant" in psec_early and psec_early["strict_multi_tenant"] is not None:
+        strict_mt = bool(psec_early["strict_multi_tenant"])
+    elif "strict" in msec_early and msec_early["strict"] is not None:
+        strict_mt = bool(msec_early["strict"])
+    else:
+        strict_mt = False
+    cfg.strict_multi_tenant = strict_mt
+    cfg.portal.strict_multi_tenant = strict_mt
+    if strict_mt:
+        bad_keys = _find_forbidden_host_tenant_keys(data)
+        if bad_keys:
+            raise ConfigError(
+                "HOST_TENANT_KEY_FORBIDDEN: host TOML contains tenant/box keys "
+                f"({', '.join(bad_keys)}); run 'baoserver-portal migrate-host-slot' and remove them"
+            )
 
     lsec = data.get("listen") or {}
     if "mode" in lsec:
@@ -499,6 +594,16 @@ def load_config(config_path: str | None = None, *, require_config: bool = True) 
     if ttssec.get("session_ttl_s") is not None:
         cfg.tts.session_ttl_s = float(ttssec["session_ttl_s"])
 
+    ttslocal = data.get("tts_local_runtime") or {}
+    if ttslocal.get("provider"):
+        cfg.tts.provider = str(ttslocal["provider"]).strip()
+    if ttslocal.get("model_dir"):
+        cfg.tts.model_dir = _resolve_path(base_dir, str(ttslocal["model_dir"]))
+    if ttslocal.get("python_bin"):
+        cfg.tts.python_bin = _resolve_path(base_dir, str(ttslocal["python_bin"]))
+    if ttslocal.get("speed") is not None:
+        cfg.tts.speed = float(ttslocal["speed"])
+
     asec = data.get("agent") or {}
     if asec.get("adapter"):
         cfg.agent.adapter = str(asec["adapter"]).strip()
@@ -629,6 +734,26 @@ def load_config(config_path: str | None = None, *, require_config: bool = True) 
     if "default_ytlite_entitled" in psec and psec["default_ytlite_entitled"] is not None:
         cfg.portal.default_ytlite_entitled = bool(psec["default_ytlite_entitled"])
 
+    mbsec = data.get("mqtt_broker") or {}
+    if "enabled" in mbsec:
+        cfg.mqtt_broker.enabled = bool(mbsec["enabled"])
+    if mbsec.get("bind"):
+        cfg.mqtt_broker.bind = str(mbsec["bind"]).strip()
+    if "port" in mbsec and mbsec["port"] is not None:
+        cfg.mqtt_broker.port = int(mbsec["port"])
+        if not (1 <= cfg.mqtt_broker.port <= 65535):
+            raise ConfigError(f"invalid mqtt_broker.port: {cfg.mqtt_broker.port}")
+    if mbsec.get("product_key"):
+        cfg.mqtt_broker.product_key = str(mbsec["product_key"]).strip()
+    if mbsec.get("endpoint_host") is not None:
+        cfg.mqtt_broker.endpoint_host = str(mbsec["endpoint_host"]).strip()
+    if mbsec.get("tls_cert_file"):
+        cfg.mqtt_broker.tls_cert_file = _resolve_path(base_dir, str(mbsec["tls_cert_file"]))
+    if mbsec.get("tls_key_file"):
+        cfg.mqtt_broker.tls_key_file = _resolve_path(base_dir, str(mbsec["tls_key_file"]))
+    if "keepalive_s" in mbsec and mbsec["keepalive_s"] is not None:
+        cfg.mqtt_broker.keepalive_s = max(10, int(mbsec["keepalive_s"]))
+
     ysec = data.get("ytlite") or {}
     if "enabled" in ysec:
         cfg.ytlite.enabled = bool(ysec["enabled"])
@@ -729,6 +854,7 @@ def load_config(config_path: str | None = None, *, require_config: bool = True) 
             key_name == "tls.key_file"
             or (key_name == "portal.tls_key_file" and cfg.portal.enabled)
             or (key_name == "portal.master_key_file" and bool(cfg.portal.master_key_file))
+            or (key_name == "mqtt_broker.tls_key_file" and cfg.mqtt_broker.enabled)
             or (
                 key_name == "ytlite.token_file"
                 and cfg.ytlite.enabled

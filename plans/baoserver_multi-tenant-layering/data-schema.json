@@ -1,0 +1,124 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "baoserver Multi-Tenant Layering Data Schema (SQLite v6 -> v7 & TOML Layer 1 + MQTT)",
+  "schema_version_from": 6,
+  "schema_version_to": 7,
+  "layer1_host_toml": {
+    "description": "Allowed host infrastructure keys in baoserver.toml. Tenant/box GCP/cmsgw keys are forbidden.",
+    "allowed_sections": [
+      "listen",
+      "tls",
+      "mqtt_broker",
+      "media",
+      "stt",
+      "tts_local_runtime",
+      "ytlite",
+      "portal",
+      "health",
+      "log"
+    ],
+    "mqtt_broker_section": {
+      "listen": "0.0.0.0:1883",
+      "tls_cert_file": "string (must include SAN <productKey>.iot-as-mqtt.cn-shanghai.aliyuncs.com)",
+      "tls_key_file": "string",
+      "product_key": "string"
+    },
+    "forbidden_keys": [
+      "cmsgw.pinned_account_id",
+      "cmsgw.client_id",
+      "cmsgw.ed25519_key_file",
+      "gcp.project",
+      "gcp.sa_file",
+      "users.host_quota_entitled"
+    ]
+  },
+  "sqlite_v7_tables": {
+    "user_credentials": {
+      "replaces": "provider_credentials (migrated losslessly via v7)",
+      "columns": {
+        "slot_id": "TEXT PRIMARY KEY",
+        "user_id": "TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE",
+        "provider_kind": "TEXT NOT NULL CHECK(provider_kind IN ('cmsgw_relay','gcp_vertex','gemini_ai_studio','openai','openai_compat'))",
+        "label": "TEXT NOT NULL",
+        "account_mode": "TEXT NOT NULL DEFAULT 'pinned' CHECK(account_mode IN ('pinned','gemini_cli_pool','n/a'))",
+        "base_url": "TEXT NOT NULL DEFAULT ''",
+        "default_model": "TEXT NOT NULL DEFAULT ''",
+        "key_masked": "TEXT NOT NULL",
+        "nonce_b64": "TEXT NOT NULL",
+        "ciphertext_b64": "TEXT NOT NULL (AES-256-GCM; includes inline ed25519_private_key_pem for cmsgw_relay)",
+        "created_at": "TEXT NOT NULL",
+        "updated_at": "TEXT NOT NULL"
+      },
+      "constraints": ["UNIQUE(user_id, label)"],
+      "indexes": ["idx_user_creds_user ON user_credentials(user_id)"]
+    },
+    "device_settings_v7_alterations": {
+      "table": "device_settings",
+      "defaults": {
+        "tts_provider": "sherpa_local",
+        "llm_slot_id": "none"
+      },
+      "added_columns": {
+        "llm_slot_id": "TEXT NULL REFERENCES user_credentials(slot_id) ON DELETE SET NULL",
+        "tts_slot_id": "TEXT NULL REFERENCES user_credentials(slot_id) ON DELETE SET NULL",
+        "max_history_turns": "INTEGER NOT NULL DEFAULT 10",
+        "locale": "TEXT NOT NULL DEFAULT 'zh-TW'",
+        "clock_24h": "INTEGER NOT NULL DEFAULT 1",
+        "zero_ai_controls_json": "TEXT NOT NULL DEFAULT '{\"volume\":true,\"clock\":true,\"bluetooth\":true,\"playback\":true,\"sleep_timer\":true,\"alarms_timers\":true}'",
+        "dnd_config_json": "TEXT NOT NULL DEFAULT '{\"enabled\":false,\"start_hhmm\":\"23:00\",\"end_hhmm\":\"07:00\"}'"
+      },
+      "tts_provider_values": ["sherpa_local", "slot"]
+    },
+    "box_alarms": {
+      "columns": {
+        "alarm_id": "TEXT PRIMARY KEY",
+        "user_id": "TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE",
+        "devid": "TEXT NOT NULL REFERENCES devices(devid) ON DELETE CASCADE",
+        "time_hhmm": "TEXT NOT NULL",
+        "repeat_mask": "TEXT NOT NULL DEFAULT ''",
+        "label": "TEXT NOT NULL DEFAULT ''",
+        "enabled": "INTEGER NOT NULL DEFAULT 1",
+        "synced_at": "TEXT NULL",
+        "created_at": "TEXT NOT NULL",
+        "updated_at": "TEXT NOT NULL"
+      },
+      "indexes": ["idx_box_alarms_owner_dev ON box_alarms(user_id, devid)"]
+    },
+    "box_timers": {
+      "columns": {
+        "timer_id": "TEXT PRIMARY KEY",
+        "user_id": "TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE",
+        "devid": "TEXT NOT NULL REFERENCES devices(devid) ON DELETE CASCADE",
+        "duration_sec": "INTEGER NOT NULL",
+        "fire_at": "TEXT NOT NULL",
+        "label": "TEXT NOT NULL DEFAULT ''",
+        "status": "TEXT NOT NULL DEFAULT 'armed' CHECK(status IN ('armed','fired','cancelled'))",
+        "created_at": "TEXT NOT NULL"
+      },
+      "indexes": ["idx_box_timers_owner_dev ON box_timers(user_id, devid, status)"]
+    },
+    "mqtt_devices": {
+      "columns": {
+        "devid": "TEXT PRIMARY KEY REFERENCES devices(devid) ON DELETE CASCADE",
+        "product_key": "TEXT NOT NULL",
+        "device_name": "TEXT NOT NULL",
+        "device_secret": "TEXT NOT NULL",
+        "iot_id": "TEXT NOT NULL",
+        "sub_topic": "TEXT NOT NULL",
+        "last_connected_at": "TEXT NULL",
+        "last_seen_at": "TEXT NULL",
+        "online": "INTEGER NOT NULL DEFAULT 0"
+      },
+      "constraints": ["UNIQUE(product_key, device_name)"]
+    },
+    "turn_history_isolation": {
+      "table": "turn_history",
+      "policy": "Retained read-only under prior owner_user_id on devid transfer; queries filter strictly by (user_id, devid) and created_at >= active_binding.bound_at for current owner."
+    },
+    "users_v7_deprecation": {
+      "table": "users",
+      "deprecated_column": "host_quota_entitled",
+      "policy": "Ignored by runtime/QuotaGuard in v7; PATCH /api/portal/admin/users/{id} rejects host_quota_entitled."
+    }
+  }
+}

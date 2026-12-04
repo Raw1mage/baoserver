@@ -177,7 +177,7 @@ class DeviceRegistry:
             return None
         row = self.db.fetchone(
             """
-            SELECT u.user_id, u.username, u.role, u.host_quota_entitled, u.created_at, u.disabled_at
+            SELECT u.user_id, u.username, u.role, u.ytlite_entitled, u.created_at, u.disabled_at
             FROM devices d
             JOIN users u ON u.user_id = d.owner_user_id
             WHERE d.devid = ? AND u.disabled_at IS NULL
@@ -190,8 +190,8 @@ class DeviceRegistry:
             user_id=row["user_id"],
             username=row["username"],
             role=row["role"],
-            host_quota_entitled=bool(row["host_quota_entitled"]),
             created_at=row["created_at"],
+            ytlite_entitled=bool(row.get("ytlite_entitled", 1)),
         )
 
     def register_or_touch(
@@ -417,6 +417,14 @@ class DeviceRegistry:
                 UPDATE pairing_codes
                 SET claimed_at = ?
                 WHERE devid = ? AND claimed_at IS NULL
+                """,
+                (now_s, cleaned),
+            )
+            self.db.execute(
+                """
+                UPDATE device_settings
+                SET llm_slot_id = NULL, tts_slot_id = NULL, tts_provider = 'sherpa_local', updated_at = ?
+                WHERE devid = ?
                 """,
                 (now_s, cleaned),
             )

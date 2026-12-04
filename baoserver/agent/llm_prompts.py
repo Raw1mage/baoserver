@@ -278,10 +278,16 @@ def _format_taipei_clock_context(now: datetime) -> str:
     )
 
 
-def _format_spoken_time(now: datetime) -> str:
+def _format_spoken_time(now: datetime, *, clock_24h: bool = False) -> str:
     local_dt = now.astimezone(TAIPEI_TZ) if now.tzinfo is not None else now.replace(tzinfo=TAIPEI_TZ)
     h = local_dt.hour
     m = local_dt.minute
+    if clock_24h:
+        if m == 0:
+            return f"現在是台灣時間{h}點整。"
+        if m < 10:
+            return f"現在是台灣時間{h}點零{m}分。"
+        return f"現在是台灣時間{h}點{m}分。"
     if h < 6:
         period = "凌晨"
     elif h < 12:
@@ -308,13 +314,18 @@ def _format_spoken_date(now: datetime, *, include_weekday: bool = True) -> str:
     return f"今天是{local_dt.year}年{local_dt.month}月{local_dt.day}日。"
 
 
-def match_taipei_time_fast_path(text: str, now: datetime) -> TurnReply | None:
+def match_taipei_time_fast_path(
+    text: str,
+    now: datetime,
+    *,
+    clock_24h: bool = False,
+) -> TurnReply | None:
     cleaned = _TIME_STRIP_PUNCT_RX.sub("", (text or "").strip())
     if not cleaned:
         return None
     if _TIME_QUERY_RX.match(cleaned):
         return TurnReply(
-            speak_text=_format_spoken_time(now),
+            speak_text=_format_spoken_time(now, clock_24h=clock_24h),
             commands=[],
             session="continue",
             domain=FREEFORM_DOMAIN,
@@ -340,7 +351,7 @@ def match_taipei_time_fast_path(text: str, now: datetime) -> TurnReply | None:
         )
     if _DATE_AND_TIME_RX.match(cleaned):
         return TurnReply(
-            speak_text=_format_spoken_date(now, include_weekday=True) + _format_spoken_time(now),
+            speak_text=_format_spoken_date(now, include_weekday=True) + _format_spoken_time(now, clock_24h=clock_24h),
             commands=[],
             session="continue",
             domain=FREEFORM_DOMAIN,

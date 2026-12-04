@@ -454,6 +454,14 @@ class PairingService:
                     (now_s, devid, matched["id"]),
                 )
                 if is_transfer:
+                    self.db.execute(
+                        """
+                        UPDATE device_settings
+                        SET llm_slot_id = NULL, tts_slot_id = NULL, tts_provider = 'sherpa_local', updated_at = ?
+                        WHERE devid = ?
+                        """,
+                        (now_s, devid),
+                    )
                     self._emit(
                         {
                             "kind": "portal.device.transferred",

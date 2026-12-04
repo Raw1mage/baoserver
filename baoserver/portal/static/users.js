@@ -65,9 +65,6 @@
         const ytBtn = makeToggleBtn("ytlite 媒體", !!u.ytlite_entitled, () =>
           patchUser(u, { ytlite_entitled: !u.ytlite_entitled })
         );
-        const quotaBtn = makeToggleBtn("主機 LLM/TTS 配額", !!u.host_quota_entitled, () =>
-          patchUser(u, { host_quota_entitled: !u.host_quota_entitled })
-        );
         const disableBtn = el(
           "button",
           u.disabled ? "btn btn-sm" : "btn btn-sm btn-danger",
@@ -86,7 +83,6 @@
         });
 
         actions.appendChild(ytBtn);
-        actions.appendChild(quotaBtn);
         actions.appendChild(disableBtn);
         head.appendChild(titleWrap);
         head.appendChild(actions);

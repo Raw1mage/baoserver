@@ -278,7 +278,16 @@ def _log_provider_error(provider: str, code: str, detail: str, *, sn: str = "", 
 
 
 def _synthesize_one(chunk_text: str, params: dict[str, Any], chunk_idx: int) -> tuple[bytes, dict[str, Any]]:
-    if params.get("_byok_api_key"):
+    tts_mode = str(params.get("_tts_mode") or "")
+    if tts_mode in ("slot_cmsgw_relay", "slot_gcp_vertex") and params.get("_byok_portal") is not None:
+        try:
+            audio, meta = params["_byok_portal"].synthesize_byok_gemini_tts(chunk_text, params)
+        except TtsProviderError:
+            if BACKEND is not None and getattr(BACKEND, "name", "") in ("sherpa_vits", "sherpa_local") and params.get("_allow_sherpa_fallback"):
+                audio, meta = BACKEND.synthesize_tts(chunk_text, params)
+            else:
+                raise
+    elif params.get("_byok_api_key"):
         if BACKEND is not None and getattr(BACKEND, "supports_byok_gemini", False):
             audio, meta = BACKEND.synthesize_tts(chunk_text, params)
         elif params.get("_byok_portal") is not None:
@@ -303,6 +312,9 @@ def _synthesize_one(chunk_text: str, params: dict[str, Any], chunk_idx: int) -> 
     clean_meta.pop("_byok_api_key", None)
     clean_meta.pop("_byok_base_url", None)
     clean_meta.pop("_byok_portal", None)
+    clean_meta.pop("_tts_target", None)
+    clean_meta.pop("_tts_mode", None)
+    clean_meta.pop("_allow_sherpa_fallback", None)
     return audio, clean_meta
 
 
@@ -371,12 +383,20 @@ def text2audio(req):
         now = time.monotonic()
         req_params = dict(f)
         if PORTAL is not None:
+            local_sherpa = BACKEND is not None and getattr(BACKEND, "name", "") in ("sherpa_vits", "sherpa_local")
             try:
                 policy, tts_target = PORTAL.resolve_tts_execution(form=req_params)
             except PortalQuotaError as qexc:
-                req.note.update(err_no=ERR_PROVIDER_FAILED, tts_provider="portal_quota", tts_error=qexc.code)
-                _log_provider_error("portal_quota", qexc.code, qexc.message, sn=sn, idx=1)
-                return _tts_json_error(ERR_PROVIDER_FAILED, f"quota_error: {qexc.code}")
+                # Safe fallback to sherpa_local ONLY when local sherpa_vits runtime is configured.
+                if local_sherpa:
+                    policy = None
+                    tts_target = None
+                    req_params["_tts_mode"] = "sherpa_local"
+                    req_params["_allow_sherpa_fallback"] = True
+                else:
+                    req.note.update(err_no=ERR_PROVIDER_FAILED, tts_provider="portal_quota", tts_error=qexc.code)
+                    _log_provider_error("portal_quota", qexc.code, qexc.message, sn=sn, idx=1)
+                    return _tts_json_error(ERR_PROVIDER_FAILED, f"quota_error: {qexc.code}")
             except Exception:
                 policy = None
                 tts_target = None
@@ -385,10 +405,17 @@ def text2audio(req):
                     req_params["_voice"] = policy.tts_voice
                 if policy.tts_speed is not None and "_speed" not in req_params:
                     req_params["_speed"] = policy.tts_speed
-            if tts_target is not None and tts_target.mode == "byok_gemini_ai_studio":
-                req_params["_byok_api_key"] = tts_target.api_key
-                req_params["_byok_base_url"] = tts_target.base_url
-                req_params["_byok_portal"] = PORTAL
+            if tts_target is not None:
+                req_params["_tts_mode"] = tts_target.mode
+                if tts_target.mode == "byok_gemini_ai_studio":
+                    req_params["_byok_api_key"] = tts_target.api_key
+                    req_params["_byok_base_url"] = tts_target.base_url
+                    req_params["_byok_portal"] = PORTAL
+                elif tts_target.mode in ("slot_cmsgw_relay", "slot_gcp_vertex"):
+                    req_params["_tts_target"] = tts_target
+                    req_params["_byok_portal"] = PORTAL
+                    if local_sherpa:
+                        req_params["_allow_sherpa_fallback"] = True
         elif POLICY_RESOLVER is not None:
             try:
                 voice_ov, speed_ov = POLICY_RESOLVER(form=req_params)

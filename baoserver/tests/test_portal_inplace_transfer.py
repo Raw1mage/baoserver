@@ -163,10 +163,10 @@ class PortalInplaceTransferTest(unittest.TestCase):
 
             db = PortalDatabase(db_path)
             try:
-                self.assertEqual(run_migrations(db), 6)
-                self.assertEqual(run_migrations(db), 6)
+                self.assertEqual(run_migrations(db), 7)
+                self.assertEqual(run_migrations(db), 7)
                 vers = [r["version"] for r in db.fetchall("SELECT version FROM schema_migrations ORDER BY version")]
-                self.assertEqual(vers, [1, 2, 3, 4, 5, 6])
+                self.assertEqual(vers, [1, 2, 3, 4, 5, 6, 7])
 
                 dev_cols = {r["name"] for r in db.fetchall("PRAGMA table_info(devices)")}
                 self.assertIn("transfer_allowed_until", dev_cols)
@@ -193,6 +193,11 @@ class PortalInplaceTransferTest(unittest.TestCase):
             rt = PortalRuntime(cfg, master_key=secrets.token_bytes(32), log_fn=events.append)
             try:
                 user_a = rt.auth.create_user("alice", "AlicePass!123", role="owner", host_quota_entitled=True)
+                rt.credentials.save_credential(
+                    user_id=user_a.user_id,
+                    provider_id="gemini_ai_studio",
+                    api_key="AIzaSyAliceTransfer1234",
+                )
                 inv = rt.auth.create_invite(created_by_user_id=user_a.user_id)
                 user_b = rt.auth.register_with_invite(invite_code=inv["code"], username="bob", password="BobPass!1234")
 
@@ -238,9 +243,14 @@ class PortalInplaceTransferTest(unittest.TestCase):
             router = PortalRouter(rt)
             try:
                 user_a = rt.auth.create_user("alice", "AlicePass!123", role="owner", host_quota_entitled=True)
+                rt.credentials.save_credential(
+                    user_id=user_a.user_id,
+                    provider_id="gemini_ai_studio",
+                    api_key="AIzaSyAliceTransfer1234",
+                )
                 inv = rt.auth.create_invite(created_by_user_id=user_a.user_id)
                 user_b = rt.auth.register_with_invite(invite_code=inv["code"], username="bob_mem", password="BobPass!1234")
-                self.assertFalse(user_b.host_quota_entitled)
+                self.assertFalse(hasattr(user_b, "host_quota_entitled"))
 
                 devid = "000000000000001"
                 rt.registry.register_or_touch(devid, touch_turn=True)
@@ -352,7 +362,7 @@ class PortalInplaceTransferTest(unittest.TestCase):
                 self.assertEqual(s_b["default_county"], "高雄市")
                 self.assertEqual(s_b["system_prompt"], "請保持溫柔語氣")
 
-                # A can no longer access device status/settings/history (403 IDOR)
+                # Q2 LOCKED: A retains read-only GET /history for A's own prior rows, but is blocked (403) on DELETE & settings
                 r_hist_a = router.handle(
                     method="GET",
                     raw_path=f"/api/portal/devices/{devid}/history",
@@ -361,7 +371,27 @@ class PortalInplaceTransferTest(unittest.TestCase):
                     remote_ip="127.0.0.1",
                     is_tls_conn=False,
                 )
-                self.assertEqual(r_hist_a.status, 403)
+                self.assertEqual(r_hist_a.status, 200)
+                hist_a_data = json.loads(r_hist_a.body)
+                self.assertEqual(hist_a_data["total"], 2)
+                r_del_a = router.handle(
+                    method="DELETE",
+                    raw_path=f"/api/portal/devices/{devid}/history",
+                    headers={"Cookie": cookie_a, "X-CSRF-Token": csrf_a},
+                    body=b"",
+                    remote_ip="127.0.0.1",
+                    is_tls_conn=False,
+                )
+                self.assertEqual(r_del_a.status, 403)
+                r_set_a = router.handle(
+                    method="GET",
+                    raw_path=f"/api/portal/devices/{devid}/settings",
+                    headers={"Cookie": cookie_a},
+                    body=b"",
+                    remote_ip="127.0.0.1",
+                    is_tls_conn=False,
+                )
+                self.assertEqual(r_set_a.status, 403)
 
                 # B sees 0 of A's transcripts
                 r_hist_b = router.handle(
@@ -405,12 +435,16 @@ class PortalInplaceTransferTest(unittest.TestCase):
                     2,
                 )
 
-                # D-13 fail-closed: member B without BYOK keys is blocked from host quota!
+                # D-13 fail-closed: member B without BYOK keys is blocked from cloud LLM/TTS quota,
+                # while TTS defaults safely to offline sherpa_local with zero inherited credential!
                 with self.assertRaises(PortalQuotaError) as q_llm:
                     rt.quota.resolve_llm_execution(devid)
                 self.assertEqual(q_llm.exception.code, "QUOTA_BYOK_REQUIRED")
+                tts_local = rt.quota.resolve_tts_target(devid)
+                self.assertEqual(tts_local.mode, "sherpa_local")
+                self.assertEqual(tts_local.slot_id, "none")
                 with self.assertRaises(PortalQuotaError) as q_tts:
-                    rt.quota.resolve_tts_target(devid)
+                    rt.quota.resolve_tts_target(devid, requested_provider="gemini_ai_studio")
                 self.assertEqual(q_tts.exception.code, "QUOTA_BYOK_REQUIRED")
 
                 # B creates a new turn and transfers back B -> A: A MUST NOT see B's turn!
@@ -519,6 +553,11 @@ class PortalInplaceTransferTest(unittest.TestCase):
             router = PortalRouter(rt)
             try:
                 user_a = rt.auth.create_user("alice", "AlicePass!123", role="owner", host_quota_entitled=True)
+                rt.credentials.save_credential(
+                    user_id=user_a.user_id,
+                    provider_id="gemini_ai_studio",
+                    api_key="AIzaSyAliceTransfer1234",
+                )
                 inv = rt.auth.create_invite(created_by_user_id=user_a.user_id)
                 user_b = rt.auth.register_with_invite(invite_code=inv["code"], username="bob", password="BobPass!1234")
                 devid = "dev-idor-check"
@@ -603,6 +642,11 @@ class PortalInplaceTransferTest(unittest.TestCase):
             router = PortalRouter(rt)
             try:
                 user_a = rt.auth.create_user("alice", "AlicePass!123", role="owner", host_quota_entitled=True)
+                rt.credentials.save_credential(
+                    user_id=user_a.user_id,
+                    provider_id="gemini_ai_studio",
+                    api_key="AIzaSyAliceTransfer1234",
+                )
                 inv = rt.auth.create_invite(created_by_user_id=user_a.user_id)
                 user_b = rt.auth.register_with_invite(invite_code=inv["code"], username="bob", password="BobPass!1234")
                 devid = "dev-direct-transfer"
@@ -707,11 +751,13 @@ class PortalInplaceTransferTest(unittest.TestCase):
                     0,
                 )
 
-                # History remains isolated between A and B
+                # Q2 LOCKED: History remains isolated between A and B; A keeps read-only access to A's prior rows
                 _, total_b = rt.history.search(user_id=user_b.user_id, devid=devid)
                 self.assertEqual(total_b, 0)
+                _, total_a_ro = rt.history.search(user_id=user_a.user_id, devid=devid)
+                self.assertEqual(total_a_ro, 1)
                 with self.assertRaises(PortalForbiddenError):
-                    rt.history.search(user_id=user_a.user_id, devid=devid)
+                    rt.history.clear_device(user_id=user_a.user_id, devid=devid)
                 self.assertEqual(
                     rt.db.scalar("SELECT COUNT(*) FROM turn_history WHERE owner_user_id = ?", (user_a.user_id,)),
                     1,

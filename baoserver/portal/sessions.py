@@ -32,7 +32,6 @@ class SessionContext:
     user_id: str
     username: str
     role: str
-    host_quota_entitled: bool
     csrf_token: str
     expires_at: str
     ytlite_entitled: bool = True
@@ -200,7 +199,7 @@ class SessionStore:
         with self.db.transaction():
             user = self.db.fetchone(
                 """
-                SELECT user_id, username, role, host_quota_entitled, ytlite_entitled, disabled_at
+                SELECT user_id, username, role, ytlite_entitled, disabled_at
                 FROM users
                 WHERE user_id = ?
                 """,
@@ -220,7 +219,6 @@ class SessionStore:
             user_id=user["user_id"],
             username=user["username"],
             role=user["role"],
-            host_quota_entitled=bool(user["host_quota_entitled"]),
             csrf_token=csrf_token,
             expires_at=exp_s,
             ytlite_entitled=bool(user.get("ytlite_entitled", 1)),
@@ -234,7 +232,7 @@ class SessionStore:
         row = self.db.fetchone(
             """
             SELECT s.session_id_hash, s.user_id, s.csrf_token, s.expires_at, s.last_seen_at, s.revoked_at,
-                   u.username, u.role, u.host_quota_entitled, u.ytlite_entitled, u.disabled_at
+                   u.username, u.role, u.ytlite_entitled, u.disabled_at
             FROM sessions s
             JOIN users u ON u.user_id = s.user_id
             WHERE s.session_id_hash = ?
@@ -262,7 +260,6 @@ class SessionStore:
             user_id=row["user_id"],
             username=row["username"],
             role=row["role"],
-            host_quota_entitled=bool(row["host_quota_entitled"]),
             csrf_token=row["csrf_token"],
             expires_at=row["expires_at"],
             ytlite_entitled=bool(row.get("ytlite_entitled", 1)),

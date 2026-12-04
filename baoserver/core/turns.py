@@ -28,7 +28,24 @@ FROZEN_COMMAND_NAMES = frozenset(
         "previous",
     }
 )
-SUPPORTED_COMMAND_NAMES = FROZEN_COMMAND_NAMES | frozenset({"ask_volume"})
+ZERO_AI_EXTRA_COMMAND_NAMES = frozenset(
+    {
+        "bt_switch",
+        "bt_play",
+        "set_play_mode",
+        "what_are_playing",
+        "power_off",
+        "go_to_sleep",
+        "alarm_set",
+        "alarm_cancel",
+        "alarm_list",
+        "timer_set",
+        "timer_cancel",
+        "timer_get",
+        "reminder_set",
+    }
+)
+SUPPORTED_COMMAND_NAMES = FROZEN_COMMAND_NAMES | frozenset({"ask_volume"}) | ZERO_AI_EXTRA_COMMAND_NAMES
 MAX_SPEAK_TEXT_CHARS = 1500
 MAX_HISTORY_ITEMS = 20
 
@@ -263,22 +280,35 @@ class TurnRequest:
 class CommandAction:
     name: str
     value: int | None = None
+    params: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not isinstance(self.name, str) or self.name not in SUPPORTED_COMMAND_NAMES:
             raise TurnContractError(f"unsupported command name: {self.name!r}")
         if self.value is not None:
-            if not _is_int(self.value) or not (0 <= self.value <= 10):
-                raise TurnContractError(f"command value out of range 0..10: {self.value!r}")
+            max_val = 10 if (self.name in FROZEN_COMMAND_NAMES or self.name == "ask_volume") else 86400
+            if not _is_int(self.value) or not (0 <= self.value <= max_val):
+                raise TurnContractError(f"command value out of range 0..{max_val}: {self.value!r}")
+        if self.params is None:
+            self.params = {}
+        elif not isinstance(self.params, dict):
+            raise TurnContractError("command params must be a dict")
 
     def to_dict(self) -> dict[str, Any]:
-        return {"name": self.name, "value": self.value}
+        out: dict[str, Any] = {"name": self.name, "value": self.value}
+        if self.params:
+            out["params"] = dict(self.params)
+        return out
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "CommandAction":
         if not isinstance(data, dict) or not data.get("name"):
             raise TurnContractError("command requires non-empty name")
-        return cls(name=str(data["name"]), value=data.get("value"))
+        return cls(
+            name=str(data["name"]),
+            value=data.get("value"),
+            params=dict(data.get("params") or {}),
+        )
 
 
 @dataclass

@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import re
 
+from baoserver.core.zero_ai_extra import match_zero_ai_extra
+
 _CN_DIGITS = {
     "零": 0,
     "〇": 0,
@@ -102,7 +104,8 @@ _VOL_DOWN_RX = re.compile(
 _BT_OPEN_RX = re.compile(
     r"^(?:打开|打開|开启|開啟)[蓝藍][牙芽](?:功能|模式|配[对對]|音[箱响響])?$|"
     r"^[蓝藍][牙芽](?:打开|打開|开启|開啟|配[对對]|模式)$|"
-    r"^(?:进入|進入|切换|切換)[到至]?[蓝藍][牙芽](?:模式|配[对對])?$"
+    r"^(?:进入|進入)[到至]?[蓝藍][牙芽](?:模式|配[对對])?$|"
+    r"^(?:切换|切換)[到至]?[蓝藍][牙芽](?:模式|配[对對])$"
 )
 _BT_CLOSE_RX = re.compile(
     r"^(?:关闭|關閉|关掉|關掉|断开|斷開)[蓝藍][牙芽](?:功能|模式|连接|連接)?$|"
@@ -197,11 +200,12 @@ def _pct_to_level(pct: int) -> int:
     return min(10, int(pct / 10.0 + 0.5))
 
 
-def _cmd(intent: str, slots: dict | None = None, text: str = "") -> dict:
+def _cmd(intent: str, slots: dict | None = None, text: str = "", category: str = "volume") -> dict:
     return {
         "kind": "command",
         "domain": "general_command",
         "intent": intent,
+        "category": category,
         "slots": slots or {},
         "text": text,
     }
@@ -296,22 +300,22 @@ def parse_device_command(text: str) -> dict | None:
 
     # 2. Bluetooth family (domain=general_command so h.java:124-128 reaches ah.java)
     if _BT_OPEN_RX.match(core) or _BT_OPEN_RX.match(s):
-        return _cmd("open_command", {}, "正在打开蓝牙")
+        return _cmd("open_command", {}, "正在打开蓝牙", category="bluetooth")
     if _BT_CLOSE_RX.match(core) or _BT_CLOSE_RX.match(s):
-        return _cmd("close_command", {}, "正在关闭蓝牙")
+        return _cmd("close_command", {}, "正在关闭蓝牙", category="bluetooth")
     if _BT_CONNECT_RX.match(core) or _BT_CONNECT_RX.match(s):
-        return _cmd("connect_command", {}, "正在连接蓝牙")
+        return _cmd("connect_command", {}, "正在连接蓝牙", category="bluetooth")
 
     # 3. Playback transport family
     if _PB_NEXT_RX.search(core) or _PB_NEXT_RX.search(s):
-        return _cmd("next", {}, "下一首")
+        return _cmd("next", {}, "下一首", category="playback")
     if _PB_PREV_RX.search(core) or _PB_PREV_RX.search(s):
-        return _cmd("previous", {}, "上一首")
+        return _cmd("previous", {}, "上一首", category="playback")
     if _PB_PAUSE_RX.match(core) or _PB_PAUSE_RX.match(s):
-        return _cmd("pause", {}, "已暂停")
+        return _cmd("pause", {}, "已暂停", category="playback")
     if _PB_STOP_RX.match(core) or _PB_STOP_RX.match(s):
-        return _cmd("stop", {}, "已停止")
+        return _cmd("stop", {}, "已停止", category="playback")
     if _PB_PLAY_RX.match(core) or _PB_PLAY_RX.match(s):
-        return _cmd("play", {}, "继续播放")
+        return _cmd("play", {}, "继续播放", category="playback")
 
-    return None
+    return match_zero_ai_extra(core, s)

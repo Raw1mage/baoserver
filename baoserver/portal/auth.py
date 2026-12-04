@@ -203,7 +203,6 @@ class UserRecord:
     user_id: str
     username: str
     role: str
-    host_quota_entitled: bool
     created_at: str
     ytlite_entitled: bool = True
 
@@ -271,6 +270,7 @@ class AuthService:
         host_quota_entitled: bool = False,
         ytlite_entitled: bool | None = None,
     ) -> UserRecord:
+        del host_quota_entitled  # retired in v7 multi-tenant vault architecture
         norm_user = validate_username(username)
         norm_role = (role or "owner").strip().lower()
         if norm_role not in ("owner", "member"):
@@ -298,7 +298,7 @@ class AuthService:
                     norm_user,
                     pw_hash,
                     norm_role,
-                    1 if host_quota_entitled else 0,
+                    0,
                     1 if yt_entitled else 0,
                     now,
                 ),
@@ -307,7 +307,6 @@ class AuthService:
             user_id=user_id,
             username=norm_user,
             role=norm_role,
-            host_quota_entitled=bool(host_quota_entitled),
             created_at=now,
             ytlite_entitled=yt_entitled,
         )
@@ -319,7 +318,7 @@ class AuthService:
         with self.db.transaction():
             row = self.db.fetchone(
                 """
-                SELECT user_id, username, role, host_quota_entitled, ytlite_entitled, created_at, disabled_at
+                SELECT user_id, username, role, ytlite_entitled, created_at, disabled_at
                 FROM users
                 WHERE username = ?
                 """,
@@ -339,7 +338,6 @@ class AuthService:
             user_id=row["user_id"],
             username=row["username"],
             role=row["role"],
-            host_quota_entitled=bool(row["host_quota_entitled"]),
             created_at=row["created_at"],
             ytlite_entitled=bool(row.get("ytlite_entitled", 1)),
         )
@@ -383,7 +381,7 @@ class AuthService:
         if USERNAME_RX.match(norm_user):
             row = self.db.fetchone(
                 """
-                SELECT user_id, username, password_hash, role, host_quota_entitled, ytlite_entitled, created_at, disabled_at
+                SELECT user_id, username, password_hash, role, ytlite_entitled, created_at, disabled_at
                 FROM users
                 WHERE username = ?
                 """,
@@ -438,7 +436,6 @@ class AuthService:
             user_id=row["user_id"],
             username=row["username"],
             role=row["role"],
-            host_quota_entitled=bool(row["host_quota_entitled"]),
             created_at=row["created_at"],
             ytlite_entitled=bool(row.get("ytlite_entitled", 1)),
         )
@@ -449,7 +446,7 @@ class AuthService:
             return None
         row = self.db.fetchone(
             """
-            SELECT user_id, username, role, host_quota_entitled, ytlite_entitled, created_at, disabled_at
+            SELECT user_id, username, role, ytlite_entitled, created_at, disabled_at
             FROM users
             WHERE user_id = ? AND disabled_at IS NULL
             """,
@@ -461,7 +458,6 @@ class AuthService:
             user_id=row["user_id"],
             username=row["username"],
             role=row["role"],
-            host_quota_entitled=bool(row["host_quota_entitled"]),
             created_at=row["created_at"],
             ytlite_entitled=bool(row.get("ytlite_entitled", 1)),
         )
@@ -470,7 +466,7 @@ class AuthService:
         norm_user = validate_username(username)
         row = self.db.fetchone(
             """
-            SELECT user_id, username, role, host_quota_entitled, ytlite_entitled, created_at, disabled_at
+            SELECT user_id, username, role, ytlite_entitled, created_at, disabled_at
             FROM users
             WHERE username = ? AND disabled_at IS NULL
             """,
@@ -482,7 +478,6 @@ class AuthService:
             user_id=row["user_id"],
             username=row["username"],
             role=row["role"],
-            host_quota_entitled=bool(row["host_quota_entitled"]),
             created_at=row["created_at"],
             ytlite_entitled=bool(row.get("ytlite_entitled", 1)),
         )
@@ -656,7 +651,6 @@ class AuthService:
                 "kind": "portal.auth.register_ok",
                 "user_id": user_id,
                 "role": "member",
-                "host_quota_entitled": False,
                 "ytlite_entitled": self.default_ytlite_entitled,
                 "remote_subnet": _scrub_remote(clean_ip),
             }
@@ -665,7 +659,6 @@ class AuthService:
             user_id=user_id,
             username=norm_user,
             role="member",
-            host_quota_entitled=False,
             created_at=now_s,
             ytlite_entitled=self.default_ytlite_entitled,
         )
@@ -676,7 +669,6 @@ class AuthService:
             "user_id": row["user_id"],
             "username": row["username"],
             "role": row["role"],
-            "host_quota_entitled": bool(row["host_quota_entitled"]),
             "ytlite_entitled": bool(row.get("ytlite_entitled", 1)),
             "disabled": row.get("disabled_at") is not None,
             "disabled_at": row.get("disabled_at"),
@@ -685,11 +677,11 @@ class AuthService:
         }
 
     def list_users(self, *, actor_user_id: str) -> list[dict[str, Any]]:
-        """List all portal users with isolated D-13 entitlements and active device counts (owner-only)."""
+        """List all portal users with ytlite_entitled and active device counts (owner-only)."""
         self._require_active_owner(actor_user_id)
         rows = self.db.fetchall(
             """
-            SELECT u.user_id, u.username, u.role, u.host_quota_entitled, u.ytlite_entitled,
+            SELECT u.user_id, u.username, u.role, u.ytlite_entitled,
                    u.created_at, u.disabled_at,
                    (SELECT COUNT(*) FROM devices d WHERE d.owner_user_id = u.user_id) AS device_count
             FROM users u
@@ -704,17 +696,15 @@ class AuthService:
         actor_user_id: str,
         target_user_id: str,
         ytlite_entitled: bool | None = None,
-        host_quota_entitled: bool | None = None,
         disabled: bool | None = None,
     ) -> dict[str, Any]:
-        """Update orthogonal D-13 flags or disable/enable account with atomic session revocation."""
+        """Update ytlite_entitled or disable/enable account with atomic session revocation."""
         self._require_active_owner(actor_user_id)
         clean_target = (target_user_id or "").strip()
         if not clean_target:
             raise PortalValidationError("PORTAL_INVALID_INPUT", "target user_id required")
         for flag_name, flag_val in (
             ("ytlite_entitled", ytlite_entitled),
-            ("host_quota_entitled", host_quota_entitled),
             ("disabled", disabled),
         ):
             if flag_val is not None and not isinstance(flag_val, bool):
@@ -725,7 +715,7 @@ class AuthService:
         with self.db.transaction():
             target = self.db.fetchone(
                 """
-                SELECT user_id, username, role, host_quota_entitled, ytlite_entitled, created_at, disabled_at
+                SELECT user_id, username, role, ytlite_entitled, created_at, disabled_at
                 FROM users
                 WHERE user_id = ?
                 """,
@@ -754,9 +744,6 @@ class AuthService:
             if ytlite_entitled is not None:
                 sets.append("ytlite_entitled = ?")
                 params.append(1 if ytlite_entitled else 0)
-            if host_quota_entitled is not None:
-                sets.append("host_quota_entitled = ?")
-                params.append(1 if host_quota_entitled else 0)
             if disabled is True:
                 sets.append("disabled_at = ?")
                 params.append(now_s)
@@ -775,7 +762,7 @@ class AuthService:
 
             updated_row = self.db.fetchone(
                 """
-                SELECT u.user_id, u.username, u.role, u.host_quota_entitled, u.ytlite_entitled,
+                SELECT u.user_id, u.username, u.role, u.ytlite_entitled,
                        u.created_at, u.disabled_at,
                        (SELECT COUNT(*) FROM devices d WHERE d.owner_user_id = u.user_id) AS device_count
                 FROM users u
@@ -792,7 +779,6 @@ class AuthService:
                 "actor_user_id": actor_user_id,
                 "target_user_id": clean_target,
                 "ytlite_entitled": out["ytlite_entitled"],
-                "host_quota_entitled": out["host_quota_entitled"],
                 "disabled": out["disabled"],
                 "revoked_sessions": revoked_sessions,
             }

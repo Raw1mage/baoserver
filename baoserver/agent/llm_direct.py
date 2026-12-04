@@ -11,6 +11,10 @@ from typing import Any, Callable
 
 from baoserver.agent.base import AgentError, BaseAgent, RulesAgent
 from baoserver.agent.hook import RuleTableHook
+from baoserver.agent.llm_slot_dispatch import (
+    dispatch_slot_cmsgw_relay,
+    dispatch_slot_gcp_vertex,
+)
 from baoserver.agent.llm_prompts import (
     ADJUST_VOLUME_DECLARATION,
     ALLOWED_APIS,
@@ -831,6 +835,8 @@ class LlmDirectAgent(BaseAgent):
         target = getattr(request, "_llm_execution_target", None)
         if target is not None:
             mode = getattr(target, "mode", "host_default")
+            if mode == "none":
+                raise AgentError("QUOTA_BYOK_REQUIRED", "box is configured for Zero-AI mode", adapter=self.name)
             if mode == "byok_gemini_ai_studio":
                 return self._handle_gemini_ai_studio(
                     request,
@@ -838,13 +844,17 @@ class LlmDirectAgent(BaseAgent):
                     base_url=target.base_url,
                     default_model=getattr(target, "default_model", "") or "",
                 )
-            if mode == "byok_openai":
+            if mode in ("byok_openai", "slot_openai", "slot_openai_compat"):
                 return self._handle_openai(
                     request,
                     api_key_override=target.api_key,
                     base_url_override=target.base_url or "https://api.openai.com/v1",
                     default_model=getattr(target, "default_model", "") or "",
                 )
+            if mode == "slot_cmsgw_relay":
+                return dispatch_slot_cmsgw_relay(self, request, target)
+            if mode == "slot_gcp_vertex":
+                return dispatch_slot_gcp_vertex(self, request, target)
             if not getattr(target, "host_quota_entitled", False):
                 raise AgentError("QUOTA_BYOK_REQUIRED", "BYOK API credential required", adapter=self.name)
         if self.api == "vertex":

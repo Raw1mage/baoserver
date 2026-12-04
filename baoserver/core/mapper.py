@@ -32,7 +32,27 @@ COMMAND_INTENTS: dict[str, str] = {
     "previous": "previous",
 }
 
+EXTENDED_COMMAND_SPECS: dict[str, tuple[str, str]] = {
+    "bt_switch": ("general_command", "switch_command"),
+    "bt_play": ("general_command", "play_bluetooth"),
+    "set_play_mode": ("general_command", "set_play_mode"),
+    "what_are_playing": ("general_command", "what_are_playing"),
+    "power_off": ("general_command", "power_off"),
+    "go_to_sleep": ("general_command", "go_to_sleep"),
+    "alarm_set": ("alarm", "set"),
+    "alarm_cancel": ("alarm", "cancel"),
+    "alarm_list": ("alarm", "list"),
+    "timer_set": ("countdown", "set"),
+    "timer_cancel": ("countdown", "cancel"),
+    "timer_get": ("countdown", "get_timer_time"),
+    "reminder_set": ("reminder", "set"),
+}
+
 INTENT_TO_COMMAND: dict[str, str] = {v: k for k, v in COMMAND_INTENTS.items()}
+_DOMAIN_INTENT_TO_COMMAND: dict[tuple[str, str], str] = {
+    **{("general_command", v): k for k, v in COMMAND_INTENTS.items()},
+    **{dom_int: k for k, dom_int in EXTENDED_COMMAND_SPECS.items()},
+}
 
 FREEFORM_DOMAIN = "chat"
 FREEFORM_INTENT = "chat_reply"
@@ -54,25 +74,29 @@ def _volume_slots(val: int) -> dict[str, Any]:
 
 def command_to_carrier(cmd: CommandAction) -> tuple[str, str, dict[str, Any]]:
     """Map one CommandAction to (domain, intent, slots)."""
+    if cmd.name in EXTENDED_COMMAND_SPECS:
+        domain, intent = EXTENDED_COMMAND_SPECS[cmd.name]
+        return domain, intent, dict(getattr(cmd, "params", None) or {})
     if cmd.name not in COMMAND_INTENTS:
         raise MapperError(f"unsupported command name: {cmd.name!r}")
     intent = COMMAND_INTENTS[cmd.name]
+    domain = DEVICE_COMMAND_DOMAIN
 
     if cmd.name == "volume_set":
         if cmd.value is None or not (0 <= cmd.value <= 10):
             raise MapperError(f"volume_set requires integer value 0..10, got {cmd.value!r}")
-        return DEVICE_COMMAND_DOMAIN, intent, _volume_slots(cmd.value)
+        return domain, intent, _volume_slots(cmd.value)
 
     if cmd.name in ("volume_up", "volume_down"):
         if cmd.value is not None:
             if not (1 <= cmd.value <= 10):
                 raise MapperError(f"{cmd.name} step value must be 1..10, got {cmd.value!r}")
-            return DEVICE_COMMAND_DOMAIN, intent, _volume_slots(cmd.value)
-        return DEVICE_COMMAND_DOMAIN, intent, {}
+            return domain, intent, _volume_slots(cmd.value)
+        return domain, intent, {}
 
     if cmd.value is not None:
         raise MapperError(f"{cmd.name} does not accept value={cmd.value!r}")
-    return DEVICE_COMMAND_DOMAIN, intent, {}
+    return domain, intent, {}
 
 
 def legacy_dict_to_turn_reply(reply: dict[str, Any]) -> TurnReply:
@@ -82,9 +106,9 @@ def legacy_dict_to_turn_reply(reply: dict[str, Any]) -> TurnReply:
     dom = str(reply.get("domain") or "")
     intent = str(reply.get("intent") or "")
     if kind == "command":
-        cmd_name = INTENT_TO_COMMAND.get(intent)
+        cmd_name = _DOMAIN_INTENT_TO_COMMAND.get((dom or DEVICE_COMMAND_DOMAIN, intent)) or INTENT_TO_COMMAND.get(intent)
         if not cmd_name:
-            raise MapperError(f"unknown legacy command intent: {intent!r}")
+            raise MapperError(f"unknown legacy command intent: {dom}/{intent!r}")
         slots = reply.get("slots") or {}
         val: int | None = None
         cmd_vals = slots.get("command_value") if isinstance(slots, dict) else None
@@ -95,9 +119,10 @@ def legacy_dict_to_turn_reply(reply: dict[str, Any]) -> TurnReply:
                     val = int(str(raw_v).strip())
                 except ValueError as e:
                     raise MapperError(f"non-integer command_value: {raw_v!r}") from e
+        extra_params = dict(slots) if (isinstance(slots, dict) and cmd_name not in ("volume_set", "volume_up", "volume_down")) else {}
         return TurnReply(
             speak_text=text,
-            commands=[CommandAction(name=cmd_name, value=val)],
+            commands=[CommandAction(name=cmd_name, value=val, params=extra_params)],
             session="end_session",
             domain=dom or DEVICE_COMMAND_DOMAIN,
             intent=intent,

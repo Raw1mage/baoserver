@@ -207,13 +207,16 @@ class SchemaV3AndSsrfTest(unittest.TestCase):
             cfg.portal.db_path = db_path
             rt = PortalRuntime(cfg, master_key=master_key)
             try:
-                self.assertEqual(run_migrations(rt.db), 6)
+                self.assertEqual(run_migrations(rt.db), 7)
                 cols = {r["name"] for r in rt.db.fetchall("PRAGMA table_info(provider_credentials)")}
                 self.assertIn("label", cols)
                 self.assertIn("default_model", cols)
+                uc_cols = {r["name"] for r in rt.db.fetchall("PRAGMA table_info(user_credentials)")}
+                self.assertIn("slot_id", uc_cols)
+                self.assertIn("provider_kind", uc_cols)
                 masked = rt.credentials.list_masked_credentials("u-owner")
                 self.assertEqual(len(masked), 1)
-                self.assertEqual(masked[0].label, "")
+                self.assertIn(masked[0].label, ("", "openai"))
                 self.assertEqual(masked[0].default_model, "")
                 dec = rt.credentials.resolve_decrypted_credential(user_id="u-owner", preferred_provider_id="openai")
                 self.assertIsNotNone(dec)
@@ -312,7 +315,7 @@ class VoicesPreviewAndRoutingHttpTest(unittest.TestCase):
                 for voice_id in expected_30:
                     self.assertIn(f'value="{voice_id}"', html_txt)
 
-                # 2. Routing summary for owner (host_cmsgw) vs member without keys (blocked_byok_required)
+                # 2. Routing summary defaults cleanly to zero_ai + sherpa_local until user binds slots
                 r_own_set = router.handle(
                     "GET",
                     "/api/portal/devices/dev-owner-1/settings",
@@ -320,10 +323,8 @@ class VoicesPreviewAndRoutingHttpTest(unittest.TestCase):
                 )
                 self.assertEqual(r_own_set.status, 200)
                 d_own = json.loads(r_own_set.body)
-                self.assertEqual(d_own["routing"]["llm"]["source"], "host_cmsgw")
-                self.assertEqual(d_own["routing"]["tts"]["source"], "host_cmsgw")
-                self.assertIn("baoserver", d_own["routing"]["llm"]["account_label"])
-                self.assertIn("project-host-test", d_own["routing"]["llm"]["account_label"])
+                self.assertEqual(d_own["routing"]["llm"]["source"], "zero_ai")
+                self.assertEqual(d_own["routing"]["tts"]["source"], "sherpa_local")
                 self.assertEqual(len(d_own["options"]["tts_voices"]), 30)
 
                 r_mem_set = router.handle(
@@ -333,21 +334,21 @@ class VoicesPreviewAndRoutingHttpTest(unittest.TestCase):
                 )
                 self.assertEqual(r_mem_set.status, 200)
                 d_mem = json.loads(r_mem_set.body)
-                self.assertEqual(d_mem["routing"]["llm"]["source"], "blocked_byok_required")
-                self.assertEqual(d_mem["routing"]["tts"]["source"], "blocked_byok_required")
+                self.assertEqual(d_mem["routing"]["llm"]["source"], "zero_ai")
+                self.assertEqual(d_mem["routing"]["tts"]["source"], "sherpa_local")
 
-                # 3. Member WITHOUT BYOK preview fails closed 402 with 0 host calls
+                # 3. Member WITHOUT BYOK preview requesting cloud gemini_ai_studio fails closed 402 with 0 host calls
                 r_mem_prev_denied = router.handle(
                     "POST",
                     "/api/portal/tts/preview",
                     {"Cookie": ck_mem, "X-CSRF-Token": csrf_mem, "Content-Type": "application/json"},
-                    json.dumps({"devid": "dev-member-1", "voice": "Aoede"}).encode("utf-8"),
+                    json.dumps({"devid": "dev-member-1", "voice": "Aoede", "tts_provider": "gemini_ai_studio"}).encode("utf-8"),
                 )
                 self.assertEqual(r_mem_prev_denied.status, 402)
                 self.assertEqual(json.loads(r_mem_prev_denied.body)["error"]["code"], "QUOTA_BYOK_REQUIRED")
                 self.assertEqual(len(host_tts.host_calls), 0)
 
-                # 4. Member saves gemini_ai_studio BYOK -> preview synthesizes RIFF WAV with 0 host calls
+                # 4. Member saves gemini_ai_studio BYOK & binds TTS slot -> preview synthesizes RIFF WAV with 0 host calls
                 byok_gem_key = "AIzaMemberVoicePreviewKey123456"
                 r_put_gem = router.handle(
                     "PUT",
@@ -362,6 +363,14 @@ class VoicesPreviewAndRoutingHttpTest(unittest.TestCase):
                     ).encode("utf-8"),
                 )
                 self.assertEqual(r_put_gem.status, 200)
+                gem_slot_id = json.loads(r_put_gem.body)["slot"]["slot_id"]
+                r_bind_tts = router.handle(
+                    "PATCH",
+                    "/api/portal/devices/dev-member-1/settings",
+                    {"Cookie": ck_mem, "X-CSRF-Token": csrf_mem, "Content-Type": "application/json"},
+                    json.dumps({"tts_provider": "slot", "tts_slot_id": gem_slot_id}).encode("utf-8"),
+                )
+                self.assertEqual(r_bind_tts.status, 200)
 
                 r_mem_prev_ok = router.handle(
                     "POST",
@@ -421,7 +430,7 @@ class VoicesPreviewAndRoutingHttpTest(unittest.TestCase):
                 self.assertEqual(d_patch["routing"]["tts"]["source"], "byok_gemini_ai_studio")
                 self.assertIn("個人 AI Studio", d_patch["routing"]["tts"]["account_label"])
 
-                # Owner using legacy vertex_gemini normalizes to auto
+                # Owner using legacy vertex_gemini normalizes to sherpa_local in v7
                 r_own_norm = router.handle(
                     "PATCH",
                     "/api/portal/devices/dev-owner-1/settings",
@@ -429,7 +438,7 @@ class VoicesPreviewAndRoutingHttpTest(unittest.TestCase):
                     json.dumps({"tts_provider": "vertex_gemini"}).encode("utf-8"),
                 )
                 self.assertEqual(r_own_norm.status, 200)
-                self.assertEqual(json.loads(r_own_norm.body)["settings"]["tts_provider"], "auto")
+                self.assertEqual(json.loads(r_own_norm.body)["settings"]["tts_provider"], "sherpa_local")
             finally:
                 rt.close()
 
@@ -549,7 +558,14 @@ class ByokTestConnectionAndDefaultModelTest(unittest.TestCase):
                 self.assertEqual(r_test_saved.status, 200)
                 self.assertTrue(json.loads(r_test_saved.body)["ok"])
 
-                # 5. Device without explicit llm_model uses BYOK credential default_model in routing AND LlmDirectAgent
+                # 5. Bind slot to dev-m2 without explicit llm_model -> uses BYOK credential default_model in routing AND LlmDirectAgent
+                r_bind_oai = router.handle(
+                    "PATCH",
+                    "/api/portal/devices/dev-m2/settings",
+                    {"Cookie": ck_mem, "X-CSRF-Token": csrf_mem, "Content-Type": "application/json"},
+                    json.dumps({"llm_provider": "openai_compat", "llm_slot_id": cred_d["slot_id"]}).encode("utf-8"),
+                )
+                self.assertEqual(r_bind_oai.status, 200)
                 r_get_set = router.handle("GET", "/api/portal/devices/dev-m2/settings", {"Cookie": ck_mem})
                 routing_llm = json.loads(r_get_set.body)["routing"]["llm"]
                 self.assertEqual(routing_llm["source"], "byok")
@@ -624,16 +640,27 @@ class TtsByokH2TtsWiringTest(unittest.TestCase):
 
                 h2tts.configure(host_tts, policy_resolver=rt.resolve_tts_overrides, portal=rt)
 
-                # 1. Member WITHOUT BYOK fails closed on /text2audio with 0 host calls
+                # 1. Member default sherpa_local synthesizes safely via local provider with 0 extra cloud calls,
+                # while explicit cloud gemini_ai_studio without BYOK fails closed on /text2audio
                 req_no_key = Request(
                     "tts", "jp-h2tts.ainirobot.com", "POST", "/text2audio", {},
                     {"sn": "sn-mem-1", "deviceid": "dev-member-tts", "idx": "1", "tex": "你好", "cod": "2", "aue": "2"},
                     b"", "application/x-www-form-urlencoded", {},
                 )
+                resp_local = h2tts.text2audio(req_no_key)
+                self.assertEqual(resp_local.status, 200)
+                self.assertTrue(resp_local.ctype.startswith("multipart/form-data"))
+                self.assertEqual(len(host_tts.host_calls), 2)
+
+                rt.settings.update_settings(
+                    user_id=member.user_id,
+                    devid="dev-member-tts",
+                    updates={"tts_provider": "gemini_ai_studio"},
+                )
                 resp_denied = h2tts.text2audio(req_no_key)
                 self.assertEqual(resp_denied.ctype, "application/json")
                 self.assertEqual(json.loads(resp_denied.body)["err_no"], h2tts.ERR_PROVIDER_FAILED)
-                self.assertEqual(len(host_tts.host_calls), 1)
+                self.assertEqual(len(host_tts.host_calls), 2)
 
                 # 2. Owner explicitly picks gemini_ai_studio WITHOUT BYOK -> fails closed cleanly
                 rt.settings.update_settings(

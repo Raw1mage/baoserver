@@ -60,10 +60,10 @@ class V6UsersAndMediaPrefsTest(unittest.TestCase):
                     db.execute(
                         "INSERT INTO users (user_id, username, password_hash, role, host_quota_entitled, created_at) VALUES ('u1', 'legacy_own', 'h', 'owner', 1, '2026-12-03T00:00:00Z')"
                     )
-                self.assertEqual(run_migrations(db), 6)
-                self.assertEqual(run_migrations(db), 6)
+                self.assertEqual(run_migrations(db), 7)
+                self.assertEqual(run_migrations(db), 7)
                 vers = [r["version"] for r in db.fetchall("SELECT version FROM schema_migrations ORDER BY version")]
-                self.assertEqual(vers, [1, 2, 3, 4, 5, 6])
+                self.assertEqual(vers, [1, 2, 3, 4, 5, 6, 7])
                 u_row = db.fetchone("SELECT username, ytlite_entitled FROM users WHERE user_id = 'u1'")
                 self.assertEqual(u_row["username"], "legacy_own")
                 self.assertEqual(u_row["ytlite_entitled"], 1)
@@ -105,7 +105,20 @@ class V6UsersAndMediaPrefsTest(unittest.TestCase):
                 self.assertEqual(r_m_patch.status, 403)
                 self.assertEqual(json.loads(r_m_patch.body)["error"]["code"], "PORTAL_OWNER_REQUIRED")
 
-                # TV-4: D-13 orthogonal toggle ytlite_entitled=False leaves host_quota_entitled=True intact
+                # TV-2 (v7): host_quota_entitled retired with 400 PORTAL_INVALID_INPUT; ytlite_entitled works independently
+                r_o_retired = router.handle(
+                    "PATCH",
+                    f"/api/portal/admin/users/{member.user_id}",
+                    headers={
+                        "Cookie": c_owner,
+                        "X-CSRF-Token": ctx_own_real.csrf_token,
+                        "Content-Type": "application/json",
+                    },
+                    body=json.dumps({"host_quota_entitled": True}).encode(),
+                )
+                self.assertEqual(r_o_retired.status, 400)
+                self.assertEqual(json.loads(r_o_retired.body)["error"]["code"], "PORTAL_INVALID_INPUT")
+
                 r_o_patch1 = router.handle(
                     "PATCH",
                     f"/api/portal/admin/users/{member.user_id}",
@@ -119,7 +132,7 @@ class V6UsersAndMediaPrefsTest(unittest.TestCase):
                 self.assertEqual(r_o_patch1.status, 200)
                 u_after1 = json.loads(r_o_patch1.body)["user"]
                 self.assertFalse(u_after1["ytlite_entitled"])
-                self.assertTrue(u_after1["host_quota_entitled"])
+                self.assertNotIn("host_quota_entitled", u_after1)
 
                 # Disabling member atomically deletes all active sessions
                 self.assertEqual(rt.db.scalar("SELECT COUNT(*) FROM sessions WHERE user_id = ?", (member.user_id,)), 2)

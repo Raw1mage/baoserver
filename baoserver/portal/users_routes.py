@@ -9,7 +9,8 @@ from baoserver.portal.db import PortalForbiddenError, PortalValidationError
 from baoserver.portal.sessions import SessionContext
 
 _USER_PATCH_RX = re.compile(r"^/api/portal/admin/users/([^/]+)$")
-_ALLOWED_PATCH_KEYS = frozenset({"ytlite_entitled", "host_quota_entitled", "disabled"})
+_ALLOWED_PATCH_KEYS = frozenset({"ytlite_entitled", "disabled"})
+_RETIRED_PATCH_KEYS = frozenset({"host_quota_entitled"})
 
 
 def require_owner(ctx: SessionContext) -> None:
@@ -25,7 +26,7 @@ def _render_users_body_html() -> str:
         '<section class="card">'
         '<div class="card-head">'
         '<div><h1>成員與權限管理</h1>'
-        '<p class="muted">管理家庭成員邀請碼、獨立控制 ytlite 媒體使用權與主機 LLM/TTS 配額（D-13 嚴格隔離），或停用帳號。</p></div>'
+        '<p class="muted">管理家庭成員邀請碼、獨立控制 ytlite 媒體使用權，或停用帳號（各帳號於「API 金鑰與憑證庫」自行管理 AI / TTS 憑證）。</p></div>'
         '<div class="actions">'
         '<button type="button" id="users-refresh-btn" class="btn btn-sm">重新整理</button>'
         '<button type="button" id="users-create-invite-btn" class="btn btn-primary btn-sm">產生新邀請碼</button>'
@@ -93,6 +94,12 @@ def handle_users_api(
     if m and method == "PATCH":
         target_user_id = urllib.parse.unquote(m.group(1))
         payload = parse_json_fn(body, headers, required=True)
+        retired = [k for k in payload if k in _RETIRED_PATCH_KEYS]
+        if retired:
+            raise PortalValidationError(
+                "PORTAL_INVALID_INPUT",
+                f"PORTAL_RETIRED_FIELD: {', '.join(retired)} has been retired; configure per-user vault slots instead",
+            )
         unknown = [k for k in payload if k not in _ALLOWED_PATCH_KEYS]
         if unknown:
             raise PortalValidationError("PORTAL_INVALID_INPUT", f"unsupported user patch field(s): {', '.join(unknown)}")
@@ -102,7 +109,6 @@ def handle_users_api(
             actor_user_id=ctx.user_id,
             target_user_id=target_user_id,
             ytlite_entitled=payload.get("ytlite_entitled"),
-            host_quota_entitled=payload.get("host_quota_entitled"),
             disabled=payload.get("disabled"),
         )
         return json_resp_fn(200, {"ok": True, "user": updated})

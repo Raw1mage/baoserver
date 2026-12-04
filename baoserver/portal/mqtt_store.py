@@ -1,0 +1,229 @@
+"""SQLite mqtt_devices credentials store and Aliyun hmacsha1 MQTT auth verifier (T8)."""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import hashlib
+import hmac
+import re
+import secrets
+from typing import Any, Callable
+import uuid
+
+from baoserver.portal.db import PortalDatabase, PortalValidationError, utc_now, utc_now_iso
+
+_DEVID_RX = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+_SAFE_PK_RX = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+
+
+def alarm_uuid_to_int_id(alarm_id: str) -> int:
+    """Map UUID string alarm_id deterministically into positive 31-bit integer for AlarmBean."""
+    digest = hashlib.sha256((alarm_id or "").encode("utf-8")).hexdigest()[:12]
+    return (int(digest, 16) % 2147483000) + 1
+
+
+def compute_aliyun_hmacsha1_password(
+    *,
+    product_key: str,
+    device_name: str,
+    device_secret: str,
+    timestamp: str,
+) -> str:
+    """Compute exact Aliyun LinkKit MqttNet.java hmacsha1 CONNECT password."""
+    client_key = f"{device_name}&{product_key}"
+    params = {
+        "clientId": client_key,
+        "deviceName": device_name,
+        "productKey": product_key,
+        "timestamp": str(timestamp),
+    }
+    canonical = "".join(f"{k}{params[k]}" for k in sorted(params.keys()))
+    mac = hmac.new(
+        device_secret.encode("utf-8"),
+        canonical.encode("utf-8"),
+        hashlib.sha1,
+    )
+    return mac.hexdigest().upper()
+
+
+def parse_aliyun_mqtt_client_id(raw_client_id: str) -> dict[str, str] | None:
+    """Parse '<deviceName>&<productKey>|securemode=2,signmethod=hmacsha1,timestamp=<ts>|'."""
+    parts = (raw_client_id or "").split("|")
+    if len(parts) < 2:
+        return None
+    head = parts[0].strip()
+    if "&" not in head:
+        return None
+    device_name, _, product_key = head.partition("&")
+    meta: dict[str, str] = {"client_key": head, "device_name": device_name, "product_key": product_key}
+    kv_str = parts[1].strip()
+    for item in kv_str.split(","):
+        if "=" in item:
+            k, _, v = item.partition("=")
+            meta[k.strip()] = v.strip()
+    return meta
+
+
+class MqttDeviceStore:
+    """Stores per-device MQTT credentials (mqtt_devices) and verifies Aliyun CONNECT signatures."""
+
+    def __init__(
+        self,
+        db: PortalDatabase,
+        *,
+        product_key: str = "a1baoserver",
+        endpoint_host: str = "",
+        now_fn: Callable[[], datetime] | None = None,
+        log_fn: Callable[[dict[str, Any]], None] | None = None,
+    ) -> None:
+        self.db = db
+        clean_pk = (product_key or "a1baoserver").strip()
+        self.product_key = clean_pk if _SAFE_PK_RX.match(clean_pk) else "a1baoserver"
+        self.endpoint_host = (endpoint_host or "").strip() or f"{self.product_key}.iot-as-mqtt.cn-shanghai.aliyuncs.com"
+        self._now_fn = now_fn or utc_now
+        self._log_fn = log_fn
+
+    def _now_iso(self) -> str:
+        dt = self._now_fn()
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return utc_now_iso(dt)
+
+    def _emit(self, ev: dict[str, Any]) -> None:
+        if self._log_fn is not None:
+            try:
+                self._log_fn(ev)
+            except Exception:
+                pass
+
+    def provision_device(self, devid: str) -> dict[str, Any]:
+        """Get or provision durable AliyunPushConfig credentials in mqtt_devices for devid."""
+        clean_dev = (devid or "").strip()
+        if not clean_dev or not _DEVID_RX.match(clean_dev):
+            raise PortalValidationError("PORTAL_INVALID_INPUT", "invalid devid for MQTT provisioning")
+        with self.db.transaction():
+            # Ensure devices row exists to satisfy FOREIGN KEY even before user pairing.
+            self.db.execute(
+                """
+                INSERT OR IGNORE INTO devices (devid, owner_user_id, nickname, legacy_mode, bound_at)
+                VALUES (?, NULL, '', 0, '')
+                """,
+                (clean_dev,),
+            )
+            row = self.db.fetchone(
+                "SELECT * FROM mqtt_devices WHERE devid = ?",
+                (clean_dev,),
+            )
+            if row is None:
+                pk = self.product_key
+                dev_name = clean_dev
+                dev_secret = secrets.token_hex(16)
+                iot_id = secrets.token_hex(12)
+                sub_topic = f"/{pk}/{dev_name}/data"
+                self.db.execute(
+                    """
+                    INSERT INTO mqtt_devices (
+                        devid, product_key, device_name, device_secret, iot_id,
+                        sub_topic, last_connected_at, last_seen_at, online
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, 0)
+                    """,
+                    (clean_dev, pk, dev_name, dev_secret, iot_id, sub_topic),
+                )
+                row = self.db.fetchone("SELECT * FROM mqtt_devices WHERE devid = ?", (clean_dev,))
+        assert row is not None
+        self._emit({"kind": "mqtt.device.provisioned", "devid": clean_dev, "product_key": row["product_key"]})
+        return {
+            "product_key": row["product_key"],
+            "device_name": row["device_name"],
+            "device_secret": row["device_secret"],
+            "iot_id": row["iot_id"],
+            "sub_topic": row["sub_topic"],
+            "request_id": str(uuid.uuid4()),
+            "success": True,
+        }
+
+    def verify_connect_auth(
+        self,
+        *,
+        client_id: str,
+        username: str,
+        password: str,
+    ) -> tuple[bool, str, str]:
+        """Verify Aliyun hmacsha1 MQTT CONNECT packet; return (ok, devid, sub_topic)."""
+        parsed = parse_aliyun_mqtt_client_id(client_id)
+        if parsed is None:
+            return False, "", ""
+        sign_method = (parsed.get("signmethod") or "").lower()
+        ts = (parsed.get("timestamp") or "").strip()
+        if sign_method != "hmacsha1" or not ts:
+            return False, "", ""
+        if (username or "").strip() != parsed["client_key"]:
+            return False, "", ""
+        row = self.db.fetchone(
+            """
+            SELECT devid, product_key, device_name, device_secret, sub_topic
+            FROM mqtt_devices
+            WHERE product_key = ? AND device_name = ?
+            """,
+            (parsed["product_key"], parsed["device_name"]),
+        )
+        if row is None:
+            return False, "", ""
+        expected = compute_aliyun_hmacsha1_password(
+            product_key=str(row["product_key"]),
+            device_name=str(row["device_name"]),
+            device_secret=str(row["device_secret"]),
+            timestamp=ts,
+        )
+        provided = (password or "").strip().upper()
+        if not provided or not hmac.compare_digest(provided, expected):
+            return False, "", ""
+        return True, str(row["devid"]), str(row["sub_topic"])
+
+    def mark_session_state(self, devid: str, *, online: bool, connected: bool = False) -> None:
+        now_s = self._now_iso()
+        with self.db.transaction():
+            if connected:
+                self.db.execute(
+                    """
+                    UPDATE mqtt_devices
+                    SET online = ?, last_connected_at = ?, last_seen_at = ?
+                    WHERE devid = ?
+                    """,
+                    (1 if online else 0, now_s, now_s, devid),
+                )
+            else:
+                self.db.execute(
+                    """
+                    UPDATE mqtt_devices
+                    SET online = ?, last_seen_at = ?
+                    WHERE devid = ?
+                    """,
+                    (1 if online else 0, now_s, devid),
+                )
+
+    def get_status(self, devid: str, *, live_online: bool | None = None) -> dict[str, Any]:
+        row = self.db.fetchone("SELECT * FROM mqtt_devices WHERE devid = ?", (devid,))
+        if row is None:
+            return {
+                "provisioned": False,
+                "online": False,
+                "product_key": self.product_key,
+                "device_name": devid,
+                "sub_topic": f"/{self.product_key}/{devid}/data",
+                "last_connected_at": None,
+                "last_seen_at": None,
+                "endpoint_host": self.endpoint_host,
+            }
+        eff_online = bool(live_online) if live_online is not None else bool(int(row.get("online") or 0))
+        pk = str(row["product_key"])
+        return {
+            "provisioned": True,
+            "online": eff_online,
+            "product_key": pk,
+            "device_name": row["device_name"],
+            "sub_topic": row["sub_topic"],
+            "last_connected_at": row.get("last_connected_at"),
+            "last_seen_at": row.get("last_seen_at"),
+            "endpoint_host": f"{pk}.iot-as-mqtt.cn-shanghai.aliyuncs.com",
+        }

@@ -1,0 +1,42 @@
+[
+  {
+    "id": "SEQ-1",
+    "title": "Zero-AI Turn Execution & Safe sherpa_local Fallback",
+    "participants": ["Speaker", "edge/nlu.py", "portal/settings.py", "portal/quota.py", "edge/h2tts.py", "sherpa_vits"],
+    "steps": [
+      {"from": "Speaker", "to": "edge/nlu.py", "message": "POST /v1/nlu/dispatch (devid, transcript)"},
+      {"from": "edge/nlu.py", "to": "portal/settings.py", "message": "before_turn(devid) -> EffectiveDevicePolicy (default tts=sherpa_local)"},
+      {"from": "edge/nlu.py", "to": "edge/nlu.py", "message": "Run pairing, media_queue, parse_device_command, clock, local alarm/timer BEFORE LLM quota"},
+      {"from": "edge/nlu.py", "to": "portal/quota.py", "message": "[Only if not handled locally] resolve_box_execution(devid)"},
+      {"from": "portal/quota.py", "to": "edge/nlu.py", "message": "Owner slot OR fail-closed QUOTA_BYOK_REQUIRED (no cross-tenant fallback)"},
+      {"from": "edge/nlu.py", "to": "Speaker", "message": "IntentProtocol JSON (commands + tts text)"},
+      {"from": "Speaker", "to": "edge/h2tts.py", "message": "GET/POST text2audio (devid, text)"},
+      {"from": "edge/h2tts.py", "to": "sherpa_vits", "message": "If tts_provider='sherpa_local' OR system/quota reply without cloud TTS slot -> local CPU TTS"}
+    ]
+  },
+  {
+    "id": "SEQ-2",
+    "title": "CT 510 Zero-Downtime Migration (raw Slot Extraction with Inline Ed25519 PEM)",
+    "participants": ["Operator", "migrate-host-slot CLI", "portal/db.py (v7)", "portal/crypto.py", "baoserver.toml"],
+    "steps": [
+      {"from": "Operator", "to": "portal/db.py (v7)", "message": "Run idempotent SQLite v7 migration"},
+      {"from": "Operator", "to": "migrate-host-slot CLI", "message": "baoserver-portal migrate-host-slot --username raw --devid 000000000000001"},
+      {"from": "migrate-host-slot CLI", "to": "portal/crypto.py", "message": "Encrypt raw's cmsgw/gcp slot + inline Ed25519 PEM with AES-256-GCM into user_credentials"},
+      {"from": "migrate-host-slot CLI", "to": "portal/db.py (v7)", "message": "Bind 000000000000001 llm_slot_id & tts_slot_id to raw's slot"},
+      {"from": "Operator", "to": "baoserver.toml", "message": "Verify live turn on 000000000000001, then remove [cmsgw]/[gcp] tenant keys & restart"}
+    ]
+  },
+  {
+    "id": "SEQ-3",
+    "title": "Aliyun MQTT TLSv1.2 Registration, Auth & Portal Real-Time Remote Control",
+    "participants": ["Speaker (AliyunPushInstaller)", "edge/stubs.py", "edge/mqtt_broker.py (:1883)", "portal/web_app.py", "Owner Browser"],
+    "steps": [
+      {"from": "Speaker (AliyunPushInstaller)", "to": "edge/stubs.py", "message": "POST /intent/invoke (BizSpeaker/pushServiceRegister)"},
+      {"from": "edge/stubs.py", "to": "Speaker (AliyunPushInstaller)", "message": "200 AliyunPushConfig (product_key, device_name, device_secret, sub_topic)"},
+      {"from": "Speaker (AliyunPushInstaller)", "to": "edge/mqtt_broker.py (:1883)", "message": "TLSv1.2 MQTT CONNECT (hmacsha1 auth) + SUBSCRIBE /<productKey>/<deviceName>/data"},
+      {"from": "Owner Browser", "to": "portal/web_app.py", "message": "POST /api/portal/devices/{devid}/remote (e.g. mic_mute action=7 or set_alarm)"},
+      {"from": "portal/web_app.py", "to": "edge/mqtt_broker.py (:1883)", "message": "Verify devid ownership & publish PushProtocol JSON (expiredDt in s)"},
+      {"from": "edge/mqtt_broker.py (:1883)", "to": "Speaker (AliyunPushInstaller)", "message": "MQTT PUBLISH -> PushMsgHandler -> InverseControlManager / PushAlertProcessor"}
+    ]
+  }
+]

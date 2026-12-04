@@ -82,6 +82,14 @@ class _RecordingVertexClient:
     def probe(self):
         return True, None
 
+    def _http_post(self, url: str, body: dict | bytes, headers: dict, timeout_s: float, max_bytes: int = 0) -> tuple[int, bytes, dict]:
+        del headers, max_bytes
+        raw = json.loads(body.decode("utf-8")) if isinstance(body, (bytes, bytearray)) else dict(body)
+        payload = raw.get("body") if isinstance(raw.get("body"), dict) else raw
+        loc = url.split("/locations/", 1)[1].split("/", 1)[0] if "/locations/" in url else str(raw.get("location") or "global")
+        model = url.split("/models/", 1)[1].split(":", 1)[0] if "/models/" in url else str(raw.get("model") or "gemini-3-flash-preview")
+        return 200, json.dumps(self.generate_content(payload, location=loc, model=model, timeout_s=timeout_s)).encode("utf-8"), {}
+
 
 class PortalSchemaV2AndInviteTest(unittest.TestCase):
     def test_v1_to_v2_migration_and_idempotency(self):
@@ -118,9 +126,9 @@ class PortalSchemaV2AndInviteTest(unittest.TestCase):
 
             db = PortalDatabase(db_path)
             try:
-                self.assertEqual(run_migrations(db), 6)
-                self.assertEqual(run_migrations(db), 6)
-                # Verify existing owner survived upgrade and Phase 2 columns/tables exist
+                self.assertEqual(run_migrations(db), 7)
+                self.assertEqual(run_migrations(db), 7)
+                # Verify existing owner survived upgrade and Phase 2+ columns/tables exist
                 owner = db.fetchone("SELECT user_id, host_quota_entitled FROM users WHERE user_id = 'u1'")
                 self.assertIsNotNone(owner)
                 self.assertEqual(owner["host_quota_entitled"], 0)
@@ -185,7 +193,7 @@ class PortalSchemaV2AndInviteTest(unittest.TestCase):
                 self.assertEqual(r_reg.status, 201)
                 reg_data = json.loads(r_reg.body)["user"]
                 self.assertEqual(reg_data["role"], "member")
-                self.assertFalse(reg_data["host_quota_entitled"])
+                self.assertNotIn("host_quota_entitled", reg_data)
 
                 # Reusing invite fails atomically
                 r_reuse = router.handle(
@@ -253,7 +261,7 @@ class PortalSchemaV2AndInviteTest(unittest.TestCase):
                     password="MemberPass!99",
                 )
                 self.assertEqual(cli_user.role, "member")
-                self.assertFalse(cli_user.host_quota_entitled)
+                self.assertFalse(hasattr(cli_user, "host_quota_entitled"))
             finally:
                 rt.close()
 
@@ -572,11 +580,16 @@ class FailClosedQuotaGuardAndNluE2ETest(unittest.TestCase):
                 self.assertEqual(dash_mem.last_error, "QUOTA_BYOK_REQUIRED")
                 self.assertGreaterEqual(dash_mem.error_count, 1)
 
-                # Member saves Gemini AI Studio BYOK key -> routes using AI Studio key, 0 host cmsgw calls!
-                rt.credentials.save_credential(
+                # Member saves Gemini AI Studio BYOK key & binds slot -> routes using AI Studio key, 0 host cmsgw calls!
+                saved_gem = rt.credentials.save_credential(
                     user_id=member.user_id,
                     provider_id="gemini_ai_studio",
                     api_key="AIzaMemberByokKey1234567890",
+                )
+                rt.settings.update_settings(
+                    user_id=member.user_id,
+                    devid="dev-pub-99",
+                    updates={"llm_provider": "gemini_ai_studio", "llm_slot_id": saved_gem.slot_id},
                 )
                 ip_gem, meta_gem = nlu.dispatch_turn(
                     sid="s-byok-gem",
@@ -591,7 +604,7 @@ class FailClosedQuotaGuardAndNluE2ETest(unittest.TestCase):
                 self.assertEqual(gemini_byok_calls[0]["headers"]["x-goog-api-key"], "AIzaMemberByokKey1234567890")
 
                 # Member switches device setting to openai_compat BYOK -> routes using custom OpenAI key, 0 host cmsgw calls!
-                rt.credentials.save_credential(
+                saved_oai = rt.credentials.save_credential(
                     user_id=member.user_id,
                     provider_id="openai_compat",
                     api_key="sk-member-compat-secret-9999",
@@ -600,7 +613,7 @@ class FailClosedQuotaGuardAndNluE2ETest(unittest.TestCase):
                 rt.settings.update_settings(
                     user_id=member.user_id,
                     devid="dev-pub-99",
-                    updates={"llm_provider": "openai_compat", "llm_model": "gpt-4o-mini"},
+                    updates={"llm_provider": "openai_compat", "llm_slot_id": saved_oai.slot_id, "llm_model": "gpt-4o-mini"},
                 )
                 ip_oai, meta_oai = nlu.dispatch_turn(
                     sid="s-byok-oai",
@@ -615,8 +628,26 @@ class FailClosedQuotaGuardAndNluE2ETest(unittest.TestCase):
                 self.assertEqual(openai_byok_calls[0]["url"], "https://custom.llm.example/v1/chat/completions")
                 self.assertEqual(openai_byok_calls[0]["headers"]["Authorization"], "Bearer sk-member-compat-secret-9999")
 
-                # Host owner device keeps routing cleanly to host cmsgw
+                # Tenant owner uses their own cmsgw_relay vault slot cleanly (no shared host quota)
+                owner_slot = rt.credentials.create_slot(
+                    user_id=owner.user_id,
+                    provider_kind="cmsgw_relay",
+                    label="Owner Relay",
+                    base_url="https://gw.example.test",
+                    client_id="baoserver",
+                    auth_mode="bearer",
+                    account_mode="pinned",
+                    pinned_account_id="acct-p2-owner",
+                    gcp_project="proj-p2-owner",
+                    bearer_token="tok-owner-relay",
+                    default_model="gemini-3-flash-preview",
+                )
                 rt.registry.bind_device("dev-owner-1", user_id=owner.user_id)
+                rt.settings.update_settings(
+                    user_id=owner.user_id,
+                    devid="dev-owner-1",
+                    updates={"llm_provider": "vertex", "llm_slot_id": owner_slot.slot_id},
+                )
                 ip_own, meta_own = nlu.dispatch_turn(
                     sid="s-owner",
                     source="h2asr",

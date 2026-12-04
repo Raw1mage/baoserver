@@ -198,6 +198,34 @@ class HistoryStore:
         )
         return "persisted"
 
+    def _resolve_read_scope(self, *, user_id: str, devid: str) -> tuple[bool, str]:
+        """Allow current owner (`created_at >= bound_at`) or read-only prior owner rows; block strangers."""
+        dev = self.db.fetchone("SELECT owner_user_id, bound_at FROM devices WHERE devid = ?", (devid,))
+        if dev is not None and dev.get("owner_user_id") == user_id:
+            return True, str(dev.get("bound_at") or "").strip()
+        prior = self.db.fetchone(
+            """
+            SELECT 1 AS has_prior
+            FROM turn_history
+            WHERE devid = ? AND COALESCE(NULLIF(owner_user_id, ''), user_id) = ?
+            LIMIT 1
+            """,
+            (devid, user_id),
+        )
+        if prior is not None:
+            return False, ""
+        self._emit(
+            {
+                "kind": "portal.security.idor_blocked",
+                "user_id": user_id,
+                "target_devid": devid,
+                "route": "/api/portal/devices/{devid}/history",
+            }
+        )
+        from baoserver.portal.db import PortalForbiddenError
+
+        raise PortalForbiddenError("PORTAL_TENANT_FORBIDDEN", "tenant does not own device")
+
     def search(
         self,
         *,
@@ -207,23 +235,24 @@ class HistoryStore:
         limit: int = 50,
         offset: int = 0,
     ) -> tuple[list[TurnHistoryRow], int]:
-        """List or keyword-search turns strictly scoped to authenticated owner and device."""
-        self._assert_owner(user_id=user_id, devid=devid, route="/api/portal/devices/{devid}/history")
+        """List or keyword-search turns scoped to active or read-only prior owner."""
+        is_current_owner, bound_at = self._resolve_read_scope(user_id=user_id, devid=devid)
         eff_limit = max(1, min(100, int(limit)))
         eff_offset = max(0, int(offset))
         clean_q = (query or "").strip()
 
         owner_expr = "COALESCE(NULLIF(owner_user_id, ''), user_id)"
+        clauses = [f"{owner_expr} = ?", "devid = ?"]
+        param_list: list[Any] = [user_id, devid]
+        if is_current_owner and bound_at:
+            clauses.append("created_at >= ?")
+            param_list.append(bound_at)
         if clean_q:
             pattern = f"%{_escape_like(clean_q)}%"
-            where = (
-                f"{owner_expr} = ? AND devid = ? "
-                "AND (transcript LIKE ? ESCAPE '\\' OR reply_text LIKE ? ESCAPE '\\')"
-            )
-            params: tuple[Any, ...] = (user_id, devid, pattern, pattern)
-        else:
-            where = f"{owner_expr} = ? AND devid = ?"
-            params = (user_id, devid)
+            clauses.append("(transcript LIKE ? ESCAPE '\\' OR reply_text LIKE ? ESCAPE '\\')")
+            param_list.extend([pattern, pattern])
+        where = " AND ".join(clauses)
+        params = tuple(param_list)
 
         total = int(
             self.db.scalar(

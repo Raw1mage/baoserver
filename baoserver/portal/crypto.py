@@ -2,13 +2,10 @@
 from __future__ import annotations
 
 import base64
-from dataclasses import dataclass
-import ipaddress
+import json
 import os
-import re
 import secrets
 from typing import Any, Callable
-import urllib.parse
 import uuid
 
 from cryptography.exceptions import InvalidTag
@@ -22,36 +19,27 @@ from baoserver.portal.db import (
     PortalValidationError,
     utc_now_iso,
 )
-
-ALLOWED_BYOK_PROVIDERS: tuple[str, ...] = ("gemini_ai_studio", "openai", "openai_compat")
-MASTER_KEY_BYTES = 32
-_CONTROL_CHARS_RX = re.compile(r"[\x00-\x1f\x7f]")
-_CRED_MODEL_RX = re.compile(r"^[A-Za-z0-9._:/-]{1,128}$")
-_BLOCKED_METADATA_HOSTS: frozenset[str] = frozenset(
-    {
-        "169.254.169.254",
-        "fd00:ec2::254",
-        "metadata.google.internal",
-        "metadata.goog",
-    }
+from baoserver.portal.vault_types import (
+    ALLOWED_ACCOUNT_MODES,
+    ALLOWED_BYOK_PROVIDERS,
+    ALLOWED_PROVIDER_KINDS,
+    DecryptedCredential,
+    DecryptedSlot,
+    MaskedCredential,
+    MaskedSlot,
+    _is_blocked_metadata_host,
+    _validate_api_key,
+    _validate_base_url,
+    _validate_default_model,
+    _validate_label,
+    build_validated_slot_parts,
+    default_vendor_base_url,
+    mask_api_key,
+    redact_secret,
+    validate_provider_kind,
 )
 
-
-def default_vendor_base_url(provider_id: str) -> str:
-    pid = (provider_id or "").strip().lower()
-    if pid == "gemini_ai_studio":
-        return "https://generativelanguage.googleapis.com"
-    if pid == "openai":
-        return "https://api.openai.com/v1"
-    return ""
-
-
-def redact_secret(text: str, secret: str) -> str:
-    msg = str(text or "")
-    sec = (secret or "").strip()
-    if sec and sec in msg:
-        msg = msg.replace(sec, "<REDACTED>")
-    return msg
+MASTER_KEY_BYTES = 32
 
 
 class MasterKeyError(PortalError):
@@ -123,90 +111,6 @@ def init_master_key_file(path: str) -> str:
     return clean
 
 
-def mask_api_key(secret: str) -> str:
-    """Return a non-reversible masked hint prefix/last-4 representation for UI display."""
-    s = (secret or "").strip()
-    if len(s) >= 10:
-        return f"{s[:4]}...{s[-4:]}"
-    if len(s) >= 5:
-        return f"{s[:2]}...{s[-2:]}"
-    return "****"
-
-
-def _is_blocked_metadata_host(raw_host: str) -> bool:
-    host = (raw_host or "").strip().lower().rstrip(".")
-    if not host:
-        return True
-    if host in _BLOCKED_METADATA_HOSTS:
-        return True
-    try:
-        ip = ipaddress.ip_address(host)
-    except ValueError:
-        return False
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-        ip = ip.ipv4_mapped
-    if str(ip).lower() in _BLOCKED_METADATA_HOSTS:
-        return True
-    if isinstance(ip, ipaddress.IPv4Address) and ip.is_link_local:
-        return True
-    return False
-
-
-def _validate_base_url(provider_id: str, raw_url: str) -> str:
-    clean = (raw_url or "").strip().rstrip("/")
-    if not clean:
-        if provider_id == "openai_compat":
-            raise PortalValidationError("PORTAL_INVALID_INPUT", "base_url is required for openai_compat")
-        return ""
-    parsed = urllib.parse.urlparse(clean)
-    if parsed.scheme not in ("http", "https") or not parsed.netloc:
-        raise PortalValidationError("PORTAL_INVALID_INPUT", "base_url must be a valid http:// or https:// URL")
-    if parsed.username or parsed.password:
-        raise PortalValidationError("PORTAL_INVALID_INPUT", "base_url must not embed credentials")
-    if _is_blocked_metadata_host(parsed.hostname or ""):
-        raise PortalValidationError(
-            "PORTAL_INVALID_INPUT",
-            "base_url targets a blocked metadata or invalid host",
-        )
-    return clean
-
-
-def _validate_label(raw_label: str) -> str:
-    if raw_label is None:
-        return ""
-    if not isinstance(raw_label, str):
-        raise PortalValidationError("PORTAL_INVALID_INPUT", "label must be a string")
-    clean = _CONTROL_CHARS_RX.sub("", raw_label).strip()
-    if len(clean) > 64:
-        raise PortalValidationError("PORTAL_INVALID_INPUT", "label must be <= 64 characters")
-    return clean
-
-
-def _validate_default_model(raw_model: str) -> str:
-    if raw_model is None:
-        return ""
-    if not isinstance(raw_model, str):
-        raise PortalValidationError("PORTAL_INVALID_INPUT", "default_model must be a string")
-    clean = raw_model.strip()
-    if not clean:
-        return ""
-    if not _CRED_MODEL_RX.match(clean):
-        raise PortalValidationError(
-            "PORTAL_INVALID_INPUT",
-            "default_model must be <= 128 valid characters [A-Za-z0-9._:/-]",
-        )
-    return clean
-
-
-def _validate_api_key(raw_key: str) -> str:
-    if not isinstance(raw_key, str):
-        raise PortalValidationError("PORTAL_INVALID_INPUT", "api_key must be a string")
-    clean = raw_key.strip()
-    if len(clean) < 8 or len(clean) > 512 or any(ch in clean for ch in ("\r", "\n")):
-        raise PortalValidationError("PORTAL_INVALID_INPUT", "api_key must be 8..512 single-line characters")
-    return clean
-
-
 class ByokCrypto:
     """Authenticated AES-256-GCM cipher binding BYOK secrets to AAD = user_id:provider_id."""
 
@@ -257,52 +161,8 @@ class ByokCrypto:
         return plain_bytes.decode("utf-8")
 
 
-@dataclass(frozen=True)
-class MaskedCredential:
-    id: str
-    user_id: str
-    provider_id: str
-    base_url: str
-    key_masked: str
-    created_at: str
-    updated_at: str
-    label: str = ""
-    default_model: str = ""
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "id": self.id,
-            "user_id": self.user_id,
-            "provider_id": self.provider_id,
-            "label": self.label,
-            "default_model": self.default_model,
-            "base_url": self.base_url,
-            "key_masked": self.key_masked,
-            "created_at": self.created_at,
-            "updated_at": self.updated_at,
-        }
-
-
-@dataclass(frozen=True)
-class DecryptedCredential:
-    id: str
-    user_id: str
-    provider_id: str
-    base_url: str
-    api_key: str = ""
-    label: str = ""
-    default_model: str = ""
-
-    def __repr__(self) -> str:
-        return (
-            f"DecryptedCredential(id={self.id!r}, user_id={self.user_id!r}, "
-            f"provider_id={self.provider_id!r}, label={self.label!r}, "
-            f"default_model={self.default_model!r}, base_url={self.base_url!r}, api_key='<REDACTED>')"
-        )
-
-
 class CredentialStore:
-    """Tenant-isolated encrypted BYOK credential repository (never returns/logs plaintext keys in APIs)."""
+    """Tenant-isolated encrypted multi-slot credential vault (SQLite v7 user_credentials)."""
 
     def __init__(
         self,
@@ -325,13 +185,246 @@ class CredentialStore:
 
     @staticmethod
     def _validate_provider_id(provider_id: str) -> str:
-        clean = (provider_id or "").strip().lower()
-        if clean not in ALLOWED_BYOK_PROVIDERS:
-            raise PortalValidationError(
-                "PORTAL_INVALID_PROVIDER",
-                f"unsupported BYOK provider {provider_id!r}; allowed: {ALLOWED_BYOK_PROVIDERS}",
+        return validate_provider_kind(provider_id)
+
+    @staticmethod
+    def _aad_scope(provider_kind: str, slot_id: str) -> str:
+        return f"{provider_kind}:{slot_id}"
+
+    def _decrypt_row_payload(self, *, user_id: str, row: dict[str, Any]) -> dict[str, Any]:
+        crypto = self._require_crypto()
+        slot_id = str(row["slot_id"])
+        pkind = str(row["provider_kind"])
+        nonce_b64 = str(row["nonce_b64"])
+        ciphertext_b64 = str(row["ciphertext_b64"])
+        plain = ""
+        last_exc: Exception | None = None
+        for scope in (self._aad_scope(pkind, slot_id), pkind):
+            try:
+                plain = crypto.decrypt_secret(
+                    user_id=user_id,
+                    provider_id=scope,
+                    nonce_b64=nonce_b64,
+                    ciphertext_b64=ciphertext_b64,
+                )
+                last_exc = None
+                break
+            except (InvalidTag, ValueError) as exc:
+                last_exc = exc
+        if last_exc is not None:
+            raise MasterKeyError("SECRET_MASTER_KEY_UNSAFE", f"vault decryption failed: {type(last_exc).__name__}") from last_exc
+
+        stripped = plain.strip()
+        if stripped.startswith("{"):
+            try:
+                parsed = json.loads(stripped)
+                if isinstance(parsed, dict) and (
+                    "_v7" in parsed
+                    or "ed25519_private_key_pem" in parsed
+                    or "sa_json" in parsed
+                    or "api_key" in parsed
+                    or "bearer_token" in parsed
+                ):
+                    return parsed
+            except Exception:
+                pass
+        return {"api_key": plain}
+
+    def create_slot(
+        self,
+        *,
+        user_id: str,
+        provider_kind: str,
+        label: str,
+        base_url: str = "",
+        default_model: str = "",
+        account_mode: str | None = None,
+        api_key: str = "",
+        client_id: str = "",
+        auth_mode: str = "ed25519",
+        ed25519_private_key_pem: str = "",
+        bearer_token: str = "",
+        pinned_account_id: str = "",
+        gcp_project: str = "",
+        gcp_location: str = "",
+        sa_json: str = "",
+    ) -> MaskedCredential:
+        crypto = self._require_crypto()
+        clean_label = _validate_label(label)
+        if not clean_label:
+            raise PortalValidationError("PORTAL_INVALID_INPUT", "label is required for credential slot")
+        built = build_validated_slot_parts(
+            provider_kind=provider_kind,
+            label=clean_label,
+            base_url=base_url,
+            default_model=default_model,
+            account_mode=account_mode,
+            api_key=api_key,
+            client_id=client_id,
+            auth_mode=auth_mode,
+            ed25519_private_key_pem=ed25519_private_key_pem,
+            bearer_token=bearer_token,
+            pinned_account_id=pinned_account_id,
+            gcp_project=gcp_project,
+            gcp_location=gcp_location,
+            sa_json=sa_json,
+        )
+        slot_id = str(uuid.uuid4())
+        nonce_b64, ct_b64 = crypto.encrypt_secret(
+            user_id=user_id,
+            provider_id=self._aad_scope(built["provider_kind"], slot_id),
+            plaintext=json.dumps(built["secret_payload"], ensure_ascii=False),
+        )
+        now_s = utc_now_iso()
+        with self.db.transaction():
+            dup = self.db.fetchone(
+                "SELECT slot_id FROM user_credentials WHERE user_id = ? AND label = ?",
+                (user_id, built["label"]),
             )
-        return clean
+            if dup is not None:
+                raise PortalValidationError(
+                    "PORTAL_INVALID_INPUT",
+                    f"duplicate credential slot label {built['label']!r}",
+                )
+            self.db.execute(
+                """
+                INSERT INTO user_credentials (
+                    slot_id, user_id, provider_kind, label, account_mode,
+                    base_url, default_model, key_masked, nonce_b64, ciphertext_b64,
+                    created_at, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    slot_id,
+                    user_id,
+                    built["provider_kind"],
+                    built["label"],
+                    built["account_mode"],
+                    built["base_url"],
+                    built["default_model"],
+                    built["key_masked"],
+                    nonce_b64,
+                    ct_b64,
+                    now_s,
+                    now_s,
+                ),
+            )
+            row = self.db.fetchone("SELECT * FROM user_credentials WHERE slot_id = ?", (slot_id,))
+        assert row is not None
+        if self._log_fn is not None:
+            try:
+                self._log_fn(
+                    {
+                        "kind": "portal.byok.saved",
+                        "user_id": user_id,
+                        "slot_id": slot_id,
+                        "provider_id": built["provider_kind"],
+                        "key_masked": built["key_masked"],
+                    }
+                )
+            except Exception:
+                pass
+        return self._masked_from_row(row, meta=built["secret_payload"])
+
+    def update_slot(
+        self,
+        *,
+        user_id: str,
+        slot_id: str,
+        label: str | None = None,
+        base_url: str | None = None,
+        default_model: str | None = None,
+        account_mode: str | None = None,
+        api_key: str | None = None,
+        client_id: str | None = None,
+        auth_mode: str | None = None,
+        ed25519_private_key_pem: str | None = None,
+        bearer_token: str | None = None,
+        pinned_account_id: str | None = None,
+        gcp_project: str | None = None,
+        gcp_location: str | None = None,
+        sa_json: str | None = None,
+    ) -> MaskedCredential:
+        crypto = self._require_crypto()
+        clean_sid = (slot_id or "").strip()
+        if not clean_sid:
+            raise PortalValidationError("PORTAL_INVALID_INPUT", "slot_id is required")
+        with self.db.transaction():
+            row = self.db.fetchone(
+                "SELECT * FROM user_credentials WHERE slot_id = ? AND user_id = ?",
+                (clean_sid, user_id),
+            )
+            if row is None:
+                raise PortalNotFoundError("PORTAL_CREDENTIAL_NOT_FOUND", "credential slot not found")
+            prev = self._decrypt_row_payload(user_id=user_id, row=row)
+            eff_label = _validate_label(row["label"] if label is None else label)
+            if not eff_label:
+                raise PortalValidationError("PORTAL_INVALID_INPUT", "label cannot be empty")
+            dup = self.db.fetchone(
+                "SELECT slot_id FROM user_credentials WHERE user_id = ? AND label = ? AND slot_id != ?",
+                (user_id, eff_label, clean_sid),
+            )
+            if dup is not None:
+                raise PortalValidationError("PORTAL_INVALID_INPUT", f"duplicate credential slot label {eff_label!r}")
+
+            built = build_validated_slot_parts(
+                provider_kind=row["provider_kind"],
+                label=eff_label,
+                base_url=row["base_url"] if base_url is None else base_url,
+                default_model=row["default_model"] if default_model is None else default_model,
+                account_mode=row["account_mode"] if account_mode is None else account_mode,
+                api_key=str(prev.get("api_key") or "") if not (api_key or "").strip() else api_key,
+                client_id=str(prev.get("client_id") or "") if client_id is None else client_id,
+                auth_mode=str(prev.get("auth_mode") or "ed25519") if auth_mode is None else auth_mode,
+                ed25519_private_key_pem=(
+                    str(prev.get("ed25519_private_key_pem") or "")
+                    if not (ed25519_private_key_pem or "").strip()
+                    else ed25519_private_key_pem
+                ),
+                bearer_token=(
+                    str(prev.get("bearer_token") or "")
+                    if not (bearer_token or "").strip()
+                    else bearer_token
+                ),
+                pinned_account_id=(
+                    str(prev.get("pinned_account_id") or "")
+                    if pinned_account_id is None
+                    else pinned_account_id
+                ),
+                gcp_project=str(prev.get("gcp_project") or "") if gcp_project is None else gcp_project,
+                gcp_location=str(prev.get("gcp_location") or "") if gcp_location is None else gcp_location,
+                sa_json=str(prev.get("sa_json") or "") if not (sa_json or "").strip() else sa_json,
+            )
+            nonce_b64, ct_b64 = crypto.encrypt_secret(
+                user_id=user_id,
+                provider_id=self._aad_scope(built["provider_kind"], clean_sid),
+                plaintext=json.dumps(built["secret_payload"], ensure_ascii=False),
+            )
+            now_s = utc_now_iso()
+            self.db.execute(
+                """
+                UPDATE user_credentials
+                SET label = ?, account_mode = ?, base_url = ?, default_model = ?,
+                    key_masked = ?, nonce_b64 = ?, ciphertext_b64 = ?, updated_at = ?
+                WHERE slot_id = ? AND user_id = ?
+                """,
+                (
+                    built["label"],
+                    built["account_mode"],
+                    built["base_url"],
+                    built["default_model"],
+                    built["key_masked"],
+                    nonce_b64,
+                    ct_b64,
+                    now_s,
+                    clean_sid,
+                    user_id,
+                ),
+            )
+            updated = self.db.fetchone("SELECT * FROM user_credentials WHERE slot_id = ?", (clean_sid,))
+        assert updated is not None
+        return self._masked_from_row(updated, meta=built["secret_payload"])
 
     def save_credential(
         self,
@@ -343,137 +436,134 @@ class CredentialStore:
         label: str = "",
         default_model: str = "",
     ) -> MaskedCredential:
-        crypto = self._require_crypto()
+        """Legacy per-provider upsert compatibility wrapper backed by user_credentials."""
         clean_pid = self._validate_provider_id(provider_id)
-        clean_key = _validate_api_key(api_key)
-        clean_url = _validate_base_url(clean_pid, base_url)
-        clean_label = _validate_label(label)
-        clean_model = _validate_default_model(default_model)
-        masked = mask_api_key(clean_key)
-        nonce_b64, ct_b64 = crypto.encrypt_secret(
-            user_id=user_id,
-            provider_id=clean_pid,
-            plaintext=clean_key,
+        existing = self.db.fetchone(
+            "SELECT slot_id, label FROM user_credentials WHERE user_id = ? AND provider_kind = ? ORDER BY updated_at DESC LIMIT 1",
+            (user_id, clean_pid),
         )
-        now_s = utc_now_iso()
-        with self.db.transaction():
-            existing = self.db.fetchone(
-                "SELECT id, created_at FROM provider_credentials WHERE user_id = ? AND provider_id = ?",
-                (user_id, clean_pid),
+        if existing is not None:
+            eff_label = label if (label or "").strip() else existing["label"]
+            return self.update_slot(
+                user_id=user_id,
+                slot_id=existing["slot_id"],
+                label=eff_label,
+                base_url=base_url,
+                default_model=default_model,
+                api_key=api_key,
             )
-            if existing is None:
-                cred_id = str(uuid.uuid4())
-                created_s = now_s
-                self.db.execute(
-                    """
-                    INSERT INTO provider_credentials (
-                        id, user_id, provider_id, label, default_model, base_url,
-                        key_masked, nonce_b64, ciphertext_b64, created_at, updated_at
-                    )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        cred_id,
-                        user_id,
-                        clean_pid,
-                        clean_label,
-                        clean_model,
-                        clean_url,
-                        masked,
-                        nonce_b64,
-                        ct_b64,
-                        created_s,
-                        now_s,
-                    ),
-                )
-            else:
-                cred_id = existing["id"]
-                created_s = existing["created_at"]
-                self.db.execute(
-                    """
-                    UPDATE provider_credentials
-                    SET label = ?, default_model = ?, base_url = ?, key_masked = ?,
-                        nonce_b64 = ?, ciphertext_b64 = ?, updated_at = ?
-                    WHERE id = ? AND user_id = ?
-                    """,
-                    (
-                        clean_label,
-                        clean_model,
-                        clean_url,
-                        masked,
-                        nonce_b64,
-                        ct_b64,
-                        now_s,
-                        cred_id,
-                        user_id,
-                    ),
-                )
-        if self._log_fn is not None:
-            try:
-                self._log_fn(
-                    {
-                        "kind": "portal.byok.saved",
-                        "user_id": user_id,
-                        "provider_id": clean_pid,
-                        "key_masked": masked,
-                    }
-                )
-            except Exception:
-                pass
-        return MaskedCredential(
-            id=cred_id,
+        return self.create_slot(
             user_id=user_id,
-            provider_id=clean_pid,
-            label=clean_label,
-            default_model=clean_model,
-            base_url=clean_url,
-            key_masked=masked,
-            created_at=created_s,
-            updated_at=now_s,
+            provider_kind=clean_pid,
+            label=(label or "").strip() or clean_pid,
+            base_url=base_url,
+            default_model=default_model,
+            api_key=api_key,
         )
 
-    def _masked_from_row(self, r: dict[str, Any]) -> MaskedCredential:
+    def _safe_meta_for_row(self, row: dict[str, Any]) -> dict[str, Any]:
+        if self.crypto is None:
+            return {}
+        try:
+            return self._decrypt_row_payload(user_id=str(row["user_id"]), row=row)
+        except Exception:
+            return {}
+
+    def _masked_from_row(self, r: dict[str, Any], *, meta: dict[str, Any] | None = None) -> MaskedCredential:
+        info = meta if meta is not None else self._safe_meta_for_row(r)
         return MaskedCredential(
-            id=r["id"],
+            id=r["slot_id"],
             user_id=r["user_id"],
-            provider_id=r["provider_id"],
+            provider_id=r["provider_kind"],
             label=r.get("label") or "",
+            account_mode=r.get("account_mode") or "n/a",
             default_model=r.get("default_model") or "",
             base_url=r.get("base_url") or "",
             key_masked=r["key_masked"],
+            client_id=str(info.get("client_id") or ""),
+            auth_mode=str(info.get("auth_mode") or ""),
+            pinned_account_id=str(info.get("pinned_account_id") or ""),
+            gcp_project=str(info.get("gcp_project") or ""),
+            gcp_location=str(info.get("gcp_location") or ""),
             created_at=r["created_at"],
             updated_at=r["updated_at"],
         )
 
-    def list_masked_credentials(self, user_id: str) -> list[MaskedCredential]:
+    def list_slots(self, user_id: str) -> list[MaskedCredential]:
         rows = self.db.fetchall(
             """
-            SELECT id, user_id, provider_id, label, default_model, base_url, key_masked, created_at, updated_at
-            FROM provider_credentials
+            SELECT slot_id, user_id, provider_kind, label, account_mode, default_model,
+                   base_url, key_masked, nonce_b64, ciphertext_b64, created_at, updated_at
+            FROM user_credentials
             WHERE user_id = ?
-            ORDER BY provider_id ASC
+            ORDER BY updated_at DESC, provider_kind ASC
             """,
             (user_id,),
         )
         return [self._masked_from_row(r) for r in rows]
 
+    def list_masked_credentials(self, user_id: str) -> list[MaskedCredential]:
+        return self.list_slots(user_id)
+
+    def get_masked_slot(self, user_id: str, slot_id: str) -> MaskedCredential | None:
+        clean_sid = (slot_id or "").strip()
+        if not clean_sid:
+            return None
+        row = self.db.fetchone(
+            """
+            SELECT slot_id, user_id, provider_kind, label, account_mode, default_model,
+                   base_url, key_masked, nonce_b64, ciphertext_b64, created_at, updated_at
+            FROM user_credentials
+            WHERE user_id = ? AND slot_id = ?
+            """,
+            (user_id, clean_sid),
+        )
+        return self._masked_from_row(row) if row is not None else None
+
     def get_masked_credential(self, user_id: str, provider_id: str) -> MaskedCredential | None:
         clean_pid = self._validate_provider_id(provider_id)
         row = self.db.fetchone(
             """
-            SELECT id, user_id, provider_id, label, default_model, base_url, key_masked, created_at, updated_at
-            FROM provider_credentials
-            WHERE user_id = ? AND provider_id = ?
+            SELECT slot_id, user_id, provider_kind, label, account_mode, default_model,
+                   base_url, key_masked, nonce_b64, ciphertext_b64, created_at, updated_at
+            FROM user_credentials
+            WHERE user_id = ? AND provider_kind = ?
+            ORDER BY updated_at DESC
+            LIMIT 1
             """,
             (user_id, clean_pid),
         )
         return self._masked_from_row(row) if row is not None else None
 
+    def delete_slot(self, *, user_id: str, slot_id: str) -> bool:
+        clean_sid = (slot_id or "").strip()
+        if not clean_sid:
+            raise PortalValidationError("PORTAL_INVALID_INPUT", "slot_id is required")
+        with self.db.transaction():
+            cnt = self.db.execute(
+                "DELETE FROM user_credentials WHERE user_id = ? AND slot_id = ?",
+                (user_id, clean_sid),
+            )
+        if cnt <= 0:
+            raise PortalNotFoundError("PORTAL_CREDENTIAL_NOT_FOUND", "credential slot not found")
+        if self._log_fn is not None:
+            try:
+                self._log_fn(
+                    {
+                        "kind": "portal.byok.deleted",
+                        "user_id": user_id,
+                        "slot_id": clean_sid,
+                    }
+                )
+            except Exception:
+                pass
+        return True
+
     def delete_credential(self, *, user_id: str, provider_id: str) -> bool:
         clean_pid = self._validate_provider_id(provider_id)
         with self.db.transaction():
             cnt = self.db.execute(
-                "DELETE FROM provider_credentials WHERE user_id = ? AND provider_id = ?",
+                "DELETE FROM user_credentials WHERE user_id = ? AND provider_kind = ?",
                 (user_id, clean_pid),
             )
         if cnt <= 0:
@@ -491,27 +581,74 @@ class CredentialStore:
                 pass
         return True
 
+    def _to_decrypted(self, row: dict[str, Any], payload: dict[str, Any]) -> DecryptedCredential:
+        pkind = str(row["provider_kind"])
+        api_key = str(payload.get("api_key") or payload.get("bearer_token") or "")
+        return DecryptedCredential(
+            id=row["slot_id"],
+            user_id=row["user_id"],
+            provider_id=pkind,
+            label=row.get("label") or "",
+            default_model=row.get("default_model") or "",
+            base_url=row.get("base_url") or "",
+            api_key=api_key,
+            account_mode=str(payload.get("account_mode") or row.get("account_mode") or "n/a"),
+            client_id=str(payload.get("client_id") or ""),
+            auth_mode=str(payload.get("auth_mode") or "ed25519"),
+            ed25519_private_key_pem=str(payload.get("ed25519_private_key_pem") or ""),
+            bearer_token=str(payload.get("bearer_token") or ""),
+            pinned_account_id=str(payload.get("pinned_account_id") or ""),
+            gcp_project=str(payload.get("gcp_project") or ""),
+            gcp_location=str(payload.get("gcp_location") or ""),
+            sa_json=str(payload.get("sa_json") or ""),
+        )
+
+    def resolve_slot(self, *, user_id: str, slot_id: str) -> DecryptedCredential | None:
+        clean_sid = (slot_id or "").strip()
+        if not clean_sid:
+            return None
+        row = self.db.fetchone(
+            """
+            SELECT slot_id, user_id, provider_kind, label, account_mode, default_model,
+                   base_url, nonce_b64, ciphertext_b64
+            FROM user_credentials
+            WHERE user_id = ? AND slot_id = ?
+            """,
+            (user_id, clean_sid),
+        )
+        if row is None:
+            return None
+        payload = self._decrypt_row_payload(user_id=user_id, row=row)
+        return self._to_decrypted(row, payload)
+
     def resolve_decrypted_credential(
         self,
         *,
         user_id: str,
         preferred_provider_id: str | None = None,
+        slot_id: str | None = None,
     ) -> DecryptedCredential | None:
+        if slot_id:
+            return self.resolve_slot(user_id=user_id, slot_id=slot_id)
         if preferred_provider_id:
             clean_pid = self._validate_provider_id(preferred_provider_id)
             row = self.db.fetchone(
                 """
-                SELECT id, user_id, provider_id, label, default_model, base_url, nonce_b64, ciphertext_b64
-                FROM provider_credentials
-                WHERE user_id = ? AND provider_id = ?
+                SELECT slot_id, user_id, provider_kind, label, account_mode, default_model,
+                       base_url, nonce_b64, ciphertext_b64
+                FROM user_credentials
+                WHERE user_id = ? AND provider_kind = ?
+                ORDER BY updated_at DESC
+                LIMIT 1
                 """,
                 (user_id, clean_pid),
             )
         else:
             row = self.db.fetchone(
                 """
-                SELECT id, user_id, provider_id, label, default_model, base_url, nonce_b64, ciphertext_b64
-                FROM provider_credentials
+                SELECT slot_id, user_id, provider_kind, label, account_mode, default_model,
+                       base_url, nonce_b64, ciphertext_b64
+                FROM user_credentials
                 WHERE user_id = ?
                 ORDER BY updated_at DESC
                 LIMIT 1
@@ -520,22 +657,5 @@ class CredentialStore:
             )
         if row is None:
             return None
-        crypto = self._require_crypto()
-        try:
-            plain = crypto.decrypt_secret(
-                user_id=user_id,
-                provider_id=row["provider_id"],
-                nonce_b64=row["nonce_b64"],
-                ciphertext_b64=row["ciphertext_b64"],
-            )
-        except (InvalidTag, ValueError) as exc:
-            raise MasterKeyError("SECRET_MASTER_KEY_UNSAFE", f"BYOK decryption failed: {type(exc).__name__}") from exc
-        return DecryptedCredential(
-            id=row["id"],
-            user_id=row["user_id"],
-            provider_id=row["provider_id"],
-            label=row.get("label") or "",
-            default_model=row.get("default_model") or "",
-            base_url=row.get("base_url") or "",
-            api_key=plain,
-        )
+        payload = self._decrypt_row_payload(user_id=user_id, row=row)
+        return self._to_decrypted(row, payload)

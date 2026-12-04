@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="974" height="1340" viewBox="12.00 -2.00 48.68 67.00" role="img">
+<style>
+.step{fill:#fff;stroke:#111;stroke-width:.14}.step-inner{fill:none;stroke:#111;stroke-width:.08}
+.action{fill:#fff;stroke:#111;stroke-width:.14}.action-inner{fill:none;stroke:#111;stroke-width:.08}.gate{stroke:#111;stroke-width:.16}
+.edge{fill:none;stroke:#111;stroke-width:.05;stroke-linecap:round;stroke-linejoin:round}.edge-arrow{marker-end:url(#arrow)}
+.flyover-mask{stroke:#fff;stroke-width:.12;stroke-linecap:round}
+.flyover{fill:none;stroke:#111;stroke-width:.05;stroke-linecap:round}
+.junction{fill:#111;stroke:#111;stroke-width:0}.branch-junction{fill:#fff;stroke:#111;stroke-width:.08}
+.assoc{stroke:#111;stroke-width:.05}.label-leader{fill:none;stroke:#111;stroke-width:.03;stroke-linecap:round}.label{font:bold .7px 'DFKai-SB', '標楷體', 'Noto Serif CJK TC', 'Noto Sans CJK TC', 'Times New Roman', serif;text-anchor:middle;dominant-baseline:middle}
+.action-label{font:.55px 'DFKai-SB', '標楷體', 'Noto Serif CJK TC', 'Noto Sans CJK TC', 'Times New Roman', serif;text-anchor:middle;dominant-baseline:middle}.gate-label{font:italic .55px 'DFKai-SB', '標楷體', 'Noto Serif CJK TC', 'Noto Sans CJK TC', 'Times New Roman', serif;text-anchor:start;dominant-baseline:middle}.gate-label-left{font:italic .55px 'DFKai-SB', '標楷體', 'Noto Serif CJK TC', 'Noto Sans CJK TC', 'Times New Roman', serif;text-anchor:end;dominant-baseline:middle}
+.gate-id{font:.36px Arial, Helvetica, sans-serif;fill:#555;text-anchor:start;dominant-baseline:middle}.gate-id-left{text-anchor:end}
+.flying-tag{font:italic .55px 'DFKai-SB', '標楷體', 'Noto Serif CJK TC', 'Noto Sans CJK TC', 'Times New Roman', serif;text-anchor:start;dominant-baseline:middle}.flying-tag-left{text-anchor:end}
+</style>
+<defs><marker id="arrow" markerWidth="0.4" markerHeight="0.4" refX="0.36" refY="0.2" orient="auto" markerUnits="userSpaceOnUse"><path d="M 0 0 L 0.4 0.2 L 0 0.4 z" fill="#111"/></marker></defs>
+<rect x="12.00" y="-2.00" width="48.68" height="67.00" fill="white"/>
+<path class="edge edge-arrow" data-edge-id="edge:S50O1S51I1" data-segment-ids="S50O1S51I1:1S" d="M 20.00 7.00 L 20.00 11.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:S51O1G1I1" data-segment-ids="S51O1G1I1:1S" d="M 20.00 14.00 L 20.00 16.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:G1O1S52I1" data-segment-ids="G1O1S52I1:1S" d="M 20.00 16.00 L 20.00 20.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:G1O2S53I1" data-segment-ids="G1O2S53I1:1S" d="M 33.23 16.00 L 33.23 20.00"/>
+<path class="edge" data-edge-id="edge:S52O1G4I1" data-segment-ids="S52O1G4I1:1S" d="M 20.00 23.00 L 20.00 27.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:S52O1G4I1:flying-target" data-segment-ids="S52O1G4I1:flying-target:1S" d="M 37.23 43.00 L 37.23 45.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:G4O1S58I1" data-segment-ids="G4O1S58I1:1S" d="M 20.00 45.00 L 20.00 47.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:S53O1G2I1" data-segment-ids="S53O1G2I1:1S" d="M 33.23 23.00 L 33.23 25.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:G2O1S54I1" data-segment-ids="G2O1S54I1:1S" d="M 33.23 25.00 L 33.23 29.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:G2O2S55I1" data-segment-ids="G2O2S55I1:1S" d="M 46.45 25.00 L 46.45 29.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:S54O1G3I1" data-segment-ids="S54O1G3I1:1S" d="M 33.23 32.00 L 33.23 36.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:G3O1S57I1" data-segment-ids="G3O1S57I1:1S" d="M 33.23 36.00 L 33.23 38.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:S55O1G3I2" data-segment-ids="S55O1G3I2:1S" d="M 46.45 32.00 L 46.45 36.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:S57O1G4I2" data-segment-ids="S57O1G4I2:1S" d="M 33.23 41.00 L 33.23 45.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:S58O1S59I1" data-segment-ids="S58O1S59I1:1S" d="M 20.00 50.00 L 20.00 54.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:S59O1S50I1" data-segment-ids="S59O1S50I1:1S S59O1S50I1:2W S59O1S50I1:3N S59O1S50I1:4E S59O1S50I1:5S" d="M 20.00 57.00 L 20.00 60.50 Q 20.00 61.00 19.50 61.00 L 16.50 61.00 Q 16.00 61.00 16.00 60.50 L 16.00 2.50 Q 16.00 2.00 16.50 2.00 L 19.50 2.00 Q 20.00 2.00 20.00 2.50 L 20.00 4.00"/>
+<rect class="step" x="18.00" y="4.00" width="4.00" height="3.00" rx="0.35" ry="0.35"/>
+<text class="label" x="17.55" y="4.45">*</text>
+<text class="label" x="20.00" y="5.50">50</text>
+<rect class="step" x="18.00" y="11.00" width="4.00" height="3.00" rx="0.35" ry="0.35"/>
+<text class="label" x="20.00" y="12.50">51</text>
+<rect class="step" x="18.00" y="20.00" width="4.00" height="3.00" rx="0.35" ry="0.35"/>
+<text class="label" x="20.00" y="21.50">52</text>
+<rect class="step" x="31.23" y="20.00" width="4.00" height="3.00" rx="0.35" ry="0.35"/>
+<text class="label" x="33.23" y="21.50">53</text>
+<rect class="step" x="31.23" y="29.00" width="4.00" height="3.00" rx="0.35" ry="0.35"/>
+<text class="label" x="33.23" y="30.50">54</text>
+<rect class="step" x="44.45" y="29.00" width="4.00" height="3.00" rx="0.35" ry="0.35"/>
+<text class="label" x="46.45" y="30.50">55</text>
+<rect class="step" x="31.23" y="38.00" width="4.00" height="3.00" rx="0.35" ry="0.35"/>
+<text class="label" x="33.23" y="39.50">57</text>
+<rect class="step" x="18.00" y="47.00" width="4.00" height="3.00" rx="0.35" ry="0.35"/>
+<text class="label" x="20.00" y="48.50">58</text>
+<rect class="step" x="18.00" y="54.00" width="4.00" height="3.00" rx="0.35" ry="0.35"/>
+<text class="label" x="20.00" y="55.50">59</text>
+<line class="assoc" x1="22.00" y1="12.50" x2="23.00" y2="12.50"/>
+<rect class="action" x="23.00" y="11.07" width="7.23" height="2.86"/>
+<text class="action-label" x="26.61" y="11.68"><tspan x="26.61" dy="0">DETERMINISTIC_</tspan><tspan x="26.61" dy="0.82">NLU: Pairing, Queue,</tspan><tspan x="26.61" dy="0.82">Vol, Clock, Alarm</tspan></text>
+<line class="assoc" x1="22.00" y1="21.50" x2="23.00" y2="21.50"/>
+<rect class="action" x="23.00" y="20.07" width="7.23" height="2.86"/>
+<text class="action-label" x="26.61" y="21.09"><tspan x="26.61" dy="0">LOCAL_TTS: Synthesize</tspan><tspan x="26.61" dy="0.82">via sherpa_local if text</tspan></text>
+<line class="assoc" x1="35.23" y1="30.50" x2="36.23" y2="30.50"/>
+<rect class="action" x="36.23" y="29.07" width="7.23" height="2.86"/>
+<text class="action-label" x="39.84" y="30.09"><tspan x="39.84" dy="0">CLOUD_LLM: Call Owner</tspan><tspan x="39.84" dy="0.82">Slot &amp; Selected TTS</tspan></text>
+<line class="assoc" x1="48.45" y1="30.50" x2="49.45" y2="30.50"/>
+<rect class="action" x="49.45" y="29.07" width="7.23" height="2.86"/>
+<text class="action-label" x="53.07" y="29.68"><tspan x="53.07" dy="0">DENY_BYOK: Emit</tspan><tspan x="53.07" dy="0.82">QUOTA_BYOK_</tspan><tspan x="53.07" dy="0.82">REQUIRED + sherpa_local</tspan></text>
+<line class="assoc" x1="35.23" y1="39.50" x2="36.23" y2="39.50"/>
+<rect class="action" x="36.23" y="38.07" width="7.23" height="2.86"/>
+<text class="action-label" x="39.84" y="39.09"><tspan x="39.84" dy="0">MERGE_CLOUD: Collect</tspan><tspan x="39.84" dy="0.82">Cloud or Quota Reply</tspan></text>
+<line class="assoc" x1="22.00" y1="48.50" x2="23.00" y2="48.50"/>
+<rect class="action" x="23.00" y="47.07" width="7.23" height="2.86"/>
+<text class="action-label" x="26.61" y="48.09"><tspan x="26.61" dy="0">AUDIT_LOG: Record</tspan><tspan x="26.61" dy="0.82">D-13 Turn &amp; Telemetry</tspan></text>
+<line class="assoc" x1="22.00" y1="55.50" x2="23.00" y2="55.50"/>
+<rect class="action" x="23.00" y="54.07" width="7.23" height="2.86"/>
+<text class="action-label" x="26.61" y="55.09"><tspan x="26.61" dy="0">REPLY_SENT: Return</tspan><tspan x="26.61" dy="0.82">IntentProtocol to Box</tspan></text>
+<line class="gate" x1="18.00" y1="16.00" x2="35.23" y2="16.00"/>
+<line class="gate" x1="18.00" y1="45.00" x2="39.23" y2="45.00"/>
+<line class="gate" x1="31.23" y1="25.00" x2="48.45" y2="25.00"/>
+<line class="gate" x1="31.23" y1="36.00" x2="48.45" y2="36.00"/>
+<line class="gate" x1="19.00" y1="9.00" x2="21.00" y2="9.00" data-label-kind="condition-stub" data-edge-id="edge:S50O1S51I1" data-arrow-id="condition_stub:T1" data-transition-id="T1" data-condition-stub-id="condition_stub:T1"/>
+<text class="gate-label" x="21.40" y="9.00" data-label-kind="condition-stub" data-edge-id="edge:S50O1S51I1" data-arrow-id="condition_stub:T1" data-transition-id="T1" data-condition-stub-id="condition_stub:T1"><tspan x="21.40" dy="0">X5</tspan></text>
+<line class="gate" x1="19.00" y1="18.00" x2="21.00" y2="18.00" data-label-kind="condition-stub" data-edge-id="edge:G1O1S52I1" data-arrow-id="condition_stub:T2" data-transition-id="T2" data-condition-stub-id="condition_stub:T2"/>
+<text class="gate-label" x="21.40" y="18.00" data-label-kind="condition-stub" data-edge-id="edge:G1O1S52I1" data-arrow-id="condition_stub:T2" data-transition-id="T2" data-condition-stub-id="condition_stub:T2"><tspan x="21.40" dy="0">local_handled</tspan></text>
+<line class="gate" x1="32.23" y1="18.00" x2="34.23" y2="18.00" data-label-kind="condition-stub" data-edge-id="edge:G1O2S53I1" data-arrow-id="condition_stub:T3" data-transition-id="T3" data-condition-stub-id="condition_stub:T3"/>
+<text class="gate-label" x="34.63" y="18.00" data-label-kind="condition-stub" data-edge-id="edge:G1O2S53I1" data-arrow-id="condition_stub:T3" data-transition-id="T3" data-condition-stub-id="condition_stub:T3"><tspan x="34.63" dy="0">NOT local_handled</tspan></text>
+<line class="gate" x1="19.00" y1="25.00" x2="21.00" y2="25.00" data-label-kind="condition-stub" data-edge-id="edge:S52O1G4I1" data-arrow-id="condition_stub:T4" data-transition-id="T4" data-condition-stub-id="condition_stub:T4"/>
+<text class="gate-label" x="21.40" y="25.00" data-label-kind="condition-stub" data-edge-id="edge:S52O1G4I1" data-arrow-id="condition_stub:T4" data-transition-id="T4" data-condition-stub-id="condition_stub:T4"><tspan x="21.40" dy="0">local_tts_done</tspan></text>
+<line class="gate" x1="32.23" y1="27.00" x2="34.23" y2="27.00" data-label-kind="condition-stub" data-edge-id="edge:G2O1S54I1" data-arrow-id="condition_stub:T5" data-transition-id="T5" data-condition-stub-id="condition_stub:T5"/>
+<text class="gate-label-left" x="31.83" y="27.00" data-label-kind="condition-stub" data-edge-id="edge:G2O1S54I1" data-arrow-id="condition_stub:T5" data-transition-id="T5" data-condition-stub-id="condition_stub:T5"><tspan x="31.83" dy="0">llm_slot_configured</tspan></text>
+<line class="gate" x1="45.45" y1="27.00" x2="47.45" y2="27.00" data-label-kind="condition-stub" data-edge-id="edge:G2O2S55I1" data-arrow-id="condition_stub:T6" data-transition-id="T6" data-condition-stub-id="condition_stub:T6"/>
+<text class="gate-label" x="47.85" y="27.00" data-label-kind="condition-stub" data-edge-id="edge:G2O2S55I1" data-arrow-id="condition_stub:T6" data-transition-id="T6" data-condition-stub-id="condition_stub:T6"><tspan x="47.85" dy="0">NOT llm_slot_configured</tspan></text>
+<line class="gate" x1="32.23" y1="34.00" x2="34.23" y2="34.00" data-label-kind="condition-stub" data-edge-id="edge:S54O1G3I1" data-arrow-id="condition_stub:T7" data-transition-id="T7" data-condition-stub-id="condition_stub:T7"/>
+<text class="gate-label-left" x="31.83" y="34.00" data-label-kind="condition-stub" data-edge-id="edge:S54O1G3I1" data-arrow-id="condition_stub:T7" data-transition-id="T7" data-condition-stub-id="condition_stub:T7"><tspan x="31.83" dy="0">cloud_turn_done</tspan></text>
+<line class="gate" x1="45.45" y1="34.00" x2="47.45" y2="34.00" data-label-kind="condition-stub" data-edge-id="edge:S55O1G3I2" data-arrow-id="condition_stub:T8" data-transition-id="T8" data-condition-stub-id="condition_stub:T8"/>
+<text class="gate-label" x="47.85" y="34.00" data-label-kind="condition-stub" data-edge-id="edge:S55O1G3I2" data-arrow-id="condition_stub:T8" data-transition-id="T8" data-condition-stub-id="condition_stub:T8"><tspan x="47.85" dy="0">deny_tts_done</tspan></text>
+<line class="gate" x1="32.23" y1="43.00" x2="34.23" y2="43.00" data-label-kind="condition-stub" data-edge-id="edge:S57O1G4I2" data-arrow-id="condition_stub:T9" data-transition-id="T9" data-condition-stub-id="condition_stub:T9"/>
+<text class="gate-label" x="34.63" y="43.00" data-label-kind="condition-stub" data-edge-id="edge:S57O1G4I2" data-arrow-id="condition_stub:T9" data-transition-id="T9" data-condition-stub-id="condition_stub:T9"><tspan x="34.63" dy="0">=1</tspan></text>
+<line class="gate" x1="19.00" y1="52.00" x2="21.00" y2="52.00" data-label-kind="condition-stub" data-edge-id="edge:S58O1S59I1" data-arrow-id="condition_stub:T10" data-transition-id="T10" data-condition-stub-id="condition_stub:T10"/>
+<text class="gate-label" x="21.40" y="52.00" data-label-kind="condition-stub" data-edge-id="edge:S58O1S59I1" data-arrow-id="condition_stub:T10" data-transition-id="T10" data-condition-stub-id="condition_stub:T10"><tspan x="21.40" dy="0">audit_saved</tspan></text>
+<line class="gate" x1="19.00" y1="59.00" x2="21.00" y2="59.00" data-label-kind="condition-stub" data-edge-id="edge:S59O1S50I1" data-arrow-id="condition_stub:T11" data-transition-id="T11" data-condition-stub-id="condition_stub:T11"/>
+<text class="gate-label" x="21.40" y="59.00" data-label-kind="condition-stub" data-edge-id="edge:S59O1S50I1" data-arrow-id="condition_stub:T11" data-transition-id="T11" data-condition-stub-id="condition_stub:T11"><tspan x="21.40" dy="0">NOT X5</tspan></text>
+<text class="gate-id gate-id-left" x="17.80" y="16.00" data-label-kind="gate-id" data-gate-id="gate:G1" data-gate-id-side="left">G1</text>
+<text class="gate-id gate-id-left" x="17.80" y="45.00" data-label-kind="gate-id" data-gate-id="gate:G4" data-gate-id-side="left">G4</text>
+<text class="gate-id gate-id-left" x="31.03" y="25.00" data-label-kind="gate-id" data-gate-id="gate:G2" data-gate-id-side="left">G2</text>
+<text class="gate-id gate-id-left" x="31.03" y="36.00" data-label-kind="gate-id" data-gate-id="gate:G3" data-gate-id-side="left">G3</text>
+<text class="flying-tag" x="20.36" y="27.00" data-label-kind="flying-tag" data-edge-id="edge:S52O1G4I1" data-flying-end="source" data-flying-leg-id="S52O1G4I1"><tspan x="20.36" dy="0">52→G4</tspan></text>
+<text class="flying-tag" x="37.59" y="43.00" data-label-kind="flying-tag" data-edge-id="edge:S52O1G4I1:flying-target" data-flying-end="target" data-flying-leg-id="S52O1G4I1"><tspan x="37.59" dy="0">52→G4</tspan></text>
+</svg>

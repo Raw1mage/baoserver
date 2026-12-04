@@ -1,0 +1,107 @@
+"""HTTP routes for per-box alarms & timers CRUD (/api/portal/devices/{devid}/alarms|timers)."""
+from __future__ import annotations
+
+import re
+from typing import Any, Callable, Mapping
+import urllib.parse
+
+from baoserver.portal.mqtt_routes import try_push_alarm
+from baoserver.portal.sessions import SessionContext
+
+_ALARMS_RX = re.compile(r"^/api/portal/devices/([^/]+)/alarms$")
+_ALARM_ITEM_RX = re.compile(r"^/api/portal/devices/([^/]+)/alarms/([^/]+)$")
+_TIMERS_RX = re.compile(r"^/api/portal/devices/([^/]+)/timers$")
+_TIMER_ITEM_RX = re.compile(r"^/api/portal/devices/([^/]+)/timers/([^/]+)$")
+
+
+def handle_box_controls_api(
+    router: Any,
+    ctx: SessionContext,
+    method: str,
+    path: str,
+    body: bytes,
+    headers: Mapping[str, str],
+    *,
+    parse_json_fn: Callable[..., dict[str, Any]],
+    json_resp_fn: Callable[..., Any],
+) -> Any | None:
+    """Handle /api/portal/devices/{devid}/(alarms|timers)* endpoints cleanly."""
+    store = router.runtime.box_controls
+
+    m_al = _ALARMS_RX.match(path)
+    if m_al:
+        devid = urllib.parse.unquote(m_al.group(1))
+        if method == "GET":
+            items = store.list_alarms(user_id=ctx.user_id, devid=devid)
+            return json_resp_fn(200, {"ok": True, "devid": devid, "alarms": items})
+        if method == "POST":
+            payload = parse_json_fn(body, headers, required=True)
+            item = store.create_alarm(
+                user_id=ctx.user_id,
+                devid=devid,
+                time_hhmm=str(payload.get("time_hhmm") or ""),
+                repeat_mask=str(payload.get("repeat_mask") or ""),
+                label=str(payload.get("label") or ""),
+                enabled=payload.get("enabled", True),
+            )
+            push_res = (
+                try_push_alarm(router.runtime, user_id=ctx.user_id, devid=devid, op="set_alarm", alarm=item)
+                if item.get("enabled", True)
+                else {"pushed": False, "reason": "disabled"}
+            )
+            return json_resp_fn(201, {"ok": True, "devid": devid, "alarm": item, "mqtt_push": push_res})
+
+    m_al_it = _ALARM_ITEM_RX.match(path)
+    if m_al_it:
+        devid = urllib.parse.unquote(m_al_it.group(1))
+        alarm_id = urllib.parse.unquote(m_al_it.group(2))
+        if method in ("PATCH", "PUT"):
+            payload = parse_json_fn(body, headers, required=True)
+            item = store.update_alarm(
+                user_id=ctx.user_id,
+                devid=devid,
+                alarm_id=alarm_id,
+                time_hhmm=payload.get("time_hhmm"),
+                repeat_mask=payload.get("repeat_mask"),
+                label=payload.get("label"),
+                enabled=payload.get("enabled"),
+            )
+            op = "modify_alarm" if item.get("enabled", True) else "delete_alarm"
+            push_res = try_push_alarm(router.runtime, user_id=ctx.user_id, devid=devid, op=op, alarm=item)
+            return json_resp_fn(200, {"ok": True, "devid": devid, "alarm": item, "mqtt_push": push_res})
+        if method == "DELETE":
+            store.delete_alarm(user_id=ctx.user_id, devid=devid, alarm_id=alarm_id)
+            push_res = try_push_alarm(
+                router.runtime,
+                user_id=ctx.user_id,
+                devid=devid,
+                op="delete_alarm",
+                alarm={"alarm_id": alarm_id},
+            )
+            return json_resp_fn(200, {"ok": True, "devid": devid, "deleted": True, "alarm_id": alarm_id, "mqtt_push": push_res})
+
+    m_tm = _TIMERS_RX.match(path)
+    if m_tm:
+        devid = urllib.parse.unquote(m_tm.group(1))
+        if method == "GET":
+            items = store.list_timers(user_id=ctx.user_id, devid=devid)
+            return json_resp_fn(200, {"ok": True, "devid": devid, "timers": items})
+        if method == "POST":
+            payload = parse_json_fn(body, headers, required=True)
+            item = store.create_timer(
+                user_id=ctx.user_id,
+                devid=devid,
+                duration_sec=payload.get("duration_sec"),
+                label=str(payload.get("label") or ""),
+            )
+            return json_resp_fn(201, {"ok": True, "devid": devid, "timer": item})
+
+    m_tm_it = _TIMER_ITEM_RX.match(path)
+    if m_tm_it:
+        devid = urllib.parse.unquote(m_tm_it.group(1))
+        timer_id = urllib.parse.unquote(m_tm_it.group(2))
+        if method == "DELETE":
+            item = store.cancel_timer(user_id=ctx.user_id, devid=devid, timer_id=timer_id)
+            return json_resp_fn(200, {"ok": True, "devid": devid, "timer": item})
+
+    return None

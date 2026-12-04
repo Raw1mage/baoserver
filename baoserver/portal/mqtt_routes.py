@@ -1,0 +1,171 @@
+"""Portal HTTP routes & downlink helpers for MQTT remote control, alarms, and DND push (T8)."""
+from __future__ import annotations
+
+import re
+from typing import Any, Callable, Mapping
+import urllib.parse
+
+from baoserver.edge.mqtt_broker import (
+    MqttBrokerError,
+    build_alarm_push,
+    build_dnd_push,
+    build_inverse_control_push,
+    check_tls_san,
+)
+from baoserver.portal.db import PortalError, PortalValidationError, utc_now_iso
+from baoserver.portal.sessions import SessionContext
+
+_MQTT_STATUS_RX = re.compile(r"^/api/portal/devices/([^/]+)/mqtt/status$")
+_MQTT_CONTROL_RX = re.compile(r"^/api/portal/devices/([^/]+)/mqtt/control$")
+
+
+def get_device_mqtt_status(runtime: Any, *, user_id: str, devid: str) -> dict[str, Any]:
+    """Return owner-scoped live MQTT online status, last_seen, and TLS SAN readiness."""
+    runtime.db.assert_device_owner(devid, user_id)
+    broker = getattr(runtime, "mqtt_broker", None)
+    live_online = broker.is_device_online(devid) if broker is not None else False
+    st = runtime.mqtt_store.get_status(devid, live_online=live_online)
+    cert_file = (
+        getattr(runtime.cfg.mqtt_broker, "tls_cert_file", "") or getattr(runtime.cfg.tls, "cert_file", "")
+    ).strip()
+    san_info = check_tls_san(cert_file, st["endpoint_host"]) if cert_file else {"ok": False, "configured": False}
+    return {
+        **st,
+        "broker_enabled": bool(getattr(runtime.cfg.mqtt_broker, "enabled", False) or broker is not None),
+        "broker_listening": bool(broker.is_listening()) if broker is not None else False,
+        "tls_san": san_info,
+    }
+
+
+def _require_live_broker(runtime: Any) -> Any:
+    broker = getattr(runtime, "mqtt_broker", None)
+    if broker is None:
+        raise PortalError(
+            "MQTT_DEVICE_OFFLINE",
+            "MQTT downlink broker is not active; speaker unreachable",
+            http_status=409,
+        )
+    return broker
+
+
+def send_device_mqtt_control(
+    runtime: Any,
+    *,
+    user_id: str,
+    devid: str,
+    command: str,
+    payload: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Verify strict device ownership, map control command, and push over live TLSv1.2 MQTT session."""
+    runtime.db.assert_device_owner(devid, user_id)
+    broker = _require_live_broker(runtime)
+    body = payload or {}
+    cmd = (command or "").strip().lower()
+    if cmd == "alarm_sync":
+        alarms = runtime.box_controls.list_alarms(user_id=user_id, devid=devid)
+        results = []
+        for al in alarms:
+            op = "set_alarm" if al.get("enabled", True) else "delete_alarm"
+            dom, intent, data = build_alarm_push(op, al)
+            res = broker.publish_push_protocol(devid, domain=dom, intent=intent, data=data)
+            runtime.box_controls.mark_alarm_synced(user_id=user_id, devid=devid, alarm_id=al["alarm_id"])
+            results.append(res)
+        return {"command": cmd, "count": len(results), "deliveries": results}
+
+    if cmd == "dnd_sync":
+        pol = runtime.settings.get_settings_for_user(user_id=user_id, devid=devid)
+        dom, intent, data = build_dnd_push(pol.dnd_config)
+    else:
+        try:
+            dom, intent, data = build_inverse_control_push(
+                cmd,
+                volume=body.get("volume"),
+                delta=body.get("delta", 1) if body.get("delta") is not None else 1,
+                text=str(body.get("text") or ""),
+            )
+        except MqttBrokerError as exc:
+            raise PortalError(exc.code, exc.message, http_status=exc.http_status) from exc
+
+    try:
+        res = broker.publish_push_protocol(devid, domain=dom, intent=intent, data=data)
+    except MqttBrokerError as exc:
+        raise PortalError(exc.code, exc.message, http_status=exc.http_status) from exc
+    return {"command": cmd, **res}
+
+
+def try_push_alarm(
+    runtime: Any,
+    *,
+    user_id: str,
+    devid: str,
+    op: str,
+    alarm: dict[str, Any],
+) -> dict[str, Any]:
+    """Best-effort immediate MQTT push on box_alarms CRUD (never breaks SQLite save when offline)."""
+    broker = getattr(runtime, "mqtt_broker", None)
+    if broker is None or not broker.is_device_online(devid):
+        return {"pushed": False, "reason": "MQTT_DEVICE_OFFLINE"}
+    try:
+        dom, intent, data = build_alarm_push(op, alarm)
+        res = broker.publish_push_protocol(devid, domain=dom, intent=intent, data=data)
+        if op != "delete_alarm" and alarm.get("alarm_id"):
+            runtime.box_controls.mark_alarm_synced(user_id=user_id, devid=devid, alarm_id=alarm["alarm_id"])
+            alarm["synced_at"] = utc_now_iso()
+        return {"pushed": True, **res}
+    except MqttBrokerError as exc:
+        return {"pushed": False, "reason": exc.code, "message": exc.message}
+
+
+def try_push_dnd(
+    runtime: Any,
+    *,
+    devid: str,
+    dnd_config: dict[str, Any],
+) -> dict[str, Any]:
+    """Best-effort immediate MQTT push on dnd_config update."""
+    broker = getattr(runtime, "mqtt_broker", None)
+    if broker is None or not broker.is_device_online(devid):
+        return {"pushed": False, "reason": "MQTT_DEVICE_OFFLINE"}
+    try:
+        dom, intent, data = build_dnd_push(dnd_config)
+        res = broker.publish_push_protocol(devid, domain=dom, intent=intent, data=data)
+        return {"pushed": True, **res}
+    except MqttBrokerError as exc:
+        return {"pushed": False, "reason": exc.code, "message": exc.message}
+
+
+def handle_mqtt_api(
+    router: Any,
+    ctx: SessionContext,
+    method: str,
+    path: str,
+    body: bytes,
+    headers: Mapping[str, str],
+    *,
+    parse_json_fn: Callable[..., dict[str, Any]],
+    json_resp_fn: Callable[..., Any],
+) -> Any | None:
+    """Handle /api/portal/devices/{devid}/mqtt/* routes strictly owner-scoped."""
+    m_st = _MQTT_STATUS_RX.match(path)
+    if m_st and method == "GET":
+        devid = urllib.parse.unquote(m_st.group(1))
+        st = get_device_mqtt_status(router.runtime, user_id=ctx.user_id, devid=devid)
+        return json_resp_fn(200, {"ok": True, "devid": devid, "mqtt": st})
+
+    m_ctl = _MQTT_CONTROL_RX.match(path)
+    if m_ctl and method == "POST":
+        devid = urllib.parse.unquote(m_ctl.group(1))
+        payload = parse_json_fn(body, headers, required=True)
+        cmd = str(payload.get("command") or "").strip()
+        if not cmd:
+            raise PortalValidationError("PORTAL_INVALID_INPUT", "command is required")
+        delivery = send_device_mqtt_control(
+            router.runtime,
+            user_id=ctx.user_id,
+            devid=devid,
+            command=cmd,
+            payload=payload,
+        )
+        return json_resp_fn(200, {"ok": True, "devid": devid, "delivery": delivery})
+
+    return None

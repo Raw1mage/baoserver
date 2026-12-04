@@ -46,10 +46,15 @@ class HealthTracker:
         }
         self._stop_ev = threading.Event()
         self._probe_thread: threading.Thread | None = None
+        self.mqtt_broker: Any = None
 
     def set_listeners(self, listeners):
         with self.lock:
             self.listeners = list(listeners or [])
+
+    def set_mqtt_broker(self, broker):
+        with self.lock:
+            self.mqtt_broker = broker
 
     def record_log_event(self, rec: dict):
         kind = str(rec.get("kind") or "")
@@ -197,7 +202,12 @@ class HealthTracker:
             )
         mux_ok = self.check_mux_listening()
         cert_info = self.check_tls_cert()
-        ready = bool(mux_ok and cert_info["ok"] and probes_fresh_and_ok)
+        mqtt_cfg = getattr(self.cfg, "mqtt_broker", None)
+        mqtt_enabled = bool(getattr(mqtt_cfg, "enabled", False)) if mqtt_cfg is not None else False
+        mqtt_listening = bool(self.mqtt_broker.is_listening()) if self.mqtt_broker is not None else False
+        mqtt_online = len(self.mqtt_broker.list_online_devices()) if self.mqtt_broker is not None else 0
+        mqtt_ok = (not mqtt_enabled) or mqtt_listening
+        ready = bool(mux_ok and cert_info["ok"] and probes_fresh_and_ok and mqtt_ok)
         return {
             "status": "ok" if ready else "degraded",
             "ready": ready,
@@ -207,6 +217,13 @@ class HealthTracker:
                 "mux_listening": mux_ok,
                 "tls_cert": cert_info,
                 "providers_ok": probes_fresh_and_ok,
+                "mqtt_listening": mqtt_ok,
+            },
+            "mqtt_broker": {
+                "enabled": mqtt_enabled,
+                "listening": mqtt_listening,
+                "port": int(getattr(self.mqtt_broker, "bound_port", getattr(mqtt_cfg, "port", 1883))) if mqtt_enabled else None,
+                "online_devices": mqtt_online,
             },
             "providers": provs,
             "turns_24h": turns_24h,

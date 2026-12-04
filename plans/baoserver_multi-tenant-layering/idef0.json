@@ -1,0 +1,189 @@
+{
+  "diagram_title": "baoserver 多租戶分層架構與免 AI / MQTT 遙控 (IDEF0)",
+  "node_reference": "A0",
+  "activities": [
+    {
+      "id": "A1",
+      "title": "託管基礎設施層",
+      "description": "Host Infrastructure Layer: owns server listeners (443/80/8003/8888/8443 + :1883 TLSv1.2 MQTT), TLS certs & Aliyun MQTT SAN, CT 509 trusted_proxy_ips, public_origin, shared media dir, local ML runtimes (sensevoice_local STT, sherpa_vits vits-icefall-zh-aishell3 TTS, yt-dlp/deno), SQLite DB path + master KEK path, health/logging. Forbids tenant GCP/cmsgw keys and host_quota_entitled.",
+      "decomposition": null,
+      "modules": [
+        {
+          "path": "baoserver/core/config.py",
+          "responsibility": "Load TOML host infrastructure config (including :1883 MQTT TLS listener); forbid tenant/box GCP/cmsgw defaults",
+          "exports": ["BaoConfig", "PortalConfig", "TtsConfig", "load_config"]
+        },
+        {
+          "path": "baoserver/providers/tts/sherpa_vits.py",
+          "responsibility": "Zero-cloud-cost local CPU TTS worker (vits-icefall-zh-aishell3) with Trad->Simp normalization",
+          "exports": ["SherpaVitsTtsProvider"]
+        },
+        {
+          "path": "baoserver/ops/health.py",
+          "responsibility": "Host listener, :1883 MQTT broker, & local ML runtime health probes",
+          "exports": ["HealthChecker"]
+        }
+      ]
+    },
+    {
+      "id": "A2",
+      "title": "網頁管理治理層",
+      "description": "Web Portal Admin Governance Layer (role=owner): user invite/enable/disable governance, session revocation, public ingress diagnostics (/portal/ytlite, /healthz), and read-only host infra status. Decoupled from tenant API keys and retired host_quota_entitled.",
+      "decomposition": null,
+      "modules": [
+        {
+          "path": "baoserver/portal/users_routes.py",
+          "responsibility": "Owner-only user governance routes (invite, enable/disable, ytlite_entitled; reject retired host_quota_entitled)",
+          "exports": ["handle_users_api", "handle_users_page"]
+        },
+        {
+          "path": "baoserver/portal/auth.py",
+          "responsibility": "User lifecycle, scrypt auth, invite redemption, and admin enable/disable governance",
+          "shared": true,
+          "exports": ["AuthStore"]
+        },
+        {
+          "path": "baoserver/portal/sessions.py",
+          "responsibility": "Cookie session validation and admin session revocation",
+          "exports": ["SessionStore", "SessionContext"]
+        },
+        {
+          "path": "baoserver/portal/ytlite_admin.py",
+          "responsibility": "Public ingress /portal/ytlite engine diagnostics",
+          "exports": ["YtliteAdmin"]
+        }
+      ]
+    },
+    {
+      "id": "A3",
+      "title": "租戶憑證與歸屬層",
+      "description": "User Account Vault & Ownership Layer (user_id-scoped): multi-slot AES-256-GCM encrypted credential vault (user_credentials v7) across cmsgw_relay (inline encrypted Ed25519 PEM, pinned vs opt-in gemini_cli_pool), gcp_vertex, gemini_ai_studio, openai, openai_compat; device ownership/pairing; read-only turn_history isolation on transfer; user media prefs.",
+      "decomposition": null,
+      "modules": [
+        {
+          "path": "baoserver/portal/db.py",
+          "responsibility": "SQLite WAL v7 schema migration (user_credentials, box_alarms, box_timers, device_settings extensions, mqtt_devices)",
+          "shared": true,
+          "exports": ["PortalDatabase", "run_migrations"]
+        },
+        {
+          "path": "baoserver/portal/crypto.py",
+          "responsibility": "AES-256-GCM multi-slot credential encryption (inline Ed25519 PEM), SSRF/URL validation, and key masking",
+          "exports": ["ByokCrypto", "CredentialStore"]
+        },
+        {
+          "path": "baoserver/portal/devices.py",
+          "responsibility": "Device ownership registry, pairing bind/transfer, and read-only prior-owner turn_history isolation",
+          "exports": ["DeviceRegistry"]
+        },
+        {
+          "path": "baoserver/portal/pairing.py",
+          "responsibility": "6-digit voice pairing code issuance and atomic claim",
+          "exports": ["PairingManager"]
+        },
+        {
+          "path": "baoserver/portal/media_prefs.py",
+          "responsibility": "Per-user YouTube channels, topics, and blocklists",
+          "exports": ["MediaPrefsStore"]
+        }
+      ]
+    },
+    {
+      "id": "A4",
+      "title": "單箱設定與免AI控制",
+      "description": "Per-Bao-Box Frontend Config, Zero-AI & Real-Time Remote Layer (devid-scoped): AI slot or 'none', TTS routing (default sherpa_local free CPU TTS or owner slot), Zero-AI toggles, box_alarms/box_timers CRUD, DND quiet hours, and real-time MQTT remote control panel (play/pause/next/prev, volume, mic mute/unmute, push alarms, TTS broadcast).",
+      "decomposition": null,
+      "modules": [
+        {
+          "path": "baoserver/portal/settings.py",
+          "responsibility": "Per-devid EffectiveDevicePolicy resolution (default tts_provider='sherpa_local', llm_slot_id='none', zero_ai_controls_json, dnd_config)",
+          "exports": ["EffectiveDevicePolicy", "SettingsStore", "normalize_tts_provider"]
+        },
+        {
+          "path": "baoserver/portal/web_app.py",
+          "responsibility": "Portal REST API & UI routes for per-box AI/TTS slots, Zero-AI toggles, alarms/timers CRUD, and MQTT remote control panel",
+          "exports": ["PortalWebApp"]
+        },
+        {
+          "path": "baoserver/core/rules.py",
+          "responsibility": "Deterministic zero-LLM command parser (volume, clock/date, bluetooth, playback, sleep, local alarm/timer)",
+          "exports": ["parse_device_command", "parse_volume_command"]
+        }
+      ]
+    },
+    {
+      "id": "A5",
+      "title": "即時語音與MQTT管線",
+      "description": "Live Voice Turn & MQTT Downlink Pipeline (edge/): runs deterministic zero-LLM NLU router BEFORE cloud LLM quota check; falls back system/local TTS replies to sherpa_local; runs pure-Python TLSv1.2 MQTT v3.1.1 broker on :1883 with Aliyun hmacsha1 auth & PushProtocol downlink.",
+      "decomposition": null,
+      "modules": [
+        {
+          "path": "baoserver/portal/quota.py",
+          "responsibility": "Fail-closed resolve_box_execution (LLM slot or 'none'; TTS sherpa_local or owner slot) with zero host fallback",
+          "exports": ["QuotaGuard", "LlmExecutionTarget", "TtsExecutionTarget"]
+        },
+        {
+          "path": "baoserver/portal/runtime.py",
+          "responsibility": "Portal runtime coordinator wiring auth, vault, settings, quota, MQTT downlink, and route diagnostics",
+          "exports": ["PortalRuntime"]
+        },
+        {
+          "path": "baoserver/edge/nlu.py",
+          "responsibility": "Turn dispatch ordering: pairing/media_queue -> deterministic zero-LLM rules/clock -> cloud LLM quota check",
+          "exports": ["dispatch_turn"]
+        },
+        {
+          "path": "baoserver/edge/h2tts.py",
+          "responsibility": "Chunked TTS synthesis routing per-device sherpa_local vs owner cloud TTS slot",
+          "exports": ["text2audio"]
+        },
+        {
+          "path": "baoserver/edge/mqtt_broker.py",
+          "responsibility": "Pure-Python TLSv1.2 MQTT v3.1.1 broker on :1883 (Aliyun hmacsha1 auth, PushProtocol publisher, online session map)",
+          "exports": ["MqttDownlinkBroker", "build_push_protocol"]
+        },
+        {
+          "path": "baoserver/edge/stubs.py",
+          "responsibility": "Device registration & BizSpeaker/pushServiceRegister returning per-device AliyunPushConfig",
+          "exports": ["speaker_api"]
+        },
+        {
+          "path": "baoserver/core/mapper.py",
+          "responsibility": "Map TurnReply & CommandAction to Baobao IntentProtocol wire JSON",
+          "exports": ["ReplyMapper", "COMMAND_INTENTS"]
+        },
+        {
+          "path": "baoserver/providers/tts/__init__.py",
+          "responsibility": "TTS provider registry and canonical sherpa_local -> sherpa_vits resolution",
+          "exports": ["build_tts_provider", "canonical_tts_provider_name"]
+        }
+      ]
+    }
+  ],
+  "arrows": [
+    {"id": "AR1", "source": "EXTERNAL", "target": "A1:input", "type": "input", "label": "系統組態TOML"},
+    {"id": "AR2", "source": "EXTERNAL", "target": "A1:input", "type": "input", "label": "主機密鑰KEK"},
+    {"id": "AR3", "source": "EXTERNAL", "target": "A1:control", "type": "control", "label": "零租戶金鑰規範"},
+    {"id": "AR4", "source": "EXTERNAL", "target": "A1:mechanism", "type": "mechanism", "label": "Systemd與ML引擎"},
+    {"id": "AR5", "source": "A1:output", "target": "A5:mechanism", "type": "mechanism", "label": "本地ML與TLS服務"},
+    {"id": "AR6", "source": "A1:output", "target": "A2:input", "type": "input", "label": "基礎設施唯讀狀態"},
+    {"id": "AR7", "source": "EXTERNAL", "target": "A2:input", "type": "input", "label": "管理員治理請求"},
+    {"id": "AR8", "source": "EXTERNAL", "target": "A2:control", "type": "control", "label": "Owner角色權限"},
+    {"id": "AR9", "source": "EXTERNAL", "target": "A2:mechanism", "type": "mechanism", "label": "Portal治理模組"},
+    {"id": "AR10", "source": "A2:output", "target": "A3:control", "type": "control", "label": "帳號啟停與會話撤銷"},
+    {"id": "AR11", "source": "A2:output", "target": "EXTERNAL", "type": "output", "label": "公開入口診斷"},
+    {"id": "AR12", "source": "EXTERNAL", "target": "A3:input", "type": "input", "label": "用戶憑證與偏好"},
+    {"id": "AR13", "source": "EXTERNAL", "target": "A3:control", "type": "control", "label": "嚴格租戶隔離D13"},
+    {"id": "AR14", "source": "EXTERNAL", "target": "A3:mechanism", "type": "mechanism", "label": "AES金鑰保險庫"},
+    {"id": "AR15", "source": "A3:output", "target": "A5:input", "type": "input", "label": "租戶解密憑證槽"},
+    {"id": "AR16", "source": "A3:output", "target": "A4:input", "type": "input", "label": "用戶可用槽清單"},
+    {"id": "AR17", "source": "EXTERNAL", "target": "A4:input", "type": "input", "label": "單箱設定與遙控"},
+    {"id": "AR18", "source": "EXTERNAL", "target": "A4:control", "type": "control", "label": "音箱所有權校驗"},
+    {"id": "AR19", "source": "EXTERNAL", "target": "A4:mechanism", "type": "mechanism", "label": "音箱策略與規則庫"},
+    {"id": "AR20", "source": "A4:output", "target": "A5:control", "type": "control", "label": "單箱策略與遙控"},
+    {"id": "AR21", "source": "A4:output", "target": "EXTERNAL", "type": "output", "label": "鬧鐘與MQTT狀態"},
+    {"id": "AR22", "source": "EXTERNAL", "target": "A5:input", "type": "input", "label": "音箱語音與MQTT"},
+    {"id": "AR23", "source": "EXTERNAL", "target": "A5:mechanism", "type": "mechanism", "label": "Edge語音與Broker"},
+    {"id": "AR24", "source": "A5:output", "target": "EXTERNAL", "type": "output", "label": "語音回應與Push"}
+  ]
+}

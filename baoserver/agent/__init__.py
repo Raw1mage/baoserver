@@ -48,13 +48,13 @@ def build_agent(
     if adapter == "llm_direct":
         api = (cfg.llm_direct.api or "vertex").strip().lower()
         vertex_client = None
-        if api == "vertex":
+        if api == "vertex" and (cfg.cmsgw.base_url or "").strip():
             try:
                 vertex_client = VertexGenerateContentClient(
                     mode="cmsgw_relay",
                     base_url=cfg.cmsgw.base_url,
                     endpoint_template=cfg.cmsgw.endpoint_template,
-                    client_id=cfg.cmsgw.client_id,
+                    client_id=cfg.cmsgw.client_id or "baoserver",
                     auth_mode=cfg.cmsgw.auth_mode,
                     ed25519_key_file=cfg.cmsgw.ed25519_key_file,
                     token_file=cfg.cmsgw.token_file,

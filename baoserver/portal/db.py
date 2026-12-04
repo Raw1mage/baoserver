@@ -8,6 +8,8 @@ import sqlite3
 import threading
 from typing import Any, Iterator, Sequence
 
+from baoserver.portal.migrations import apply_v7_migration, table_columns as _table_columns
+
 
 def utc_now() -> datetime:
     """Return timezone-aware UTC datetime truncated to whole seconds."""
@@ -665,6 +667,10 @@ def _apply_v6_migration(db: PortalDatabase) -> None:
     )
 
 
+def _apply_v7_migration(db: PortalDatabase) -> None:
+    apply_v7_migration(db, utc_now_iso_fn=utc_now_iso)
+
+
 def run_migrations(db: PortalDatabase) -> int:
     """Apply idempotent schema migrations and restrict DB file mode to 0640."""
     with db.transaction():
@@ -720,6 +726,13 @@ def run_migrations(db: PortalDatabase) -> int:
                 (6, utc_now_iso()),
             )
             cur_ver = 6
+        if cur_ver < 7:
+            _apply_v7_migration(db)
+            db.execute(
+                "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+                (7, utc_now_iso()),
+            )
+            cur_ver = 7
     if not db.is_memory and os.path.isfile(db.db_path):
         try:
             os.chmod(db.db_path, 0o640)

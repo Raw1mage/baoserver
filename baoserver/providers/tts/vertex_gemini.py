@@ -25,6 +25,7 @@ import urllib.request
 from baoserver.codec.kratos_opus import FRAME_SAMPLES, SAMPLE_RATE
 from baoserver.core.config import ConfigError, SecretPermissionError, check_secret_file
 from baoserver.providers.tts.base import BaseTtsProvider, TtsProviderError, TtsResult
+from baoserver.providers.vertex_auth import mint_gcp_sa_access_token
 from baoserver.providers.vertex_transport import (
     DEFAULT_AUTH_MODE,
     DEFAULT_CLIENT_ID,
@@ -325,11 +326,17 @@ class VertexGeminiTtsProvider(BaseTtsProvider):
         voice: str = DEFAULT_VERTEX_VOICE,
         timeout_s: float = 8.0,
         gcp_sa_file: str = DEFAULT_GCP_SA_FILE,
+        gcp_sa_json: str = "",
         cmsgw_base_url: str = "",
         cmsgw_client_id: str = DEFAULT_CLIENT_ID,
         cmsgw_auth_mode: str = DEFAULT_AUTH_MODE,
         cmsgw_ed25519_key_file: str = DEFAULT_ED25519_KEY_FILE,
+        cmsgw_ed25519_key_pem: str = "",
         cmsgw_token_file: str = DEFAULT_CMSGW_TOKEN_FILE,
+        cmsgw_bearer_token: str = "",
+        cmsgw_account_mode: str = "pinned",
+        cmsgw_pinned_account_id: str = "",
+        strict_project_pin: bool = False,
         cmsgw_endpoint_template: str = DEFAULT_ENDPOINT_TEMPLATE,
         cmsgw_max_response_bytes: int = DEFAULT_MAX_RESPONSE_BYTES,
         vertex_client: VertexGenerateContentClient | None = None,
@@ -355,18 +362,29 @@ class VertexGeminiTtsProvider(BaseTtsProvider):
         self.model = (model or "").strip() or DEFAULT_VERTEX_MODEL
         self.voice = (voice or "").strip() or DEFAULT_VERTEX_VOICE
         self.timeout_s = float(timeout_s)
-        self.gcp_sa_file = (gcp_sa_file or "").strip() or DEFAULT_GCP_SA_FILE
+        self.gcp_sa_json = (gcp_sa_json or "").strip()
+        self.gcp_sa_file = (gcp_sa_file or "").strip() or ("" if self.gcp_sa_json else DEFAULT_GCP_SA_FILE)
         self.cmsgw_base_url = (cmsgw_base_url or "").strip()
         self.cmsgw_client_id = (cmsgw_client_id or "").strip() or DEFAULT_CLIENT_ID
         self.cmsgw_auth_mode = (cmsgw_auth_mode or "").strip().lower() or DEFAULT_AUTH_MODE
-        self.cmsgw_ed25519_key_file = (cmsgw_ed25519_key_file or "").strip() or DEFAULT_ED25519_KEY_FILE
-        self.cmsgw_token_file = (cmsgw_token_file or "").strip() or DEFAULT_CMSGW_TOKEN_FILE
+        self.cmsgw_ed25519_key_pem = (cmsgw_ed25519_key_pem or "").strip()
+        self.cmsgw_ed25519_key_file = (cmsgw_ed25519_key_file or "").strip() or (
+            "" if self.cmsgw_ed25519_key_pem else DEFAULT_ED25519_KEY_FILE
+        )
+        self.cmsgw_bearer_token = (cmsgw_bearer_token or "").strip()
+        self.cmsgw_token_file = (cmsgw_token_file or "").strip() or (
+            "" if self.cmsgw_bearer_token else DEFAULT_CMSGW_TOKEN_FILE
+        )
+        self.cmsgw_account_mode = (cmsgw_account_mode or "pinned").strip().lower() or "pinned"
+        self.cmsgw_pinned_account_id = (cmsgw_pinned_account_id or "").strip()
+        self.strict_project_pin = bool(strict_project_pin)
         self.cmsgw_endpoint_template = (cmsgw_endpoint_template or DEFAULT_ENDPOINT_TEMPLATE).strip()
         self.cmsgw_max_response_bytes = int(cmsgw_max_response_bytes)
         self._vertex_client = vertex_client
         self.cache_enabled = bool(cache_enabled)
         self.cache_max_entries = max(0, int(cache_max_entries))
         self.cache_max_chars = max(0, int(cache_max_chars))
+        self._custom_http_post = http_post
         self._http_post = http_post or _default_http_post
 
         self._token_lock = threading.Lock()
@@ -379,6 +397,19 @@ class VertexGeminiTtsProvider(BaseTtsProvider):
     def _get_vertex_client(self) -> VertexGenerateContentClient:
         if self._vertex_client is not None:
             return self._vertex_client
+        http_adapter = None
+        if self._custom_http_post is not None:
+            custom_fn = self._custom_http_post
+
+            def _http_adapter(url: str, body: bytes, headers: dict[str, str], timeout_s: float, max_bytes: int):
+                del max_bytes
+                res = custom_fn(url, body, headers, timeout_s)
+                if isinstance(res, tuple) and len(res) == 3:
+                    return res
+                st, raw_b = res
+                return int(st), raw_b, {}
+
+            http_adapter = _http_adapter
         try:
             client = VertexGenerateContentClient(
                 mode="cmsgw_relay",
@@ -387,12 +418,18 @@ class VertexGeminiTtsProvider(BaseTtsProvider):
                 client_id=self.cmsgw_client_id,
                 auth_mode=self.cmsgw_auth_mode,
                 ed25519_key_file=self.cmsgw_ed25519_key_file,
+                ed25519_private_key_pem=self.cmsgw_ed25519_key_pem,
                 token_file=self.cmsgw_token_file,
+                bearer_token=self.cmsgw_bearer_token,
+                account_mode=self.cmsgw_account_mode,
+                pinned_account_id=self.cmsgw_pinned_account_id,
+                strict_project_pin=self.strict_project_pin,
                 project=self.project,
                 location=self.location,
                 model=self.model,
                 timeout_s=self.timeout_s,
                 max_response_bytes=self.cmsgw_max_response_bytes,
+                http_post=http_adapter,
             )
         except VertexTransportError as e:
             raise TtsProviderError(
@@ -428,6 +465,15 @@ class VertexGeminiTtsProvider(BaseTtsProvider):
         )
 
     def _load_service_account(self) -> dict[str, Any]:
+        if self.gcp_sa_json:
+            try:
+                sa = json.loads(self.gcp_sa_json)
+            except Exception as e:
+                raise TtsProviderError("sa_invalid", f"failed to parse inline service account JSON: {e}", provider=self.name) from e
+            if not isinstance(sa, dict) or not sa.get("client_email") or not sa.get("private_key"):
+                raise TtsProviderError("sa_invalid", "inline service account JSON missing client_email/private_key", provider=self.name)
+            return sa
+
         try:
             check_secret_file(self.gcp_sa_file, required=True)
         except SecretPermissionError as e:
@@ -459,57 +505,21 @@ class VertexGeminiTtsProvider(BaseTtsProvider):
                 return self._access_token
 
             sa = self._load_service_account()
-            token_uri = str(sa.get("token_uri") or DEFAULT_TOKEN_URI).strip()
-            iat = int(time.time())
-            exp = iat + 3600
-            header: dict[str, Any] = {"alg": "RS256", "typ": "JWT"}
-            if sa.get("private_key_id"):
-                header["kid"] = sa["private_key_id"]
-            claims = {
-                "iss": sa["client_email"],
-                "scope": OAUTH_SCOPE,
-                "aud": token_uri,
-                "iat": iat,
-                "exp": exp,
-            }
-            h_b64 = _b64url(json.dumps(header, separators=(",", ":")).encode("utf-8"))
-            c_b64 = _b64url(json.dumps(claims, separators=(",", ":")).encode("utf-8"))
-            signing_input = f"{h_b64}.{c_b64}".encode("ascii")
-            sig = _sign_rs256(signing_input, sa["private_key"])
-            jwt_assertion = f"{h_b64}.{c_b64}.{_b64url(sig)}"
-
-            form_bytes = urllib.parse.urlencode(
-                {
-                    "grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer",
-                    "assertion": jwt_assertion,
-                }
-            ).encode("ascii")
-            status, raw = self._http_post(
-                token_uri,
-                form_bytes,
-                {"Content-Type": "application/x-www-form-urlencoded"},
-                self.timeout_s,
-            )
-            if status != 200:
-                detail = raw.decode("utf-8", "replace")[:200]
-                raise TtsProviderError(
-                    "auth_http_error",
-                    f"OAuth2 token exchange failed HTTP {status}: {detail}",
-                    provider=self.name,
-                    http_status=status,
-                )
             try:
-                tok_obj = json.loads(raw.decode("utf-8"))
-                tok = str(tok_obj["access_token"])
-                expires_in = int(tok_obj.get("expires_in", 3600))
-            except Exception as e:
+                tok, exp_at = mint_gcp_sa_access_token(
+                    sa,
+                    http_post=self._http_post,
+                    timeout_s=self.timeout_s,
+                )
+            except VertexTransportError as e:
                 raise TtsProviderError(
-                    "auth_bad_payload",
-                    f"invalid OAuth2 token payload: {e}",
+                    e.code,
+                    str(e),
                     provider=self.name,
+                    http_status=e.http_status,
                 ) from e
             self._access_token = tok
-            self._token_expires_at = time.time() + max(60, expires_in)
+            self._token_expires_at = exp_at
             return tok
 
     def _ai_studio_endpoint_url(self, base_url: str = "") -> str:

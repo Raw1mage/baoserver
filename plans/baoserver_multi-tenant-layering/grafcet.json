@@ -1,0 +1,183 @@
+[
+  {
+    "StepNumber": 0,
+    "ModuleRef": "A1",
+    "StepType": "initial",
+    "StepAction": "IDLE: Await Voice Turn or Portal Request",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [5],
+    "LinkOutputNumber": [1],
+    "LinkOutputType": "track",
+    "Condition": ["request_arrived"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 1,
+    "ModuleRef": "A1",
+    "StepType": "normal",
+    "StepAction": "HOST_INIT: Load TOML Listeners & Local ML",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [0],
+    "LinkOutputNumber": [2],
+    "LinkOutputType": "track",
+    "Condition": ["ml_and_tls_ready"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 2,
+    "ModuleRef": "A2",
+    "StepType": "normal",
+    "StepAction": "ADMIN_GOV: Enforce User Status & Public Health",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [1],
+    "LinkOutputNumber": [3],
+    "LinkOutputType": "track",
+    "Condition": ["user_active_or_public"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 3,
+    "ModuleRef": "A3",
+    "StepType": "normal",
+    "StepAction": "VAULT_RESOLVE: Load Owner & Encrypted Slots",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [2],
+    "LinkOutputNumber": [4],
+    "LinkOutputType": "track",
+    "Condition": ["owner_and_vault_resolved"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 4,
+    "ModuleRef": "A4",
+    "StepType": "normal",
+    "StepAction": "POLICY_LOAD: Resolve Box AI/TTS & Zero-AI Flags",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [3],
+    "LinkOutputNumber": [5],
+    "LinkOutputType": "track",
+    "Condition": ["policy_loaded"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 5,
+    "ModuleRef": "A5",
+    "StepType": "sub_grafcet",
+    "StepAction": "TURN_PIPE: Execute Voice Turn Pipeline (G5)",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [4],
+    "LinkOutputNumber": [0],
+    "LinkOutputType": "track",
+    "Condition": ["X59"],
+    "SubGrafcet": [
+      {
+        "StepNumber": 50,
+        "ModuleRef": "A5",
+        "StepType": "initial",
+        "StepAction": "",
+        "LinkInputType": ["track"],
+        "LinkInputNumber": [59],
+        "LinkOutputNumber": [51],
+        "LinkOutputType": "track",
+        "Condition": ["X5"],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 51,
+        "ModuleRef": "A5",
+        "StepType": "normal",
+        "StepAction": "DETERMINISTIC_NLU: Pairing, Queue, Vol, Clock, Alarm",
+        "LinkInputType": ["track"],
+        "LinkInputNumber": [50],
+        "LinkOutputNumber": [52, 53],
+        "LinkOutputType": "divergence_or",
+        "Condition": ["local_handled", "NOT local_handled"],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 52,
+        "ModuleRef": "A5",
+        "StepType": "normal",
+        "StepAction": "LOCAL_TTS: Synthesize via sherpa_local if text",
+        "LinkInputType": ["track"],
+        "LinkInputNumber": [51],
+        "LinkOutputNumber": [58],
+        "LinkOutputType": "track",
+        "Condition": ["local_tts_done"],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 53,
+        "ModuleRef": "A5",
+        "StepType": "normal",
+        "StepAction": "",
+        "LinkInputType": ["track"],
+        "LinkInputNumber": [51],
+        "LinkOutputNumber": [54, 55],
+        "LinkOutputType": "divergence_or",
+        "Condition": ["llm_slot_configured", "NOT llm_slot_configured"],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 54,
+        "ModuleRef": "A5",
+        "StepType": "normal",
+        "StepAction": "CLOUD_LLM: Call Owner Slot & Selected TTS",
+        "LinkInputType": ["track"],
+        "LinkInputNumber": [53],
+        "LinkOutputNumber": [57],
+        "LinkOutputType": "track",
+        "Condition": ["cloud_turn_done"],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 55,
+        "ModuleRef": "A5",
+        "StepType": "normal",
+        "StepAction": "DENY_BYOK: Emit QUOTA_BYOK_REQUIRED + sherpa_local",
+        "LinkInputType": ["track"],
+        "LinkInputNumber": [53],
+        "LinkOutputNumber": [57],
+        "LinkOutputType": "track",
+        "Condition": ["deny_tts_done"],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 57,
+        "ModuleRef": "A5",
+        "StepType": "normal",
+        "StepAction": "MERGE_CLOUD: Collect Cloud or Quota Reply",
+        "LinkInputType": ["convergence_or"],
+        "LinkInputNumber": [54, 55],
+        "LinkOutputNumber": [58],
+        "LinkOutputType": "track",
+        "Condition": ["=1"],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 58,
+        "ModuleRef": "A5",
+        "StepType": "normal",
+        "StepAction": "AUDIT_LOG: Record D-13 Turn & Telemetry",
+        "LinkInputType": ["convergence_or"],
+        "LinkInputNumber": [52, 57],
+        "LinkOutputNumber": [59],
+        "LinkOutputType": "track",
+        "Condition": ["audit_saved"],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 59,
+        "ModuleRef": "A5",
+        "StepType": "normal",
+        "StepAction": "REPLY_SENT: Return IntentProtocol to Box",
+        "LinkInputType": ["track"],
+        "LinkInputNumber": [58],
+        "LinkOutputNumber": [50],
+        "LinkOutputType": "track",
+        "Condition": ["NOT X5"],
+        "SubGrafcet": []
+      }
+    ]
+  }
+]

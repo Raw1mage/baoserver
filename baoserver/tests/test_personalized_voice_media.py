@@ -279,10 +279,8 @@ class PersonalizedVoiceMediaTests(unittest.TestCase):
                 self.assertEqual(rep_ok.intent, "play_audio")
                 self.assertEqual(len(search_calls), 1)
 
-                # Grant host_quota_entitled=True, then revoke ytlite_entitled -> D-13 isolated + fail closed everywhere!
-                rt.auth.update_user_entitlements(actor_user_id=owner.user_id, target_user_id=member.user_id, host_quota_entitled=True)
+                # Revoke ytlite_entitled -> D-13 isolated + fail closed everywhere!
                 rt.auth.update_user_entitlements(actor_user_id=owner.user_id, target_user_id=member.user_id, ytlite_entitled=False)
-                self.assertEqual(rt.auth.get_user_by_id(member.user_id).host_quota_entitled, True)
                 self.assertNotIn("play_audio_program", [d["name"] for d in agent._vertex_function_declarations(req_mem)])
                 self.assertNotIn("MemChan", agent._build_system_prompt(req_mem))
 

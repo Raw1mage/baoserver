@@ -330,15 +330,21 @@ function initSettingsPage() {
 
   function applyRoutingBadge(badgeEl, source) {
     if (!badgeEl) return;
-    if (source === "host_cmsgw") {
+    if (source === "zero_ai") {
+      badgeEl.className = "badge badge-off";
+      badgeEl.textContent = "Zero-AI 純本機";
+    } else if (source === "sherpa_local") {
+      badgeEl.className = "badge badge-ok";
+      badgeEl.textContent = "Sherpa 離線 TTS";
+    } else if (source === "host_cmsgw") {
       badgeEl.className = "badge badge-ok";
       badgeEl.textContent = "Host cmsgw";
-    } else if (source === "byok" || source === "byok_gemini_ai_studio") {
+    } else if (source === "byok" || source === "byok_gemini_ai_studio" || source === "slot") {
       badgeEl.className = "badge badge-byok";
-      badgeEl.textContent = "BYOK 自備金鑰";
+      badgeEl.textContent = "Vault 自備槽位";
     } else if (source === "blocked_byok_required") {
       badgeEl.className = "badge badge-warn";
-      badgeEl.textContent = "未設定 BYOK（已阻斷）";
+      badgeEl.textContent = "未設定金鑰（已阻斷）";
     } else {
       badgeEl.className = "badge badge-off";
       badgeEl.textContent = source || "未知";
@@ -352,13 +358,16 @@ function initSettingsPage() {
     if (routingAccountBadge) {
       if (llm.source === "blocked_byok_required" || tts.source === "blocked_byok_required") {
         routingAccountBadge.className = "badge badge-warn";
-        routingAccountBadge.textContent = "需補齊 BYOK 金鑰";
-      } else if (llm.source === "byok" || tts.source === "byok_gemini_ai_studio") {
+        routingAccountBadge.textContent = "需設定憑證槽位";
+      } else if (llm.source === "zero_ai") {
+        routingAccountBadge.className = "badge badge-off";
+        routingAccountBadge.textContent = "Zero-AI 純本機模式";
+      } else if (llm.source === "byok" || tts.source === "byok_gemini_ai_studio" || tts.source === "slot") {
         routingAccountBadge.className = "badge badge-byok";
-        routingAccountBadge.textContent = "BYOK 路由啟用中";
+        routingAccountBadge.textContent = "Vault 槽位路由啟用中";
       } else {
         routingAccountBadge.className = "badge badge-ok";
-        routingAccountBadge.textContent = "Host cmsgw 就緒";
+        routingAccountBadge.textContent = "本地語音 / 預設就緒";
       }
     }
     applyRoutingBadge(routingLlmBadge, llm.source);
@@ -418,79 +427,32 @@ function initSettingsPage() {
     }
   }
 
-  async function loadCredentials() {
-    if (!byokList) return;
-    try {
-      const data = await apiJson("/api/portal/credentials");
-      const creds = data.credentials || [];
-      savedCredsByProvider = {};
-      byokList.replaceChildren();
-      if (creds.length === 0) {
-        const p = document.createElement("p");
-        p.className = "muted";
-        p.textContent = "目前尚未設定任何自備 API 金鑰。";
-        byokList.appendChild(p);
-        updateByokModelHint();
-        return;
-      }
-      for (const c of creds) {
-        savedCredsByProvider[c.provider_id] = c;
-        const row = document.createElement("div");
-        row.className = "cred-item";
-        const info = document.createElement("div");
-        const title = document.createElement("strong");
-        title.textContent = c.label
-          ? `${c.label} · ${c.provider_id} (${c.key_masked})`
-          : `${c.provider_id} (${c.key_masked})`;
-        const metaParts = [];
-        if (c.base_url) metaParts.push(`Endpoint: ${c.base_url}`);
-        if (c.default_model) metaParts.push(`預設模型: ${c.default_model}`);
-        metaParts.push(`更新於 ${c.updated_at}`);
-        const meta = document.createElement("div");
-        meta.className = "muted";
-        meta.textContent = metaParts.join(" · ");
-        info.appendChild(title);
-        info.appendChild(meta);
+  let vaultCtrl = null;
+  let boxControlsCtrl = null;
 
-        const rowActions = document.createElement("div");
-        rowActions.className = "actions";
-
-        const testBtn = document.createElement("button");
-        testBtn.type = "button";
-        testBtn.className = "btn btn-sm";
-        testBtn.textContent = "測試";
-        testBtn.addEventListener("click", () => runByokTest({ provider_id: c.provider_id }));
-
-        const delBtn = document.createElement("button");
-        delBtn.type = "button";
-        delBtn.className = "btn btn-danger btn-sm";
-        delBtn.textContent = "刪除";
-        delBtn.addEventListener("click", async () => {
-          const ok = await confirmModal("刪除 API 金鑰", `確定要刪除 ${c.provider_id} 的 BYOK 金鑰嗎？`);
-          if (!ok) return;
-          try {
-            await apiJson(`/api/portal/credentials/${encodeURIComponent(c.provider_id)}`, {
-              method: "DELETE",
-            });
-            setBanner(byokStatus, `已刪除 ${c.provider_id} 金鑰。`);
-            await loadCredentials();
-            if (selectEl && selectEl.value) {
-              await loadDeviceSettings(selectEl.value);
-            }
-          } catch (err) {
-            setBanner(byokStatus, err.message || "刪除金鑰失敗", true);
-          }
-        });
-
-        rowActions.appendChild(testBtn);
-        rowActions.appendChild(delBtn);
-        row.appendChild(info);
-        row.appendChild(rowActions);
-        byokList.appendChild(row);
-      }
-      updateByokModelHint();
-    } catch (err) {
-      setBanner(byokStatus, err.message || "載入 BYOK 金鑰失敗", true);
+  async function initModularPanels() {
+    await Promise.all([
+      import("/portal/static/credentials.js?v=7"),
+      import("/portal/static/box_controls.js?v=7"),
+    ]);
+    if (typeof globalThis.initCredentialsVault === "function") {
+      vaultCtrl = globalThis.initCredentialsVault({
+        apiJson,
+        setBanner,
+        confirmModal,
+        onSlotsChanged: (slots) => {
+          savedCredsByProvider = {};
+          for (const c of slots || []) savedCredsByProvider[c.provider_id] = c;
+          updateByokModelHint();
+        },
+      });
+      if (vaultCtrl) await vaultCtrl.loadSlots();
+    }
+    if (typeof globalThis.initBoxControls === "function") {
+      boxControlsCtrl = globalThis.initBoxControls({ apiJson, setBanner });
+    }
+    if (selectEl && selectEl.value) {
+      await loadDeviceSettings(selectEl.value);
     }
   }
 
@@ -503,7 +465,10 @@ function initSettingsPage() {
         const urlEl = document.getElementById("byok_base_url");
         const keyEl = document.getElementById("byok_api_key");
         const modelEl = document.getElementById("byok_default_model");
-        if (provEl) provEl.value = parsed.providerId;
+        if (provEl) {
+          provEl.value = parsed.providerId;
+          provEl.dispatchEvent(new Event("change"));
+        }
         if (urlEl) urlEl.value = parsed.baseUrl || "";
         if (keyEl && parsed.apiKey) keyEl.value = parsed.apiKey;
         if (modelEl && parsed.model) modelEl.value = parsed.model;
@@ -519,55 +484,6 @@ function initSettingsPage() {
         setBanner(byokStatus, err.message || "curl 指令解析失敗", true);
       }
     });
-  }
-
-  if (byokTestBtn) {
-    byokTestBtn.addEventListener("click", () => {
-      const providerId = document.getElementById("byok_provider").value;
-      const baseUrl = document.getElementById("byok_base_url").value;
-      const apiKey = document.getElementById("byok_api_key").value;
-      const defaultModel = document.getElementById("byok_default_model").value;
-      runByokTest({
-        provider_id: providerId,
-        base_url: baseUrl,
-        api_key: apiKey,
-        model: defaultModel,
-      });
-    });
-  }
-
-  if (byokForm) {
-    byokForm.addEventListener("submit", async (ev) => {
-      ev.preventDefault();
-      setBanner(byokStatus, "");
-      const providerId = document.getElementById("byok_provider").value;
-      const label = document.getElementById("byok_label").value;
-      const baseUrl = document.getElementById("byok_base_url").value;
-      const defaultModel = document.getElementById("byok_default_model").value;
-      const keyInput = document.getElementById("byok_api_key");
-      const apiKey = keyInput.value;
-      try {
-        const res = await apiJson(`/api/portal/credentials/${encodeURIComponent(providerId)}`, {
-          method: "PUT",
-          body: JSON.stringify({
-            api_key: apiKey,
-            base_url: baseUrl,
-            label,
-            default_model: defaultModel,
-          }),
-        });
-        keyInput.value = "";
-        const masked = (res.credential && res.credential.key_masked) || "";
-        setBanner(byokStatus, `已加密儲存 ${providerId} 金鑰（${masked}）。`);
-        await loadCredentials();
-        if (selectEl && selectEl.value) {
-          await loadDeviceSettings(selectEl.value);
-        }
-      } catch (err) {
-        setBanner(byokStatus, err.message || "儲存金鑰失敗", true);
-      }
-    });
-    loadCredentials();
   }
 
   if (previewBtn && previewAudio) {
@@ -635,8 +551,12 @@ function initSettingsPage() {
       const data = await apiJson(`/api/portal/devices/${encodeURIComponent(devid)}/settings`);
       const s = data.settings || {};
       document.getElementById("nickname").value = s.nickname || "";
+      const llmSlotEl = document.getElementById("llm_slot_id");
+      if (llmSlotEl) llmSlotEl.value = s.llm_slot_id || "none";
       const ttsProvEl = document.getElementById("tts_provider");
-      if (ttsProvEl) ttsProvEl.value = s.tts_provider || "auto";
+      if (ttsProvEl) ttsProvEl.value = s.tts_provider || "sherpa_local";
+      const ttsSlotEl = document.getElementById("tts_slot_id");
+      if (ttsSlotEl) ttsSlotEl.value = s.tts_slot_id || "none";
       syncVoiceControls(s.tts_voice || "Kore");
       document.getElementById("tts_speed").value = s.tts_speed ?? 1.0;
       if (llmProviderEl) llmProviderEl.value = s.llm_provider || "auto";
@@ -644,10 +564,32 @@ function initSettingsPage() {
       document.getElementById("default_county").value = s.default_county || "臺北市";
       document.getElementById("system_prompt").value = s.system_prompt || "";
       document.getElementById("save_history").checked = Boolean(s.save_history);
+      const maxHistEl = document.getElementById("max_history_turns");
+      if (maxHistEl) maxHistEl.value = s.max_history_turns ?? 10;
+      const locEl = document.getElementById("locale");
+      if (locEl) locEl.value = s.locale || "zh-TW";
+      const clkEl = document.getElementById("clock_24h");
+      if (clkEl) clkEl.checked = s.clock_24h !== false;
+      const zctl = s.zero_ai_controls || {};
+      document.querySelectorAll("[data-zai-key]").forEach((cb) => {
+        const k = cb.getAttribute("data-zai-key");
+        if (k) cb.checked = zctl[k] !== false;
+      });
+      const dnd = s.dnd_config || {};
+      const dndEn = document.getElementById("dnd_enabled");
+      const dndSt = document.getElementById("dnd_start_hhmm");
+      const dndEd = document.getElementById("dnd_end_hhmm");
+      if (dndEn) dndEn.checked = Boolean(dnd.enabled);
+      if (dndSt) dndSt.value = dnd.start_hhmm || "23:00";
+      if (dndEd) dndEd.value = dnd.end_hhmm || "07:00";
+
       if (data.routing) {
         renderRoutingSummary(data.routing);
       }
       updateByokModelHint();
+      if (boxControlsCtrl) {
+        await boxControlsCtrl.loadForDevice(devid);
+      }
     } catch (err) {
       setBanner(statusEl, err.message || "讀取設定失敗", true);
     }
@@ -660,14 +602,29 @@ function initSettingsPage() {
     if (!devid) return;
     setBanner(statusEl, "");
     const ttsProvEl = document.getElementById("tts_provider");
+    const llmSlotEl = document.getElementById("llm_slot_id");
+    const ttsSlotEl = document.getElementById("tts_slot_id");
+    const maxHistEl = document.getElementById("max_history_turns");
+    const locEl = document.getElementById("locale");
+    const clkEl = document.getElementById("clock_24h");
     const chosenVoice = getSelectedVoice();
     if (!chosenVoice) {
       setBanner(statusEl, "請選擇或輸入有效的 TTS 音色名稱。", true);
       return;
     }
+    const zeroAiControls = {};
+    document.querySelectorAll("[data-zai-key]").forEach((cb) => {
+      const k = cb.getAttribute("data-zai-key");
+      if (k) zeroAiControls[k] = Boolean(cb.checked);
+    });
+    const dndEn = document.getElementById("dnd_enabled");
+    const dndSt = document.getElementById("dnd_start_hhmm");
+    const dndEd = document.getElementById("dnd_end_hhmm");
     const payload = {
       nickname: document.getElementById("nickname").value,
-      tts_provider: ttsProvEl ? ttsProvEl.value : "auto",
+      llm_slot_id: llmSlotEl ? llmSlotEl.value : "none",
+      tts_provider: ttsProvEl ? ttsProvEl.value : "sherpa_local",
+      tts_slot_id: ttsSlotEl ? ttsSlotEl.value : "none",
       tts_voice: chosenVoice,
       tts_speed: Number(document.getElementById("tts_speed").value),
       llm_provider: llmProviderEl ? llmProviderEl.value : "auto",
@@ -675,6 +632,15 @@ function initSettingsPage() {
       default_county: document.getElementById("default_county").value,
       system_prompt: document.getElementById("system_prompt").value,
       save_history: document.getElementById("save_history").checked,
+      max_history_turns: maxHistEl ? Number(maxHistEl.value) : 10,
+      locale: locEl ? locEl.value : "zh-TW",
+      clock_24h: clkEl ? Boolean(clkEl.checked) : true,
+      zero_ai_controls: zeroAiControls,
+      dnd_config: {
+        enabled: dndEn ? Boolean(dndEn.checked) : false,
+        start_hhmm: dndSt ? dndSt.value : "23:00",
+        end_hhmm: dndEd ? dndEd.value : "07:00",
+      },
     };
     try {
       const res = await apiJson(`/api/portal/devices/${encodeURIComponent(devid)}/settings`, {
@@ -684,15 +650,17 @@ function initSettingsPage() {
       if (res.routing) {
         renderRoutingSummary(res.routing);
       }
-      setBanner(statusEl, "設定已儲存並即時生效（無需重啟服務）。");
+      let msg = "設定已儲存並即時生效（無需重啟服務）。";
+      if (res.mqtt_push) {
+        msg += res.mqtt_push.pushed ? "勿擾設定已同步推播至音箱。" : "勿擾設定已儲存（音箱目前 MQTT 離線）。";
+      }
+      setBanner(statusEl, msg);
     } catch (err) {
       setBanner(statusEl, err.message || "儲存設定失敗", true);
     }
   });
 
-  if (selectEl.value) {
-    loadDeviceSettings(selectEl.value);
-  }
+  initModularPanels();
 }
 
 document.addEventListener("DOMContentLoaded", async () => {

@@ -20,6 +20,7 @@ from baoserver.core.rules import parse_device_command, parse_volume_command
 from baoserver.core.turns import TurnReply, TurnRequest, TurnStore
 from baoserver.edge import http1, stubs
 from baoserver.edge.http1 import json_resp, route, shape
+from baoserver.edge.zero_ai_dispatch import try_zero_ai_turn
 from baoserver.portal.db import PortalQuotaError, PortalRateLimitError
 from baoserver.portal.pairing import is_pairing_utterance
 from baoserver.portal.settings import extract_device_id
@@ -404,46 +405,6 @@ def dispatch_turn(
         return mapped.intent_protocol, meta
 
     policy = PORTAL.before_turn(device_id=eff_device_id, sid=sid) if PORTAL is not None else None
-    llm_target = None
-    if PORTAL is not None and clean_text.strip():
-        try:
-            llm_target = PORTAL.resolve_llm_execution(eff_device_id, policy=policy)
-        except PortalQuotaError as qexc:
-            llm_ms = int(round(max(0.0, (time.monotonic() - t_turn_start) * 1000.0)))
-            if policy is not None:
-                PORTAL.record_turn_result(
-                    policy=policy,
-                    turn_id=None,
-                    sid=sid,
-                    transcript=clean_text,
-                    reply_text=qexc.message,
-                    domain=FREEFORM_DOMAIN,
-                    intent=FREEFORM_INTENT,
-                    stt_ms=max(0, int(stt_ms)),
-                    llm_ms=llm_ms,
-                    tts_ms=0,
-                    total_ms=max(0, int(stt_ms)) + llm_ms,
-                    is_error=True,
-                    error_code=qexc.code,
-                )
-            quota_reply = TurnReply(
-                speak_text=qexc.message,
-                commands=[],
-                session="end_session",
-                domain=FREEFORM_DOMAIN,
-                intent=FREEFORM_INTENT,
-            )
-            mapped = MAPPER.map_with_meta(quota_reply, sid=sid, transcript=clean_text)
-            meta = {
-                "reply_kind": mapped.reply_kind,
-                "command_intent": mapped.command_intent,
-                "dropped_commands": list(mapped.dropped_commands),
-                "turn_id": None,
-                "turn_status": "quota_denied",
-                "error_code": qexc.code,
-                "agent_adapter": "portal_quota",
-            }
-            return mapped.intent_protocol, meta
 
     def _record_portal_ok(mapped_res: Any, tid: str | None, cmds: list[Any] | None = None) -> None:
         if PORTAL is None or policy is None:
@@ -487,6 +448,72 @@ def dispatch_turn(
             error_code=exc.code,
         )
 
+    # A5 Step 1: Deterministic Zero-AI local rules ALWAYS execute BEFORE cloud LLM quota check.
+    local_reply = (
+        try_zero_ai_turn(clean_text, device_id=eff_device_id, policy=policy, portal=PORTAL)
+        if PORTAL is not None
+        else None
+    )
+    if local_reply is not None:
+        mapped = MAPPER.map_with_meta(local_reply, sid=sid, transcript=clean_text)
+        _record_portal_ok(mapped, None, local_reply.commands)
+        meta = {
+            "reply_kind": mapped.reply_kind,
+            "command_intent": mapped.command_intent,
+            "dropped_commands": list(mapped.dropped_commands),
+            "turn_id": None,
+            "turn_status": "local_handled",
+            "agent_adapter": "zero_ai_rules",
+        }
+        return mapped.intent_protocol, meta
+
+    llm_target = None
+    if PORTAL is not None and clean_text.strip():
+        try:
+            llm_target = PORTAL.resolve_llm_execution(eff_device_id, policy=policy)
+            if getattr(llm_target, "mode", "") == "none":
+                raise PortalQuotaError(
+                    "QUOTA_BYOK_REQUIRED",
+                    "本音箱目前為純本機模式，請先到管理後台設定並綁定 API 金鑰 / 憑證槽位。",
+                    http_status=402,
+                )
+        except PortalQuotaError as qexc:
+            llm_ms = int(round(max(0.0, (time.monotonic() - t_turn_start) * 1000.0)))
+            if policy is not None:
+                PORTAL.record_turn_result(
+                    policy=policy,
+                    turn_id=None,
+                    sid=sid,
+                    transcript=clean_text,
+                    reply_text=qexc.message,
+                    domain=FREEFORM_DOMAIN,
+                    intent=FREEFORM_INTENT,
+                    stt_ms=max(0, int(stt_ms)),
+                    llm_ms=llm_ms,
+                    tts_ms=0,
+                    total_ms=max(0, int(stt_ms)) + llm_ms,
+                    is_error=True,
+                    error_code=qexc.code,
+                )
+            quota_reply = TurnReply(
+                speak_text=qexc.message,
+                commands=[],
+                session="end_session",
+                domain=FREEFORM_DOMAIN,
+                intent=FREEFORM_INTENT,
+            )
+            mapped = MAPPER.map_with_meta(quota_reply, sid=sid, transcript=clean_text)
+            meta = {
+                "reply_kind": mapped.reply_kind,
+                "command_intent": mapped.command_intent,
+                "dropped_commands": list(mapped.dropped_commands),
+                "turn_id": None,
+                "turn_status": "quota_denied",
+                "error_code": qexc.code,
+                "agent_adapter": "portal_quota",
+            }
+            return mapped.intent_protocol, meta
+
     if AGENT is not None:
         store = TURN_STORE or _FALLBACK_TURN_STORE
         conv = CONVERSATION
@@ -512,6 +539,11 @@ def dispatch_turn(
             return mapped.intent_protocol, meta
 
         history = conv.get_context_history(eff_device_id) if conv is not None else []
+        if policy is not None:
+            max_h = getattr(policy, "max_history_turns", None)
+            if isinstance(max_h, int) and max_h >= 0:
+                history = [] if max_h == 0 else history[-(max_h * 2) :]
+        eff_locale = str(getattr(policy, "locale", "") or "").strip() or DEVICE_LOCALE
         if deadline_ms is not None:
             eff_deadline_ms = int(deadline_ms)
         elif conv is not None:
@@ -523,7 +555,7 @@ def dispatch_turn(
             text=clean_text,
             session_id=sid,
             device_id=eff_device_id,
-            locale=DEVICE_LOCALE,
+            locale=eff_locale,
             stt_provider=stt_provider,
             audio_ms=audio_ms,
             deadline_ms=eff_deadline_ms,
@@ -706,6 +738,8 @@ def intent_invoke(req):
     sid, text, intent_raw = f.get("sid", ""), f.get("text", ""), f.get("intent", "")
     devid = extract_device_id(form=f, default_id=DEVICE_ID)
     bi = business_label(text, intent_raw)
+    if bi == "BizSpeaker.pushServiceRegister" or (text or "").strip() == "pushServiceRegister":
+        return stubs.handle_push_service_register(req)
     req.note.update(
         sign_present=bool(f.get("sign")),
         business_intent=bi,

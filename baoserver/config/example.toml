@@ -29,38 +29,18 @@ late_ttl_s = 600.0
 late_capture_timeout_s = 30.0
 max_history_turns = 6
 
-[cmsgw]
-base_url = ""
-client_id = "baoserver"
-auth_mode = "ed25519"
-ed25519_key_file = "/etc/baoserver/cmsgw-ed25519.key"
-# token_file = "/etc/baoserver/cmsgw.token"  # optional, used only when auth_mode = "bearer"
-endpoint_template = "{base_url}/api/v2/ext/{client_id}/model/generateContent"
-pinned_account_id = "gemini-cli-subscription-raw-sob-com-tw--b0b"
-timeout_s = 60.0
-max_response_bytes = 16777216
-
 [weather]
 api_key_file = "/etc/baoserver/weather.key"
 cache_ttl_s = 900.0
-
-[gcp]
-sa_file = "/etc/baoserver/gcp-sa.json"
-project = "project-79748e66-c07c-48d1-b0b"
-location = "us-central1"
 
 [stt]
 provider = "sensevoice_local"
 canned_fallback = false
 
 [tts]
+# Host only configures local sherpa_vits runtime & chunking; cloud TTS slots live per-user in /portal/.
 provider = "sherpa_vits"
-transport = "cmsgw_relay" # "cmsgw_relay" | "vertex_sa"
 speed = 1.25
-project = "project-79748e66-c07c-48d1-b0b"
-location = "us-central1"
-model = "gemini-2.5-flash-preview-tts"
-voice = "Kore"
 timeout_s = 8.0
 cache_enabled = true
 cache_max_entries = 128
@@ -114,9 +94,18 @@ session_idle_s = 86400
 allow_insecure_http_dev = false
 legacy_single_device = true
 public_base_url = ""
+strict_multi_tenant = true
 # tls_cert_file = ""
 # tls_key_file = ""
 # master_key_file = "/etc/baoserver/portal-master.key"
+
+[mqtt_broker]
+enabled = false
+bind = "0.0.0.0"
+port = 1883
+product_key = "a1baoserver"
+endpoint_host = ""
+keepalive_s = 60
 
 [ytlite]
 enabled = false

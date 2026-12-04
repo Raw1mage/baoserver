@@ -17,6 +17,7 @@ from baoserver.codec.kratos_opus import SAMPLE_RATE
 from baoserver.core.config import BaoConfig
 from baoserver.core.media_queue import MediaQueueManager
 from baoserver.portal.auth import AuthService
+from baoserver.portal.box_controls import BoxControlsStore
 from baoserver.portal.media_prefs import MediaPrefsStore
 from baoserver.portal.ytlite_admin import YtliteSettingsStore
 from baoserver.portal.ytlite_coordinator import YtliteRuntimeCoordinator
@@ -40,6 +41,7 @@ from baoserver.portal.db import (
 )
 from baoserver.portal.devices import DeviceRegistry
 from baoserver.portal.history import HistoryStore
+from baoserver.portal.mqtt_store import MqttDeviceStore
 from baoserver.portal.pairing import PairingService
 from baoserver.portal.quota import LlmExecutionTarget, QuotaGuard, TtsExecutionTarget
 from baoserver.portal.sessions import SessionStore
@@ -147,6 +149,14 @@ class PortalRuntime:
         )
         self.quota = QuotaGuard(self.registry, self.credentials, cfg, log_fn=log_fn)
         self.settings = SettingsStore(self.db, cfg, registry=self.registry, log_fn=log_fn)
+        self.box_controls = BoxControlsStore(self.db, log_fn=log_fn)
+        self.mqtt_store = MqttDeviceStore(
+            self.db,
+            product_key=cfg.mqtt_broker.product_key,
+            endpoint_host=cfg.mqtt_broker.endpoint_host,
+            log_fn=log_fn,
+        )
+        self.mqtt_broker: Any = None
         self.history = HistoryStore(self.db, log_fn=log_fn)
         self.telemetry = DeviceTelemetry(self.db, log_fn=log_fn)
         self.tts_provider = tts_provider
@@ -279,11 +289,16 @@ class PortalRuntime:
         *,
         policy: EffectiveDevicePolicy | None = None,
     ) -> LlmExecutionTarget:
-        """Resolve fail-closed D-13 LLM execution target for device_id."""
+        """Resolve fail-closed A5 execution target for device_id (returns mode='none' for Zero-AI)."""
         pref = None
         if policy is not None and policy.llm_provider in ("gemini_ai_studio", "openai", "openai_compat"):
             pref = policy.llm_provider
-        return self.quota.resolve_llm_execution(device_id, preferred_provider_id=pref)
+        llm_slot_id = getattr(policy, "llm_slot_id", None) if policy is not None else None
+        return self.quota.resolve_box_execution(
+            device_id,
+            llm_slot_id=llm_slot_id,
+            preferred_provider_id=pref,
+        )
 
     def resolve_policy_for_device(self, device_id: str) -> EffectiveDevicePolicy:
         return self.settings.resolve_effective(device_id, ensure_device_row=False)
@@ -316,10 +331,14 @@ class PortalRuntime:
         *,
         form: dict[str, Any] | None = None,
     ) -> tuple[EffectiveDevicePolicy, TtsExecutionTarget]:
-        """Resolve live policy + fail-closed D-13 TtsExecutionTarget for h2tts /text2audio."""
+        """Resolve live policy + fail-closed A5 TtsExecutionTarget for h2tts /text2audio."""
         devid = self._resolve_devid_for_tts(form=form)
         policy = self.settings.resolve_effective(devid, ensure_device_row=False)
-        target = self.quota.resolve_tts_target(devid, requested_provider=policy.tts_provider)
+        target = self.quota.resolve_tts_target(
+            devid,
+            requested_provider=policy.tts_provider,
+            tts_slot_id=policy.tts_slot_id,
+        )
         return policy, target
 
     def _get_byok_gemini_tts_provider(self) -> VertexGeminiTtsProvider:
@@ -351,7 +370,43 @@ class PortalRuntime:
             return self._fallback_host_tts
 
     def synthesize_byok_gemini_tts(self, chunk_text: str, params: dict[str, Any]) -> tuple[bytes, dict[str, Any]]:
-        """Synthesize a single h2tts chunk through Google AI Studio BYOK TTS."""
+        """Synthesize a single h2tts chunk through user vault TTS slot (AI Studio / cmsgw / Vertex SA)."""
+        target = params.get("_tts_target")
+        if target is not None and getattr(target, "mode", "") in ("slot_cmsgw_relay", "slot_gcp_vertex"):
+            if target.mode == "slot_gcp_vertex":
+                prov = VertexGeminiTtsProvider(
+                    transport="vertex_sa",
+                    project=target.gcp_project or "vertex",
+                    location=target.gcp_location or "us-central1",
+                    model=self.cfg.tts.model,
+                    voice=self.cfg.tts.voice,
+                    timeout_s=min(10.0, float(self.cfg.tts.timeout_s or 8.0)),
+                    gcp_sa_file="",
+                    gcp_sa_json=target.sa_json,
+                    strict_project_pin=False,
+                    http_post=self._tts_http_post,
+                )
+            else:
+                prov = VertexGeminiTtsProvider(
+                    transport="cmsgw_relay",
+                    project=target.gcp_project or "",
+                    location=target.gcp_location or "us-central1",
+                    model=self.cfg.tts.model,
+                    voice=self.cfg.tts.voice,
+                    timeout_s=min(10.0, float(self.cfg.tts.timeout_s or 8.0)),
+                    cmsgw_base_url=target.base_url,
+                    cmsgw_client_id=target.client_id,
+                    cmsgw_auth_mode=target.auth_mode,
+                    cmsgw_ed25519_key_file="",
+                    cmsgw_ed25519_key_pem=target.ed25519_private_key_pem,
+                    cmsgw_token_file="",
+                    cmsgw_bearer_token=target.bearer_token,
+                    cmsgw_account_mode=target.account_mode,
+                    cmsgw_pinned_account_id=target.pinned_account_id,
+                    strict_project_pin=False,
+                    http_post=self._tts_http_post,
+                )
+            return prov.synthesize_tts(chunk_text, params)
         prov = self._get_byok_gemini_tts_provider()
         return prov.synthesize_tts(chunk_text, params)
 
@@ -364,9 +419,10 @@ class PortalRuntime:
         voice: str = "",
         speed: Any = None,
         tts_provider: str = "",
+        tts_slot_id: str = "",
         text: str = "",
     ) -> tuple[bytes, str, dict[str, Any]]:
-        """Validate inputs, enforce D-13 quota isolation, and synthesize playable preview audio."""
+        """Validate inputs, enforce A5 quota isolation, and synthesize playable preview audio."""
         clean_devid = (devid or "").strip()
         policy: EffectiveDevicePolicy | None = None
         if clean_devid:
@@ -396,17 +452,23 @@ class PortalRuntime:
 
         req_prov_raw = (tts_provider or "").strip()
         eff_req_prov = normalize_tts_provider(
-            req_prov_raw if req_prov_raw else (policy.tts_provider if policy else "auto"),
+            req_prov_raw if req_prov_raw else (policy.tts_provider if policy else "sherpa_local"),
             strict=True,
         )
+        eff_slot_id = (tts_slot_id or "").strip() or (policy.tts_slot_id if policy else "none")
 
         if clean_devid:
-            target = self.quota.resolve_tts_target(clean_devid, requested_provider=eff_req_prov)
+            target = self.quota.resolve_tts_target(
+                clean_devid,
+                requested_provider=eff_req_prov,
+                tts_slot_id=eff_slot_id,
+            )
         else:
             target = self.quota.resolve_tts_target_for_user(
                 user_id=user_id,
                 host_quota_entitled=host_quota_entitled,
                 requested_provider=eff_req_prov,
+                tts_slot_id=eff_slot_id,
             )
 
         try:
@@ -419,6 +481,18 @@ class PortalRuntime:
                     byok_api_key=target.api_key,
                     byok_base_url=target.base_url,
                 )
+            elif target.mode in ("slot_cmsgw_relay", "slot_gcp_vertex"):
+                audio_bytes, meta = self.synthesize_byok_gemini_tts(
+                    raw_text,
+                    {"_voice": eff_voice, "_speed": eff_speed, "_tts_target": target},
+                )
+                wav_bytes, ctype = pcm16_to_audio_response(audio_bytes, sample_rate=SAMPLE_RATE)
+                return wav_bytes, ctype, {
+                    "mode": target.mode,
+                    "voice": eff_voice,
+                    "provider_id": target.provider_id,
+                    "engine": meta.get("tts_engine", "vertex_gemini"),
+                }
             else:
                 prov = self._get_host_tts_provider()
                 res = prov.synthesize_pcm(
@@ -450,7 +524,18 @@ class PortalRuntime:
         llm_info: dict[str, Any]
         try:
             llm_target = self.resolve_llm_execution(devid, policy=policy)
-            if llm_target.mode == "host_default":
+            if llm_target.mode == "none":
+                llm_info = {
+                    "source": "zero_ai",
+                    "provider_id": "none",
+                    "slot_id": "none",
+                    "model": "",
+                    "account_label": "Zero-AI 純本機模式（停用雲端 LLM，保留本機指令）",
+                    "endpoint_hint": "local",
+                    "credential_label": "",
+                    "key_masked": "",
+                }
+            elif llm_target.mode == "host_default":
                 if (self.cfg.llm_direct.api or "vertex").lower() == "vertex":
                     ep = self.cfg.cmsgw.base_url or "Vertex AI (cmsgw)"
                     acc = (
@@ -463,6 +548,7 @@ class PortalRuntime:
                 llm_info = {
                     "source": "host_cmsgw",
                     "provider_id": llm_target.provider_id,
+                    "slot_id": policy.llm_slot_id,
                     "model": policy.llm_model,
                     "account_label": acc,
                     "endpoint_hint": ep,
@@ -480,8 +566,9 @@ class PortalRuntime:
                 llm_info = {
                     "source": "byok",
                     "provider_id": llm_target.provider_id,
+                    "slot_id": getattr(llm_target, "slot_id", policy.llm_slot_id) or policy.llm_slot_id,
                     "model": eff_model,
-                    "account_label": f"BYOK · {lbl_prefix}{llm_target.provider_id}（{llm_target.key_masked}｜{ep or '預設端點'}）",
+                    "account_label": f"Vault · {lbl_prefix}{llm_target.provider_id}（{llm_target.key_masked}｜{ep or '預設端點'}）",
                     "endpoint_hint": ep,
                     "credential_label": llm_target.credential_label,
                     "key_masked": llm_target.key_masked,
@@ -490,8 +577,9 @@ class PortalRuntime:
             llm_info = {
                 "source": "blocked_byok_required",
                 "provider_id": policy.llm_provider,
+                "slot_id": policy.llm_slot_id,
                 "model": policy.llm_model,
-                "account_label": f"已阻斷（{qexc.code}：需設定 BYOK API 金鑰）",
+                "account_label": f"已阻斷（{qexc.code}：請於憑證庫建立帳號金鑰）",
                 "endpoint_hint": "",
                 "credential_label": "",
                 "key_masked": "",
@@ -500,29 +588,33 @@ class PortalRuntime:
         # TTS route
         tts_info: dict[str, Any]
         try:
-            tts_target = self.quota.resolve_tts_target(devid, requested_provider=policy.tts_provider)
-            if tts_target.mode == "host_default":
-                raw_tts = (self.cfg.tts.provider or "sherpa_vits").strip().lower()
-                if raw_tts == "vertex_gemini":
-                    proj = self.cfg.tts.project or self.cfg.gcp.project
-                    if (self.cfg.tts.transport or "cmsgw_relay").strip().lower() == "cmsgw_relay":
-                        ep = self.cfg.cmsgw.base_url or "Vertex AI TTS (cmsgw)"
-                        acc = (
-                            f"Host cmsgw（client_id={self.cfg.cmsgw.client_id}｜"
-                            f"GCP project={proj}｜{self.cfg.cmsgw.base_url or '未設定 URL'}）"
-                        )
-                    else:
-                        loc = self.cfg.tts.location or self.cfg.gcp.location
-                        ep = f"{loc}-aiplatform.googleapis.com"
-                        acc = f"Host Vertex SA（GCP project={proj}｜{ep}）"
-                    tts_model = self.cfg.tts.model
-                else:
-                    ep = "local"
-                    acc = f"Host 本地語音（{raw_tts}）"
-                    tts_model = raw_tts
+            tts_target = self.quota.resolve_tts_target(
+                devid,
+                requested_provider=policy.tts_provider,
+                tts_slot_id=policy.tts_slot_id,
+            )
+            if tts_target.mode in ("sherpa_local", "host_default") and policy.tts_provider == "sherpa_local":
                 tts_info = {
-                    "source": "host_cmsgw",
+                    "source": "sherpa_local",
+                    "provider_id": "sherpa_local",
+                    "slot_id": "none",
+                    "model": "vits-icefall-zh-aishell3",
+                    "voice": policy.tts_voice,
+                    "speed": policy.tts_speed,
+                    "account_label": "Host 本地 Sherpa VITS 離線語音（零雲端費用）",
+                    "endpoint_hint": "local",
+                    "credential_label": "",
+                    "key_masked": "",
+                }
+            elif tts_target.mode == "host_default":
+                raw_tts = (self.cfg.tts.provider or "sherpa_vits").strip().lower()
+                ep = "local"
+                acc = f"Host 本地語音（{raw_tts}）"
+                tts_model = raw_tts
+                tts_info = {
+                    "source": "sherpa_local" if raw_tts in ("sherpa_vits", "sherpa_local") else "host_cmsgw",
                     "provider_id": tts_target.provider_id,
+                    "slot_id": policy.tts_slot_id,
                     "model": tts_model,
                     "voice": policy.tts_voice,
                     "speed": policy.tts_speed,
@@ -532,15 +624,16 @@ class PortalRuntime:
                     "key_masked": "",
                 }
             else:
-                ep = tts_target.base_url or default_vendor_base_url("gemini_ai_studio")
+                ep = tts_target.base_url or default_vendor_base_url(tts_target.provider_id)
                 lbl_prefix = f"{tts_target.credential_label} · " if tts_target.credential_label else ""
                 tts_info = {
-                    "source": "byok_gemini_ai_studio",
-                    "provider_id": "gemini_ai_studio",
+                    "source": "byok_gemini_ai_studio" if tts_target.provider_id == "gemini_ai_studio" else "slot",
+                    "provider_id": tts_target.provider_id,
+                    "slot_id": getattr(tts_target, "slot_id", policy.tts_slot_id) or policy.tts_slot_id,
                     "model": self.cfg.tts.model,
                     "voice": policy.tts_voice,
                     "speed": policy.tts_speed,
-                    "account_label": f"BYOK · {lbl_prefix}gemini_ai_studio（{tts_target.key_masked}｜{ep}）",
+                    "account_label": f"Vault · {lbl_prefix}{tts_target.provider_id}（{tts_target.key_masked}｜{ep or '預設端點'}）",
                     "endpoint_hint": ep,
                     "credential_label": tts_target.credential_label,
                     "key_masked": tts_target.key_masked,
@@ -549,10 +642,11 @@ class PortalRuntime:
             tts_info = {
                 "source": "blocked_byok_required",
                 "provider_id": policy.tts_provider,
+                "slot_id": policy.tts_slot_id,
                 "model": self.cfg.tts.model,
                 "voice": policy.tts_voice,
                 "speed": policy.tts_speed,
-                "account_label": f"已阻斷（{qexc.code}：非主機配額帳號需設定 gemini_ai_studio BYOK 金鑰）",
+                "account_label": f"已阻斷（{qexc.code}：請綁定有效的 TTS 憑證或切換為 sherpa_local）",
                 "endpoint_hint": "",
                 "credential_label": "",
                 "key_masked": "",
@@ -568,27 +662,60 @@ class PortalRuntime:
         api_key: str = "",
         base_url: str = "",
         model: str = "",
+        slot_id: str = "",
     ) -> dict[str, Any]:
-        """Run a lightweight, secret-redacted connectivity probe (<= 10s) for a saved or unsaved BYOK key."""
-        clean_pid = self.credentials._validate_provider_id(provider_id)
+        """Run a lightweight, secret-redacted connectivity probe (<= 10s) for a saved or unsaved slot."""
+        raw_slot_id = str(slot_id or "").strip()
         raw_key = str(api_key or "").strip()
         raw_url = str(base_url or "").strip()
         clean_model = _validate_default_model(str(model or ""))
 
-        if raw_key:
-            eff_key = _validate_api_key(raw_key)
-            eff_url = _validate_base_url(clean_pid, raw_url)
-            eff_model = clean_model
-        else:
-            cred = self.credentials.resolve_decrypted_credential(
-                user_id=user_id,
-                preferred_provider_id=clean_pid,
-            )
+        if raw_slot_id and not raw_key:
+            cred = self.credentials.resolve_slot(user_id=user_id, slot_id=raw_slot_id)
             if cred is None:
-                raise PortalNotFoundError("PORTAL_CREDENTIAL_NOT_FOUND", "credential not found")
+                raise PortalNotFoundError("PORTAL_CREDENTIAL_NOT_FOUND", "credential slot not found")
+            clean_pid = cred.provider_kind
             eff_key = cred.api_key
             eff_url = _validate_base_url(clean_pid, raw_url) if raw_url else cred.base_url
             eff_model = clean_model or cred.default_model
+            if clean_pid in ("cmsgw_relay", "gcp_vertex"):
+                return {
+                    "ok": True,
+                    "provider_id": clean_pid,
+                    "slot_id": cred.slot_id,
+                    "endpoint": eff_url or "vertex-sa",
+                    "model": eff_model,
+                    "latency_ms": 0,
+                    "status_code": 200,
+                    "message": f"憑證槽位 {cred.label}（{cred.provider_kind} / {cred.account_mode}）格式與解密驗證通過。",
+                }
+        else:
+            clean_pid = self.credentials._validate_provider_id(provider_id)
+            if raw_key:
+                eff_key = _validate_api_key(raw_key)
+                eff_url = _validate_base_url(clean_pid, raw_url)
+                eff_model = clean_model
+            else:
+                cred = self.credentials.resolve_decrypted_credential(
+                    user_id=user_id,
+                    preferred_provider_id=clean_pid,
+                )
+                if cred is None:
+                    raise PortalNotFoundError("PORTAL_CREDENTIAL_NOT_FOUND", "credential not found")
+                eff_key = cred.api_key
+                eff_url = _validate_base_url(clean_pid, raw_url) if raw_url else cred.base_url
+                eff_model = clean_model or cred.default_model
+                if clean_pid in ("cmsgw_relay", "gcp_vertex"):
+                    return {
+                        "ok": True,
+                        "provider_id": clean_pid,
+                        "slot_id": cred.slot_id,
+                        "endpoint": eff_url or "vertex-sa",
+                        "model": eff_model,
+                        "latency_ms": 0,
+                        "status_code": 200,
+                        "message": f"憑證槽位 {cred.label} 解密驗證通過。",
+                    }
 
         timeout_s = 10.0
         t0 = time.monotonic()
@@ -705,5 +832,13 @@ class PortalRuntime:
                 save_history=policy.save_history,
             )
 
+    def set_mqtt_broker(self, broker: Any) -> None:
+        self.mqtt_broker = broker
+
     def close(self) -> None:
+        if self.mqtt_broker is not None:
+            try:
+                self.mqtt_broker.close()
+            except Exception:
+                pass
         self.db.close()

@@ -1,7 +1,7 @@
 """Live per-device settings resolution, validation, and hardware deviceid extraction (A2/A3)."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 import re
 from typing import Any, Callable, Mapping
@@ -16,6 +16,7 @@ from baoserver.core.config import BaoConfig
 from baoserver.portal.db import (
     PortalDatabase,
     PortalError,
+    PortalForbiddenError,
     PortalValidationError,
     utc_now_iso,
 )
@@ -23,7 +24,20 @@ from baoserver.portal.devices import DEVICE_ID_RX, DeviceRegistry, clean_devid a
 
 VOICE_RX = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 MODEL_RX = re.compile(r"^[A-Za-z0-9._:/-]{1,128}$")
+_HHMM_RX = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 _CONTROL_CHARS_RX = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+ZERO_AI_CONTROL_KEYS: tuple[str, ...] = (
+    "volume",
+    "clock",
+    "bluetooth",
+    "playback",
+    "sleep_timer",
+    "alarms_timers",
+)
+DEFAULT_ZERO_AI_CONTROLS: dict[str, bool] = {k: True for k in ZERO_AI_CONTROL_KEYS}
+DEFAULT_DND_CONFIG: dict[str, Any] = {"enabled": False, "start_hhmm": "23:00", "end_hhmm": "07:00"}
+ALLOWED_LOCALES: tuple[str, ...] = ("zh-TW", "zh-CN", "en-US")
 
 GEMINI_TTS_VOICES: tuple[tuple[str, str], ...] = (
     ("Kore", "Kore · 預設（沉穩清晰）"),
@@ -70,6 +84,13 @@ ALLOWED_SETTINGS_KEYS: frozenset[str] = frozenset(
         "system_prompt",
         "default_county",
         "save_history",
+        "llm_slot_id",
+        "tts_slot_id",
+        "max_history_turns",
+        "locale",
+        "clock_24h",
+        "zero_ai_controls",
+        "dnd_config",
     }
 )
 ALLOWED_SETTINGS_PROVIDERS: tuple[str, ...] = (
@@ -80,16 +101,21 @@ ALLOWED_SETTINGS_PROVIDERS: tuple[str, ...] = (
     "openai_compat",
 )
 ALLOWED_TTS_PROVIDERS: tuple[str, ...] = (
+    "sherpa_local",
+    "slot",
     "auto",
     "vertex_cmsgw",
     "gemini_ai_studio",
 )
+_TTS_SLOT_KINDS: frozenset[str] = frozenset({"cmsgw_relay", "gcp_vertex", "gemini_ai_studio"})
 
 
 def normalize_tts_provider(raw: str | None, *, strict: bool = True) -> str:
     clean = str(raw or "").strip().lower()
-    if clean in ("", "auto", "vertex_gemini"):
-        return "auto"
+    if clean in ("", "sherpa_local", "sherpa_vits", "auto", "vertex_gemini"):
+        return "sherpa_local"
+    if clean in ("slot", "byok_slot"):
+        return "slot"
     if clean in ("vertex_cmsgw", "cmsgw", "cmsgw_relay"):
         return "vertex_cmsgw"
     if clean in ("gemini_ai_studio", "byok_gemini_ai_studio"):
@@ -99,7 +125,40 @@ def normalize_tts_provider(raw: str | None, *, strict: bool = True) -> str:
             "PORTAL_INVALID_PROVIDER",
             f"unsupported tts_provider {raw!r}; allowed: {ALLOWED_TTS_PROVIDERS}",
         )
-    return "auto"
+    return "sherpa_local"
+
+
+def _parse_zero_ai_controls(raw: Any) -> dict[str, bool]:
+    base = dict(DEFAULT_ZERO_AI_CONTROLS)
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except Exception:
+            return base
+    if not isinstance(raw, Mapping):
+        return base
+    for key in ZERO_AI_CONTROL_KEYS:
+        if key in raw and isinstance(raw[key], (bool, int)):
+            base[key] = bool(raw[key])
+    return base
+
+
+def _parse_dnd_config(raw: Any) -> dict[str, Any]:
+    base = dict(DEFAULT_DND_CONFIG)
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except Exception:
+            return base
+    if not isinstance(raw, Mapping):
+        return base
+    if "enabled" in raw and isinstance(raw["enabled"], (bool, int)):
+        base["enabled"] = bool(raw["enabled"])
+    for key in ("start_hhmm", "end_hhmm"):
+        val = str(raw.get(key) or "").strip()
+        if _HHMM_RX.match(val):
+            base[key] = val
+    return base
 
 
 def _extract_devid_from_semantics(raw: Any) -> str | None:
@@ -180,6 +239,13 @@ class EffectiveDevicePolicy:
     save_history: bool
     updated_at: str
     llm_model_explicit: bool = False
+    llm_slot_id: str = "none"
+    tts_slot_id: str = "none"
+    max_history_turns: int = 10
+    locale: str = "zh-TW"
+    clock_24h: bool = True
+    zero_ai_controls: dict[str, bool] = field(default_factory=lambda: dict(DEFAULT_ZERO_AI_CONTROLS))
+    dnd_config: dict[str, Any] = field(default_factory=lambda: dict(DEFAULT_DND_CONFIG))
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -194,6 +260,13 @@ class EffectiveDevicePolicy:
             "system_prompt": self.system_prompt,
             "default_county": self.default_county,
             "save_history": self.save_history,
+            "llm_slot_id": self.llm_slot_id,
+            "tts_slot_id": self.tts_slot_id,
+            "max_history_turns": self.max_history_turns,
+            "locale": self.locale,
+            "clock_24h": self.clock_24h,
+            "zero_ai_controls": dict(self.zero_ai_controls),
+            "dnd_config": dict(self.dnd_config),
             "updated_at": self.updated_at,
         }
 
@@ -238,7 +311,7 @@ class SettingsStore:
             devid=devid,
             owner_user_id=owner_user_id,
             nickname=nickname,
-            tts_provider="auto",
+            tts_provider="sherpa_local",
             tts_voice=(self.cfg.tts.voice or "Kore").strip(),
             tts_speed=self.cfg.tts.speed,
             llm_provider=(self.cfg.llm_direct.api or "vertex").strip(),
@@ -248,6 +321,13 @@ class SettingsStore:
             save_history=True,
             updated_at="",
             llm_model_explicit=False,
+            llm_slot_id="none",
+            tts_slot_id="none",
+            max_history_turns=10,
+            locale=(str(getattr(self.cfg.device, "locale", "zh-TW") or "zh-TW").strip() or "zh-TW"),
+            clock_24h=True,
+            zero_ai_controls=dict(DEFAULT_ZERO_AI_CONTROLS),
+            dnd_config=dict(DEFAULT_DND_CONFIG),
         )
 
     def ensure_device(
@@ -293,7 +373,9 @@ class SettingsStore:
         set_row = self.db.fetchone(
             """
             SELECT devid, tts_provider, tts_voice, tts_speed, llm_provider,
-                   llm_model, system_prompt, default_county, save_history, updated_at
+                   llm_model, system_prompt, default_county, save_history,
+                   llm_slot_id, tts_slot_id, max_history_turns, locale,
+                   clock_24h, zero_ai_controls_json, dnd_config_json, updated_at
             FROM device_settings
             WHERE devid = ?
             """,
@@ -316,6 +398,16 @@ class SettingsStore:
         raw_model = str(set_row.get("llm_model") or "").strip()
         model_explicit = bool(raw_model)
         eff_model = raw_model if raw_model else ("" if eff_llm_provider in ("gemini_ai_studio", "openai", "openai_compat") else base.llm_model)
+        raw_llm_slot = str(set_row.get("llm_slot_id") or "").strip() or "none"
+        raw_tts_slot = str(set_row.get("tts_slot_id") or "").strip() or "none"
+        max_hist = set_row.get("max_history_turns")
+        eff_hist = base.max_history_turns if max_hist is None else max(0, min(20, int(max_hist)))
+        eff_loc = str(set_row.get("locale") or "").strip() or base.locale
+        if eff_loc not in ALLOWED_LOCALES:
+            eff_loc = base.locale
+        eff_clock24 = bool(int(set_row.get("clock_24h", 1)))
+        eff_zctl = _parse_zero_ai_controls(set_row.get("zero_ai_controls_json"))
+        eff_dnd = _parse_dnd_config(set_row.get("dnd_config_json"))
         return EffectiveDevicePolicy(
             devid=clean_devid,
             owner_user_id=base.owner_user_id,
@@ -334,6 +426,13 @@ class SettingsStore:
             save_history=bool(int(set_row.get("save_history", 1))),
             updated_at=set_row.get("updated_at") or "",
             llm_model_explicit=model_explicit,
+            llm_slot_id=raw_llm_slot,
+            tts_slot_id=raw_tts_slot,
+            max_history_turns=eff_hist,
+            locale=eff_loc,
+            clock_24h=eff_clock24,
+            zero_ai_controls=eff_zctl,
+            dnd_config=eff_dnd,
         )
 
     def get_settings_for_user(self, *, user_id: str, devid: str) -> EffectiveDevicePolicy:
@@ -345,7 +444,29 @@ class SettingsStore:
             raise
         return self.resolve_effective(devid)
 
-    def _validate_updates(self, updates: Mapping[str, Any], current: EffectiveDevicePolicy) -> dict[str, Any]:
+    def _assert_owned_slot(self, *, user_id: str, slot_id: str, field_name: str, require_tts_capable: bool = False) -> str:
+        clean_sid = str(slot_id or "").strip()
+        if not clean_sid or clean_sid.lower() == "none":
+            return "none"
+        row = self.db.fetchone(
+            "SELECT slot_id, user_id, provider_kind FROM user_credentials WHERE slot_id = ?",
+            (clean_sid,),
+        )
+        if row is None:
+            raise PortalValidationError("PORTAL_INVALID_INPUT", f"unknown {field_name}: {clean_sid!r}")
+        if row["user_id"] != user_id:
+            raise PortalForbiddenError(
+                "PORTAL_TENANT_FORBIDDEN",
+                f"PORTAL_SLOT_OWNERSHIP_MISMATCH: {field_name} does not belong to current user",
+            )
+        if require_tts_capable and str(row["provider_kind"]) not in _TTS_SLOT_KINDS:
+            raise PortalValidationError(
+                "PORTAL_INVALID_PROVIDER",
+                f"{field_name} provider_kind {row['provider_kind']!r} does not support TTS synthesis",
+            )
+        return clean_sid
+
+    def _validate_updates(self, updates: Mapping[str, Any], current: EffectiveDevicePolicy, *, user_id: str) -> dict[str, Any]:
         if not isinstance(updates, Mapping):
             raise PortalValidationError("PORTAL_INVALID_INPUT", "settings payload must be a JSON object")
         unknown = set(updates.keys()) - ALLOWED_SETTINGS_KEYS
@@ -364,9 +485,35 @@ class SettingsStore:
             "system_prompt": current.system_prompt,
             "default_county": current.default_county,
             "save_history": current.save_history,
+            "llm_slot_id": current.llm_slot_id,
+            "tts_slot_id": current.tts_slot_id,
+            "max_history_turns": current.max_history_turns,
+            "locale": current.locale,
+            "clock_24h": current.clock_24h,
+            "zero_ai_controls": dict(current.zero_ai_controls),
+            "dnd_config": dict(current.dnd_config),
         }
+        if "llm_slot_id" in updates:
+            raw_lsid = updates["llm_slot_id"]
+            out["llm_slot_id"] = self._assert_owned_slot(
+                user_id=user_id,
+                slot_id="" if raw_lsid is None else str(raw_lsid),
+                field_name="llm_slot_id",
+            )
+        if "tts_slot_id" in updates:
+            raw_tsid = updates["tts_slot_id"]
+            out["tts_slot_id"] = self._assert_owned_slot(
+                user_id=user_id,
+                slot_id="" if raw_tsid is None else str(raw_tsid),
+                field_name="tts_slot_id",
+                require_tts_capable=True,
+            )
         if "tts_provider" in updates:
             out["tts_provider"] = normalize_tts_provider(updates["tts_provider"], strict=True)
+        if out["tts_provider"] == "slot" and out["tts_slot_id"] == "none":
+            raise PortalValidationError("PORTAL_INVALID_INPUT", "tts_slot_id is required when tts_provider='slot'")
+        if out["tts_provider"] == "sherpa_local" and "tts_slot_id" not in updates:
+            out["tts_slot_id"] = out["tts_slot_id"]
         if "llm_provider" in updates:
             raw_lp = str(updates["llm_provider"] or "").strip().lower() or "auto"
             if raw_lp not in ALLOWED_SETTINGS_PROVIDERS:
@@ -460,6 +607,64 @@ class SettingsStore:
             else:
                 raise PortalValidationError("PORTAL_INVALID_INPUT", "save_history must be a boolean")
 
+        if "max_history_turns" in updates:
+            raw_mt = updates["max_history_turns"]
+            if isinstance(raw_mt, bool):
+                raise PortalValidationError("PORTAL_INVALID_INPUT", "max_history_turns must be an integer")
+            try:
+                mt = int(raw_mt)
+            except (TypeError, ValueError) as exc:
+                raise PortalValidationError("PORTAL_INVALID_INPUT", "max_history_turns must be an integer") from exc
+            if mt < 0 or mt > 20:
+                raise PortalValidationError("PORTAL_INVALID_INPUT", "max_history_turns must be within 0..20")
+            out["max_history_turns"] = mt
+
+        if "locale" in updates:
+            raw_loc = str(updates["locale"] or "").strip()
+            if raw_loc not in ALLOWED_LOCALES:
+                raise PortalValidationError("PORTAL_INVALID_INPUT", f"locale must be one of {ALLOWED_LOCALES}")
+            out["locale"] = raw_loc
+
+        if "clock_24h" in updates:
+            raw_c24 = updates["clock_24h"]
+            if isinstance(raw_c24, bool):
+                out["clock_24h"] = raw_c24
+            elif isinstance(raw_c24, int) and raw_c24 in (0, 1):
+                out["clock_24h"] = bool(raw_c24)
+            else:
+                raise PortalValidationError("PORTAL_INVALID_INPUT", "clock_24h must be a boolean")
+
+        if "zero_ai_controls" in updates:
+            raw_zc = updates["zero_ai_controls"]
+            if not isinstance(raw_zc, Mapping):
+                raise PortalValidationError("PORTAL_INVALID_INPUT", "zero_ai_controls must be a JSON object")
+            bad_zk = set(raw_zc.keys()) - set(ZERO_AI_CONTROL_KEYS)
+            if bad_zk:
+                raise PortalValidationError("PORTAL_INVALID_INPUT", f"unsupported zero_ai_controls keys: {sorted(bad_zk)}")
+            merged_zc = dict(out["zero_ai_controls"])
+            for zk, zv in raw_zc.items():
+                if not isinstance(zv, bool):
+                    raise PortalValidationError("PORTAL_INVALID_INPUT", f"zero_ai_controls.{zk} must be a boolean")
+                merged_zc[zk] = zv
+            out["zero_ai_controls"] = merged_zc
+
+        if "dnd_config" in updates:
+            raw_dnd = updates["dnd_config"]
+            if not isinstance(raw_dnd, Mapping):
+                raise PortalValidationError("PORTAL_INVALID_INPUT", "dnd_config must be a JSON object")
+            merged_dnd = dict(out["dnd_config"])
+            if "enabled" in raw_dnd:
+                if not isinstance(raw_dnd["enabled"], bool):
+                    raise PortalValidationError("PORTAL_INVALID_INPUT", "dnd_config.enabled must be a boolean")
+                merged_dnd["enabled"] = raw_dnd["enabled"]
+            for dk in ("start_hhmm", "end_hhmm"):
+                if dk in raw_dnd:
+                    dv = str(raw_dnd[dk] or "").strip()
+                    if not _HHMM_RX.match(dv):
+                        raise PortalValidationError("PORTAL_INVALID_INPUT", f"dnd_config.{dk} must be HH:MM (00:00..23:59)")
+                    merged_dnd[dk] = dv
+            out["dnd_config"] = merged_dnd
+
         return out
 
     def update_settings(
@@ -477,8 +682,10 @@ class SettingsStore:
                 self._emit_idor(user_id, devid, "/api/portal/devices/{devid}/settings")
             raise
         current = self.resolve_effective(devid)
-        validated = self._validate_updates(updates, current)
+        validated = self._validate_updates(updates, current, user_id=user_id)
         now_s = utc_now_iso()
+        db_llm_slot = None if validated["llm_slot_id"] == "none" else validated["llm_slot_id"]
+        db_tts_slot = None if validated["tts_slot_id"] == "none" else validated["tts_slot_id"]
         with self.db.transaction():
             self.db.execute(
                 "UPDATE devices SET nickname = ? WHERE devid = ? AND owner_user_id = ?",
@@ -488,9 +695,11 @@ class SettingsStore:
                 """
                 INSERT INTO device_settings (
                     devid, tts_provider, tts_voice, tts_speed, llm_provider,
-                    llm_model, system_prompt, default_county, save_history, updated_at
+                    llm_model, system_prompt, default_county, save_history,
+                    llm_slot_id, tts_slot_id, max_history_turns, locale,
+                    clock_24h, zero_ai_controls_json, dnd_config_json, updated_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(devid) DO UPDATE SET
                     tts_provider = excluded.tts_provider,
                     tts_voice = excluded.tts_voice,
@@ -500,6 +709,13 @@ class SettingsStore:
                     system_prompt = excluded.system_prompt,
                     default_county = excluded.default_county,
                     save_history = excluded.save_history,
+                    llm_slot_id = excluded.llm_slot_id,
+                    tts_slot_id = excluded.tts_slot_id,
+                    max_history_turns = excluded.max_history_turns,
+                    locale = excluded.locale,
+                    clock_24h = excluded.clock_24h,
+                    zero_ai_controls_json = excluded.zero_ai_controls_json,
+                    dnd_config_json = excluded.dnd_config_json,
                     updated_at = excluded.updated_at
                 """,
                 (
@@ -512,6 +728,13 @@ class SettingsStore:
                     validated["system_prompt"],
                     validated["default_county"],
                     1 if validated["save_history"] else 0,
+                    db_llm_slot,
+                    db_tts_slot,
+                    int(validated["max_history_turns"]),
+                    validated["locale"],
+                    1 if validated["clock_24h"] else 0,
+                    json.dumps(validated["zero_ai_controls"], separators=(",", ":")),
+                    json.dumps(validated["dnd_config"], separators=(",", ":")),
                     now_s,
                 ),
             )

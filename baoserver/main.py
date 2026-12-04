@@ -34,6 +34,7 @@ from baoserver.core.media_queue import MediaQueueManager
 from baoserver.core.turns import TurnStore
 from baoserver.edge import h2asr, h2tts, http1, mux, nlu, stubs  # noqa: F401 (registers routes)
 from baoserver.edge.http1 import JsonlLog, Response, json_resp, route
+from baoserver.edge.mqtt_broker import MqttDownlinkBroker
 from baoserver.ops.health import HealthTracker, serve_health
 from baoserver.portal.runtime import PortalRuntime
 from baoserver.portal.http_server import serve_portal
@@ -350,6 +351,36 @@ def start_server(cfg: BaoConfig):
             )
         h2tts.PORTAL = portal_runtime
         h2tts.POLICY_RESOLVER = portal_runtime.resolve_tts_overrides
+        stubs.configure_stubs(
+            alarms_provider=portal_runtime.box_controls.list_alarms_for_device,
+            mqtt_register_provider=portal_runtime.mqtt_store.provision_device,
+        )
+
+    mqtt_broker = None
+    if cfg.mqtt_broker.enabled and portal_runtime is not None:
+        m_cert = cfg.mqtt_broker.tls_cert_file or cfg.tls.cert_file
+        m_key = cfg.mqtt_broker.tls_key_file or cfg.tls.key_file
+        if m_key:
+            check_secret_file(m_key, required=True)
+        mqtt_broker = MqttDownlinkBroker(
+            bind=cfg.mqtt_broker.bind,
+            port=cfg.mqtt_broker.port,
+            cert_file=m_cert,
+            key_file=m_key,
+            auth_fn=lambda cid, user, pwd: portal_runtime.mqtt_store.verify_connect_auth(
+                client_id=cid, username=user, password=pwd
+            ),
+            session_state_fn=lambda devid, online, connected: portal_runtime.mqtt_store.mark_session_state(
+                devid, online=online, connected=connected
+            ),
+            product_key=cfg.mqtt_broker.product_key,
+            keepalive_s=cfg.mqtt_broker.keepalive_s,
+            allow_insecure_dev=cfg.portal.allow_insecure_http_dev,
+            log_fn=log.write,
+        )
+        mqtt_broker.start()
+        portal_runtime.set_mqtt_broker(mqtt_broker)
+        tracker.set_mqtt_broker(mqtt_broker)
 
     listeners = []
     raw_dir = cfg.log.raw_dir or os.environ.get("REPLICA_RAW_DIR")
@@ -443,6 +474,7 @@ def start_server(cfg: BaoConfig):
         "health_srv": health_srv,
         "portal_runtime": portal_runtime,
         "portal_srv": portal_srv,
+        "mqtt_broker": mqtt_broker,
     }
 
 
@@ -457,6 +489,8 @@ def main(argv=None):
         ev.wait()
     finally:
         runtime["tracker"].stop_prober()
+        if runtime.get("mqtt_broker"):
+            runtime["mqtt_broker"].close()
         if runtime["portal_srv"]:
             runtime["portal_srv"].shutdown()
             runtime["portal_srv"].server_close()

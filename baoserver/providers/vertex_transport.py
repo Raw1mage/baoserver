@@ -36,12 +36,20 @@ import urllib.parse
 import urllib.request
 
 from baoserver.core.config import ConfigError, SecretPermissionError, check_secret_file
+from baoserver.providers.vertex_auth import (
+    Ed25519KeySigner,
+    build_ed25519_signing_string,
+    sign_ext_ed25519_headers,
+)
+from baoserver.providers.vertex_errors import (
+    DEFAULT_AUTH_MODE,
+    DEFAULT_CLIENT_ID,
+    DEFAULT_ED25519_KEY_FILE,
+    PINNED_GCP_PROJECT,
+    VertexTransportError,
+)
 
-PINNED_GCP_PROJECT = "project-79748e66-c07c-48d1-b0b"
-DEFAULT_CLIENT_ID = "baoserver"
-DEFAULT_AUTH_MODE = "ed25519"
 ALLOWED_AUTH_MODES: tuple[str, ...] = ("ed25519", "bearer")
-DEFAULT_ED25519_KEY_FILE = "/etc/baoserver/cmsgw-ed25519.key"
 DEFAULT_CMSGW_TOKEN_FILE = "/etc/baoserver/cmsgw.token"
 DEFAULT_ENDPOINT_TEMPLATE = "{base_url}/api/v2/ext/{client_id}/model/generateContent"
 DEFAULT_TIMEOUT_S = 60.0
@@ -77,40 +85,6 @@ HttpPostFn = Callable[
     [str, bytes, dict[str, str], float, int],
     tuple[int, bytes] | tuple[int, bytes, dict[str, str]],
 ]
-
-
-class VertexTransportError(RuntimeError):
-    """Typed error raised on Vertex transport, config, auth, or API failures (D-7)."""
-
-    def __init__(
-        self,
-        code: str,
-        message: str,
-        *,
-        http_status: int | None = None,
-        retry_after: float | None = None,
-        mode: str = "",
-        project: str = PINNED_GCP_PROJECT,
-        location: str = "",
-        model: str = "",
-    ):
-        super().__init__(message)
-        self.code = code
-        self.message = message
-        self.http_status = http_status
-        self.retry_after = retry_after
-        self.mode = mode
-        self.project = project
-        self.location = location
-        self.model = model
-
-    def __str__(self) -> str:
-        parts = [self.code]
-        if self.http_status is not None:
-            parts.append(f"http={self.http_status}")
-        if self.retry_after is not None:
-            parts.append(f"retry_after={self.retry_after}")
-        return f"[vertex_transport:{':'.join(parts)}] {self.message}"
 
 
 def _read_bounded_stream(stream: Any, max_bytes: int) -> bytes:
@@ -286,284 +260,6 @@ def _b64url(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
 
 
-def build_ed25519_signing_string(
-    method: str,
-    url_path: str,
-    ts: str,
-    nonce: str,
-    raw_body: bytes,
-) -> bytes:
-    """Build exact Wave 1A/1B canonical UTF-8 payload: METHOD\\nPATH\\nTS\\nNONCE\\nSHA256_HEX."""
-    body_hash = hashlib.sha256(raw_body).hexdigest().lower()
-    return f"{method.upper()}\n{url_path}\n{ts}\n{nonce}\n{body_hash}".encode("utf-8")
-
-
-class Ed25519KeySigner:
-    """Stat-cached Assume-Breach Ed25519 request signer shared by Wave 1A and Wave 1B."""
-
-    def __init__(self, key_file: str, *, mode: str = "cmsgw_relay"):
-        self.key_file = (key_file or "").strip() or DEFAULT_ED25519_KEY_FILE
-        self.mode = mode
-        self._lock = threading.Lock()
-        self._cached_key: Any = None
-        self._cached_stat: tuple[int, int] | None = None
-        self._cached_openssl_stat: tuple[int, int] | None = None
-
-    def _validate_key_file_locked(self) -> tuple[int, int]:
-        try:
-            check_secret_file(self.key_file, required=True)
-        except SecretPermissionError as e:
-            self._cached_key = None
-            self._cached_stat = None
-            self._cached_openssl_stat = None
-            raise VertexTransportError("key_permission", str(e), mode=self.mode) from e
-        except ConfigError as e:
-            self._cached_key = None
-            self._cached_stat = None
-            self._cached_openssl_stat = None
-            raise VertexTransportError("key_missing", str(e), mode=self.mode) from e
-
-        try:
-            st = os.stat(self.key_file)
-        except OSError as e:
-            self._cached_key = None
-            self._cached_stat = None
-            self._cached_openssl_stat = None
-            raise VertexTransportError(
-                "key_read_error",
-                f"failed to stat Ed25519 key file {self.key_file}: {e}",
-                mode=self.mode,
-            ) from e
-        return (int(st.st_mtime_ns), int(st.st_size))
-
-    def _load_cryptography_key_locked(self, sig_stat: tuple[int, int]) -> Any | None:
-        try:
-            from cryptography.hazmat.primitives import serialization
-            from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-        except ImportError:
-            return None
-
-        if self._cached_key is not None and self._cached_stat == sig_stat:
-            return self._cached_key
-
-        try:
-            with open(self.key_file, "rb") as f:
-                pem_bytes = f.read()
-        except OSError as e:
-            self._cached_key = None
-            self._cached_stat = None
-            raise VertexTransportError(
-                "key_read_error",
-                f"failed to read Ed25519 key file {self.key_file}: {e}",
-                mode=self.mode,
-            ) from e
-
-        if not pem_bytes.strip():
-            self._cached_key = None
-            self._cached_stat = None
-            raise VertexTransportError(
-                "key_invalid",
-                f"Ed25519 key file is empty: {self.key_file}",
-                mode=self.mode,
-            )
-
-        try:
-            key_obj = serialization.load_pem_private_key(pem_bytes, password=None)
-        except Exception as e:
-            self._cached_key = None
-            self._cached_stat = None
-            raise VertexTransportError(
-                "key_invalid",
-                f"failed to parse Ed25519 PEM private key {self.key_file}: {type(e).__name__}",
-                mode=self.mode,
-            ) from e
-
-        if not isinstance(key_obj, Ed25519PrivateKey):
-            self._cached_key = None
-            self._cached_stat = None
-            raise VertexTransportError(
-                "key_invalid",
-                f"private key {self.key_file} is {type(key_obj).__name__}, expected Ed25519PrivateKey",
-                mode=self.mode,
-            )
-
-        self._cached_key = key_obj
-        self._cached_stat = sig_stat
-        return key_obj
-
-    def _validate_openssl_key_locked(self, sig_stat: tuple[int, int]) -> None:
-        if self._cached_openssl_stat == sig_stat:
-            return
-        try:
-            with open(self.key_file, "rb") as f:
-                pem_bytes = f.read()
-        except OSError as e:
-            self._cached_openssl_stat = None
-            raise VertexTransportError(
-                "key_read_error",
-                f"failed to read Ed25519 key file {self.key_file}: {e}",
-                mode=self.mode,
-            ) from e
-        if not pem_bytes.strip():
-            self._cached_openssl_stat = None
-            raise VertexTransportError(
-                "key_invalid",
-                f"Ed25519 key file is empty: {self.key_file}",
-                mode=self.mode,
-            )
-
-        try:
-            proc = subprocess.run(
-                ["openssl", "pkey", "-in", self.key_file, "-noout", "-text"],
-                capture_output=True,
-                check=False,
-            )
-        except FileNotFoundError as e:
-            self._cached_openssl_stat = None
-            raise VertexTransportError(
-                "auth_dependency_missing",
-                "neither cryptography package nor openssl binary is available for Ed25519 signing",
-                mode=self.mode,
-            ) from e
-        except OSError as e:
-            self._cached_openssl_stat = None
-            raise VertexTransportError(
-                "auth_sign_error",
-                f"openssl key validation failed: {e}",
-                mode=self.mode,
-            ) from e
-
-        if proc.returncode != 0 or b"ED25519" not in proc.stdout.upper():
-            self._cached_openssl_stat = None
-            raise VertexTransportError(
-                "key_invalid",
-                f"private key {self.key_file} is not a valid Ed25519 PEM key",
-                mode=self.mode,
-            )
-        self._cached_openssl_stat = sig_stat
-
-    def _sign_with_openssl_locked(self, signing_bytes: bytes) -> bytes:
-        if not hasattr(os, "memfd_create"):
-            raise VertexTransportError(
-                "auth_dependency_missing",
-                "os.memfd_create is required for zero-tempfile openssl Ed25519 signing",
-                mode=self.mode,
-            )
-        try:
-            fd = os.memfd_create("baoserver-ed25519")
-        except OSError as e:
-            raise VertexTransportError(
-                "auth_sign_error",
-                f"failed to create memfd for openssl Ed25519 signing: {e}",
-                mode=self.mode,
-            ) from e
-        try:
-            view = memoryview(signing_bytes)
-            written = 0
-            while written < len(view):
-                written += os.write(fd, view[written:])
-            os.lseek(fd, 0, os.SEEK_SET)
-            try:
-                proc = subprocess.run(
-                    [
-                        "openssl",
-                        "pkeyutl",
-                        "-sign",
-                        "-rawin",
-                        "-inkey",
-                        self.key_file,
-                        "-in",
-                        f"/proc/self/fd/{fd}",
-                    ],
-                    pass_fds=(fd,),
-                    capture_output=True,
-                    check=False,
-                )
-            except FileNotFoundError as e:
-                raise VertexTransportError(
-                    "auth_dependency_missing",
-                    "openssl binary not found for Ed25519 signing",
-                    mode=self.mode,
-                ) from e
-            except OSError as e:
-                raise VertexTransportError(
-                    "auth_sign_error",
-                    f"openssl pkeyutl execution failed: {e}",
-                    mode=self.mode,
-                ) from e
-        finally:
-            os.close(fd)
-
-        if proc.returncode != 0 or len(proc.stdout) != 64:
-            err = proc.stderr.decode("utf-8", "replace").strip()[:160]
-            raise VertexTransportError(
-                "auth_sign_error",
-                f"openssl Ed25519 signing failed (rc={proc.returncode}, sig_len={len(proc.stdout)}): {err}",
-                mode=self.mode,
-            )
-        return proc.stdout
-
-    def validate_ready(self) -> None:
-        with self._lock:
-            sig_stat = self._validate_key_file_locked()
-            key_obj = self._load_cryptography_key_locked(sig_stat)
-            if key_obj is None:
-                self._validate_openssl_key_locked(sig_stat)
-
-    def sign_bytes(self, signing_bytes: bytes) -> bytes:
-        with self._lock:
-            sig_stat = self._validate_key_file_locked()
-            key_obj = self._load_cryptography_key_locked(sig_stat)
-            if key_obj is not None:
-                try:
-                    sig = key_obj.sign(signing_bytes)
-                except Exception as e:
-                    raise VertexTransportError(
-                        "auth_sign_error",
-                        f"cryptography Ed25519 signing failed: {type(e).__name__}",
-                        mode=self.mode,
-                    ) from e
-                if len(sig) != 64:
-                    raise VertexTransportError(
-                        "auth_sign_error",
-                        f"unexpected Ed25519 signature length: {len(sig)}",
-                        mode=self.mode,
-                    )
-                return sig
-
-            self._validate_openssl_key_locked(sig_stat)
-            return self._sign_with_openssl_locked(signing_bytes)
-
-
-def sign_ext_ed25519_headers(
-    *,
-    client_id: str,
-    method: str,
-    url: str,
-    raw_body: bytes = b"",
-    key_file: str = DEFAULT_ED25519_KEY_FILE,
-    ts: str | int | None = None,
-    nonce: str | None = None,
-    signer: Ed25519KeySigner | None = None,
-) -> dict[str, str]:
-    """Return Wave 1A/1B Assume-Breach Ed25519 headers for a single HTTP request."""
-    cid = _validate_client_id(client_id)
-    ts_str = str(int(time.time())) if ts is None else str(ts).strip()
-    nonce_str = (secrets.token_urlsafe(18) if nonce is None else str(nonce)).strip()
-    if not nonce_str or any(ch in nonce_str for ch in ("\r", "\n")):
-        raise VertexTransportError("auth_sign_error", "generated nonce is invalid")
-    url_path = urllib.parse.urlsplit(url).path or "/"
-    canonical = build_ed25519_signing_string(method, url_path, ts_str, nonce_str, raw_body)
-    eff_signer = signer if signer is not None else Ed25519KeySigner(key_file)
-    sig_bytes = eff_signer.sign_bytes(canonical)
-    return {
-        "X-Ext-Client": cid,
-        "X-Ext-Ts": ts_str,
-        "X-Ext-Nonce": nonce_str,
-        "X-Ext-Sig": _b64url(sig_bytes),
-    }
-
-
 class VertexGenerateContentClient:
     """Pluggable Vertex `generateContent` HTTP transport.
 
@@ -583,7 +279,12 @@ class VertexGenerateContentClient:
         client_id: str = DEFAULT_CLIENT_ID,
         auth_mode: str = DEFAULT_AUTH_MODE,
         ed25519_key_file: str = DEFAULT_ED25519_KEY_FILE,
+        ed25519_private_key_pem: str = "",
         token_file: str = DEFAULT_CMSGW_TOKEN_FILE,
+        bearer_token: str = "",
+        account_mode: str = "pinned",
+        pinned_account_id: str = "",
+        strict_project_pin: bool = True,
         project: str = PINNED_GCP_PROJECT,
         location: str = "global",
         model: str = "gemini-3-flash-preview",
@@ -603,7 +304,7 @@ class VertexGenerateContentClient:
                 mode=norm_mode,
             )
         eff_project = (project or "").strip()
-        if eff_project != PINNED_GCP_PROJECT:
+        if strict_project_pin and eff_project != PINNED_GCP_PROJECT:
             raise VertexTransportError(
                 "project_not_pinned",
                 f"GCP project must remain pinned to {PINNED_GCP_PROJECT!r} per D-13 (got {eff_project!r})",
@@ -626,9 +327,15 @@ class VertexGenerateContentClient:
         self.endpoint_template = tpl
         self.client_id = _validate_client_id(client_id)
         self.auth_mode = norm_auth
-        self.ed25519_key_file = (ed25519_key_file or "").strip() or DEFAULT_ED25519_KEY_FILE
-        self.token_file = (token_file or "").strip() or DEFAULT_CMSGW_TOKEN_FILE
-        self.project = PINNED_GCP_PROJECT
+        self.ed25519_private_key_pem = (ed25519_private_key_pem or "").strip()
+        self.ed25519_key_file = (ed25519_key_file or "").strip() or (
+            "" if self.ed25519_private_key_pem else DEFAULT_ED25519_KEY_FILE
+        )
+        self._inline_bearer_token = (bearer_token or "").strip()
+        self.token_file = (token_file or "").strip() or ("" if self._inline_bearer_token else DEFAULT_CMSGW_TOKEN_FILE)
+        self.account_mode = (account_mode or "pinned").strip().lower() or "pinned"
+        self.pinned_account_id = (pinned_account_id or "").strip()
+        self.project = eff_project if not strict_project_pin else PINNED_GCP_PROJECT
         self.strict_model_check = bool(strict_model_check)
         self.location = _validate_location(location)
         self.model = _validate_model(model, strict_model_check=self.strict_model_check)
@@ -660,7 +367,11 @@ class VertexGenerateContentClient:
         self._auth_lock = threading.Lock()
         self._cached_token: str | None = None
         self._cached_token_stat: tuple[int, int] | None = None
-        self._ed25519_signer = Ed25519KeySigner(self.ed25519_key_file, mode=self.mode)
+        self._ed25519_signer = Ed25519KeySigner(
+            self.ed25519_key_file,
+            mode=self.mode,
+            inline_pem=self.ed25519_private_key_pem,
+        )
 
     def endpoint_url(
         self,
@@ -677,7 +388,7 @@ class VertexGenerateContentClient:
             url = self.endpoint_template.format(
                 base_url=self.base_url,
                 client_id=self.client_id,
-                project=self.pinned_project,
+                project=self.project or self.pinned_project,
                 location=eff_loc,
                 model=eff_model,
             )
@@ -701,6 +412,8 @@ class VertexGenerateContentClient:
         return url
 
     def _load_bearer_token(self) -> str:
+        if self._inline_bearer_token:
+            return self._inline_bearer_token
         with self._auth_lock:
             try:
                 check_secret_file(self.token_file, required=True)
@@ -828,6 +541,10 @@ class VertexGenerateContentClient:
 
         req_headers["Content-Type"] = "application/json; charset=utf-8"
         req_headers.setdefault("Accept", "application/json")
+        if self.account_mode == "gemini_cli_pool":
+            req_headers.setdefault("X-Ext-Account-Mode", "gemini_cli_pool")
+        elif self.pinned_account_id:
+            req_headers.setdefault("X-Ext-Account", self.pinned_account_id)
 
         bearer_token: str | None = None
         if self.auth_mode == "ed25519":
