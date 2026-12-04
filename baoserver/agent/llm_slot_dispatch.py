@@ -121,3 +121,27 @@ def dispatch_slot_gcp_vertex(agent: Any, request: TurnRequest, target: Any) -> T
         return decoded
 
     return agent._run_gemini_generate(request, generate_fn=_call)
+
+
+def probe_llm_direct_agent(agent: Any) -> tuple[bool, str | None]:
+    """Verify RulesAgent plus host credentials when not running in Vault-only strict_multi_tenant mode."""
+    ok, err = agent.rules_agent.probe()
+    if not ok:
+        return ok, err
+    strict_mt = bool(getattr(agent, "strict_multi_tenant", False))
+    if agent.api == "vertex":
+        if strict_mt and agent._vertex_client is None and not (agent.cmsgw_base_url or "").strip():
+            return True, None
+        try:
+            client = agent._get_vertex_client()
+        except Exception as exc:
+            return False, str(exc)
+        return client.probe()
+    if strict_mt and not (agent.openai_base_url or "").strip():
+        return True, None
+    try:
+        agent._openai_endpoint_url()
+        agent._load_openai_key()
+    except Exception as exc:
+        return False, str(exc)
+    return True, None

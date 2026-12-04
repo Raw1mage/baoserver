@@ -10,6 +10,7 @@ import unittest
 import urllib.error
 import urllib.request
 
+from baoserver.agent import build_agent
 from baoserver.agent.hook import RuleTableHook
 from baoserver.core.config import BaoConfig
 from baoserver.edge import http1, mux, nlu
@@ -109,6 +110,53 @@ class HealthEndpointTest(unittest.TestCase):
             srv.shutdown()
             srv.server_close()
             nlu.HOOK = old_hook
+
+    def test_readyz_strict_multi_tenant_vault_mode_without_host_cmsgw(self):
+        cfg = BaoConfig()
+        cfg.agent.adapter = "llm_direct"
+        cfg.strict_multi_tenant = True
+        cfg.portal.strict_multi_tenant = True
+        cfg.portal.enabled = True
+        cfg.cmsgw.base_url = ""
+        cfg.cmsgw.ed25519_key_file = ""
+        cfg.gcp.project = ""
+        cfg.gcp.sa_file = ""
+        cfg.health.bind = "127.0.0.1"
+        cfg.health.port = 0
+
+        old_agent = nlu.AGENT
+        nlu.AGENT = build_agent(cfg)
+        backend = _DummyBackend(tts_ok=True, asr_ok=True)
+        tracker = HealthTracker(cfg, backend=backend)
+        tracker.set_listeners([_FakeSocket()])
+        srv = serve_health("127.0.0.1", 0, tracker)
+        port = srv.server_address[1]
+        try:
+            tracker.probe_once()
+            st, body = self._get(port, "/readyz")
+            self.assertEqual(st, 200, body)
+            self.assertTrue(body["ready"])
+            self.assertEqual(body["status"], "ok")
+            self.assertTrue(body["checks"]["strict_multi_tenant"])
+            self.assertIsNone(body["providers"]["agent"]["last_error"])
+            self.assertIsNotNone(body["providers"]["agent"]["last_ok_at"])
+
+            # Non-strict mode with empty host cmsgw still fails probe loudly -> /readyz 503
+            cfg_legacy = BaoConfig()
+            cfg_legacy.agent.adapter = "llm_direct"
+            cfg_legacy.strict_multi_tenant = False
+            cfg_legacy.portal.strict_multi_tenant = False
+            cfg_legacy.cmsgw.base_url = ""
+            nlu.AGENT = build_agent(cfg_legacy)
+            tracker2 = HealthTracker(cfg_legacy, backend=backend)
+            tracker2.set_listeners([_FakeSocket()])
+            snap2 = tracker2.probe_once()
+            self.assertFalse(snap2["ready"])
+            self.assertIsNotNone(snap2["providers"]["agent"]["last_error"])
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            nlu.AGENT = old_agent
 
 
 class DirectMultiPortMuxTest(unittest.TestCase):

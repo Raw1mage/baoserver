@@ -208,6 +208,10 @@ class HealthTracker:
         mqtt_online = len(self.mqtt_broker.list_online_devices()) if self.mqtt_broker is not None else 0
         mqtt_ok = (not mqtt_enabled) or mqtt_listening
         ready = bool(mux_ok and cert_info["ok"] and probes_fresh_and_ok and mqtt_ok)
+        strict_mt = bool(
+            getattr(self.cfg, "strict_multi_tenant", False)
+            or getattr(getattr(self.cfg, "portal", None), "strict_multi_tenant", False)
+        )
         return {
             "status": "ok" if ready else "degraded",
             "ready": ready,
@@ -218,6 +222,7 @@ class HealthTracker:
                 "tls_cert": cert_info,
                 "providers_ok": probes_fresh_and_ok,
                 "mqtt_listening": mqtt_ok,
+                "strict_multi_tenant": strict_mt,
             },
             "mqtt_broker": {
                 "enabled": mqtt_enabled,

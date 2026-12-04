@@ -128,6 +128,7 @@ def build_agent(
             ytlite_client=eff_ytlite_client,
             media_queue=eff_media_queue,
             ytlite_public_base_url=cfg.ytlite.public_base_url,
+            strict_multi_tenant=bool(cfg.strict_multi_tenant or cfg.portal.strict_multi_tenant),
         )
     raise AgentError(
         "unknown_adapter",

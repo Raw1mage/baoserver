@@ -14,6 +14,7 @@ from baoserver.agent.hook import RuleTableHook
 from baoserver.agent.llm_slot_dispatch import (
     dispatch_slot_cmsgw_relay,
     dispatch_slot_gcp_vertex,
+    probe_llm_direct_agent,
 )
 from baoserver.agent.llm_prompts import (
     ADJUST_VOLUME_DECLARATION,
@@ -134,6 +135,7 @@ class LlmDirectAgent(BaseAgent):
         ytlite_search_telemetry_fn: Callable[..., None] | None = None,
         ytlite_denial_telemetry_fn: Callable[[str], None] | None = None,
         ytlite_log_fn: Callable[[dict[str, Any]], None] | None = None,
+        strict_multi_tenant: bool = False,
     ):
         norm_api = (api or "").strip().lower()
         if norm_api not in ALLOWED_APIS:
@@ -256,6 +258,7 @@ class LlmDirectAgent(BaseAgent):
         self._ytlite_search_telemetry_fn = ytlite_search_telemetry_fn
         self._ytlite_denial_telemetry_fn = ytlite_denial_telemetry_fn
         self._ytlite_log_fn = ytlite_log_fn
+        self.strict_multi_tenant = bool(strict_multi_tenant)
 
     def set_ytlite_runtime(
         self,
@@ -862,21 +865,7 @@ class LlmDirectAgent(BaseAgent):
         return self._handle_openai(request)
 
     def probe(self) -> tuple[bool, str | None]:
-        ok, err = self.rules_agent.probe()
-        if not ok:
-            return ok, err
-        if self.api == "vertex":
-            try:
-                client = self._get_vertex_client()
-            except Exception as e:
-                return False, str(e)
-            return client.probe()
-        try:
-            self._openai_endpoint_url()
-            self._load_openai_key()
-        except Exception as e:
-            return False, str(e)
-        return True, None
+        return probe_llm_direct_agent(self)
 
 
 __all__ = [
