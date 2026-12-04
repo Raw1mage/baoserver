@@ -92,6 +92,42 @@ function bindTabGroup(tabButtons, attrName, setVisibleFn) {
   });
 }
 
+const MQTT_ONBOARDING_GUIDANCE =
+  "這台音箱尚未連上遠端發聲服務，無法從網頁直接遙控說話；您可以先對著音箱說「小豹小豹，今天幾點」測試基本功能，或前往「聲音與 AI → 遠端遙控與勿擾」確認連線。";
+
+function formatMqttError(err, opts = {}) {
+  const rawMsg = String((err && err.message) || "");
+  const errCode = String((err && err.code) || "");
+  const isUnsubscribed = /not subscribed|push topic/i.test(rawMsg);
+  const isMqttOffline =
+    (err && err.status === 409) ||
+    errCode === "MQTT_DEVICE_OFFLINE" ||
+    /mqtt|unreachable|downlink|broker|not active|offline|socket write|live :1883/i.test(rawMsg);
+
+  if (opts.context === "onboarding") {
+    if (isMqttOffline || !/[\u4e00-\u9fff]/.test(rawMsg)) {
+      return MQTT_ONBOARDING_GUIDANCE;
+    }
+    return rawMsg;
+  }
+  if (isUnsubscribed) {
+    return "音箱已連線但尚未完成遠端推播訂閱，暫時無法從網頁遙控。請稍候幾秒後點「重新整理狀態」，或確認音箱遠端控制通道已就緒。";
+  }
+  if (isMqttOffline) {
+    return "音箱目前尚未連上遠端推播服務，暫時無法執行遙控指令。請確認音箱已開機並連網，或稍後點「重新整理狀態」再試。";
+  }
+  if (/tts broadcast text must be 1..200/i.test(rawMsg)) {
+    return "請輸入 1 到 200 字的語音廣播內容後再試一次。";
+  }
+  if (/volume must be an integer/i.test(rawMsg)) {
+    return "音量必須是 0 到 10 之間的整數。";
+  }
+  if (rawMsg && /[\u4e00-\u9fff]/.test(rawMsg)) {
+    return rawMsg;
+  }
+  return opts.fallback || "無法傳送遠端控制指令至音箱，請確認音箱連線狀態後再試。";
+}
+
 async function apiJson(url, options = {}) {
   const headers = { ...(options.headers || {}) };
   const method = (options.method || "GET").toUpperCase();
@@ -123,6 +159,7 @@ async function apiJson(url, options = {}) {
     const errMsg = (payload && payload.error && payload.error.message) || `HTTP ${resp.status}`;
     const err = new Error(errMsg);
     err.status = resp.status;
+    err.code = (payload && payload.error && payload.error.code) || "";
     throw err;
   }
   return payload;
@@ -401,6 +438,7 @@ globalThis.BaoPortalCommon = {
   withButtonBusy,
   activateTabGroup,
   bindTabGroup,
+  formatMqttError,
   apiJson,
   confirmModal,
   bindLogout,

@@ -398,8 +398,9 @@ class MqttDownlinkBroker:
         port: int = 1883,
         cert_file: str = "",
         key_file: str = "",
-        auth_fn: Callable[[str, str, str], tuple[bool, str, str]],
+        auth_fn: Callable[[str, str, str], tuple[Any, ...]],
         session_state_fn: Callable[[str, bool, bool], None] | None = None,
+        on_subscribe_fn: Callable[[str, list[str]], None] | None = None,
         product_key: str = "a1baoserver",
         keepalive_s: int = 60,
         allow_insecure_dev: bool = False,
@@ -411,6 +412,7 @@ class MqttDownlinkBroker:
         self.key_file = (key_file or "").strip()
         self._auth_fn = auth_fn
         self._session_state_fn = session_state_fn
+        self._on_subscribe_fn = on_subscribe_fn
         self.product_key = (product_key or "a1baoserver").strip()
         self.keepalive_s = max(15, int(keepalive_s))
         self.allow_insecure_dev = bool(allow_insecure_dev)
@@ -485,6 +487,13 @@ class MqttDownlinkBroker:
             except Exception:
                 pass
 
+    def _update_subscription_store(self, devid: str, topics: list[str]) -> None:
+        if self._on_subscribe_fn is not None:
+            try:
+                self._on_subscribe_fn(devid, topics)
+            except Exception:
+                pass
+
     def _serve_client(self, raw_conn: socket.socket, peer: Any) -> None:
         conn: socket.socket = raw_conn
         devid = ""
@@ -497,11 +506,21 @@ class MqttDownlinkBroker:
             if ptype != 1:
                 return
             info = parse_connect_packet(body)
-            ok, auth_devid, default_topic = self._auth_fn(
+            auth_res = self._auth_fn(
                 info["client_id"],
                 info["username"],
                 info["password"],
             )
+            if len(auth_res) >= 4:
+                ok, auth_devid, default_topic, previously_subscribed = (
+                    bool(auth_res[0]),
+                    str(auth_res[1]),
+                    str(auth_res[2]),
+                    bool(auth_res[3]),
+                )
+            else:
+                ok, auth_devid, default_topic = bool(auth_res[0]), str(auth_res[1]), str(auth_res[2])
+                previously_subscribed = False
             if not ok or not auth_devid:
                 conn.sendall(build_connack(0x05))  # Not Authorized
                 self._emit({"kind": "mqtt.auth_failed", "peer": str(peer), "client_id": info["client_id"][:80]})
@@ -511,12 +530,14 @@ class MqttDownlinkBroker:
             ka = max(15, int(info["keepalive"] or self.keepalive_s))
             conn.settimeout(float(ka) * 1.5 + 5.0)
             now_m = time.monotonic()
+            eff_topic = default_topic or f"/{self.product_key}/{devid}/data"
+            initial_subs = [eff_topic] if (previously_subscribed and eff_topic) else []
             sess = _MqttClientSession(
                 devid=devid,
                 client_id=info["client_id"],
                 sock=conn,
-                sub_topic=default_topic or f"/{self.product_key}/{devid}/data",
-                subscriptions=[],
+                sub_topic=eff_topic,
+                subscriptions=initial_subs,
                 write_lock=threading.Lock(),
                 connected_at=now_m,
                 last_seen_at=now_m,
@@ -534,6 +555,15 @@ class MqttDownlinkBroker:
             conn.sendall(build_connack(0x00))
             self._update_session_state(devid, True, True)
             self._emit({"kind": "mqtt.client.connected", "devid": devid, "peer": str(peer)})
+            if initial_subs:
+                self._emit(
+                    {
+                        "kind": "mqtt.client.subscription_restored",
+                        "devid": devid,
+                        "topic": eff_topic,
+                        "reason": "reconnect_cache",
+                    }
+                )
 
             while not self._stop_ev.is_set():
                 ptype, flags, body = read_mqtt_packet(conn)
@@ -550,9 +580,11 @@ class MqttDownlinkBroker:
                             if tfilt and tfilt not in sess.subscriptions:
                                 sess.subscriptions.append(tfilt)
                             granted.append(min(1, req_qos))
+                    topics = [t for t, _ in items]
+                    self._update_subscription_store(devid, topics)
                     with sess.write_lock:
                         conn.sendall(build_suback(pid, granted))
-                    self._emit({"kind": "mqtt.client.subscribed", "devid": devid, "topics": [t for t, _ in items]})
+                    self._emit({"kind": "mqtt.client.subscribed", "devid": devid, "topics": topics})
                 elif ptype == 10:  # UNSUBSCRIBE
                     if len(body) >= 2:
                         (pid,) = struct.unpack("!H", body[:2])
@@ -598,6 +630,14 @@ class MqttDownlinkBroker:
     def is_device_online(self, devid: str) -> bool:
         with self._lock:
             return (devid or "").strip() in self._sessions
+
+    def is_device_subscribed(self, devid: str) -> bool:
+        clean_dev = (devid or "").strip()
+        with self._lock:
+            sess = self._sessions.get(clean_dev)
+            if sess is None:
+                return False
+            return bool(sess.subscriptions) and any(_topic_matches(f, sess.sub_topic) for f in sess.subscriptions)
 
     def list_online_devices(self) -> list[str]:
         with self._lock:

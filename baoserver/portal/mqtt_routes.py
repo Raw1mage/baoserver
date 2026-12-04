@@ -20,12 +20,33 @@ _MQTT_CONTROL_RX = re.compile(r"^/api/portal/devices/([^/]+)/mqtt/control$")
 _MQTT_SPEAK_RX = re.compile(r"^/api/portal/devices/([^/]+)/mqtt/speak$")
 
 
+def _localize_mqtt_push_error(exc_code: str, exc_msg: str) -> str:
+    raw = str(exc_msg or "").lower()
+    if "not subscribed" in raw or "push topic" in raw:
+        return "音箱已連線但尚未完成遠端推播訂閱，變更已儲存，待就緒後將自動同步。"
+    if exc_code == "MQTT_DEVICE_OFFLINE" or "offline" in raw or "unreachable" in raw or "no live" in raw:
+        return "音箱目前尚未連上遠端推播服務，變更已儲存，將於上線後同步。"
+    return "無法即時推播至音箱，變更已儲存，請稍後檢查連線狀態。"
+
+
+def _is_broker_push_ready(broker: Any, devid: str) -> bool:
+    if broker is None or not broker.is_device_online(devid):
+        return False
+    sub_fn = getattr(broker, "is_device_subscribed", None)
+    return bool(sub_fn(devid)) if callable(sub_fn) else True
+
+
 def get_device_mqtt_status(runtime: Any, *, user_id: str, devid: str) -> dict[str, Any]:
-    """Return owner-scoped live MQTT online status, last_seen, and TLS SAN readiness."""
+    """Return owner-scoped live MQTT online/subscription status, last_seen, and TLS SAN readiness."""
     runtime.db.assert_device_owner(devid, user_id)
     broker = getattr(runtime, "mqtt_broker", None)
     live_online = broker.is_device_online(devid) if broker is not None else False
-    st = runtime.mqtt_store.get_status(devid, live_online=live_online)
+    live_subscribed = _is_broker_push_ready(broker, devid)
+    st = runtime.mqtt_store.get_status(
+        devid,
+        live_online=live_online,
+        live_subscribed=live_subscribed,
+    )
     cert_file = (
         getattr(runtime.cfg.mqtt_broker, "tls_cert_file", "") or getattr(runtime.cfg.tls, "cert_file", "")
     ).strip()
@@ -104,8 +125,13 @@ def try_push_alarm(
 ) -> dict[str, Any]:
     """Best-effort immediate MQTT push on box_alarms CRUD (never breaks SQLite save when offline)."""
     broker = getattr(runtime, "mqtt_broker", None)
-    if broker is None or not broker.is_device_online(devid):
-        return {"pushed": False, "reason": "MQTT_DEVICE_OFFLINE"}
+    if not _is_broker_push_ready(broker, devid):
+        unsub_hint = "not subscribed" if (broker is not None and broker.is_device_online(devid)) else "offline"
+        return {
+            "pushed": False,
+            "reason": "MQTT_DEVICE_OFFLINE",
+            "message": _localize_mqtt_push_error("MQTT_DEVICE_OFFLINE", unsub_hint),
+        }
     try:
         dom, intent, data = build_alarm_push(op, alarm)
         res = broker.publish_push_protocol(devid, domain=dom, intent=intent, data=data)
@@ -114,7 +140,7 @@ def try_push_alarm(
             alarm["synced_at"] = utc_now_iso()
         return {"pushed": True, **res}
     except MqttBrokerError as exc:
-        return {"pushed": False, "reason": exc.code, "message": exc.message}
+        return {"pushed": False, "reason": exc.code, "message": _localize_mqtt_push_error(exc.code, exc.message)}
 
 
 def try_push_dnd(
@@ -125,14 +151,19 @@ def try_push_dnd(
 ) -> dict[str, Any]:
     """Best-effort immediate MQTT push on dnd_config update."""
     broker = getattr(runtime, "mqtt_broker", None)
-    if broker is None or not broker.is_device_online(devid):
-        return {"pushed": False, "reason": "MQTT_DEVICE_OFFLINE"}
+    if not _is_broker_push_ready(broker, devid):
+        unsub_hint = "not subscribed" if (broker is not None and broker.is_device_online(devid)) else "offline"
+        return {
+            "pushed": False,
+            "reason": "MQTT_DEVICE_OFFLINE",
+            "message": _localize_mqtt_push_error("MQTT_DEVICE_OFFLINE", unsub_hint),
+        }
     try:
         dom, intent, data = build_dnd_push(dnd_config)
         res = broker.publish_push_protocol(devid, domain=dom, intent=intent, data=data)
         return {"pushed": True, **res}
     except MqttBrokerError as exc:
-        return {"pushed": False, "reason": exc.code, "message": exc.message}
+        return {"pushed": False, "reason": exc.code, "message": _localize_mqtt_push_error(exc.code, exc.message)}
 
 
 def handle_mqtt_api(

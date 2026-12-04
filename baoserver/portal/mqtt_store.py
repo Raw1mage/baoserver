@@ -148,27 +148,27 @@ class MqttDeviceStore:
         client_id: str,
         username: str,
         password: str,
-    ) -> tuple[bool, str, str]:
-        """Verify Aliyun hmacsha1 MQTT CONNECT packet; return (ok, devid, sub_topic)."""
+    ) -> tuple[bool, str, str, bool]:
+        """Verify Aliyun hmacsha1 MQTT CONNECT packet; return (ok, devid, sub_topic, previously_subscribed)."""
         parsed = parse_aliyun_mqtt_client_id(client_id)
         if parsed is None:
-            return False, "", ""
+            return False, "", "", False
         sign_method = (parsed.get("signmethod") or "").lower()
         ts = (parsed.get("timestamp") or "").strip()
         if sign_method != "hmacsha1" or not ts:
-            return False, "", ""
+            return False, "", "", False
         if (username or "").strip() != parsed["client_key"]:
-            return False, "", ""
+            return False, "", "", False
         row = self.db.fetchone(
             """
-            SELECT devid, product_key, device_name, device_secret, sub_topic
+            SELECT devid, product_key, device_name, device_secret, sub_topic, last_subscribed_at
             FROM mqtt_devices
             WHERE product_key = ? AND device_name = ?
             """,
             (parsed["product_key"], parsed["device_name"]),
         )
         if row is None:
-            return False, "", ""
+            return False, "", "", False
         expected = compute_aliyun_hmacsha1_password(
             product_key=str(row["product_key"]),
             device_name=str(row["device_name"]),
@@ -177,8 +177,44 @@ class MqttDeviceStore:
         )
         provided = (password or "").strip().upper()
         if not provided or not hmac.compare_digest(provided, expected):
-            return False, "", ""
-        return True, str(row["devid"]), str(row["sub_topic"])
+            return False, "", "", False
+        previously_subscribed = bool(str(row.get("last_subscribed_at") or "").strip())
+        return True, str(row["devid"]), str(row["sub_topic"]), previously_subscribed
+
+    def mark_subscribed(self, devid: str, topics: list[str] | tuple[str, ...] | None = None) -> None:
+        """Persist durable last_subscribed_at once a speaker completes MQTT SUBSCRIBE."""
+        clean_dev = (devid or "").strip()
+        if not clean_dev:
+            return
+        row = self.db.fetchone("SELECT sub_topic FROM mqtt_devices WHERE devid = ?", (clean_dev,))
+        if row is None:
+            return
+        sub_topic = str(row["sub_topic"] or "")
+        if topics is not None:
+            clean_topics = [str(t or "").strip() for t in topics if str(t or "").strip()]
+            if not clean_topics:
+                return
+            if sub_topic and not any(t in ("#", sub_topic) or t.endswith("/#") for t in clean_topics):
+                # Allow exact match or wildcard '+' matching segment count
+                matched = False
+                sub_parts = sub_topic.split("/")
+                for filt in clean_topics:
+                    f_parts = filt.split("/")
+                    if len(f_parts) == len(sub_parts) and all(fp in ("+", sp) for fp, sp in zip(f_parts, sub_parts)):
+                        matched = True
+                        break
+                if not matched:
+                    return
+        now_s = self._now_iso()
+        with self.db.transaction():
+            self.db.execute(
+                """
+                UPDATE mqtt_devices
+                SET last_subscribed_at = ?, last_seen_at = ?
+                WHERE devid = ?
+                """,
+                (now_s, now_s, clean_dev),
+            )
 
     def mark_session_state(self, devid: str, *, online: bool, connected: bool = False) -> None:
         now_s = self._now_iso()
@@ -202,28 +238,39 @@ class MqttDeviceStore:
                     (1 if online else 0, now_s, devid),
                 )
 
-    def get_status(self, devid: str, *, live_online: bool | None = None) -> dict[str, Any]:
+    def get_status(
+        self,
+        devid: str,
+        *,
+        live_online: bool | None = None,
+        live_subscribed: bool | None = None,
+    ) -> dict[str, Any]:
         row = self.db.fetchone("SELECT * FROM mqtt_devices WHERE devid = ?", (devid,))
         if row is None:
             return {
                 "provisioned": False,
                 "online": False,
+                "subscribed": False,
                 "product_key": self.product_key,
                 "device_name": devid,
                 "sub_topic": f"/{self.product_key}/{devid}/data",
                 "last_connected_at": None,
                 "last_seen_at": None,
+                "last_subscribed_at": None,
                 "endpoint_host": self.endpoint_host,
             }
         eff_online = bool(live_online) if live_online is not None else bool(int(row.get("online") or 0))
+        eff_subscribed = bool(live_subscribed) if live_subscribed is not None else False
         pk = str(row["product_key"])
         return {
             "provisioned": True,
             "online": eff_online,
+            "subscribed": eff_online and eff_subscribed,
             "product_key": pk,
             "device_name": row["device_name"],
             "sub_topic": row["sub_topic"],
             "last_connected_at": row.get("last_connected_at"),
             "last_seen_at": row.get("last_seen_at"),
+            "last_subscribed_at": row.get("last_subscribed_at"),
             "endpoint_host": f"{pk}.iot-as-mqtt.cn-shanghai.aliyuncs.com",
         }

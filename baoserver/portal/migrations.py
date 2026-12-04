@@ -19,6 +19,23 @@ def table_columns(db: PortalDatabase, table_name: str) -> set[str]:
     return {str(r["name"]) for r in rows if r.get("name")}
 
 
+def apply_v8_migration(db: PortalDatabase) -> None:
+    """Apply idempotent v8 mqtt_devices.last_subscribed_at schema and backfill connected devices."""
+    m_cols = table_columns(db, "mqtt_devices")
+    if m_cols and "last_subscribed_at" not in m_cols:
+        db.execute("ALTER TABLE mqtt_devices ADD COLUMN last_subscribed_at TEXT NULL")
+    if table_columns(db, "mqtt_devices"):
+        db.execute(
+            """
+            UPDATE mqtt_devices
+            SET last_subscribed_at = last_connected_at
+            WHERE last_connected_at IS NOT NULL
+              AND TRIM(last_connected_at) != ''
+              AND last_subscribed_at IS NULL
+            """
+        )
+
+
 def apply_v7_migration(db: PortalDatabase, *, utc_now_iso_fn) -> None:
     """Apply idempotent v7 multi-tenant vault, device_settings, alarm/timer, and mqtt_devices schema."""
     db.execute(

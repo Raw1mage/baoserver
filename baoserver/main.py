@@ -373,6 +373,9 @@ def start_server(cfg: BaoConfig):
             session_state_fn=lambda devid, online, connected: portal_runtime.mqtt_store.mark_session_state(
                 devid, online=online, connected=connected
             ),
+            on_subscribe_fn=lambda devid, topics: portal_runtime.mqtt_store.mark_subscribed(
+                devid, topics
+            ),
             product_key=cfg.mqtt_broker.product_key,
             keepalive_s=cfg.mqtt_broker.keepalive_s,
             allow_insecure_dev=cfg.portal.allow_insecure_http_dev,

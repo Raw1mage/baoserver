@@ -45,6 +45,38 @@ _GHOST_FILLER_WORDS = frozenset(
 )
 
 
+_SECRET_BEARER_RX = re.compile(r"(Bearer\s+)[A-Za-z0-9._~+/=-]{6,}", re.IGNORECASE)
+_SECRET_QUERY_RX = re.compile(r"([?&](?:key|api_key|token|access_token|secret)=)[^&\s\"']+", re.IGNORECASE)
+_SECRET_AIZA_RX = re.compile(r"AIza[0-9A-Za-z_-]{8,}")
+_SECRET_SK_RX = re.compile(r"\bsk-[A-Za-z0-9_-]{8,}")
+_SECRET_PEM_RX = re.compile(r"-----BEGIN [^-]+ PRIVATE KEY-----[\s\S]*?-----END [^-]+ PRIVATE KEY-----")
+
+
+def _sanitize_provider_error_detail(raw_msg: str, *, max_len: int = 512) -> str:
+    """Redact credentials/query-keys and preserve upstream diagnostic detail up to max_len chars."""
+    text = str(raw_msg or "")
+    text = _SECRET_PEM_RX.sub("<REDACTED_PEM>", text)
+    text = _SECRET_BEARER_RX.sub(r"\1<REDACTED>", text)
+    text = _SECRET_QUERY_RX.sub(r"\1<REDACTED>", text)
+    text = _SECRET_AIZA_RX.sub("<REDACTED>", text)
+    text = _SECRET_SK_RX.sub("<REDACTED>", text)
+    if len(text) <= max_len:
+        return text
+    idx = text.find("{")
+    if idx >= 0:
+        try:
+            parsed = json.loads(text[idx:])
+            if isinstance(parsed, dict) and isinstance(parsed.get("error"), dict):
+                err_obj = parsed["error"]
+                summary = f"{text[:idx].strip()} [{err_obj.get('code') or ''}] {err_obj.get('message') or ''}".strip()
+                if len(summary) <= max_len:
+                    return summary
+                return summary[:max_len]
+        except Exception:
+            pass
+    return text[:max_len]
+
+
 def is_post_wakeup_ghost_filler(text: str | None, audio_bytes: int, max_audio_bytes: int = MAX_FILLER_AUDIO_BYTES) -> bool:
     if not text or audio_bytes > max_audio_bytes:
         return False
@@ -255,7 +287,7 @@ def respond_packets(pk, backend=None, min_bytes=MIN_AUDIO_BYTES, min_rms=MIN_OPU
                         "role": "agent",
                         "provider": agent_adapter,
                         "code": exc.code,
-                        "detail": exc.message[:160],
+                        "detail": _sanitize_provider_error_detail(exc.message, max_len=512),
                     }
                 )
                 ip = nlu.MAPPER.map(

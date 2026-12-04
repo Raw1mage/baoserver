@@ -11,11 +11,30 @@
     const push = res && res.mqtt_push;
     if (!push) return "";
     if (push.pushed) return "（已透過 MQTT 即時推播至音箱）";
-    return "（音箱目前 MQTT 離線，已儲存於資料庫待同步）";
+    const msg = String(push.message || "");
+    if (msg && /[\u4e00-\u9fff]/.test(msg)) return `（${msg}）`;
+    return `（${resolveMqttError({ message: msg, code: push.reason }, "音箱目前 MQTT 離線，已儲存於資料庫待同步")}）`;
+  }
+
+  function resolveMqttError(err, fallback) {
+    const shared = globalThis.BaoPortalCommon && globalThis.BaoPortalCommon.formatMqttError;
+    if (typeof shared === "function") return shared(err, { context: "control", fallback });
+    const rawMsg = String((err && err.message) || "");
+    if (/not subscribed|push topic/i.test(rawMsg)) {
+      return "音箱已連線但尚未完成遠端推播訂閱，暫時無法從網頁遙控。請稍候幾秒後點「重新整理狀態」，或確認音箱遠端控制通道已就緒。";
+    }
+    if ((err && err.status === 409) || /mqtt|unreachable|downlink|broker|not active|offline|live :1883/i.test(rawMsg)) {
+      return "音箱目前尚未連上遠端推播服務，暫時無法執行遙控指令。請確認音箱已開機並連網，或稍後點「重新整理狀態」再試。";
+    }
+    return rawMsg && /[\u4e00-\u9fff]/.test(rawMsg) ? rawMsg : fallback;
   }
 
   globalThis.initBoxControls = function initBoxControls(deps) {
-    const { apiJson, setBanner } = deps;
+    const { apiJson, setBanner, formatMqttError } = deps;
+    const mapMqttErr = (err, fallback) =>
+      typeof formatMqttError === "function"
+        ? formatMqttError(err, { context: "control", fallback })
+        : resolveMqttError(err, fallback);
     const statusEl = document.getElementById("box-controls-status");
     const alarmsPanel = document.getElementById("box-alarms-panel");
     const timersPanel = document.getElementById("box-timers-panel");
@@ -42,7 +61,7 @@
         const mid = deliv.message_id ? ` · ${String(deliv.message_id).slice(0, 8)}` : "";
         if (mqttStatusEl) setBanner(mqttStatusEl, `指令「${command}」已推播${mid}`);
       } catch (err) {
-        if (mqttStatusEl) setBanner(mqttStatusEl, err.message || `指令「${command}」失敗`, true);
+        if (mqttStatusEl) setBanner(mqttStatusEl, mapMqttErr(err, `指令「${command}」失敗，請確認音箱連線狀態`), true);
       }
     }
 
@@ -232,16 +251,31 @@
 
     function renderMqttStatus(mqtt) {
       const online = Boolean(mqtt && mqtt.online);
-      setElVisible(mqttPanel, online);
-      setElVisible(mqttOfflineNotice, !online);
+      const subscribed =
+        mqtt && Object.prototype.hasOwnProperty.call(mqtt, "subscribed") ? Boolean(mqtt.subscribed) : online;
+      const pushReady = online && subscribed;
+      setElVisible(mqttPanel, pushReady);
+      setElVisible(mqttOfflineNotice, !pushReady);
       if (mqttBadge) {
-        mqttBadge.textContent = online ? "線上 · MQTT :1883" : "離線";
-        mqttBadge.className = online ? "badge badge-ok" : "badge badge-off";
+        if (pushReady) {
+          mqttBadge.textContent = "線上 · MQTT :1883";
+          mqttBadge.className = "badge badge-ok";
+        } else if (online) {
+          mqttBadge.textContent = "線上 · 推播未訂閱";
+          mqttBadge.className = "badge badge-warn";
+        } else {
+          mqttBadge.textContent = "離線";
+          mqttBadge.className = "badge badge-off";
+        }
       }
       if (dndSyncHint) {
-        dndSyncHint.textContent = online
-          ? "音箱目前在線，儲存後將立即透過 MQTT 推播勿擾時段。"
-          : "音箱目前 MQTT 離線，儲存後將先寫入資料庫並於連線後同步。";
+        if (pushReady) {
+          dndSyncHint.textContent = "音箱目前在線，儲存後將立即透過 MQTT 推播勿擾時段。";
+        } else if (online) {
+          dndSyncHint.textContent = "音箱已連線但尚未完成推播訂閱，儲存後將寫入資料庫並於就緒後同步。";
+        } else {
+          dndSyncHint.textContent = "音箱目前 MQTT 離線，儲存後將先寫入資料庫並於連線後同步。";
+        }
       }
       if (mqttMetaEl && mqtt) {
         const seen = mqtt.last_seen_at || "尚無紀錄";

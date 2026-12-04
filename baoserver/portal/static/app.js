@@ -552,8 +552,8 @@ function initSettingsPage() {
   async function initModularPanels() {
     try {
       await Promise.all([
-        import("/portal/static/credentials.js?v=8"),
-        import("/portal/static/box_controls.js?v=8"),
+        import("/portal/static/credentials.js?v=10"),
+        import("/portal/static/box_controls.js?v=10"),
       ]);
     } catch (err) {
       const msg = `載入設定模組失敗：${(err && err.message) || String(err || "未知錯誤")}`;
@@ -577,7 +577,11 @@ function initSettingsPage() {
       if (vaultCtrl) await vaultCtrl.loadSlots();
     }
     if (typeof globalThis.initBoxControls === "function") {
-      boxControlsCtrl = globalThis.initBoxControls({ apiJson, setBanner });
+      boxControlsCtrl = globalThis.initBoxControls({
+        apiJson,
+        setBanner,
+        formatMqttError: globalThis.BaoPortalCommon && globalThis.BaoPortalCommon.formatMqttError,
+      });
     }
     if (selectEl && selectEl.value) {
       await loadDeviceSettings(selectEl.value);
@@ -823,7 +827,14 @@ function mountPageScript(scriptUrl, initGlobalName, statusIds, label) {
     .then(() => {
       const fn = globalThis[initGlobalName];
       if (typeof fn === "function") {
-        fn({ apiJson, setBanner, confirmModal, withButtonBusy });
+        const portalCommon = globalThis.BaoPortalCommon;
+        fn({
+          apiJson,
+          setBanner,
+          confirmModal,
+          withButtonBusy,
+          formatMqttError: portalCommon && portalCommon.formatMqttError,
+        });
       } else {
         surfaceImportError(statusIds, label, new Error(`${initGlobalName} unavailable`));
       }
@@ -833,7 +844,7 @@ function mountPageScript(scriptUrl, initGlobalName, statusIds, label) {
 
 document.addEventListener("DOMContentLoaded", async () => {
   try {
-    await import("/portal/static/portal_common.js?v=8");
+    await import("/portal/static/portal_common.js?v=10");
   } catch (err) {
     surfaceImportError(["settings-status", "media-status", "users-status", "ytlite-status", "dashboard-status"], "portal_common.js", err);
     return;
@@ -842,10 +853,10 @@ document.addEventListener("DOMContentLoaded", async () => {
   common.bindLogout();
   const page = document.body.getAttribute("data-page") || "";
   const pageScripts = {
-    dashboard: ["/portal/static/dashboard.js?v=8", "initDashboardPage", ["dashboard-status"], "dashboard.js"],
-    ytlite: ["/portal/static/ytlite.js?v=8", "initYtlitePage", ["ytlite-status"], "ytlite.js"],
-    users: ["/portal/static/users.js?v=8", "initUsersPage", ["users-status"], "users.js"],
-    media: ["/portal/static/media_prefs.js?v=8", "initMediaPage", ["media-status", "mc-inline-status"], "media_prefs.js"],
+    dashboard: ["/portal/static/dashboard.js?v=10", "initDashboardPage", ["dashboard-status"], "dashboard.js"],
+    ytlite: ["/portal/static/ytlite.js?v=10", "initYtlitePage", ["ytlite-status"], "ytlite.js"],
+    users: ["/portal/static/users.js?v=10", "initUsersPage", ["users-status"], "users.js"],
+    media: ["/portal/static/media_prefs.js?v=10", "initMediaPage", ["media-status", "mc-inline-status"], "media_prefs.js"],
   };
   if (page === "login") common.initLoginPage();
   else if (page === "register") common.initRegisterPage();

@@ -8,7 +8,7 @@ import sqlite3
 import threading
 from typing import Any, Iterator, Sequence
 
-from baoserver.portal.migrations import apply_v7_migration, table_columns as _table_columns
+from baoserver.portal.migrations import apply_v7_migration, apply_v8_migration, table_columns as _table_columns
 
 
 def utc_now() -> datetime:
@@ -733,6 +733,13 @@ def run_migrations(db: PortalDatabase) -> int:
                 (7, utc_now_iso()),
             )
             cur_ver = 7
+        if cur_ver < 8:
+            apply_v8_migration(db)
+            db.execute(
+                "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+                (8, utc_now_iso()),
+            )
+            cur_ver = 8
     if not db.is_memory and os.path.isfile(db.db_path):
         try:
             os.chmod(db.db_path, 0o640)

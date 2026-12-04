@@ -231,20 +231,26 @@ class PortalRouter:
             "<h1>首頁 · 我的小豹音箱</h1>"
             '<div id="dashboard-status" class="status-banner hidden"></div>'
             '<section id="onboarding-card" class="card section-gap">'
-            '<div class="card-head">'
-            "<div><h2>歡迎使用！4 步驟快速上手</h2>"
-            '<p class="muted">不需 API 金鑰就能用本機語音、音量、報時與鬧鐘；想要自由 AI 對話時再連接金鑰即可。</p></div>'
-            "</div>"
+            '<details id="onboarding-details" class="onboarding-details" open>'
+            '<summary id="onboarding-summary" class="onboarding-summary">'
+            '<span class="onboarding-summary-title">歡迎使用！4 步驟快速上手與配對音箱</span>'
+            '<span class="muted onboarding-summary-sub">不需 API 金鑰就能用本機語音、音量、報時與鬧鐘；點擊可展開或收合。</span>'
+            "</summary>"
             '<div class="onboarding-steps">'
             '<div class="onboarding-step">'
             '<div class="step-title"><strong>步驟 1｜選用方式</strong></div>'
             '<p class="muted">可直接使用「免費本機功能」（音量、報時、藍牙、音樂、鬧鐘與免費本機語音），或選擇連接 Gemini / OpenAI 開啟 AI 智慧對話。</p>'
             '<div class="actions"><a class="btn btn-sm" href="/portal/settings?view=vault">連接 Gemini / OpenAI（選配）</a></div>'
             "</div>"
-            '<div class="onboarding-step">'
+            '<div class="onboarding-step" id="onboarding-step-pair">'
             '<div class="step-title"><strong>步驟 2｜配對音箱</strong></div>'
-            '<p class="muted">對著還沒綁定的小豹音箱說「配對」，在下方輸入音箱播報的 6 位數配對碼。</p>'
-            '<div class="actions"><a class="btn btn-sm" href="#pair-form">前往輸入配對碼</a></div>'
+            '<p class="muted">對著未綁定的小豹音箱說「配對」，於 5 分鐘內在下方輸入音箱念出的 6 位數字配對碼。</p>'
+            '<div id="pair-status" class="status-banner hidden"></div>'
+            '<form id="pair-form" class="toolbar">'
+            '<div class="field"><label for="pair_code">6 位數配對碼</label>'
+            '<input id="pair_code" type="text" inputmode="numeric" maxlength="12" placeholder="123456" required></div>'
+            '<button type="submit" class="btn btn-primary btn-sm">綁定音箱</button>'
+            "</form>"
             "</div>"
             '<div class="onboarding-step">'
             '<div class="step-title"><strong>步驟 3｜測試音箱</strong></div>'
@@ -265,16 +271,12 @@ class PortalRouter:
             '<div class="actions"><a class="btn btn-sm" href="/portal/settings">調整聲音與 AI 設定 →</a></div>'
             "</div>"
             "</div>"
+            "</details>"
             "</section>"
-            '<section class="card section-gap">'
-            "<h2>配對新的小豹音箱</h2>"
-            '<p class="muted">對著未綁定的小豹音箱說「配對」，於 5 分鐘內輸入音箱念出的 6 位數字配對碼。</p>'
-            '<div id="pair-status" class="status-banner hidden"></div>'
-            '<form id="pair-form" class="toolbar">'
-            '<div class="field"><label for="pair_code">6 位數配對碼</label>'
-            '<input id="pair_code" type="text" inputmode="numeric" maxlength="12" placeholder="123456" required></div>'
-            '<button type="submit" class="btn btn-primary">綁定音箱</button>'
-            "</form></section>"
+            '<div class="device-grid-head section-gap">'
+            "<h2>我的小豹音箱</h2>"
+            '<button type="button" id="toggle-onboarding-pair-btn" class="btn btn-sm">＋ 配對另一台音箱</button>'
+            "</div>"
             '<div id="device-grid" class="grid"></div>'
             f"{invite_card}"
             "</main>"
@@ -685,7 +687,12 @@ class PortalRouter:
             for it in items:
                 devid = it["devid"]
                 routing = self.runtime.get_routing_summary(user_id=ctx.user_id, devid=devid)
-                it["mqtt_online"] = bool(broker.is_device_online(devid)) if broker is not None else False
+                mqtt_on = bool(broker.is_device_online(devid)) if broker is not None else False
+                sub_fn = getattr(broker, "is_device_subscribed", None)
+                mqtt_sub = bool(sub_fn(devid)) if (mqtt_on and callable(sub_fn)) else mqtt_on
+                it["mqtt_online"] = mqtt_on and mqtt_sub
+                it["mqtt_connected"] = mqtt_on
+                it["mqtt_subscribed"] = mqtt_sub
                 it["llm_source"] = str((routing.get("llm") or {}).get("source") or "zero_ai")
                 it["tts_source"] = str((routing.get("tts") or {}).get("source") or "sherpa_local")
             return _json_response(200, {"ok": True, "devices": items})

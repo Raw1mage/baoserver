@@ -71,14 +71,14 @@
     target.className = "status-banner warn";
   }
 
-  function formatSpeakError(err) {
+  function formatSpeakError(err, sharedFormat) {
+    const shared = sharedFormat || (globalThis.BaoPortalCommon && globalThis.BaoPortalCommon.formatMqttError);
+    if (typeof shared === "function") return shared(err, { context: "onboarding" });
     const rawMsg = String((err && err.message) || "");
     if ((err && err.status === 409) || /mqtt|unreachable|downlink|broker|not active|offline/i.test(rawMsg)) {
       return MQTT_UNREADY_GUIDANCE;
     }
-    if (rawMsg && /[\u4e00-\u9fff]/.test(rawMsg)) {
-      return rawMsg;
-    }
+    if (rawMsg && /[\u4e00-\u9fff]/.test(rawMsg)) return rawMsg;
     return "音箱目前無法從遠端播放語音，請確認音箱已開機並連網，或前往「聲音與 AI → 遠端遙控與勿擾」檢查連線狀態。";
   }
 
@@ -107,12 +107,15 @@
   }
 
   globalThis.initDashboardPage = function initDashboardPage(deps) {
-    const { apiJson, setBanner, confirmModal, withButtonBusy } = deps;
+    const { apiJson, setBanner, confirmModal, withButtonBusy, formatMqttError } = deps;
     const runBusy = (btn, busyText, fn) =>
       typeof withButtonBusy === "function" ? withButtonBusy(btn, busyText, fn) : fn();
 
     const listEl = document.getElementById("device-grid");
     const statusEl = document.getElementById("dashboard-status");
+    const onboardDetails = document.getElementById("onboarding-details");
+    const onboardSummary = document.getElementById("onboarding-summary");
+    const toggleOnboardPairBtn = document.getElementById("toggle-onboarding-pair-btn");
     const pairForm = document.getElementById("pair-form");
     const pairStatus = document.getElementById("pair-status");
     const pairInput = document.getElementById("pair_code");
@@ -130,6 +133,34 @@
 
     const activeTransferCodes = new Map();
     let cachedDevices = [];
+    let userToggledOnboarding = false;
+
+    if (onboardSummary) {
+      onboardSummary.addEventListener("click", () => {
+        userToggledOnboarding = true;
+      });
+    }
+    if (toggleOnboardPairBtn && onboardDetails) {
+      toggleOnboardPairBtn.addEventListener("click", () => {
+        userToggledOnboarding = true;
+        onboardDetails.open = true;
+        if (pairInput && typeof pairInput.focus === "function") pairInput.focus();
+        if (typeof onboardDetails.scrollIntoView === "function") {
+          onboardDetails.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+      });
+    }
+
+    function syncOnboardingCollapsible(devices) {
+      if (!onboardDetails) return;
+      const count = Array.isArray(devices) ? devices.length : 0;
+      if (toggleOnboardPairBtn) {
+        toggleOnboardPairBtn.textContent = count > 0 ? "＋ 配對另一台音箱" : "展開／收合新手引導與配對";
+      }
+      if (!userToggledOnboarding) {
+        onboardDetails.open = count === 0;
+      }
+    }
 
     function syncOnboardingTarget() {
       if (!onboardSelect) return;
@@ -223,7 +254,7 @@
             });
             setBanner(onboardSpeakStatus, "已送出語音測試指令！若音箱就在身邊，現在應該已經開口說話。");
           } catch (err) {
-            setBanner(onboardSpeakStatus, formatSpeakError(err), true);
+            setBanner(onboardSpeakStatus, formatSpeakError(err, formatMqttError), true);
           }
         });
       });
@@ -366,6 +397,7 @@
       try {
         const data = await apiJson("/api/portal/devices");
         const devices = data.devices || [];
+        syncOnboardingCollapsible(devices);
         syncOnboardingDevices(devices);
         listEl.replaceChildren();
         if (devices.length === 0) {
@@ -444,6 +476,7 @@
       const pairBtn = typeof pairForm.querySelector === "function" ? pairForm.querySelector('button[type="submit"]') : null;
       pairForm.addEventListener("submit", async (ev) => {
         ev.preventDefault();
+        userToggledOnboarding = true;
         setBanner(pairStatus, "");
         await runBusy(pairBtn, "綁定中…", async () => {
           try {

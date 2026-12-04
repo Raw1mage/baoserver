@@ -145,6 +145,7 @@ class T8T9MqttBrokerAndRemoteControlTest(unittest.TestCase):
                 key_file=key_path,
                 auth_fn=lambda cid, u, p: rt.mqtt_store.verify_connect_auth(client_id=cid, username=u, password=p),
                 session_state_fn=lambda d, online, conn: rt.mqtt_store.mark_session_state(d, online=online, connected=conn),
+                on_subscribe_fn=lambda d, topics: rt.mqtt_store.mark_subscribed(d, topics),
                 product_key=pk,
                 keepalive_s=30,
             )
@@ -275,6 +276,7 @@ class T8T9MqttBrokerAndRemoteControlTest(unittest.TestCase):
                     self.assertEqual(r_st.status, 200)
                     mq = json.loads(r_st.body)["mqtt"]
                     self.assertTrue(mq["online"])
+                    self.assertTrue(mq["subscribed"])
                     self.assertTrue(mq["tls_san"]["ok"])
                     self.assertEqual(mq["endpoint_host"], san_host)
 
@@ -507,6 +509,135 @@ class T8T9MqttBrokerAndRemoteControlTest(unittest.TestCase):
                 self.assertEqual(sherpa_main.calls[-1], "设定蓝牙")
             finally:
                 h2tts.configure(orig_h2[0], policy_resolver=orig_h2[1], portal=orig_h2[2])
+                rt.close()
+
+    def test_mqtt_subscription_recovery_across_broker_restart_and_fresh_unsubscribed_guard(self):
+        from baoserver.portal.mqtt_routes import try_push_alarm, try_push_dnd
+        from baoserver.portal.mqtt_store import compute_aliyun_hmacsha1_password
+        from baoserver.edge.mqtt_broker import MqttBrokerError
+
+        with tempfile.TemporaryDirectory() as td:
+            pk = "a1testsubrec"
+            cfg = BaoConfig()
+            cfg.portal.enabled = True
+            cfg.portal.db_path = os.path.join(td, "portal.db")
+            cfg.portal.allow_insecure_http_dev = True
+            cfg.mqtt_broker.enabled = True
+            cfg.mqtt_broker.allow_insecure = True
+            cfg.mqtt_broker.product_key = pk
+
+            rt = PortalRuntime(cfg, master_key=secrets.token_bytes(32))
+            owner = rt.auth.create_user("owner_sub", "OwnerStrong!123", role="owner")
+            devid = "062201830009988"
+            rt.registry.bind_device(devid, user_id=owner.user_id)
+            reg = rt.mqtt_store.provision_device(devid)
+            router = PortalRouter(rt)
+            tok, _ctx = rt.sessions.create_session(owner.user_id)
+            ck = f"bao_sid={tok}"
+
+            ts = "1700000001000"
+            cid = f"{devid}&{pk}|securemode=2,signmethod=hmacsha1,timestamp={ts}|"
+            uname = f"{devid}&{pk}"
+            pwd = compute_aliyun_hmacsha1_password(
+                product_key=pk, device_name=devid, device_secret=reg["device_secret"], timestamp=ts,
+            )
+
+            events: list[dict] = []
+
+            def _mk_broker():
+                b = MqttDownlinkBroker(
+                    bind="127.0.0.1",
+                    port=0,
+                    auth_fn=lambda c, u, p: rt.mqtt_store.verify_connect_auth(client_id=c, username=u, password=p),
+                    session_state_fn=lambda d, online, conn: rt.mqtt_store.mark_session_state(d, online=online, connected=conn),
+                    on_subscribe_fn=lambda d, topics: rt.mqtt_store.mark_subscribed(d, topics),
+                    product_key=pk,
+                    allow_insecure_dev=True,
+                    log_fn=events.append,
+                )
+                return b, b.start()
+
+            b1, p1 = _mk_broker()
+            rt.set_mqtt_broker(b1)
+            s1 = None
+            b2 = None
+            s2 = None
+            try:
+                # 1) Fresh device connects WITHOUT subscribing: online=True, subscribed=False, push fails cleanly
+                s1 = socket.create_connection(("127.0.0.1", p1), timeout=5.0)
+                s1.settimeout(5.0)
+                s1.sendall(_mqtt_connect_packet(cid, uname, pwd))
+                pt, _f, body = read_mqtt_packet(s1)
+                self.assertEqual((pt, body[1]), (2, 0x00))
+
+                self.assertTrue(b1.is_device_online(devid))
+                self.assertFalse(b1.is_device_subscribed(devid))
+                mq1 = json.loads(router.handle("GET", f"/api/portal/devices/{devid}/mqtt/status", {"Cookie": ck}).body)["mqtt"]
+                self.assertTrue(mq1["online"])
+                self.assertFalse(mq1["subscribed"])
+                dev_item1 = json.loads(router.handle("GET", "/api/portal/devices", {"Cookie": ck}).body)["devices"][0]
+                self.assertFalse(dev_item1["mqtt_online"])
+                self.assertTrue(dev_item1["mqtt_connected"])
+                self.assertFalse(dev_item1["mqtt_subscribed"])
+
+                with self.assertRaises(MqttBrokerError) as ctx_err:
+                    b1.publish_push_protocol(devid, domain="general_command", intent="pause", data={})
+                self.assertEqual(ctx_err.exception.http_status, 409)
+
+                al_push = try_push_alarm(rt, user_id=owner.user_id, devid=devid, op="set_alarm", alarm={"alarm_id": "a1"})
+                dnd_push = try_push_dnd(rt, devid=devid, dnd_config={"enabled": True})
+                self.assertFalse(al_push["pushed"])
+                self.assertFalse(dnd_push["pushed"])
+                self.assertIn("尚未完成遠端推播訂閱", al_push["message"])
+                self.assertIn("尚未完成遠端推播訂閱", dnd_push["message"])
+
+                # 2) Initial SUBSCRIBE persists last_subscribed_at
+                s1.sendall(_mqtt_subscribe_packet(1, reg["sub_topic"], 1))
+                self.assertEqual(read_mqtt_packet(s1)[0], 9)
+                self.assertTrue(b1.is_device_subscribed(devid))
+                self.assertIsNotNone(rt.mqtt_store.get_status(devid)["last_subscribed_at"])
+                s1.close()
+                s1 = None
+                b1.close()
+
+                # 3) Broker restart + reconnect with CONNECT ONLY (no SUBSCRIBE packet) restores subscription automatically
+                events.clear()
+                b2, p2 = _mk_broker()
+                rt.set_mqtt_broker(b2)
+                s2 = socket.create_connection(("127.0.0.1", p2), timeout=5.0)
+                s2.settimeout(5.0)
+                s2.sendall(_mqtt_connect_packet(cid, uname, pwd))
+                self.assertEqual(read_mqtt_packet(s2)[0], 2)
+
+                self.assertTrue(b2.is_device_online(devid))
+                self.assertTrue(b2.is_device_subscribed(devid))
+                import time
+                restored_evs = []
+                for _ in range(40):
+                    restored_evs = [e for e in events if e.get("kind") == "mqtt.client.subscription_restored"]
+                    if restored_evs:
+                        break
+                    time.sleep(0.01)
+                self.assertEqual(len(restored_evs), 1)
+                self.assertEqual(restored_evs[0]["reason"], "reconnect_cache")
+                self.assertEqual(restored_evs[0]["topic"], reg["sub_topic"])
+
+                res = b2.publish_push_protocol(devid, domain="general_command", intent="pause", data={"ok": 1})
+                self.assertTrue(res["delivered"])
+                pt_pub, fl_pub, pub_body = read_mqtt_packet(s2)
+                self.assertEqual(pt_pub, 3)
+                topic_rx, _pid, _pl = parse_publish_packet(fl_pub, pub_body)
+                self.assertEqual(topic_rx, reg["sub_topic"])
+            finally:
+                for sc in (s1, s2):
+                    if sc is not None:
+                        try:
+                            sc.close()
+                        except OSError:
+                            pass
+                b1.close()
+                if b2 is not None:
+                    b2.close()
                 rt.close()
 
 
