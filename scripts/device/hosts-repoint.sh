@@ -16,7 +16,8 @@ SERIAL="${SERIAL:-192.168.50.64:9876}"
 MD5_ORIG=655229278d7cfeb89681ab8a9348abdd   # stock /system/etc/hosts (25 B)
 MD5_10=c19ca77a208bbd11aeaadba3eca6d615     # R1 step-2 .10 hosts (271 B)
 MD5_112_PREV=f5fa6214f0aa03c144866c12786da54a # prior P4 cutover B .112 hosts (277 B)
-MD5_112=980ae1b1ab4a28b0c586520266630f0d    # P4 cutover B .112 hosts + xb.asr (314 B)
+MD5_112_MQTT=a6dd2a0f48049c8d06ca4da7ed8f394f # P4 .112 + Aliyun MQTT host (342 B)
+MD5_112=78315a6239417bf7bd8975f3406d5b9c    # P4 cutover B .112 + MQTT + xb.asr (379 B)
 MD5_CA=c3defcb3b2809f0b0f59580dbded8eee     # installed replica CA 1bbc61a8.0
 CA_PATH=/system/etc/security/cacerts/1bbc61a8.0
 H=/system/etc/hosts
@@ -25,6 +26,7 @@ FO=/data/local/baobao-failover
 NEW=$FO/new
 BK_ORIG=$FO/orig
 BK_112=$FO/pre-112
+BK_MQTT=$FO/pre-mqtt
 LISTEN_EXP="tcp 0.0.0.0:9876;tcp 127.0.0.1:54332;tcp :::9090;udp 0.0.0.0:54321"
 ATTR_RE='^-rw-r--r-- +root +root +u:object_r:system_file:s0 '
 
@@ -35,7 +37,7 @@ mkdir -p "$OUT"; mkdir -p -m 700 "$(dirname "$SEC")" "$SEC"
 LOG="$OUT/device-commands.tsv"; printf 'n\tremote_rc\thost_rc\tcmd\n' >"$LOG"
 HOSTS_112="$OUT/hosts.112"
 
-n=0; RC=""; HRC=1; OUTF=""; SM=""
+n=0; RC=""; HRC=1; OUTF=""; SM=""; M0_PRE=""; RB_SRC="$BK_112/hosts"; RB_EXP_MD5="$MD5_10"
 MUT_STG=0; MUT_NEW=0; MUT_HOSTS=0; MUT_RW=0; DONE=0; IN_RB=0
 FAIL_AT=""; HEALTH_OK=0; HEALTH_NOTE=""; RB_NOTE=""; RB_BAD=0
 
@@ -112,6 +114,7 @@ data = (
     b"192.168.50.12\tjp-h2asr.ainirobot.com\n"
     b"192.168.50.12\tjp-h2tts.ainirobot.com\n"
     b"192.168.50.12\tjp-api.update.ainirobot.com\n"
+    b"192.168.50.12\ta1baoserver.iot-as-mqtt.cn-shanghai.aliyuncs.com\n"
     b"192.168.50.12\txb.asr.ainirobot.com\n"
 )
 got = hashlib.md5(data).hexdigest()
@@ -151,9 +154,9 @@ rollback_changes() {
       remount rw || { RB_BAD=1; RB_NOTE="$RB_NOTE remount_rw_failed;"; }
     fi
     if [ "$MUT_RW" = 1 ]; then
-      dev rb_bk_md5 "su 0 md5 $BK_112/hosts"
-      if [ "$RC" = 0 ] && [ "$(md5of)" = "$MD5_10" ]; then
-        dev rb_h_cp    "su 0 cp $BK_112/hosts $H";                 [ "$RC" = 0 ] || { RB_BAD=1; RB_NOTE="$RB_NOTE hosts_cp;"; }
+      dev rb_bk_md5 "su 0 md5 $RB_SRC"
+      if [ "$RC" = 0 ] && [ "$(md5of)" = "$RB_EXP_MD5" ]; then
+        dev rb_h_cp    "su 0 cp $RB_SRC $H";                 [ "$RC" = 0 ] || { RB_BAD=1; RB_NOTE="$RB_NOTE hosts_cp;"; }
         dev rb_h_chown "su 0 chown root:root $H";                 [ "$RC" = 0 ] || { RB_BAD=1; RB_NOTE="$RB_NOTE hosts_chown;"; }
         dev rb_h_chmod "su 0 chmod 644 $H";                       [ "$RC" = 0 ] || { RB_BAD=1; RB_NOTE="$RB_NOTE hosts_chmod;"; }
         dev rb_h_chcon "su 0 chcon u:object_r:system_file:s0 $H"; [ "$RC" = 0 ] || { RB_BAD=1; RB_NOTE="$RB_NOTE hosts_chcon;"; }
@@ -162,7 +165,7 @@ rollback_changes() {
       fi
     fi
     remount ro || { RB_BAD=1; RB_NOTE="$RB_NOTE remount_ro_failed;"; }
-    dev rb_h_md5 "md5 $H";    [ "$RC" = 0 ] && [ "$(md5of)" = "$MD5_10" ] || { RB_BAD=1; RB_NOTE="$RB_NOTE hosts_md5_verify;"; }
+    dev rb_h_md5 "md5 $H";    [ "$RC" = 0 ] && [ "$(md5of)" = "$RB_EXP_MD5" ] || { RB_BAD=1; RB_NOTE="$RB_NOTE hosts_md5_verify;"; }
     dev rb_h_ls  "ls -lZ $H"; grep -Eq -- "$ATTR_RE" "$OUTF"               || { RB_BAD=1; RB_NOTE="$RB_NOTE hosts_attr_verify;"; }
   elif [ "$MUT_RW" = 1 ]; then
     remount ro || { RB_BAD=1; RB_NOTE="$RB_NOTE remount_ro_failed;"; }
@@ -177,19 +180,14 @@ rollback_changes() {
 }
 
 preflight() {
-  local st m0 mca mbk
+  local st m0 mca mbk bk112_m bkmqtt_m
   st=$(timeout 15 "$ADB" -s "$SERIAL" get-state 2>&1 | tr -d '\r'); note "adb get-state -> $st"
   [ "$st" = device ] || finish not-run connect "" 2
   dev pre_su_id    "su -c id";              [ "$RC" = 0 ] && grep -q 'uid=0(' "$OUTF"        || finish failed pre_su_id "" 1
   dev pre_mounts   "cat /proc/mounts";      SM=$(sysmode); note "system mode pre = $SM"
   [ "$SM" = ro ]                                                                              || finish failed pre_mounts "${SM:-unknown}" 1
-  dev pre_h_md5    "md5 $H";                m0=$(md5of); note "hosts md5 pre = $m0"
-  if [ "$RC" = 0 ] && [ "$m0" = "$MD5_112_PREV" ]; then
-    dev pre_h_bk_chk "su 0 md5 $BK_112/hosts"
-    [ "$RC" = 0 ] && [ "$(md5of)" = "$MD5_10" ]                                                || finish failed pre_hosts_md5_bk "$SM" 1
-  else
-    [ "$RC" = 0 ] && [ "$m0" = "$MD5_10" ]                                                      || finish failed pre_hosts_md5 "$SM" 1
-  fi
+  dev pre_h_md5    "md5 $H";                m0=$(md5of); M0_PRE="$m0"; note "hosts md5 pre = $m0"
+  [ "$RC" = 0 ] && { [ "$m0" = "$MD5_10" ] || [ "$m0" = "$MD5_112_PREV" ] || [ "$m0" = "$MD5_112_MQTT" ] || [ "$m0" = "$MD5_112" ]; } || finish failed pre_hosts_md5 "$SM" 1
   dev pre_h_ls     "ls -lZ $H";             [ "$RC" = 0 ] && grep -Eq -- "$ATTR_RE" "$OUTF"  || finish failed pre_hosts_attrs "$SM" 1
   dev pre_ca_md5   "md5 $CA_PATH";          mca=$(md5of); note "ca md5 pre = $mca"
   [ "$RC" = 0 ] && [ "$mca" = "$MD5_CA" ]                                                     || finish failed pre_ca_md5 "$SM" 1
@@ -201,26 +199,45 @@ preflight() {
   dev pre_new_abs  "su 0 ls -ld $NEW";      [ "$RC" != 0 ] && absent                          || finish failed pre_new_exists "$SM" 1
   dev pre_bk112_ls "su 0 ls -ld $BK_112/hosts"
   if [ "$RC" = 0 ]; then
-    dev pre_bk112_md5 "su 0 md5 $BK_112/hosts"
-    [ "$RC" = 0 ] && [ "$(md5of)" = "$MD5_10" ]                                               || finish failed pre_112_foreign "$SM" 1
+    dev pre_bk112_md5 "su 0 md5 $BK_112/hosts"; bk112_m=$(md5of)
+    [ "$RC" = 0 ] && { [ "$bk112_m" = "$MD5_10" ] || { [ "$m0" != "$MD5_10" ] && [ "$bk112_m" = "$MD5_112_MQTT" ]; }; } || finish failed pre_112_foreign "$SM" 1
+    RB_SRC="$BK_112/hosts"; RB_EXP_MD5="$bk112_m"
   elif ! absent; then
     finish failed pre_112_stat "$SM" 1
+  elif [ "$m0" = "$MD5_112_PREV" ] || [ "$m0" = "$MD5_112_MQTT" ] || [ "$m0" = "$MD5_112" ]; then
+    dev pre_bkmqtt_md5 "su 0 md5 $BK_MQTT/hosts"; bkmqtt_m=$(md5of)
+    [ "$RC" = 0 ] && { [ "$bkmqtt_m" = "$MD5_112_PREV" ] || [ "$bkmqtt_m" = "$MD5_10" ]; } || finish failed pre_hosts_md5_bk "$SM" 1
+    if [ "$m0" = "$MD5_112" ]; then
+      RB_SRC="$BK_MQTT/hosts"; RB_EXP_MD5="$bkmqtt_m"
+    else
+      RB_SRC="$BK_112/hosts"; RB_EXP_MD5="$m0"
+    fi
+  else
+    RB_SRC="$BK_112/hosts"; RB_EXP_MD5="$MD5_10"
   fi
   health; [ "$HEALTH_OK" = 1 ]                                                                || finish failed pre_health "$SM" 1
 }
 
 manual_rollback() {
-  local st mh
+  local st mh bkm
   st=$(timeout 15 "$ADB" -s "$SERIAL" get-state 2>&1 | tr -d '\r'); note "adb get-state -> $st"
   [ "$st" = device ] || finish not-run connect "" 2
   dev rb_su_id   "su -c id";              [ "$RC" = 0 ] && grep -q 'uid=0(' "$OUTF" || finish failed rb_su_id "" 1
   dev rb_mounts  "cat /proc/mounts";      SM=$(sysmode)
   if [ "$SM" = rw ]; then MUT_RW=1
   elif [ "$SM" != ro ]; then finish failed rb_mounts_pre "${SM:-unknown}" 1; fi
-  dev rb_bk_md5  "su 0 md5 $BK_112/hosts"; [ "$RC" = 0 ] && [ "$(md5of)" = "$MD5_10" ] || finish failed rb_backup_md5 "$SM" 1
+  dev rb_bk_md5 "su 0 md5 $BK_112/hosts"; bkm=$(md5of)
+  if [ "$RC" = 0 ] && { [ "$bkm" = "$MD5_10" ] || [ "$bkm" = "$MD5_112_MQTT" ]; }; then
+    RB_SRC="$BK_112/hosts"; RB_EXP_MD5="$bkm"
+  else
+    dev rb_bkmqtt_md5 "su 0 md5 $BK_MQTT/hosts"; bkm=$(md5of)
+    [ "$RC" = 0 ] && { [ "$bkm" = "$MD5_112_PREV" ] || [ "$bkm" = "$MD5_10" ]; } || finish failed rb_backup_md5 "$SM" 1
+    RB_SRC="$BK_MQTT/hosts"; RB_EXP_MD5="$bkm"
+  fi
   dev rb_h_md5   "md5 $H";                [ "$RC" = 0 ]                              || finish failed rb_hosts_md5 "$SM" 5
   mh=$(md5of)
-  if   [ "$mh" = "$MD5_112" ] || [ "$mh" = "$MD5_112_PREV" ]; then MUT_HOSTS=1
+  if   [ "$mh" = "$MD5_112" ] || [ "$mh" = "$MD5_112_MQTT" ] || [ "$mh" = "$MD5_112_PREV" ]; then
+    [ "$mh" = "$RB_EXP_MD5" ] && MUT_HOSTS=0 || MUT_HOSTS=1
   elif [ "$mh" = "$MD5_10"  ]; then MUT_HOSTS=0
   else finish failed rb_foreign_hosts "$SM" 5; fi
   dev rb_new_ls "su 0 ls -ld $NEW"
@@ -248,26 +265,27 @@ local_build_and_check || finish failed local_checks "" 1
 [ "${ROLLBACK:-0}" = 1 ] && manual_rollback
 preflight
 [ "${PREFLIGHT_ONLY:-0}" = 1 ] && finish preflight-ok done "$SM" 0
+[ "$M0_PRE" = "$MD5_112" ] && finish ok already_at_112 "$SM" 0
 
 trap on_exit EXIT
 trap 'FAIL_AT=signal; exit 130' INT TERM HUP
 
 RB_OK_RC=1; RB_OK_OUT=failed
 
-# Backup current .10 hosts to /data/local/baobao-failover/pre-112/hosts (0700/0600 root:root)
+# Backup current pre-cutover hosts to /data/local/baobao-failover/pre-112/hosts (never overwriting an existing .10 backup)
 dev pre112_ls "su 0 ls -ld $BK_112"
 if [ "$RC" != 0 ] && absent; then
   dev mk_bk112 "su 0 mkdir $BK_112";       [ "$RC" = 0 ] || finish failed mk_bk112 "$SM" 1
   dev chm_bk112 "su 0 chmod 700 $BK_112";  [ "$RC" = 0 ] || finish failed chm_bk112 "$SM" 1
   dev cho_bk112 "su 0 chown root:root $BK_112"; [ "$RC" = 0 ] || finish failed cho_bk112 "$SM" 1
 fi
-dev pre112_f_chk "su 0 md5 $BK_112/hosts"
-if [ "$RC" != 0 ] || [ "$(md5of)" != "$MD5_10" ]; then
+dev pre112_f_chk "su 0 md5 $BK_112/hosts"; existing_bk=$(md5of)
+if [ "$RC" != 0 ] || { [ "$existing_bk" != "$MD5_10" ] && [ "$existing_bk" != "$MD5_112_MQTT" ]; }; then
   dev cp_bk112  "su 0 cp $H $BK_112/hosts";          [ "$RC" = 0 ] || finish failed cp_bk112 "$SM" 1
   dev cho_bkf   "su 0 chown root:root $BK_112/hosts"; [ "$RC" = 0 ] || finish failed cho_bkf "$SM" 1
   dev chm_bkf   "su 0 chmod 600 $BK_112/hosts";       [ "$RC" = 0 ] || finish failed chm_bkf "$SM" 1
   dev md5_bk112 "su 0 md5 $BK_112/hosts"
-  [ "$RC" = 0 ] && [ "$(md5of)" = "$MD5_10" ] || finish failed md5_bk112 "$SM" 1
+  [ "$RC" = 0 ] && [ "$(md5of)" = "$RB_EXP_MD5" ] || finish failed md5_bk112 "$SM" 1
 fi
 
 MUT_STG=1
