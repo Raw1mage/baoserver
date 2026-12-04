@@ -63,7 +63,7 @@
   }
 
   const MQTT_UNREADY_GUIDANCE =
-    "這台音箱尚未連上遠端發聲服務，無法從網頁直接遙控說話；您可以先對著音箱說「小豹小豹，今天幾點」測試基本功能，或前往「聲音與 AI → 遠端遙控與勿擾」確認連線。";
+    "這台音箱尚未連上遠端發聲服務，無法從網頁直接遙控說話；您可以先對著音箱說「小豹小豹，今天幾點」測試基本功能，或前往「聲音與 AI → 遠端遙控音箱」確認連線。";
 
   function setWarnBanner(target, msg) {
     if (!target) return;
@@ -79,7 +79,7 @@
       return MQTT_UNREADY_GUIDANCE;
     }
     if (rawMsg && /[\u4e00-\u9fff]/.test(rawMsg)) return rawMsg;
-    return "音箱目前無法從遠端播放語音，請確認音箱已開機並連網，或前往「聲音與 AI → 遠端遙控與勿擾」檢查連線狀態。";
+    return "音箱目前無法從遠端播放語音，請確認音箱已開機並連網，或前往「聲音與 AI → 遠端遙控音箱」檢查連線狀態。";
   }
 
   function makePill(text, clsName) {

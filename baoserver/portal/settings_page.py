@@ -108,6 +108,21 @@ def render_settings_body_html(*, select_html: str, esc_fn: Callable[[Any], str])
         "</div>"
         "</div>"
         "</section>"
+        # Top-pinned speaker remote control card directly under device context card
+        '<section id="box-mqtt-remote-card" class="card card-compact">'
+        '<div class="card-head">'
+        "<h2>遠端遙控音箱</h2>"
+        '<button type="button" id="mqtt-refresh-btn" class="btn btn-sm">重新檢查連線</button>'
+        "</div>"
+        '<div id="mqtt-remote-status" class="status-banner hidden"></div>'
+        '<div id="mqtt-offline-notice" class="causal-notice">'
+        '<span>音箱目前尚未連上遠端遙控通道，待音箱上線後即可在這裡遙控音量、播放或請它說話。下方的設定分頁仍可先編輯並儲存。</span>'
+        "</div>"
+        '<div id="mqtt-remote-panel" class="section-gap-sm hidden"></div>'
+        '<details class="legacy-details section-gap-sm"><summary>進階連線狀態</summary>'
+        '<div id="mqtt-status-meta" class="muted section-gap-sm">等待載入裝置連線狀態…</div>'
+        "</details>"
+        "</section>"
         # Switchable Category Tabs by Causal Effectiveness
         '<section id="box-tabs-card" class="card">'
         '<div id="portal-settings-tabs" class="tabs-bar" role="tablist" aria-label="音箱設定分類分頁">'
@@ -118,7 +133,7 @@ def render_settings_body_html(*, select_html: str, esc_fn: Callable[[Any], str])
         '<button type="button" class="tab-btn" id="tab-btn-tts" role="tab" aria-selected="false" '
         'aria-controls="panel-tts" data-box-tab="tts">🗣 音箱語言與聲音</button>'
         '<button type="button" class="tab-btn" id="tab-btn-mqtt" role="tab" aria-selected="false" '
-        'aria-controls="panel-mqtt" data-box-tab="mqtt">📡 遠端遙控與勿擾</button>'
+        'aria-controls="panel-mqtt" data-box-tab="mqtt">⏰ 鬧鐘與勿擾</button>'
         "</div>"
         # Tab 1: Zero-AI Local Controls (Always Effective)
         '<div id="panel-zero-ai" class="tab-panel-card" role="tabpanel" aria-labelledby="tab-btn-zero-ai">'
@@ -140,12 +155,6 @@ def render_settings_body_html(*, select_html: str, esc_fn: Callable[[Any], str])
         '<input id="save_history" form="settings-form" type="checkbox">'
         '<label for="save_history">記錄對話內容（關閉後不會儲存你對音箱說過的話）</label>'
         "</div>"
-        '<section id="box-alarms-timers-card" class="section-gap">'
-        '<h3>鬧鐘與倒數計時器</h3>'
-        '<div id="box-controls-status" class="status-banner hidden"></div>'
-        '<div id="box-alarms-panel"></div>'
-        '<div id="box-timers-panel" class="section-gap-sm"></div>'
-        "</section>"
         "</div>"
         # Tab 2: LLM & Conversation (Causal visibility gated by valid active LLM slot)
         '<div id="panel-llm" class="tab-panel-card hidden" role="tabpanel" aria-labelledby="tab-btn-llm">'
@@ -214,21 +223,13 @@ def render_settings_body_html(*, select_html: str, esc_fn: Callable[[Any], str])
         '<audio id="tts-preview-audio" controls class="hidden preview-audio"></audio>'
         "</div>"
         "</div>"
-        # Tab 4: MQTT Remote Control & DND (Causal gating when MQTT offline)
+        # Tab 4: Alarms, Timers & DND
         '<div id="panel-mqtt" class="tab-panel-card hidden" role="tabpanel" aria-labelledby="tab-btn-mqtt">'
-        '<section id="box-mqtt-remote-card">'
-        '<div class="card-head">'
-        "<h3>遠端遙控音箱</h3>"
-        '<button type="button" id="mqtt-refresh-btn" class="btn btn-sm">重新檢查連線</button>'
-        "</div>"
-        '<div id="mqtt-remote-status" class="status-banner hidden"></div>'
-        '<div id="mqtt-offline-notice" class="causal-notice">'
-        '<span>音箱目前尚未連上遠端遙控通道，待音箱上線後即可在這裡遙控音量、播放或請它說話。下方的「勿擾時段」仍可先編輯並儲存。</span>'
-        "</div>"
-        '<div id="mqtt-remote-panel" class="section-gap-sm hidden"></div>'
-        '<details class="legacy-details section-gap-sm"><summary>進階連線狀態</summary>'
-        '<div id="mqtt-status-meta" class="muted section-gap-sm">等待載入裝置連線狀態…</div>'
-        "</details>"
+        '<section id="box-alarms-timers-card">'
+        '<h3>鬧鐘與倒數計時器</h3>'
+        '<div id="box-controls-status" class="status-banner hidden"></div>'
+        '<div id="box-alarms-panel"></div>'
+        '<div id="box-timers-panel" class="section-gap-sm"></div>'
         "</section>"
         '<fieldset class="field section-gap"><legend>勿擾時段（休息時間自動小聲或靜音通知）</legend>'
         '<div class="checkbox-row"><input id="dnd_enabled" form="settings-form" type="checkbox"><label for="dnd_enabled">開啟勿擾時段</label></div>'

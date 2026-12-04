@@ -771,8 +771,8 @@
       if (mqttOfflineNotice && !pushReady) {
         const spanEl = mqttOfflineNotice.querySelector ? mqttOfflineNotice.querySelector("span") : null;
         (spanEl || mqttOfflineNotice).textContent = online
-          ? "音箱已連線（MQTT :1883），但尚未完成遠端推播訂閱，請稍候幾秒後再點「重新檢查連線」。下方的「勿擾時段」仍可先編輯並儲存。"
-          : "音箱目前尚未連上遠端遙控通道，待音箱上線後即可在這裡遙控音量、播放或請它說話。下方的「勿擾時段」仍可先編輯並儲存。";
+          ? "音箱已連線（MQTT :1883），但尚未完成遠端推播訂閱，請稍候幾秒後再點「重新檢查連線」。下方「鬧鐘與勿擾」分頁仍可先編輯並儲存。"
+          : "音箱目前尚未連上遠端遙控通道，待音箱上線後即可在這裡遙控音量、播放或請它說話。下方「鬧鐘與勿擾」分頁仍可先編輯並儲存。";
       }
       if (mqttBadge) {
         const [txt, cls] = pushReady ? ["線上 · MQTT :1883", "badge badge-ok"] : online ? ["線上 · 推播未訂閱", "badge badge-warn"] : ["離線", "badge badge-off"];

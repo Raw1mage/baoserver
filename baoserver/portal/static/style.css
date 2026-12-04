@@ -809,6 +809,9 @@ body {
 .alarm-cell-num { text-align: right; font-variant-numeric: tabular-nums; }
 .topic-empty-cell { text-align: center; padding: 10px 8px; font-size: 0.85rem; }
 .card-compact { padding: 14px 16px; margin-bottom: 14px; }
+#routing-card, #box-mqtt-remote-card { padding: 14px 16px; margin-bottom: 12px; }
+#routing-card .card-head, #box-mqtt-remote-card .card-head { margin-bottom: 8px; }
+#routing-card h2, #box-mqtt-remote-card h2 { margin: 0; font-size: 1.08rem; }
 .media-page-head { margin-bottom: 12px; }
 .media-page-head h1 { margin: 0 0 4px; font-size: 1.35rem; }
 .media-page-head p { margin: 0; font-size: 0.88rem; }

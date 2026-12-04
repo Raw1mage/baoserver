@@ -181,26 +181,21 @@ class T6PerBoxSettingsAndControlsTest(unittest.TestCase):
 
                 # 1. Main view switcher + 4 causal per-box category tabs
                 for needle in (
-                    'id="portal-main-views"',
-                    'id="view-box-settings"',
-                    'id="view-vault"',
-                    'id="portal-settings-tabs"',
-                    'id="panel-zero-ai"',
-                    'id="panel-llm"',
-                    'id="panel-tts"',
-                    'id="panel-mqtt"',
-                    'id="clock-24h-wrap"',
-                    'id="llm-disabled-notice"',
-                    'id="llm-dependent-fields" class="hidden"',
-                    'id="tts-local-notice"',
-                    'id="tts-slot-group" class="field hidden"',
-                    'id="tts-cloud-voice-group" class="field hidden"',
-                    'id="mqtt-offline-notice"',
-                    'id="mqtt-remote-panel" class="section-gap-sm hidden"',
-                    'form="settings-form"',
+                    'id="portal-main-views"', 'id="view-box-settings"', 'id="view-vault"', 'id="portal-settings-tabs"',
+                    'id="panel-zero-ai"', 'id="panel-llm"', 'id="panel-tts"', 'id="panel-mqtt"',
+                    'id="clock-24h-wrap"', 'id="llm-disabled-notice"', 'id="llm-dependent-fields" class="hidden"',
+                    'id="tts-local-notice"', 'id="tts-slot-group" class="field hidden"',
+                    'id="tts-cloud-voice-group" class="field hidden"', 'id="mqtt-offline-notice"',
+                    'id="mqtt-remote-panel" class="section-gap-sm hidden"', 'id="box-mqtt-remote-card"',
+                    'id="box-alarms-timers-card"', '⏰ 鬧鐘與勿擾', 'form="settings-form"',
                     '<form id="settings-form" class="settings-save-bar" novalidate>',
                 ):
                     self.assertIn(needle, html_txt)
+
+                # Hoisted remote control card sits directly between #routing-card and #box-tabs-card;
+                # alarms & timers + DND live cleanly inside #panel-mqtt
+                pos = [html_txt.index(tok) for tok in ('id="routing-card"', 'id="box-mqtt-remote-card"', 'id="box-tabs-card"', 'id="panel-mqtt"', 'id="box-alarms-timers-card"', 'id="dnd_enabled"')]
+                self.assertEqual(pos, sorted(pos))
 
                 # 2. Verify zero nested <form> tags in SSR settings page HTML
                 class _FormDepthParser(HTMLParser):
@@ -367,7 +362,7 @@ console.log(api);
                     txt = resp.body.decode("utf-8")
                     self.assertIn("不用 API 金鑰也可直接使用音量、報時、藍牙、音樂控制、鬧鐘與免費本機語音", txt)
                     self.assertNotIn("請綁定您的自備 API 金鑰（BYOK）", txt)
-                    self.assertIn("?v=16", txt)
+                    self.assertIn("?v=17", txt)
 
                 # 2) Nav redesign & admin maintenance warning banner
                 r_dash = router.handle("GET", "/portal/", {"Cookie": f"bao_sid={tok_owner}"})

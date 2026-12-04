@@ -59,7 +59,7 @@ class PortalMediaTopicsExcelTest(unittest.TestCase):
                     pinned=True,
                 )
 
-                # SSR page: compact forms, zero grid-2 bloat, 7-col topic table, shared CSS + v=16 assets
+                # SSR page: compact forms, zero grid-2 bloat, 7-col topic table, shared CSS + v=17 assets
                 r_page = router.handle("GET", "/portal/media", headers={"Cookie": f"bao_sid={tok1}"})
                 self.assertEqual(r_page.status, 200)
                 html = r_page.body.decode("utf-8")
@@ -68,7 +68,7 @@ class PortalMediaTopicsExcelTest(unittest.TestCase):
                 self.assertIn("topic-sheet", html)
                 self.assertIn('id="media-topics-tbody"', html)
                 self.assertIn('id="mt-add-btn"', html)
-                self.assertIn("style.css?v=16", html)
+                self.assertIn("style.css?v=17", html)
                 self.assertNotIn("grid-2", html)
 
                 r_css = router.handle("GET", "/portal/static/style.css")

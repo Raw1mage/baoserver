@@ -93,7 +93,7 @@ function bindTabGroup(tabButtons, attrName, setVisibleFn) {
 }
 
 const MQTT_ONBOARDING_GUIDANCE =
-  "這台音箱尚未連上遠端發聲服務，無法從網頁直接遙控說話；您可以先對著音箱說「小豹小豹，今天幾點」測試基本功能，或前往「聲音與 AI → 遠端遙控與勿擾」確認連線。";
+  "這台音箱尚未連上遠端發聲服務，無法從網頁直接遙控說話；您可以先對著音箱說「小豹小豹，今天幾點」測試基本功能，或前往「聲音與 AI → 遠端遙控音箱」確認連線。";
 
 function formatMqttError(err, opts = {}) {
   const rawMsg = String((err && err.message) || "");

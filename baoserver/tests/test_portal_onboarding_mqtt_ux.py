@@ -52,19 +52,19 @@ class PortalOnboardingPairAndMqttUxTest(unittest.TestCase):
                     html.index("</details>"),
                 )
 
-                # 2) Cache-buster v=16 across HTML and app.js + Excel inline alarm & topic sheet assets
-                self.assertIn("style.css?v=16", html)
-                self.assertIn("app.js?v=16", html)
-                self.assertNotIn("?v=13", html)
+                # 2) Cache-buster v=17 across HTML and app.js + Excel inline alarm & topic sheet assets
+                self.assertIn("style.css?v=17", html)
+                self.assertIn("app.js?v=17", html)
                 self.assertNotIn("?v=14", html)
                 self.assertNotIn("?v=15", html)
+                self.assertNotIn("?v=16", html)
                 r_app = router.handle("GET", "/portal/static/app.js")
                 self.assertEqual(r_app.status, 200)
                 app_txt = r_app.body.decode("utf-8")
-                self.assertNotIn("?v=13", app_txt)
                 self.assertNotIn("?v=14", app_txt)
                 self.assertNotIn("?v=15", app_txt)
-                for mod in ("portal_common.js?v=16", "dashboard.js?v=16", "box_controls.js?v=16", "credentials.js?v=16", "settings_dirty.js?v=16", "media_prefs.js?v=16"):
+                self.assertNotIn("?v=16", app_txt)
+                for mod in ("portal_common.js?v=17", "dashboard.js?v=17", "box_controls.js?v=17", "credentials.js?v=17", "settings_dirty.js?v=17", "media_prefs.js?v=17"):
                     self.assertIn(mod, app_txt)
                 r_set = router.handle("GET", "/portal/settings", {"Cookie": f"bao_sid={tok}"})
                 self.assertEqual(r_set.status, 200)
