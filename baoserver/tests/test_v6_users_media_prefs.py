@@ -460,24 +460,22 @@ class MockEl {
   }
 }
 
-function findButtons(root, matchFn) {
+function findNodes(root, matchFn) {
   const out = [];
   (function walk(node) {
     if (!node || typeof node !== "object") return;
-    if (node.tagName === "BUTTON" && matchFn(node)) out.push(node);
+    if (matchFn(node)) out.push(node);
     for (const ch of node.children || []) walk(ch);
   })(root);
   return out;
 }
 
+function findButtons(root, matchFn) {
+  return findNodes(root, (n) => n.tagName === "BUTTON" && matchFn(n));
+}
+
 function findById(root, targetId) {
-  let found = null;
-  (function walk(node) {
-    if (found || !node || typeof node !== "object") return;
-    if (node.id === targetId) { found = node; return; }
-    for (const ch of node.children || []) walk(ch);
-  })(root);
-  return found;
+  return findNodes(root, (n) => n.id === targetId)[0] || null;
 }
 
 function setupDoc(idMap, sessionInfo) {
@@ -719,7 +717,8 @@ async function main() {
   mediaNodes["mt-skip-live"].checked = true;
   mediaNodes["mt-pinned"].checked = true;
   await mediaNodes["media-topic-form"].trigger("submit");
-  assert(mediaNodes["media-topics-list"].textContent.includes("財經新聞"), "topic rendered after submit");
+  const topicNames = findNodes(mediaNodes["media-topics-list"], (n) => n.classList && n.classList.contains("topic-cell-name"));
+  assert(topicNames.some((inp) => inp.value === "財經新聞"), "topic Excel row rendered after submit");
 
   mediaNodes["mb-type"].value = "keyword";
   mediaNodes["mb-pattern"].value = "業配";

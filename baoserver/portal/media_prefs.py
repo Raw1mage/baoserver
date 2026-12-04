@@ -58,6 +58,35 @@ def validate_block_input(block_type: Any, pattern: Any, label: Any = "") -> tupl
     return btype, clean_pat, clean_label
 
 
+def _validate_topic_fields(
+    *,
+    topic_name: Any,
+    query_text: Any,
+    skip_live: Any,
+    min_duration_s: Any,
+    max_duration_s: Any,
+    pinned: Any,
+) -> tuple[str, str, bool, int, int, bool]:
+    clean_name = _clean_text(topic_name, field_name="topic_name", min_len=1, max_len=60)
+    clean_query = _clean_text(query_text, field_name="query_text", min_len=1, max_len=120)
+    if not isinstance(skip_live, bool):
+        raise PortalValidationError("PORTAL_INVALID_INPUT", "skip_live must be boolean")
+    if not isinstance(pinned, bool):
+        raise PortalValidationError("PORTAL_INVALID_INPUT", "pinned must be boolean")
+    if isinstance(min_duration_s, bool) or isinstance(max_duration_s, bool):
+        raise PortalValidationError("PORTAL_INVALID_INPUT", "duration bounds must be integers")
+    try:
+        min_d = int(min_duration_s)
+        max_d = int(max_duration_s)
+    except (TypeError, ValueError) as exc:
+        raise PortalValidationError("PORTAL_INVALID_INPUT", "duration bounds must be integers") from exc
+    if not (0 <= min_d <= 86400) or not (0 <= max_d <= 86400):
+        raise PortalValidationError("PORTAL_INVALID_INPUT", "duration bounds must be within 0..86400")
+    if max_d > 0 and min_d > max_d:
+        raise PortalValidationError("PORTAL_INVALID_INPUT", "min_duration_s cannot exceed max_duration_s")
+    return clean_name, clean_query, skip_live, min_d, max_d, pinned
+
+
 class MediaPrefsStore:
     """Thread-safe, user_id-isolated store for favorite YouTube channels, topics, and blocks."""
 
@@ -293,21 +322,14 @@ class MediaPrefsStore:
         pinned: bool = False,
     ) -> dict[str, Any]:
         uid = (user_id or "").strip()
-        clean_name = _clean_text(topic_name, field_name="topic_name", min_len=1, max_len=60)
-        clean_query = _clean_text(query_text, field_name="query_text", min_len=1, max_len=120)
-        if not isinstance(skip_live, bool):
-            raise PortalValidationError("PORTAL_INVALID_INPUT", "skip_live must be boolean")
-        if isinstance(min_duration_s, bool) or isinstance(max_duration_s, bool):
-            raise PortalValidationError("PORTAL_INVALID_INPUT", "duration bounds must be integers")
-        try:
-            min_d = int(min_duration_s)
-            max_d = int(max_duration_s)
-        except (TypeError, ValueError) as exc:
-            raise PortalValidationError("PORTAL_INVALID_INPUT", "duration bounds must be integers") from exc
-        if not (0 <= min_d <= 86400) or not (0 <= max_d <= 86400):
-            raise PortalValidationError("PORTAL_INVALID_INPUT", "duration bounds must be within 0..86400")
-        if max_d > 0 and min_d > max_d:
-            raise PortalValidationError("PORTAL_INVALID_INPUT", "min_duration_s cannot exceed max_duration_s")
+        clean_name, clean_query, clean_skip, min_d, max_d, clean_pin = _validate_topic_fields(
+            topic_name=topic_name,
+            query_text=query_text,
+            skip_live=skip_live,
+            min_duration_s=min_duration_s,
+            max_duration_s=max_duration_s,
+            pinned=pinned,
+        )
 
         row_id = str(uuid.uuid4())
         now_s = utc_now_iso()
@@ -334,20 +356,100 @@ class MediaPrefsStore:
                 )
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (row_id, uid, clean_name, clean_query, 1 if skip_live else 0, min_d, max_d, 1 if pinned else 0, now_s),
+                (row_id, uid, clean_name, clean_query, 1 if clean_skip else 0, min_d, max_d, 1 if clean_pin else 0, now_s),
             )
         self.invalidate_user(uid)
         item = {
             "id": row_id,
             "topic_name": clean_name,
             "query_text": clean_query,
-            "skip_live": skip_live,
+            "skip_live": clean_skip,
             "min_duration_s": min_d,
             "max_duration_s": max_d,
-            "pinned": bool(pinned),
+            "pinned": clean_pin,
             "created_at": now_s,
         }
         self._emit({"kind": "portal.media_prefs.updated", "user_id": uid, "preference_kind": "topic", "action": "add", "row_id": row_id})
+        return item
+
+    def update_topic(
+        self,
+        user_id: str,
+        row_id: str,
+        *,
+        topic_name: Any = None,
+        query_text: Any = None,
+        skip_live: Any = None,
+        min_duration_s: Any = None,
+        max_duration_s: Any = None,
+        pinned: Any = None,
+    ) -> dict[str, Any]:
+        uid = (user_id or "").strip()
+        rid = (row_id or "").strip()
+        if (
+            topic_name is None
+            and query_text is None
+            and skip_live is None
+            and min_duration_s is None
+            and max_duration_s is None
+            and pinned is None
+        ):
+            raise PortalValidationError("PORTAL_INVALID_INPUT", "at least one topic field must be provided")
+
+        with self.db.transaction():
+            existing = self.db.fetchone(
+                """
+                SELECT id, topic_name, query_text, skip_live, min_duration_s, max_duration_s, pinned, created_at
+                FROM user_media_topics
+                WHERE id = ? AND user_id = ?
+                """,
+                (rid, uid),
+            )
+            if existing is None:
+                raise PortalNotFoundError("PORTAL_NOT_FOUND", "topic preference not found")
+            cur = self._row_to_topic(existing)
+            clean_name, clean_query, next_skip, next_min, next_max, next_pin = _validate_topic_fields(
+                topic_name=cur["topic_name"] if topic_name is None else topic_name,
+                query_text=cur["query_text"] if query_text is None else query_text,
+                skip_live=cur["skip_live"] if skip_live is None else skip_live,
+                min_duration_s=cur["min_duration_s"] if min_duration_s is None else min_duration_s,
+                max_duration_s=cur["max_duration_s"] if max_duration_s is None else max_duration_s,
+                pinned=cur["pinned"] if pinned is None else pinned,
+            )
+            dup = self.db.fetchone(
+                "SELECT id FROM user_media_topics WHERE user_id = ? AND topic_name = ? AND id != ?",
+                (uid, clean_name, rid),
+            )
+            if dup is not None:
+                raise PortalConflictError("PORTAL_CONFLICT", f"topic '{clean_name}' already exists")
+            self.db.execute(
+                """
+                UPDATE user_media_topics
+                SET topic_name = ?, query_text = ?, skip_live = ?, min_duration_s = ?, max_duration_s = ?, pinned = ?
+                WHERE id = ? AND user_id = ?
+                """,
+                (clean_name, clean_query, 1 if next_skip else 0, next_min, next_max, 1 if next_pin else 0, rid, uid),
+            )
+            row_after = self.db.fetchone(
+                """
+                SELECT id, topic_name, query_text, skip_live, min_duration_s, max_duration_s, pinned, created_at
+                FROM user_media_topics
+                WHERE id = ? AND user_id = ?
+                """,
+                (rid, uid),
+            )
+        self.invalidate_user(uid)
+        item = self._row_to_topic(row_after) if row_after is not None else {
+            "id": rid,
+            "topic_name": clean_name,
+            "query_text": clean_query,
+            "skip_live": next_skip,
+            "min_duration_s": next_min,
+            "max_duration_s": next_max,
+            "pinned": next_pin,
+            "created_at": cur["created_at"],
+        }
+        self._emit({"kind": "portal.media_prefs.updated", "user_id": uid, "preference_kind": "topic", "action": "update", "row_id": rid})
         return item
 
     def delete_topic(self, user_id: str, row_id: str) -> None:

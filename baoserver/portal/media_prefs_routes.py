@@ -28,60 +28,66 @@ def _render_media_body_html(ctx: SessionContext) -> str:
         '<main class="container">'
         f"{warn_html}"
         '<div id="media-status" class="status-banner hidden"></div>'
-        '<section class="card">'
+        '<div class="media-page-head">'
         '<h1>YouTube 與媒體喜好</h1>'
-        '<p class="muted">設定您常聽的 YouTube 頻道、喜歡的主題與想略過的內容，之後只要對小豹點播就會更貼近您的喜好。</p>'
-        '</section>'
-        '<section class="card">'
+        '<p class="muted">設定常聽頻道、個人喜好主題與略過規則，語音點播時會優先套用。</p>'
+        '</div>'
+        '<section class="card card-compact">'
         '<div class="device-grid-head">'
         '<h2>常聽 YouTube 頻道</h2>'
+        '<div class="actions">'
+        '<span class="muted media-head-hint">貼上網址／@名稱，或點右側搜尋</span>'
         '<button type="button" id="mc-open-search-btn" class="btn btn-sm btn-primary">搜尋 YouTube 頻道</button>'
         '</div>'
-        '<p class="muted">不知道頻道網址？點上方「搜尋 YouTube 頻道」可直接用關鍵字搜尋並加入；若已有連結也可直接貼上。</p>'
-        '<form id="media-channel-form" class="grid-2">'
-        '<div class="field"><label for="mc-input">貼上 YouTube 頻道網址，或輸入 @頻道名稱</label>'
-        '<input id="mc-input" type="text" placeholder="例如：@taiwanbar 或 https://www.youtube.com/@taiwanbar" required></div>'
-        '<div class="field"><label for="mc-alias">呼叫別名（可選，例如：台灣吧）</label>'
-        '<input id="mc-alias" type="text" placeholder="例如：台灣吧、財經"></div>'
-        '<div class="field"><label><input id="mc-pinned" type="checkbox"> 設為最愛頻道（優先推薦）</label></div>'
-        '<div class="actions">'
-        '<button type="button" id="mc-preview-btn" class="btn">檢查頻道</button>'
-        '<button type="submit" id="mc-add-btn" class="btn btn-primary">加入常聽頻道</button>'
         '</div>'
+        '<form id="media-channel-form" class="media-inline-bar section-gap-sm">'
+        '<input id="mc-input" type="text" placeholder="頻道網址或 @名稱（例：@taiwanbar）" aria-label="YouTube 頻道網址或名稱" required>'
+        '<input id="mc-alias" class="media-alias-inp" type="text" placeholder="呼叫別名（可選，例：台灣吧）" aria-label="呼叫別名">'
+        '<label class="media-inline-check"><input id="mc-pinned" type="checkbox"> 最愛</label>'
+        '<button type="button" id="mc-preview-btn" class="btn btn-sm">檢查頻道</button>'
+        '<button type="submit" id="mc-add-btn" class="btn btn-sm btn-primary">加入常聽頻道</button>'
         '</form>'
         '<div id="mc-inline-status" class="status-banner hidden section-gap-sm" role="status" aria-live="polite"></div>'
         '<div id="media-channels-list" class="section-gap-sm"></div>'
         '<div id="media-preview-box" class="section-gap-sm hidden"></div>'
         '</section>'
-        '<section class="card">'
+        '<section class="card card-compact">'
+        '<div class="device-grid-head">'
         '<h2>個人喜好主題</h2>'
-        '<form id="media-topic-form" class="grid-2">'
-        '<div class="field"><label for="mt-name">主題名稱</label>'
-        '<input id="mt-name" type="text" placeholder="例如：財經新聞、睡前輕音樂" required></div>'
-        '<div class="field"><label for="mt-query">搜尋關鍵字</label>'
-        '<input id="mt-query" type="text" placeholder="例如：台灣財經 盤後分析 今日" required></div>'
-        '<div class="field"><label for="mt-min-dur">最短秒數（0 = 不限）</label>'
-        '<input id="mt-min-dur" type="number" min="0" max="86400" value="0"></div>'
-        '<div class="field"><label for="mt-max-dur">最長秒數（0 = 不限）</label>'
-        '<input id="mt-max-dur" type="number" min="0" max="86400" value="0"></div>'
-        '<div class="checkbox-grid">'
-        '<label><input id="mt-skip-live" type="checkbox" checked> 略過直播影片</label>'
-        '<label><input id="mt-pinned" type="checkbox"> 設為常用主題</label>'
-        '<button type="submit" class="btn btn-primary btn-sm">新增主題</button>'
+        '<span class="muted alarm-sheet-hint">直接在儲存格修改並離開或按 Enter 即自動儲存；最長秒數 0 代表不限</span>'
         '</div>'
-        '</form>'
-        '<div id="media-topics-list" class="section-gap-sm"></div>'
+        '<form id="media-topic-form" class="alarm-create-form"></form>'
+        '<div id="media-topics-list" class="alarm-sheet-wrap excel-sheet-wrap section-gap-sm">'
+        '<table class="alarm-sheet excel-sheet topic-sheet">'
+        '<thead><tr>'
+        '<th class="col-pin">常用</th>'
+        '<th class="col-tname">主題名稱</th>'
+        '<th class="col-tquery">搜尋關鍵字</th>'
+        '<th class="col-tdur">最短(秒)</th>'
+        '<th class="col-tdur">最長(秒)</th>'
+        '<th class="col-skip">略過直播</th>'
+        '<th class="col-act">操作</th>'
+        '</tr></thead>'
+        '<tbody id="media-topics-tbody"></tbody>'
+        '<tfoot><tr class="alarm-add-row">'
+        '<td class="col-pin"><input id="mt-pinned" form="media-topic-form" class="alarm-cell-check" type="checkbox" aria-label="設為常用主題"></td>'
+        '<td class="col-tname"><input id="mt-name" form="media-topic-form" class="alarm-cell-input" type="text" maxlength="60" placeholder="主題名稱（例：財經新聞）" aria-label="新增主題名稱" required></td>'
+        '<td class="col-tquery"><input id="mt-query" form="media-topic-form" class="alarm-cell-input" type="text" maxlength="120" placeholder="搜尋關鍵字（例：台股 盤後）" aria-label="新增搜尋關鍵字" required></td>'
+        '<td class="col-tdur"><input id="mt-min-dur" form="media-topic-form" class="alarm-cell-input alarm-cell-num" type="number" min="0" max="86400" value="0" aria-label="最短秒數"></td>'
+        '<td class="col-tdur"><input id="mt-max-dur" form="media-topic-form" class="alarm-cell-input alarm-cell-num" type="number" min="0" max="86400" value="0" aria-label="最長秒數"></td>'
+        '<td class="col-skip"><input id="mt-skip-live" form="media-topic-form" class="alarm-cell-check" type="checkbox" checked aria-label="略過直播影片"></td>'
+        '<td class="col-act"><div class="alarm-cell-actions"><button id="mt-add-btn" form="media-topic-form" type="submit" class="btn btn-primary btn-sm">+ 新增</button></div></td>'
+        '</tr></tfoot>'
+        '</table>'
+        '</div>'
         '</section>'
-        '<section class="card">'
-        '<h2>不想聽到的關鍵字或頻道</h2>'
-        '<form id="media-block-form" class="grid-2">'
-        '<div class="field"><label for="mb-type">過濾方式</label>'
-        '<select id="mb-type"><option value="keyword">關鍵字（影片標題或頻道名稱）</option><option value="channel">指定 YouTube 頻道網址／識別碼</option></select></div>'
-        '<div class="field"><label for="mb-pattern">想略過的關鍵字或頻道</label>'
-        '<input id="mb-pattern" type="text" placeholder="例如：業配 或頻道識別碼" required></div>'
-        '<div class="field"><label for="mb-label">備註（可選）</label>'
-        '<input id="mb-label" type="text" placeholder="選填說明"></div>'
-        '<div class="actions"><button type="submit" class="btn btn-primary">新增過濾規則</button></div>'
+        '<section class="card card-compact">'
+        '<div class="device-grid-head"><h2>不想聽到的關鍵字或頻道</h2></div>'
+        '<form id="media-block-form" class="media-inline-bar section-gap-sm">'
+        '<select id="mb-type" aria-label="過濾方式"><option value="keyword">關鍵字（標題或頻道名）</option><option value="channel">頻道識別碼（UC…）</option></select>'
+        '<input id="mb-pattern" type="text" placeholder="略過關鍵字或頻道 UC… ID" aria-label="想略過的關鍵字或頻道" required>'
+        '<input id="mb-label" class="media-alias-inp" type="text" placeholder="備註（可選）" aria-label="備註">'
+        '<button type="submit" class="btn btn-sm btn-primary">新增過濾規則</button>'
         '</form>'
         '<div id="media-blocks-list" class="section-gap-sm"></div>'
         '</section>'
@@ -303,15 +309,29 @@ def handle_media_api(
             skip_live=payload.get("skip_live", True),
             min_duration_s=payload.get("min_duration_s", 0),
             max_duration_s=payload.get("max_duration_s", 0),
-            pinned=bool(payload.get("pinned", False)),
+            pinned=payload.get("pinned", False),
         )
         return json_resp_fn(201, {"ok": True, "topic": saved})
 
     m_tp = _TOPIC_ITEM_RX.match(path)
-    if m_tp and method == "DELETE":
+    if m_tp:
         row_id = urllib.parse.unquote(m_tp.group(1))
-        store.delete_topic(ctx.user_id, row_id)
-        return json_resp_fn(200, {"ok": True, "deleted": True, "id": row_id})
+        if method == "PATCH":
+            payload = parse_json_fn(body, headers, required=True)
+            allowed_keys = {"topic_name", "query_text", "skip_live", "min_duration_s", "max_duration_s", "pinned"}
+            if not any(k in payload for k in allowed_keys):
+                raise PortalValidationError("PORTAL_INVALID_INPUT", "at least one topic field must be provided")
+            patch_kwargs: dict[str, Any] = {}
+            for k in allowed_keys:
+                if k in payload:
+                    if payload[k] is None:
+                        raise PortalValidationError("PORTAL_INVALID_INPUT", f"{k} cannot be null")
+                    patch_kwargs[k] = payload[k]
+            updated = store.update_topic(ctx.user_id, row_id, **patch_kwargs)
+            return json_resp_fn(200, {"ok": True, "topic": updated})
+        if method == "DELETE":
+            store.delete_topic(ctx.user_id, row_id)
+            return json_resp_fn(200, {"ok": True, "deleted": True, "id": row_id})
 
     if path == "/api/portal/media/blocks" and method == "POST":
         payload = parse_json_fn(body, headers, required=True)
