@@ -17,6 +17,7 @@ from baoserver.portal.sessions import SessionContext
 
 _MQTT_STATUS_RX = re.compile(r"^/api/portal/devices/([^/]+)/mqtt/status$")
 _MQTT_CONTROL_RX = re.compile(r"^/api/portal/devices/([^/]+)/mqtt/control$")
+_MQTT_SPEAK_RX = re.compile(r"^/api/portal/devices/([^/]+)/mqtt/speak$")
 
 
 def get_device_mqtt_status(runtime: Any, *, user_id: str, devid: str) -> dict[str, Any]:
@@ -151,6 +152,20 @@ def handle_mqtt_api(
         devid = urllib.parse.unquote(m_st.group(1))
         st = get_device_mqtt_status(router.runtime, user_id=ctx.user_id, devid=devid)
         return json_resp_fn(200, {"ok": True, "devid": devid, "mqtt": st})
+
+    m_spk = _MQTT_SPEAK_RX.match(path)
+    if m_spk and method == "POST":
+        devid = urllib.parse.unquote(m_spk.group(1))
+        payload = parse_json_fn(body, headers, required=False)
+        txt = str(payload.get("text") or "").strip() or "哈囉，我是小豹音箱，已經準備好為您服務！"
+        delivery = send_device_mqtt_control(
+            router.runtime,
+            user_id=ctx.user_id,
+            devid=devid,
+            command="tts_broadcast",
+            payload={"text": txt},
+        )
+        return json_resp_fn(200, {"ok": True, "devid": devid, "delivery": delivery})
 
     m_ctl = _MQTT_CONTROL_RX.match(path)
     if m_ctl and method == "POST":

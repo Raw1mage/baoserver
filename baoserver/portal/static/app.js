@@ -297,31 +297,24 @@ function initSettingsPage() {
   }
 
   function activateTabGroup(tabButtons, targetKey, attrName) {
-    tabButtons.forEach((btn) => {
-      const active = btn.getAttribute(attrName) === targetKey;
-      btn.setAttribute("aria-selected", active ? "true" : "false");
-      const panelId = btn.getAttribute("aria-controls");
-      const panel = panelId ? document.getElementById(panelId) : null;
-      setVisible(panel, active);
-    });
+    const common = globalThis.BaoPortalCommon;
+    if (common && typeof common.activateTabGroup === "function") {
+      common.activateTabGroup(tabButtons, targetKey, attrName, setVisible);
+    }
   }
 
   const mainTabBtns = Array.from(document.querySelectorAll("[data-main-view]"));
   const boxTabBtns = Array.from(document.querySelectorAll("[data-box-tab]"));
-  if (mainTabBtns.length) {
-    mainTabBtns.forEach((btn) => {
-      btn.addEventListener("click", () => {
-        activateTabGroup(mainTabBtns, btn.getAttribute("data-main-view"), "data-main-view");
-      });
-    });
+  if (globalThis.BaoPortalCommon && typeof globalThis.BaoPortalCommon.bindTabGroup === "function") {
+    globalThis.BaoPortalCommon.bindTabGroup(mainTabBtns, "data-main-view", setVisible);
+    globalThis.BaoPortalCommon.bindTabGroup(boxTabBtns, "data-box-tab", setVisible);
   }
-  if (boxTabBtns.length) {
-    boxTabBtns.forEach((btn) => {
-      btn.addEventListener("click", () => {
-        activateTabGroup(boxTabBtns, btn.getAttribute("data-box-tab"), "data-box-tab");
-      });
-    });
-  }
+  try {
+    const viewParam = new URLSearchParams((window && window.location && window.location.search) || "").get("view");
+    if (viewParam === "vault" && mainTabBtns.length) {
+      activateTabGroup(mainTabBtns, "vault", "data-main-view");
+    }
+  } catch (_) {}
   document.querySelectorAll(".js-open-vault").forEach((btn) => {
     btn.addEventListener("click", () => {
       if (mainTabBtns.length) {
@@ -559,8 +552,8 @@ function initSettingsPage() {
   async function initModularPanels() {
     try {
       await Promise.all([
-        import("/portal/static/credentials.js?v=7"),
-        import("/portal/static/box_controls.js?v=7"),
+        import("/portal/static/credentials.js?v=8"),
+        import("/portal/static/box_controls.js?v=8"),
       ]);
     } catch (err) {
       const msg = `載入設定模組失敗：${(err && err.message) || String(err || "未知錯誤")}`;
@@ -573,6 +566,7 @@ function initSettingsPage() {
         apiJson,
         setBanner,
         confirmModal,
+        withButtonBusy,
         onSlotsChanged: (slots) => {
           loadedSlots = Array.isArray(slots) ? slots : [];
           savedCredsByProvider = {};
@@ -824,9 +818,22 @@ function surfaceImportError(statusIds, scriptLabel, err) {
   }
 }
 
+function mountPageScript(scriptUrl, initGlobalName, statusIds, label) {
+  import(scriptUrl)
+    .then(() => {
+      const fn = globalThis[initGlobalName];
+      if (typeof fn === "function") {
+        fn({ apiJson, setBanner, confirmModal, withButtonBusy });
+      } else {
+        surfaceImportError(statusIds, label, new Error(`${initGlobalName} unavailable`));
+      }
+    })
+    .catch((err) => surfaceImportError(statusIds, label, err));
+}
+
 document.addEventListener("DOMContentLoaded", async () => {
   try {
-    await import("/portal/static/portal_common.js?v=7");
+    await import("/portal/static/portal_common.js?v=8");
   } catch (err) {
     surfaceImportError(["settings-status", "media-status", "users-status", "ytlite-status", "dashboard-status"], "portal_common.js", err);
     return;
@@ -834,40 +841,15 @@ document.addEventListener("DOMContentLoaded", async () => {
   const common = globalThis.BaoPortalCommon;
   common.bindLogout();
   const page = document.body.getAttribute("data-page") || "";
+  const pageScripts = {
+    dashboard: ["/portal/static/dashboard.js?v=8", "initDashboardPage", ["dashboard-status"], "dashboard.js"],
+    ytlite: ["/portal/static/ytlite.js?v=8", "initYtlitePage", ["ytlite-status"], "ytlite.js"],
+    users: ["/portal/static/users.js?v=8", "initUsersPage", ["users-status"], "users.js"],
+    media: ["/portal/static/media_prefs.js?v=8", "initMediaPage", ["media-status", "mc-inline-status"], "media_prefs.js"],
+  };
   if (page === "login") common.initLoginPage();
   else if (page === "register") common.initRegisterPage();
-  else if (page === "dashboard") common.initDashboardPage();
   else if (page === "settings") initSettingsPage();
   else if (page === "history") common.initHistoryPage();
-  else if (page === "ytlite") {
-    import("/portal/static/ytlite.js?v=7")
-      .then(() => {
-        if (typeof globalThis.initYtlitePage === "function") {
-          globalThis.initYtlitePage({ apiJson, setBanner, confirmModal, withButtonBusy });
-        } else {
-          surfaceImportError(["ytlite-status"], "ytlite.js", new Error("initYtlitePage unavailable"));
-        }
-      })
-      .catch((err) => surfaceImportError(["ytlite-status"], "ytlite.js", err));
-  } else if (page === "users") {
-    import("/portal/static/users.js?v=7")
-      .then(() => {
-        if (typeof globalThis.initUsersPage === "function") {
-          globalThis.initUsersPage({ apiJson, setBanner, confirmModal, withButtonBusy });
-        } else {
-          surfaceImportError(["users-status"], "users.js", new Error("initUsersPage unavailable"));
-        }
-      })
-      .catch((err) => surfaceImportError(["users-status"], "users.js", err));
-  } else if (page === "media") {
-    import("/portal/static/media_prefs.js?v=7")
-      .then(() => {
-        if (typeof globalThis.initMediaPage === "function") {
-          globalThis.initMediaPage({ apiJson, setBanner, confirmModal, withButtonBusy });
-        } else {
-          surfaceImportError(["media-status", "mc-inline-status"], "media_prefs.js", new Error("initMediaPage unavailable"));
-        }
-      })
-      .catch((err) => surfaceImportError(["media-status", "mc-inline-status"], "media_prefs.js", err));
-  }
+  else if (pageScripts[page]) mountPageScript(...pageScripts[page]);
 });

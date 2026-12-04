@@ -97,8 +97,18 @@ def handle_credentials_api(
             provider_id=str(payload.get("provider_kind") or payload.get("provider_id") or ""),
             api_key=str(payload.get("api_key") or ""),
             base_url=str(payload.get("base_url") or ""),
-            model=str(payload.get("model") or ""),
+            model=str(payload.get("model") or payload.get("default_model") or ""),
             slot_id=str(payload.get("slot_id") or ""),
+            client_id=str(payload.get("client_id") or ""),
+            account_mode=payload.get("account_mode"),
+            auth_mode=str(payload.get("auth_mode") or "ed25519"),
+            ed25519_private_key_pem=str(payload.get("ed25519_private_key_pem") or ""),
+            bearer_token=str(payload.get("bearer_token") or ""),
+            pinned_account_id=str(payload.get("pinned_account_id") or ""),
+            gcp_project=str(payload.get("gcp_project") or ""),
+            gcp_location=str(payload.get("gcp_location") or ""),
+            sa_json=str(payload.get("sa_json") or ""),
+            inline_only=bool(payload.get("inline_only", False)),
         )
         return json_resp_fn(200, res)
 

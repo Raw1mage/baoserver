@@ -20,8 +20,11 @@
   box-sizing: border-box;
 }
 
+html,
 body {
   margin: 0;
+  max-width: 100%;
+  overflow-x: clip;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans TC", sans-serif;
   background: var(--bg);
   color: var(--text);
@@ -92,11 +95,13 @@ body {
   box-shadow: var(--shadow);
   padding: 20px;
   margin-bottom: 20px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
   gap: 16px;
 }
 
@@ -359,7 +364,7 @@ body {
 
 .routing-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
   gap: 12px;
 }
 
@@ -517,7 +522,7 @@ body {
 
 .ytlite-metrics-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr));
   gap: 10px;
   margin-top: 14px;
 }
@@ -538,7 +543,7 @@ body {
 
 .grid-2 {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
   gap: 12px;
 }
 
@@ -724,6 +729,69 @@ body {
   padding: 12px 18px;
   box-shadow: 0 6px 20px rgba(15, 23, 42, 0.08);
   margin-top: 16px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.field,
+.actions,
+.toolbar,
+.tabs-bar,
+.tab-panel-card,
+.causal-notice,
+.routing-box,
+.sub-setting,
+.legacy-details {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.toolbar input,
+.actions input {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.onboarding-steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.onboarding-step {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 14px;
+  background: #f8fbff;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.step-title {
+  margin-bottom: 6px;
+}
+
+.pill-row {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 8px 0;
+}
+
+.history-tech-details {
+  margin-top: 8px;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.history-tech-details summary {
+  cursor: pointer;
+}
+
+.site-footer {
+  margin-top: 0;
+  padding-top: 0;
 }
 
 

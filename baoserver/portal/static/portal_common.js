@@ -51,6 +51,47 @@ async function withButtonBusy(btn, busyText, fn) {
   }
 }
 
+function activateTabGroup(tabButtons, targetKey, attrName, setVisibleFn) {
+  tabButtons.forEach((btn) => {
+    const active = btn.getAttribute(attrName) === targetKey;
+    btn.setAttribute("aria-selected", active ? "true" : "false");
+    btn.setAttribute("tabindex", active ? "0" : "-1");
+    const panelId = btn.getAttribute("aria-controls");
+    const panel = panelId ? document.getElementById(panelId) : null;
+    if (typeof setVisibleFn === "function") {
+      setVisibleFn(panel, active);
+    } else if (panel) {
+      panel.hidden = !active;
+      if (active) panel.classList.remove("hidden");
+      else panel.classList.add("hidden");
+    }
+  });
+}
+
+function bindTabGroup(tabButtons, attrName, setVisibleFn) {
+  if (!tabButtons || !tabButtons.length) return;
+  tabButtons.forEach((btn, idx) => {
+    const selected = btn.getAttribute("aria-selected") === "true";
+    btn.setAttribute("tabindex", selected ? "0" : "-1");
+    btn.addEventListener("click", () => {
+      activateTabGroup(tabButtons, btn.getAttribute(attrName), attrName, setVisibleFn);
+    });
+    btn.addEventListener("keydown", (ev) => {
+      let nextIdx = -1;
+      if (ev.key === "ArrowRight") nextIdx = (idx + 1) % tabButtons.length;
+      else if (ev.key === "ArrowLeft") nextIdx = (idx - 1 + tabButtons.length) % tabButtons.length;
+      else if (ev.key === "Home") nextIdx = 0;
+      else if (ev.key === "End") nextIdx = tabButtons.length - 1;
+      if (nextIdx >= 0) {
+        ev.preventDefault();
+        const targetBtn = tabButtons[nextIdx];
+        activateTabGroup(tabButtons, targetBtn.getAttribute(attrName), attrName, setVisibleFn);
+        if (typeof targetBtn.focus === "function") targetBtn.focus();
+      }
+    });
+  });
+}
+
 async function apiJson(url, options = {}) {
   const headers = { ...(options.headers || {}) };
   const method = (options.method || "GET").toUpperCase();
@@ -195,337 +236,6 @@ function initRegisterPage() {
   });
 }
 
-function formatTransferUntil(rawIso) {
-  let expLabel = rawIso || "10 分鐘內";
-  if (!rawIso) return expLabel;
-  try {
-    const dt = new Date(rawIso);
-    if (!Number.isNaN(dt.getTime())) {
-      expLabel = dt.toLocaleTimeString([], {
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-      });
-    }
-  } catch (_) {
-    /* keep ISO fallback */
-  }
-  return expLabel;
-}
-
-function buildCopyCodeButton(code, statusTarget) {
-  const copyBtn = document.createElement("button");
-  copyBtn.type = "button";
-  copyBtn.className = "btn btn-sm";
-  copyBtn.textContent = "複製配對碼";
-  copyBtn.addEventListener("click", async () => {
-    let copied = false;
-    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-      try {
-        await navigator.clipboard.writeText(code);
-        copied = true;
-      } catch (_) {
-        copied = false;
-      }
-    }
-    if (copied) {
-      copyBtn.textContent = "已複製";
-      setTimeout(() => {
-        copyBtn.textContent = "複製配對碼";
-      }, 2000);
-    } else if (statusTarget) {
-      setBanner(statusTarget, `請手動複製 6 位數配對碼：${code}`);
-    }
-  });
-  return copyBtn;
-}
-
-function renderTransferBannerContent(container, prefixText, code, suffixText, statusTarget) {
-  const codeEl = document.createElement("code");
-  codeEl.className = "transfer-code-value";
-  codeEl.textContent = code;
-  const copyBtn = buildCopyCodeButton(code, statusTarget);
-  container.replaceChildren(
-    document.createTextNode(prefixText),
-    codeEl,
-    document.createTextNode(" "),
-    copyBtn,
-    document.createTextNode(suffixText)
-  );
-}
-
-function initDashboardPage() {
-  const listEl = document.getElementById("device-grid");
-  const statusEl = document.getElementById("dashboard-status");
-  const pairForm = document.getElementById("pair-form");
-  const pairStatus = document.getElementById("pair-status");
-  const pairInput = document.getElementById("pair_code");
-  const inviteBtn = document.getElementById("create-invite-btn");
-  const inviteStatus = document.getElementById("invite-status");
-  const inviteCreated = document.getElementById("invite-created-box");
-  const inviteList = document.getElementById("invite-list");
-  if (!listEl) return;
-
-  const activeTransferCodes = new Map();
-
-  async function loadDevices() {
-    try {
-      const data = await apiJson("/api/portal/devices");
-      const devices = data.devices || [];
-      listEl.replaceChildren();
-      if (devices.length === 0) {
-        activeTransferCodes.clear();
-        const empty = document.createElement("div");
-        empty.className = "card";
-        empty.textContent = "尚無已綁定音箱，請對音箱說「配對」並在上方輸入 6 位數配對碼。";
-        listEl.appendChild(empty);
-        return;
-      }
-      for (const dev of devices) {
-        if (!dev.transfer_active) {
-          activeTransferCodes.delete(dev.devid);
-        }
-        const card = document.createElement("div");
-        card.className = "card";
-
-        const head = document.createElement("div");
-        head.className = "card-head";
-        const title = document.createElement("strong");
-        title.textContent = dev.nickname ? `${dev.nickname} (${dev.devid})` : dev.devid;
-        const badge = document.createElement("span");
-        badge.className = dev.online ? "badge badge-ok" : "badge badge-off";
-        badge.textContent = dev.online ? "在線" : "離線";
-        head.appendChild(title);
-        head.appendChild(badge);
-
-        const dl = document.createElement("dl");
-        dl.className = "meta-list";
-        const pairs = [
-          ["裝置 ID", dev.devid],
-          ["最後互動", dev.last_turn_at || "尚無"],
-          ["累計對話", String(dev.total_turns ?? 0)],
-          ["錯誤次數", String(dev.error_count ?? 0)],
-          ["延遲 P50 / P95", `${dev.p50_ms ?? 0} ms / ${dev.p95_ms ?? 0} ms`],
-        ];
-        for (const [k, v] of pairs) {
-          const dt = document.createElement("dt");
-          dt.textContent = k;
-          const dd = document.createElement("dd");
-          dd.textContent = v;
-          dl.appendChild(dt);
-          dl.appendChild(dd);
-        }
-
-        const actions = document.createElement("div");
-        actions.className = "actions";
-        const setLink = document.createElement("a");
-        setLink.className = "btn btn-primary btn-sm";
-        setLink.href = `/portal/settings?devid=${encodeURIComponent(dev.devid)}`;
-        setLink.textContent = "系統設定";
-        const histLink = document.createElement("a");
-        histLink.className = "btn btn-sm";
-        histLink.href = `/portal/history?devid=${encodeURIComponent(dev.devid)}`;
-        histLink.textContent = "對話紀錄";
-        const transferBtn = document.createElement("button");
-        transferBtn.type = "button";
-        transferBtn.className = "btn btn-sm";
-        transferBtn.textContent = "開放原地重新配對（10 分鐘）";
-        transferBtn.addEventListener("click", async () => {
-          try {
-            const res = await apiJson(
-              `/api/portal/devices/${encodeURIComponent(dev.devid)}/transfer-window`,
-              {
-                method: "POST",
-                body: JSON.stringify({ ttl_s: 600 }),
-              }
-            );
-            const transferCode = String(res.transfer_code || "");
-            const expLabel = formatTransferUntil(res.transfer_allowed_until);
-            if (transferCode) {
-              activeTransferCodes.set(dev.devid, {
-                code: transferCode,
-                until: res.transfer_allowed_until || "",
-                ttlS: res.transfer_code_ttl_s || 600,
-              });
-              if (pairStatus) {
-                pairStatus.className = "status-banner ok";
-                renderTransferBannerContent(
-                  pairStatus,
-                  `裝置 ${dev.devid} 原地移轉配對碼：`,
-                  transferCode,
-                  `（有效至 ${expLabel}），請於目標帳號的「6 位數配對碼」輸入完成移轉；期間對音箱說「進行配對」仍可使用。`,
-                  statusEl
-                );
-              }
-              setBanner(
-                statusEl,
-                `已開放裝置 ${dev.devid} 原地移轉視窗（配對碼 ${transferCode}，有效至 ${expLabel}）；期間對音箱說「進行配對」仍可使用。`
-              );
-            } else {
-              setBanner(
-                statusEl,
-                `已開放裝置 ${dev.devid} 原地移轉視窗（有效至 ${expLabel}），請對小豹喊「進行配對」。`
-              );
-            }
-            await loadDevices();
-          } catch (err) {
-            setBanner(statusEl, err.message || "開放原地移轉失敗", true);
-          }
-        });
-        const unbindBtn = document.createElement("button");
-        unbindBtn.type = "button";
-        unbindBtn.className = "btn btn-danger btn-sm";
-        unbindBtn.textContent = "解除綁定";
-        unbindBtn.addEventListener("click", async () => {
-          const ok = await confirmModal(
-            "解除綁定音箱",
-            `確定要解除綁定裝置 ${dev.devid} 嗎？解除後可重新透過語音配對綁定至其他帳號。`
-          );
-          if (!ok) return;
-          try {
-            await apiJson(`/api/portal/devices/${encodeURIComponent(dev.devid)}/unbind`, {
-              method: "POST",
-              body: "{}",
-            });
-            activeTransferCodes.delete(dev.devid);
-            setBanner(statusEl, `已解除綁定裝置 ${dev.devid}。`);
-            await loadDevices();
-          } catch (err) {
-            setBanner(statusEl, err.message || "解除綁定失敗", true);
-          }
-        });
-        actions.appendChild(setLink);
-        actions.appendChild(histLink);
-        actions.appendChild(transferBtn);
-        actions.appendChild(unbindBtn);
-
-        card.appendChild(head);
-        card.appendChild(dl);
-        if (dev.transfer_active) {
-          const banner = document.createElement("div");
-          banner.className = "transfer-banner";
-          const expLabel = formatTransferUntil(dev.transfer_allowed_until);
-          const msg = document.createElement("span");
-          const cachedTransfer = activeTransferCodes.get(dev.devid);
-          if (cachedTransfer && cachedTransfer.code) {
-            renderTransferBannerContent(
-              msg,
-              "原地移轉配對碼：",
-              cachedTransfer.code,
-              `（有效至 ${expLabel}），可直接於目標帳號輸入「6 位數配對碼」；期間對小豹喊「進行配對」仍可使用，成功前原綁定不中斷。`,
-              statusEl
-            );
-          } else {
-            msg.textContent = `原地移轉視窗開放中（有效至 ${expLabel}），可再次點擊上方按鈕取得 6 位數移轉碼，或對小豹喊「進行配對」，成功前原綁定不中斷。`;
-          }
-          const cancelBtn = document.createElement("button");
-          cancelBtn.type = "button";
-          cancelBtn.className = "btn btn-warn btn-sm";
-          cancelBtn.textContent = "取消移轉";
-          cancelBtn.addEventListener("click", async () => {
-            try {
-              await apiJson(
-                `/api/portal/devices/${encodeURIComponent(dev.devid)}/transfer-window`,
-                {
-                  method: "DELETE",
-                }
-              );
-              activeTransferCodes.delete(dev.devid);
-              setBanner(pairStatus, "");
-              setBanner(statusEl, `已取消裝置 ${dev.devid} 的原地移轉視窗。`);
-              await loadDevices();
-            } catch (err) {
-              setBanner(statusEl, err.message || "取消移轉失敗", true);
-            }
-          });
-          banner.appendChild(msg);
-          banner.appendChild(cancelBtn);
-          card.appendChild(banner);
-        }
-        card.appendChild(actions);
-        listEl.appendChild(card);
-      }
-    } catch (err) {
-      setBanner(statusEl, err.message || "載入裝置清單失敗", true);
-    }
-  }
-
-  async function loadInvites() {
-    if (!inviteList) return;
-    try {
-      const data = await apiJson("/api/portal/admin/invites");
-      const items = data.invites || [];
-      inviteList.replaceChildren();
-      if (items.length === 0) {
-        const p = document.createElement("p");
-        p.className = "muted";
-        p.textContent = "尚未產生任何邀請碼。";
-        inviteList.appendChild(p);
-        return;
-      }
-      for (const inv of items) {
-        const row = document.createElement("div");
-        row.className = "cred-item";
-        const main = document.createElement("div");
-        main.textContent = `${inv.invite_id.slice(0, 8)} · 狀態: ${inv.status} · 到期: ${inv.expires_at}`;
-        const sub = document.createElement("div");
-        sub.className = "muted";
-        sub.textContent = inv.used_by_username
-          ? `已由 ${inv.used_by_username} 於 ${inv.used_at} 使用`
-          : `建立於 ${inv.created_at}`;
-        row.appendChild(main);
-        row.appendChild(sub);
-        inviteList.appendChild(row);
-      }
-    } catch (err) {
-      setBanner(inviteStatus, err.message || "載入邀請碼清單失敗", true);
-    }
-  }
-
-  if (pairForm && pairInput) {
-    pairForm.addEventListener("submit", async (ev) => {
-      ev.preventDefault();
-      setBanner(pairStatus, "");
-      try {
-        const res = await apiJson("/api/portal/devices/pair", {
-          method: "POST",
-          body: JSON.stringify({ code: pairInput.value }),
-        });
-        pairInput.value = "";
-        const devid = (res.device && res.device.devid) || "";
-        if (devid) activeTransferCodes.delete(devid);
-        setBanner(pairStatus, `綁定成功！裝置 ${devid} 已加入您的帳號。`);
-        await loadDevices();
-      } catch (err) {
-        setBanner(pairStatus, err.message || "配對綁定失敗", true);
-      }
-    });
-  }
-
-  if (inviteBtn) {
-    inviteBtn.addEventListener("click", async () => {
-      setBanner(inviteStatus, "");
-      try {
-        const res = await apiJson("/api/portal/admin/invites", {
-          method: "POST",
-          body: "{}",
-        });
-        const inv = res.invite || {};
-        if (inviteCreated) {
-          inviteCreated.className = "invite-code-box";
-          inviteCreated.textContent = `單次邀請碼：${inv.code || ""}（有效至 ${inv.expires_at || ""}，請妥善複製轉交）`;
-        }
-        await loadInvites();
-      } catch (err) {
-        setBanner(inviteStatus, err.message || "產生邀請碼失敗", true);
-      }
-    });
-    loadInvites();
-  }
-
-  loadDevices();
-}
-
 function initHistoryPage() {
   const selectEl = document.getElementById("history-device-select");
   const queryEl = document.getElementById("history-query");
@@ -582,7 +292,7 @@ function initHistoryPage() {
         const meta = document.createElement("div");
         meta.className = "history-meta";
         const ts = document.createElement("span");
-        ts.textContent = `${item.created_at} · STT ${item.stt_ms}ms · LLM ${item.llm_ms}ms · 總計 ${item.total_ms}ms`;
+        ts.textContent = String(item.created_at || "");
 
         const delBtn = document.createElement("button");
         delBtn.type = "button";
@@ -614,9 +324,20 @@ function initHistoryPage() {
         aDiv.className = "history-a";
         aDiv.textContent = `答：${item.reply_text}`;
 
+        const techDetails = document.createElement("details");
+        techDetails.className = "history-tech-details";
+        const techSum = document.createElement("summary");
+        techSum.textContent = "技術資訊";
+        const techInfo = document.createElement("span");
+        techInfo.className = "muted";
+        techInfo.textContent = `語音辨識 ${item.stt_ms}ms · AI 思考 ${item.llm_ms}ms · 總計 ${item.total_ms}ms`;
+        techDetails.appendChild(techSum);
+        techDetails.appendChild(techInfo);
+
         row.appendChild(meta);
         row.appendChild(qDiv);
         row.appendChild(aDiv);
+        row.appendChild(techDetails);
         listEl.appendChild(row);
       }
     } catch (err) {
@@ -678,11 +399,12 @@ globalThis.BaoPortalCommon = {
   getCsrfToken,
   setBanner,
   withButtonBusy,
+  activateTabGroup,
+  bindTabGroup,
   apiJson,
   confirmModal,
   bindLogout,
   initLoginPage,
   initRegisterPage,
-  initDashboardPage,
   initHistoryPage,
 };

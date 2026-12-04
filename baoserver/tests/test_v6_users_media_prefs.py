@@ -245,7 +245,7 @@ class V6UsersAndMediaPrefsTest(unittest.TestCase):
             os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "portal", "static")
         )
         unsafe_rx = re.compile(r"(innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\()")
-        for fname in ("app.js", "ytlite.js", "users.js", "media_prefs.js", "portal_common.js"):
+        for fname in ("app.js", "ytlite.js", "users.js", "media_prefs.js", "portal_common.js", "dashboard.js", "credentials.js", "box_controls.js"):
             p = os.path.join(static_dir, fname)
             self.assertTrue(os.path.isfile(p), fname)
             with open(p, encoding="utf-8") as f:
@@ -509,14 +509,14 @@ async function main() {
     "mb-label": new MockEl("input", "mb-label"),
     "media-blocks-list": new MockEl("div", "media-blocks-list"),
   };
-  mediaNodes["mc-preview-btn"].textContent = "解析並預覽";
+  mediaNodes["mc-preview-btn"].textContent = "檢查頻道";
   mediaNodes["mc-add-btn"].type = "submit";
   mediaNodes["mc-add-btn"].textContent = "加入常聽頻道";
   mediaNodes["media-preview-box"].className = "section-gap-sm hidden";
   mediaNodes["mc-inline-status"].className = "status-banner hidden";
   const tpBtn = new MockEl("button"); tpBtn.type = "submit"; tpBtn.textContent = "新增主題";
   mediaNodes["media-topic-form"].appendChild(tpBtn);
-  const blBtn = new MockEl("button"); blBtn.type = "submit"; blBtn.textContent = "新增封鎖規則";
+  const blBtn = new MockEl("button"); blBtn.type = "submit"; blBtn.textContent = "新增過濾規則";
   mediaNodes["media-block-form"].appendChild(blBtn);
 
   setupDoc(mediaNodes, memberSession);
@@ -540,7 +540,7 @@ async function main() {
       sentPreviewBody = opts.body;
       assert(mediaNodes["mc-preview-btn"].disabled === true, "previewBtn disabled while resolving");
       assert(mediaNodes["mc-preview-btn"].getAttribute("aria-busy") === "true", "previewBtn aria-busy while resolving");
-      assert(mediaNodes["mc-preview-btn"].textContent === "解析中…", "previewBtn label while resolving");
+      assert(mediaNodes["mc-preview-btn"].textContent === "正在查找頻道…", "previewBtn label while resolving");
       sawPreviewBusy = true;
     }
   });
@@ -550,7 +550,7 @@ async function main() {
   assert(sentPreviewBody === '{"input":"@taiwanbar","preview":true,"save":false}', "sent serialized resolve payload");
   assert(mediaNodes["mc-preview-btn"].disabled === false, "previewBtn re-enabled in finally");
   assert(mediaNodes["mc-preview-btn"].getAttribute("aria-busy") === null, "previewBtn aria-busy cleared");
-  assert(mediaNodes["mc-preview-btn"].textContent === "解析並預覽", "previewBtn label restored");
+  assert(mediaNodes["mc-preview-btn"].textContent === "檢查頻道", "previewBtn label restored");
   assert(!mediaNodes["media-preview-box"].classList.contains("hidden"), "preview box visible");
   assert(mediaNodes["media-preview-box"].textContent.includes("vidAtom0001"), "preview video rendered");
   assert(mediaNodes["mc-inline-status"].classList.contains("ok"), "inline status ok shown");
@@ -569,7 +569,7 @@ async function main() {
   await mediaNodes["media-channel-form"].trigger("submit");
   assert(mediaNodes["media-channels-list"].textContent.includes("Taiwan Bar"), "added channel rendered");
 
-  const pinBtns = findButtons(mediaNodes["media-channels-list"], (b) => b.textContent === "釘選");
+  const pinBtns = findButtons(mediaNodes["media-channels-list"], (b) => b.textContent === "設為最愛");
   assert(pinBtns.length === 1, "pin button rendered");
   let sawPinBusy = false;
   globalThis.setFetchHook((url, opts) => {
@@ -583,7 +583,7 @@ async function main() {
   globalThis.setFetchHook(null);
   assert(sawPinBusy, "pin PATCH executed");
   assert(pinBtns[0].disabled === false && pinBtns[0].getAttribute("aria-busy") === null, "pinBtn restored");
-  assert(mediaNodes["media-channels-list"].textContent.includes("已釘選"), "channel flipped to pinned");
+  assert(mediaNodes["media-channels-list"].textContent.includes("已設最愛"), "channel flipped to pinned");
 
   mediaNodes["mt-name"].value = "財經新聞";
   mediaNodes["mt-query"].value = "台股 盤後";
@@ -625,7 +625,7 @@ async function main() {
   await new Promise((r) => setTimeout(r, 40));
 
   // Toggle alice ytlite_entitled (true -> false)
-  const ytBtns = findButtons(userNodes["users-list"], (b) => b.textContent.startsWith("ytlite 媒體：開啟"));
+  const ytBtns = findButtons(userNodes["users-list"], (b) => b.textContent.startsWith("可使用 YouTube 播放：開啟"));
   assert(ytBtns.length >= 2, "expected owner & alice ytlite buttons");
   const aliceYtBtn = ytBtns[1];
   let sawYtBusy = false;
@@ -640,7 +640,7 @@ async function main() {
   globalThis.setFetchHook(null);
   assert(sawYtBusy, "alice PATCH executed");
   assert(aliceYtBtn.disabled === false && aliceYtBtn.getAttribute("aria-busy") === null, "ytBtn restored in finally");
-  assert(userNodes["users-list"].textContent.includes("ytlite 媒體：關閉"), "alice entitlement updated in UI");
+  assert(userNodes["users-list"].textContent.includes("可使用 YouTube 播放：關閉"), "alice entitlement updated in UI");
 
   // Disable last owner (returns 409) -> busy state MUST still be cleaned up in finally + error banner shown
   const ownerDisableBtns = findButtons(userNodes["users-list"], (b) => b.textContent === "停用帳號");

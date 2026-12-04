@@ -60,8 +60,8 @@
 
         const titleWrap = el("div");
         const nameStrong = el("strong", null, u.username);
-        const roleTag = el("span", "muted", ` · ${u.role === "owner" ? "管理員 (owner)" : "成員 (member)"}`);
-        const devTag = el("span", "muted", ` · 裝置數 ${u.device_count || 0}`);
+        const roleTag = el("span", "muted", ` · ${u.role === "owner" ? "管理員" : "家庭成員"}`);
+        const devTag = el("span", "muted", ` · 音箱數 ${u.device_count || 0}`);
         titleWrap.appendChild(nameStrong);
         titleWrap.appendChild(roleTag);
         titleWrap.appendChild(devTag);
@@ -70,7 +70,7 @@
         }
 
         const actions = el("div", "actions");
-        const ytBtn = makeToggleBtn("ytlite 媒體", !!u.ytlite_entitled, (btn) =>
+        const ytBtn = makeToggleBtn("可使用 YouTube 播放", !!u.ytlite_entitled, (btn) =>
           patchUser(u, { ytlite_entitled: !u.ytlite_entitled }, btn, "更新中…")
         );
         const disableBtn = el(

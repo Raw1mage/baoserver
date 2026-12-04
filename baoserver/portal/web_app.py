@@ -218,8 +218,8 @@ class PortalRouter:
         if ctx.role == "owner":
             invite_card = (
                 '<section class="card section-gap">'
-                "<h2>成員邀請碼管理（僅限 Owner）</h2>"
-                '<p class="muted">邀請碼為單次使用；註冊成員於各自「API 金鑰與憑證庫」獨立設定 AI / TTS 憑證。</p>'
+                "<h2>邀請家人一起使用（管理員專屬）</h2>"
+                '<p class="muted">產生單次邀請碼讓家人加入；每位成員登入後可各自管理自己的 AI 與聲音偏好。</p>'
                 '<div id="invite-status" class="status-banner hidden"></div>'
                 '<div class="actions"><button type="button" id="create-invite-btn" class="btn btn-primary btn-sm">產生單次邀請碼</button></div>'
                 '<div id="invite-created-box" class="invite-code-box hidden"></div>'
@@ -228,11 +228,47 @@ class PortalRouter:
             )
         body_html = (
             '<main class="container">'
-            "<h1>裝置總覽</h1>"
+            "<h1>首頁 · 我的小豹音箱</h1>"
             '<div id="dashboard-status" class="status-banner hidden"></div>'
+            '<section id="onboarding-card" class="card section-gap">'
+            '<div class="card-head">'
+            "<div><h2>歡迎使用！4 步驟快速上手</h2>"
+            '<p class="muted">不需 API 金鑰就能用本機語音、音量、報時與鬧鐘；想要自由 AI 對話時再連接金鑰即可。</p></div>'
+            "</div>"
+            '<div class="onboarding-steps">'
+            '<div class="onboarding-step">'
+            '<div class="step-title"><strong>步驟 1｜選用方式</strong></div>'
+            '<p class="muted">可直接使用「免費本機功能」（音量、報時、藍牙、音樂、鬧鐘與免費本機語音），或選擇連接 Gemini / OpenAI 開啟 AI 智慧對話。</p>'
+            '<div class="actions"><a class="btn btn-sm" href="/portal/settings?view=vault">連接 Gemini / OpenAI（選配）</a></div>'
+            "</div>"
+            '<div class="onboarding-step">'
+            '<div class="step-title"><strong>步驟 2｜配對音箱</strong></div>'
+            '<p class="muted">對著還沒綁定的小豹音箱說「配對」，在下方輸入音箱播報的 6 位數配對碼。</p>'
+            '<div class="actions"><a class="btn btn-sm" href="#pair-form">前往輸入配對碼</a></div>'
+            "</div>"
+            '<div class="onboarding-step">'
+            '<div class="step-title"><strong>步驟 3｜測試音箱</strong></div>'
+            '<p class="muted">確認音箱已連上線，按下按鈕就能立刻讓小豹開口打招呼。</p>'
+            '<div class="field"><label for="onboarding-device-select">選擇要測試的音箱</label>'
+            '<select id="onboarding-device-select"><option value="">尚未配對音箱</option></select></div>'
+            '<div class="field"><label for="onboarding-speak-text">試聽問候語</label>'
+            '<input id="onboarding-speak-text" type="text" maxlength="200" value="哈囉，我是小豹音箱，已經準備好為您服務！"></div>'
+            '<div class="actions">'
+            '<button type="button" id="onboarding-test-speak-btn" class="btn btn-primary btn-sm">🔊 讓音箱說一句話</button>'
+            '<a id="onboarding-settings-link" class="btn btn-sm" href="/portal/settings">前往聲音與 AI 設定</a>'
+            "</div>"
+            '<div id="onboarding-speak-status" class="status-banner hidden section-gap-sm"></div>'
+            "</div>"
+            '<div class="onboarding-step">'
+            '<div class="step-title"><strong>步驟 4｜開啟 AI 對話（選配）</strong></div>'
+            '<p class="muted">想問天氣以外的百科、聊天或切換雲端音色？貼上 Gemini 或 OpenAI 金鑰後立即生效。</p>'
+            '<div class="actions"><a class="btn btn-sm" href="/portal/settings">調整聲音與 AI 設定 →</a></div>'
+            "</div>"
+            "</div>"
+            "</section>"
             '<section class="card section-gap">'
-            "<h2>語音配對新音箱（免 ADB）</h2>"
-            '<p class="muted">對著未綁定的小豹音箱說「配對」，於 5 分鐘內輸入音箱播報的 6 位數字配對碼。</p>'
+            "<h2>配對新的小豹音箱</h2>"
+            '<p class="muted">對著未綁定的小豹音箱說「配對」，於 5 分鐘內輸入音箱念出的 6 位數字配對碼。</p>'
             '<div id="pair-status" class="status-banner hidden"></div>'
             '<form id="pair-form" class="toolbar">'
             '<div class="field"><label for="pair_code">6 位數配對碼</label>'
@@ -246,7 +282,7 @@ class PortalRouter:
         return _html_response(
             200,
             _render_shell(
-                title="裝置總覽 - 小豹音箱管理後臺",
+                title="首頁 - 小豹音箱管理",
                 page="dashboard",
                 body_html=body_html,
                 csrf_token=ctx.csrf_token,
@@ -272,7 +308,7 @@ class PortalRouter:
         return _html_response(
             200,
             _render_shell(
-                title="系統設定 - 小豹音箱管理後臺",
+                title="聲音與 AI - 小豹音箱管理",
                 page="settings",
                 body_html=body_html,
                 csrf_token=ctx.csrf_token,
@@ -645,6 +681,13 @@ class PortalRouter:
 
         if path == "/api/portal/devices" and method == "GET":
             items = [d.to_dict() for d in self.runtime.telemetry.list_devices_dashboard(user_id=ctx.user_id)]
+            broker = getattr(self.runtime, "mqtt_broker", None)
+            for it in items:
+                devid = it["devid"]
+                routing = self.runtime.get_routing_summary(user_id=ctx.user_id, devid=devid)
+                it["mqtt_online"] = bool(broker.is_device_online(devid)) if broker is not None else False
+                it["llm_source"] = str((routing.get("llm") or {}).get("source") or "zero_ai")
+                it["tts_source"] = str((routing.get("tts") or {}).get("source") or "sherpa_local")
             return _json_response(200, {"ok": True, "devices": items})
 
         if path == "/api/portal/devices/pair" and method == "POST":

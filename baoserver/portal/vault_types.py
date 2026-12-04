@@ -4,8 +4,9 @@ from __future__ import annotations
 import ipaddress
 import json
 import re
+import time
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Callable
 import urllib.parse
 
 from cryptography.hazmat.primitives import serialization
@@ -385,3 +386,84 @@ class DecryptedCredential:
 
 
 DecryptedSlot = DecryptedCredential
+
+
+def probe_byok_http_endpoint(
+    *,
+    provider_id: str,
+    api_key: str,
+    base_url: str,
+    model: str,
+    http_fn: Callable[[str, str, dict[str, str], bytes | None, float], tuple[int, bytes]],
+    timeout_s: float = 10.0,
+) -> dict[str, Any]:
+    """Probe Gemini AI Studio or OpenAI / OpenAI-compatible HTTP endpoint with secret redaction."""
+    t0 = time.monotonic()
+    status_code = 0
+    ok = False
+    message = ""
+
+    if provider_id == "gemini_ai_studio":
+        base = (base_url or default_vendor_base_url("gemini_ai_studio")).rstrip("/")
+        endpoint = f"{base}/models" if base.endswith("/v1beta") else f"{base}/v1beta/models"
+        headers = {"x-goog-api-key": api_key, "Accept": "application/json"}
+        try:
+            status_code, raw = http_fn("GET", endpoint, headers, None, timeout_s)
+            if 200 <= status_code < 300:
+                ok = True
+                message = "連線成功，Gemini AI Studio API 金鑰有效。"
+            else:
+                detail = redact_secret(raw.decode("utf-8", "replace")[:200], api_key)
+                message = f"HTTP {status_code}: {detail}"
+        except Exception as exc:
+            message = redact_secret(str(exc), api_key)
+    else:
+        base = (base_url or default_vendor_base_url("openai")).rstrip("/")
+        if base.endswith("/chat/completions"):
+            models_ep = base[: -len("/chat/completions")] + "/models"
+            chat_ep = base
+        elif base.endswith("/v1"):
+            models_ep = f"{base}/models"
+            chat_ep = f"{base}/chat/completions"
+        else:
+            models_ep = f"{base}/v1/models"
+            chat_ep = f"{base}/v1/chat/completions"
+        headers = {"Authorization": f"Bearer {api_key}", "Accept": "application/json"}
+        endpoint = models_ep
+        try:
+            status_code, raw = http_fn("GET", models_ep, headers, None, timeout_s)
+            if status_code in (404, 405) and model:
+                endpoint = chat_ep
+                chat_hdrs = {**headers, "Content-Type": "application/json; charset=utf-8"}
+                chat_body = json.dumps(
+                    {
+                        "model": model,
+                        "messages": [{"role": "user", "content": "ping"}],
+                        "max_tokens": 1,
+                    },
+                    ensure_ascii=False,
+                ).encode("utf-8")
+                status_code, raw = http_fn("POST", chat_ep, chat_hdrs, chat_body, timeout_s)
+            if 200 <= status_code < 300:
+                ok = True
+                message = "連線成功，OpenAI / 相容端點與金鑰驗證通過。"
+            else:
+                detail = redact_secret(raw.decode("utf-8", "replace")[:200], api_key)
+                message = f"HTTP {status_code}: {detail}"
+        except Exception as exc:
+            message = redact_secret(str(exc), api_key)
+
+    latency_ms = int(round(max(0.0, (time.monotonic() - t0) * 1000.0)))
+    redacted_msg = redact_secret(message, api_key)
+    res: dict[str, Any] = {
+        "ok": ok,
+        "provider_id": provider_id,
+        "endpoint": redact_secret(endpoint, api_key),
+        "model": model,
+        "latency_ms": latency_ms,
+        "status_code": status_code,
+        "message": redacted_msg,
+    }
+    if not ok:
+        res["detail"] = redacted_msg
+    return res

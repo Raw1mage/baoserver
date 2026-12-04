@@ -33,15 +33,25 @@
   }
 
   globalThis.initCredentialsVault = function initCredentialsVault(deps) {
-    const { apiJson, setBanner, confirmModal, onSlotsChanged } = deps;
+    const { apiJson, setBanner, confirmModal, withButtonBusy, onSlotsChanged } = deps;
+    const runBusy = (btn, busyText, fn) => {
+      if (typeof withButtonBusy === "function") return withButtonBusy(btn, busyText, fn);
+      const commonBusy = globalThis.BaoPortalCommon && globalThis.BaoPortalCommon.withButtonBusy;
+      return typeof commonBusy === "function" ? commonBusy(btn, busyText, fn) : fn();
+    };
     const byokForm = document.getElementById("byok-form");
     const byokList = document.getElementById("byok-list");
     const byokStatus = document.getElementById("byok-status");
     const byokProviderEl = document.getElementById("byok_provider");
     const byokTestBtn = document.getElementById("byok-test-btn");
+    const byokSaveBtn =
+      document.getElementById("byok-save-btn") ||
+      (byokForm && typeof byokForm.querySelector === "function" ? byokForm.querySelector('button[type="submit"]') : null);
     if (!byokForm || !byokList || !byokProviderEl) return null;
 
-    // Inject multi-slot extended fields (cmsgw_relay + gcp_vertex) right before the actions row
+    // Inject multi-slot extended fields (cmsgw_relay + gcp_vertex) inside advanced <details> anchor
+    const extraAnchor = document.getElementById("vault-extra-anchor");
+    const advDetails = document.getElementById("vault-advanced-details");
     const extraContainer = el("div", "section-gap-sm");
     extraContainer.id = "vault-extra-fields";
     const fAccountMode = makeField("byok_account_mode", "cmsgw 帳號模式", "select", {
@@ -91,7 +101,11 @@
     extraContainer.appendChild(fSaJson.wrap);
     extraContainer.appendChild(fProj.wrap);
     extraContainer.appendChild(fLoc.wrap);
-    byokForm.insertBefore(extraContainer, actionsDiv || null);
+    if (extraAnchor) {
+      extraAnchor.appendChild(extraContainer);
+    } else {
+      byokForm.insertBefore(extraContainer, actionsDiv || null);
+    }
 
     const apiKeyInput = document.getElementById("byok_api_key");
     const apiKeyField = apiKeyInput ? apiKeyInput.closest(".field") : null;
@@ -102,9 +116,13 @@
       const kind = byokProviderEl.value;
       const isRelay = kind === "cmsgw_relay";
       const isVertex = kind === "gcp_vertex";
+      const isCompat = kind === "openai_compat";
       const isSimple = !isRelay && !isVertex;
       const useBearer = isRelay && fAuthMode.inp.value === "bearer";
 
+      if (advDetails && (isRelay || isVertex || isCompat)) {
+        advDetails.open = true;
+      }
       if (apiKeyField) apiKeyField.style.display = isSimple || useBearer ? "" : "none";
       if (apiKeyInput) apiKeyInput.required = isSimple || useBearer;
       if (baseUrlField) baseUrlField.style.display = isVertex ? "none" : "";
@@ -146,7 +164,7 @@
       if (llmSel) {
         const prev = llmSel.value;
         llmSel.replaceChildren();
-        llmSel.appendChild(new Option("none · Zero-AI 純本機模式（停用雲端 LLM）", "none"));
+        llmSel.appendChild(new Option("關閉 AI 對話（僅使用免費本機功能）", "none"));
         for (const s of slots) {
           const text = `${s.label} (${s.provider_kind} · ${s.key_masked})`;
           llmSel.appendChild(new Option(text, s.slot_id));
@@ -156,7 +174,7 @@
       if (ttsSel) {
         const prevT = ttsSel.value;
         ttsSel.replaceChildren();
-        ttsSel.appendChild(new Option("無（使用 sherpa_local 離線語音）", "none"));
+        ttsSel.appendChild(new Option("不使用（改用免費本機語音）", "none"));
         for (const s of slots) {
           if (!ttsCapable.has(s.provider_kind)) continue;
           const text = `${s.label} (${s.provider_kind} · ${s.key_masked})`;
@@ -196,7 +214,9 @@
             const actions = el("div", "actions");
             const testBtn = el("button", "btn btn-sm", "測試");
             testBtn.type = "button";
-            testBtn.addEventListener("click", () => runSlotTest({ slot_id: s.slot_id, provider_id: s.provider_kind }));
+            testBtn.addEventListener("click", () =>
+              runBusy(testBtn, "測試中…", () => runSlotTest({ slot_id: s.slot_id, provider_id: s.provider_kind }))
+            );
 
             const delBtn = el("button", "btn btn-danger btn-sm", "刪除");
             delBtn.type = "button";
@@ -227,27 +247,17 @@
       }
     }
 
-    if (byokTestBtn) {
-      byokTestBtn.addEventListener("click", () => {
-        runSlotTest({
-          provider_id: byokProviderEl.value,
-          base_url: baseUrlInput ? baseUrlInput.value : "",
-          api_key: apiKeyInput ? apiKeyInput.value : "",
-          model: (document.getElementById("byok_default_model") || {}).value || "",
-        });
-      });
-    }
-
-    byokForm.addEventListener("submit", async (ev) => {
-      ev.preventDefault();
-      setBanner(byokStatus, "");
+    function collectFormPayload() {
       const kind = byokProviderEl.value;
       const lbl = ((document.getElementById("byok_label") || {}).value || "").trim() || kind;
-      const payload = {
+      const modelVal = (document.getElementById("byok_default_model") || {}).value || "";
+      return {
         provider_kind: kind,
+        provider_id: kind,
         label: lbl,
         base_url: baseUrlInput ? baseUrlInput.value : "",
-        default_model: (document.getElementById("byok_default_model") || {}).value || "",
+        default_model: modelVal,
+        model: modelVal,
         api_key: apiKeyInput ? apiKeyInput.value : "",
         client_id: fClientId.inp.value,
         account_mode: fAccountMode.inp.value,
@@ -259,20 +269,55 @@
         gcp_location: fLoc.inp.value,
         sa_json: fSaJson.inp.value,
       };
-      try {
-        const res = await apiJson("/api/portal/credentials/slots", {
-          method: "POST",
-          body: JSON.stringify(payload),
-        });
-        if (apiKeyInput) apiKeyInput.value = "";
-        fPem.inp.value = "";
-        fSaJson.inp.value = "";
-        const slot = res.slot || {};
-        setBanner(byokStatus, `已加密建立槽位「${slot.label || lbl}」（${slot.key_masked || ""}）。`);
-        await loadSlots();
-      } catch (err) {
-        setBanner(byokStatus, err.message || "建立槽位失敗", true);
-      }
+    }
+
+    if (byokTestBtn) {
+      byokTestBtn.addEventListener("click", () =>
+        runBusy(byokTestBtn, "測試連線中…", () =>
+          runSlotTest({ ...collectFormPayload(), inline_only: true })
+        )
+      );
+    }
+
+    byokForm.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      setBanner(byokStatus, "");
+      const payload = collectFormPayload();
+      await runBusy(byokSaveBtn, "測試並儲存中…", async () => {
+        setBanner(byokStatus, "正在驗證連線與金鑰，驗證通過後才會儲存…");
+        let testRes = null;
+        try {
+          testRes = await apiJson("/api/portal/credentials/test", {
+            method: "POST",
+            body: JSON.stringify({ ...payload, inline_only: true }),
+          });
+        } catch (err) {
+          const reason = (err && err.message) || "請確認金鑰與服務設定是否正確";
+          setBanner(byokStatus, `連線測試失敗，未儲存金鑰：${reason}`, true);
+          return;
+        }
+        if (!testRes || testRes.ok !== true) {
+          const reason =
+            (testRes && (testRes.message || testRes.error || testRes.detail)) ||
+            "請確認金鑰與服務設定是否正確";
+          setBanner(byokStatus, `連線測試失敗，未儲存金鑰：${reason}`, true);
+          return;
+        }
+        try {
+          const res = await apiJson("/api/portal/credentials/slots", {
+            method: "POST",
+            body: JSON.stringify(payload),
+          });
+          if (apiKeyInput) apiKeyInput.value = "";
+          fPem.inp.value = "";
+          fSaJson.inp.value = "";
+          const slot = res.slot || {};
+          setBanner(byokStatus, `測試通過並已加密儲存「${slot.label || payload.label}」（${slot.key_masked || ""}）。`);
+          await loadSlots();
+        } catch (err) {
+          setBanner(byokStatus, err.message || "連線測試通過，但建立槽位失敗", true);
+        }
+      });
     });
 
     return { loadSlots, syncDeviceSlotSelectors };

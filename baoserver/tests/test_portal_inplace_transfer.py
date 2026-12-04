@@ -790,7 +790,7 @@ class PortalInplaceTransferTest(unittest.TestCase):
                 self.assertEqual(total_a, 1)
 
                 # Portal static JS renders transfer_code + copy button + voice fallback hint cleanly
-                r_js = router.handle("GET", "/portal/static/portal_common.js")
+                r_js = router.handle("GET", "/portal/static/dashboard.js")
                 self.assertEqual(r_js.status, 200)
                 js_txt = r_js.body.decode("utf-8")
                 self.assertIn("res.transfer_code", js_txt)

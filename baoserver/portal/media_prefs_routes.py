@@ -21,7 +21,7 @@ def _render_media_body_html(ctx: SessionContext) -> str:
     if not ctx.ytlite_entitled and (ctx.role or "").strip().lower() != "owner":
         warn_html = (
             '<div class="status-banner err">'
-            "您的帳號目前尚未開啟語音媒體權限（ytlite_entitled = 關閉），您仍可編輯喜好清單，請聯繫家庭管理員開啟播放權限。"
+            "您的帳號目前尚未開啟 YouTube 語音播放權限，您仍可先編輯喜好清單；若需啟用請聯繫家庭管理員開啟「可使用 YouTube 播放」。"
             "</div>"
         )
     return (
@@ -29,19 +29,19 @@ def _render_media_body_html(ctx: SessionContext) -> str:
         f"{warn_html}"
         '<div id="media-status" class="status-banner hidden"></div>'
         '<section class="card">'
-        '<h1>我的媒體偏好設定</h1>'
-        '<p class="muted">為您的語音點播加入常用 YouTube 頻道（約 50ms Atom RSS 最新節目）、主題搜尋預設與關鍵字/頻道過濾清單。</p>'
+        '<h1>YouTube 與媒體喜好</h1>'
+        '<p class="muted">設定您常聽的 YouTube 頻道、喜歡的主題與想略過的內容，之後只要對小豹點播就會更貼近您的喜好。</p>'
         '</section>'
         '<section class="card">'
         '<h2>常聽 YouTube 頻道</h2>'
         '<form id="media-channel-form" class="grid-2">'
-        '<div class="field"><label for="mc-input">頻道網址、@handle 或 UC... ID</label>'
-        '<input id="mc-input" type="text" placeholder="@taiwanbar 或 https://www.youtube.com/channel/UC..." required></div>'
-        '<div class="field"><label for="mc-alias">語音暱稱（可選，例如：台灣吧）</label>'
+        '<div class="field"><label for="mc-input">貼上 YouTube 頻道網址，或輸入 @頻道名稱</label>'
+        '<input id="mc-input" type="text" placeholder="例如：@taiwanbar 或 https://www.youtube.com/@taiwanbar" required></div>'
+        '<div class="field"><label for="mc-alias">呼叫別名（可選，例如：台灣吧）</label>'
         '<input id="mc-alias" type="text" placeholder="例如：台灣吧、財經"></div>'
-        '<div class="field"><label><input id="mc-pinned" type="checkbox"> 釘選為優先推薦頻道</label></div>'
+        '<div class="field"><label><input id="mc-pinned" type="checkbox"> 設為最愛頻道（優先推薦）</label></div>'
         '<div class="actions">'
-        '<button type="button" id="mc-preview-btn" class="btn">解析並預覽</button>'
+        '<button type="button" id="mc-preview-btn" class="btn">檢查頻道</button>'
         '<button type="submit" id="mc-add-btn" class="btn btn-primary">加入常聽頻道</button>'
         '</div>'
         '</form>'
@@ -54,30 +54,30 @@ def _render_media_body_html(ctx: SessionContext) -> str:
         '<form id="media-topic-form" class="grid-2">'
         '<div class="field"><label for="mt-name">主題名稱</label>'
         '<input id="mt-name" type="text" placeholder="例如：財經新聞、睡前輕音樂" required></div>'
-        '<div class="field"><label for="mt-query">展開搜尋關鍵字</label>'
+        '<div class="field"><label for="mt-query">搜尋關鍵字</label>'
         '<input id="mt-query" type="text" placeholder="例如：台灣財經 盤後分析 今日" required></div>'
-        '<div class="field"><label for="mt-min-dur">最短秒數（0=不限）</label>'
+        '<div class="field"><label for="mt-min-dur">最短秒數（0 = 不限）</label>'
         '<input id="mt-min-dur" type="number" min="0" max="86400" value="0"></div>'
-        '<div class="field"><label for="mt-max-dur">最長秒數（0=不限）</label>'
+        '<div class="field"><label for="mt-max-dur">最長秒數（0 = 不限）</label>'
         '<input id="mt-max-dur" type="number" min="0" max="86400" value="0"></div>'
         '<div class="checkbox-grid">'
-        '<label><input id="mt-skip-live" type="checkbox" checked> 略過直播</label>'
-        '<label><input id="mt-pinned" type="checkbox"> 釘選主題</label>'
+        '<label><input id="mt-skip-live" type="checkbox" checked> 略過直播影片</label>'
+        '<label><input id="mt-pinned" type="checkbox"> 設為常用主題</label>'
         '<button type="submit" class="btn btn-primary btn-sm">新增主題</button>'
         '</div>'
         '</form>'
         '<div id="media-topics-list" class="section-gap-sm"></div>'
         '</section>'
         '<section class="card">'
-        '<h2>封鎖過濾清單（語音佇列自動排除）</h2>'
+        '<h2>不想聽到的關鍵字或頻道</h2>'
         '<form id="media-block-form" class="grid-2">'
-        '<div class="field"><label for="mb-type">封鎖類型</label>'
-        '<select id="mb-type"><option value="keyword">關鍵字（標題或頻道名稱）</option><option value="channel">YouTube 頻道 UC ID</option></select></div>'
-        '<div class="field"><label for="mb-pattern">關鍵字或 UC... ID</label>'
-        '<input id="mb-pattern" type="text" placeholder="例如：業配 或 UCxxxxxxxxxxxxxxxxxxxxxx" required></div>'
+        '<div class="field"><label for="mb-type">過濾方式</label>'
+        '<select id="mb-type"><option value="keyword">關鍵字（影片標題或頻道名稱）</option><option value="channel">指定 YouTube 頻道網址／識別碼</option></select></div>'
+        '<div class="field"><label for="mb-pattern">想略過的關鍵字或頻道</label>'
+        '<input id="mb-pattern" type="text" placeholder="例如：業配 或頻道識別碼" required></div>'
         '<div class="field"><label for="mb-label">備註（可選）</label>'
         '<input id="mb-label" type="text" placeholder="選填說明"></div>'
-        '<div class="actions"><button type="submit" class="btn btn-primary">新增封鎖規則</button></div>'
+        '<div class="actions"><button type="submit" class="btn btn-primary">新增過濾規則</button></div>'
         '</form>'
         '<div id="media-blocks-list" class="section-gap-sm"></div>'
         '</section>'
@@ -97,7 +97,7 @@ def handle_media_page(
     return html_resp_fn(
         200,
         render_shell_fn(
-            title="媒體偏好 · 小豹音箱管理後臺",
+            title="YouTube 與媒體 · 小豹音箱管理",
             page="media",
             body_html=_render_media_body_html(ctx),
             csrf_token=ctx.csrf_token,

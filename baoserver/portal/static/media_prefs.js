@@ -56,18 +56,25 @@
       if (!previewBox) return;
       previewBox.classList.remove("hidden");
       previewBox.replaceChildren();
-      previewBox.appendChild(
-        el("h3", null, `Atom RSS 最新節目預覽：${channel.title || channel.channel_id} (${channel.channel_id})`)
-      );
-      if (!videos || !videos.length) {
-        previewBox.appendChild(el("p", "muted", "該頻道目前無法讀取公開 RSS 節目或尚未上架影片。"));
-        return;
+      const chName = channel.title || channel.channel_id || "YouTube 頻道";
+      const list = Array.isArray(videos) ? videos : [];
+      previewBox.appendChild(el("h3", null, `找到頻道：「${chName}」（近期 ${list.length} 部影片）`));
+      const details = el("details", "legacy-details section-gap-sm");
+      details.appendChild(el("summary", null, "檢視頻道近期影片與技術詳細資料"));
+      if (channel.channel_id || channel.channel_handle) {
+        const meta = [channel.channel_handle, channel.channel_id].filter(Boolean).join(" · ");
+        details.appendChild(el("p", "muted section-gap-sm", `頻道識別資料：${meta}`));
       }
-      const ul = el("ul", "queue-tracks");
-      for (const v of videos) {
-        ul.appendChild(el("li", null, `${v.title || v.video_id} (${v.video_id})`));
+      if (!list.length) {
+        details.appendChild(el("p", "muted section-gap-sm", "此頻道目前尚未讀取到公開最新影片。"));
+      } else {
+        const ul = el("ul", "queue-tracks section-gap-sm");
+        for (const v of list) {
+          ul.appendChild(el("li", null, `${v.title || v.video_id} (${v.video_id})`));
+        }
+        details.appendChild(ul);
       }
-      previewBox.appendChild(ul);
+      previewBox.appendChild(details);
     }
 
     function renderChannels(channels) {
@@ -81,13 +88,15 @@
         const head = el("div", "queue-row-head");
         const info = el("div");
         info.appendChild(el("strong", null, ch.title || ch.channel_id));
-        const metaParts = [ch.channel_id];
-        if (ch.channel_handle) metaParts.push(ch.channel_handle);
-        if (ch.alias) metaParts.push(`別名：${ch.alias}`);
-        info.appendChild(el("span", "muted", ` · ${metaParts.join(" · ")}`));
+        const friendlyParts = [];
+        if (ch.alias) friendlyParts.push(`呼叫別名：${ch.alias}`);
+        if (ch.channel_handle) friendlyParts.push(ch.channel_handle);
+        if (friendlyParts.length) {
+          info.appendChild(el("span", "muted", ` · ${friendlyParts.join(" · ")}`));
+        }
 
         const actions = el("div", "actions");
-        const pinBtn = el("button", ch.pinned ? "btn btn-sm btn-primary" : "btn btn-sm", ch.pinned ? "已釘選" : "釘選");
+        const pinBtn = el("button", ch.pinned ? "btn btn-sm btn-primary" : "btn btn-sm", ch.pinned ? "已設最愛" : "設為最愛");
         pinBtn.type = "button";
         pinBtn.addEventListener("click", async () => {
           setChannelFeedback("");
@@ -97,27 +106,27 @@
                 method: "PATCH",
                 body: { pinned: !ch.pinned },
               });
-              setChannelFeedback(!ch.pinned ? "已釘選頻道。" : "已取消釘選頻道。");
+              setChannelFeedback(!ch.pinned ? "已設為最愛頻道。" : "已取消最愛頻道。");
               await loadPrefs();
             } catch (err) {
-              setChannelFeedback(err.message || "更新釘選狀態失敗", true);
+              setChannelFeedback(err.message || "更新最愛狀態失敗", true);
             }
           });
         });
 
-        const rssBtn = el("button", "btn btn-sm", "RSS 預覽");
+        const rssBtn = el("button", "btn btn-sm", "查看近期影片");
         rssBtn.type = "button";
         rssBtn.addEventListener("click", async () => {
           setChannelFeedback("");
           clearPreview();
-          await withButtonBusy(rssBtn, "載入中…", async () => {
+          await withButtonBusy(rssBtn, "查詢中…", async () => {
             try {
               const data = await apiJson(`/api/portal/media/channels/${encodeURIComponent(ch.id)}/preview`);
               const videos = data.videos || [];
               renderPreview(data.channel || ch, videos);
-              setChannelFeedback(`已載入 RSS 預覽，共 ${videos.length} 筆最新節目。`);
+              setChannelFeedback(`已載入「${(data.channel || ch).title || ch.channel_id}」，共 ${videos.length} 部近期影片。`);
             } catch (err) {
-              setChannelFeedback(err.message || "載入頻道預覽失敗", true);
+              setChannelFeedback(err.message || "無法取得頻道影片清單，請稍後再試。", true);
             }
           });
         });
@@ -236,10 +245,10 @@
         setChannelFeedback("");
         clearPreview();
         if (!raw) {
-          setChannelFeedback("請先輸入頻道網址、@handle 或 UC... ID。", true);
+          setChannelFeedback("請先貼上 YouTube 頻道網址，或輸入 @頻道名稱。", true);
           return;
         }
-        await withButtonBusy(previewBtn, "解析中…", async () => {
+        await withButtonBusy(previewBtn, "正在查找頻道…", async () => {
           try {
             const data = await apiJson("/api/portal/media/channels/resolve", {
               method: "POST",
@@ -247,10 +256,12 @@
             });
             const ch = data.channel || {};
             const videos = data.videos || [];
+            const title = ch.title || ch.channel_handle || ch.channel_id || raw;
             renderPreview(ch, videos);
-            setChannelFeedback(`已解析頻道「${ch.title || ch.channel_id || raw}」，共 ${videos.length} 筆最新節目。`);
+            setChannelFeedback(`找到「${title}」（近期 ${videos.length} 部影片），可直接按「加入常聽頻道」。`);
           } catch (err) {
-            setChannelFeedback(err.message || "解析頻道失敗", true);
+            const detail = err && err.message ? `（${err.message}）` : "";
+            setChannelFeedback(`找不到這個 YouTube 頻道，請確認網址或 @頻道名稱是否正確${detail}`, true);
           }
         });
       });

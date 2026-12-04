@@ -265,9 +265,12 @@ class PortalYtliteControlTest(unittest.TestCase):
                 c_owner, csrf_owner = _login(router, "owner1", "strong-owner-password")
                 c_mem, csrf_mem = _login(router, "rawmember", "strong-member-password")
 
-                # TV-1: owner sees nav link + accesses /portal/ytlite; member denied 403 PORTAL_OWNER_REQUIRED
+                # TV-1: owner sees /portal/ytlite tucked inside collapsed admin footer (not primary nav); member denied 403 PORTAL_OWNER_REQUIRED
                 r_dash_owner = router.handle("GET", "/portal/", headers={"Cookie": c_owner})
-                self.assertIn("/portal/ytlite", r_dash_owner.body.decode("utf-8"))
+                owner_dash_html = r_dash_owner.body.decode("utf-8")
+                self.assertIn("/portal/ytlite", owner_dash_html)
+                self.assertIn("進階系統維護（僅管理員）", owner_dash_html)
+                self.assertNotIn(">ytlite 媒體<", owner_dash_html)
                 r_dash_mem = router.handle("GET", "/portal/", headers={"Cookie": c_mem})
                 self.assertNotIn("/portal/ytlite", r_dash_mem.body.decode("utf-8"))
 
@@ -601,7 +604,7 @@ class PortalYtliteControlTest(unittest.TestCase):
                     self.assertNotIn(unsafe, txt)
                 r_app = router.handle("GET", "/portal/static/app.js")
                 self.assertEqual(r_app.status, 200)
-                self.assertIn("ytlite.js?v=7", r_app.body.decode("utf-8"))
+                self.assertIn("ytlite.js?v=8", r_app.body.decode("utf-8"))
             finally:
                 rt.close()
 

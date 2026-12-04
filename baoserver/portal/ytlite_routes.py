@@ -26,10 +26,13 @@ def require_owner(ctx: SessionContext) -> None:
 def _render_ytlite_body_html() -> str:
     return (
         '<main class="container">'
+        '<div id="ytlite-admin-warning" class="status-banner warn" role="alert">'
+        '<strong>進階系統維護：</strong>此頁供機房部署與工程偵錯使用，一般家庭成員不需調整。'
+        '</div>'
         '<div id="ytlite-status" class="status-banner hidden"></div>'
         '<section class="card ytlite-health-card">'
         '<div class="card-head">'
-        '<div><h1>ytlite 媒體控制平面</h1>'
+        '<div><h1>媒體服務維護（ytlite 引擎）</h1>'
         '<p class="muted">系統層級 LAN 音訊服務、即時熱重載開關、金鑰管理與播放佇列監控（僅管理員可見）。</p></div>'
         '<div class="ytlite-quick-actions">'
         '<label class="toggle-pill"><input id="ytlite-enabled" type="checkbox"><span>啟用 ytlite 媒體</span></label>'

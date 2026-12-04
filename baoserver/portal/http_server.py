@@ -18,6 +18,7 @@ _STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 _ALLOWED_STATIC: dict[str, str] = {
     "app.js": "application/javascript; charset=utf-8",
     "portal_common.js": "application/javascript; charset=utf-8",
+    "dashboard.js": "application/javascript; charset=utf-8",
     "credentials.js": "application/javascript; charset=utf-8",
     "box_controls.js": "application/javascript; charset=utf-8",
     "ytlite.js": "application/javascript; charset=utf-8",
@@ -26,11 +27,20 @@ _ALLOWED_STATIC: dict[str, str] = {
     "style.css": "text/css; charset=utf-8",
 }
 
+_FREE_NO_KEY_NOTICE = (
+    '<div class="callout section-gap-sm">'
+    "<strong>不用 API 金鑰也能馬上用：</strong>"
+    "不用 API 金鑰也可直接使用音量、報時、藍牙、音樂控制、鬧鐘與免費本機語音；"
+    "只有想開啟自由 AI 對話或使用雲端音色時，才需要貼上金鑰。"
+    "</div>"
+)
+
 LOGIN_BODY_HTML = (
     '<main class="login-wrap"><div class="card">'
-    "<h1>登入小豹管理後臺</h1>"
-    '<p class="muted">管理音箱語音參數、模型與對話紀錄。</p>'
-    '<div id="login-status" class="status-banner hidden"></div>'
+    "<h1>登入小豹音箱管理</h1>"
+    '<p class="muted">輕鬆設定家裡的小豹音箱、鬧鐘、聲音風格與選配的 AI 對話。</p>'
+    f"{_FREE_NO_KEY_NOTICE}"
+    '<div id="login-status" class="status-banner hidden section-gap-sm"></div>'
     '<form id="login-form">'
     '<div class="field"><label for="username">帳號</label>'
     '<input id="username" name="username" type="text" autocomplete="username" required></div>'
@@ -43,9 +53,10 @@ LOGIN_BODY_HTML = (
 
 REGISTER_BODY_HTML = (
     '<main class="login-wrap"><div class="card">'
-    "<h1>註冊小豹管理帳號</h1>"
-    '<p class="muted">目前僅開放受邀註冊，註冊完成後請綁定您的自備 API 金鑰（BYOK）。</p>'
-    '<div id="register-status" class="status-banner hidden"></div>'
+    "<h1>加入小豹音箱管理</h1>"
+    '<p class="muted">使用家庭管理員提供的邀請碼建立帳號，登入後即可配對與管理音箱。</p>'
+    f"{_FREE_NO_KEY_NOTICE}"
+    '<div id="register-status" class="status-banner hidden section-gap-sm"></div>'
     '<form id="register-form">'
     '<div class="field"><label for="invite_code">邀請碼</label>'
     '<input id="invite_code" name="invite_code" type="text" autocomplete="off" required placeholder="BAO-XXXX-XXXX-XXXX"></div>'
@@ -55,7 +66,7 @@ REGISTER_BODY_HTML = (
     '<input id="reg_password" name="password" type="password" autocomplete="new-password" required></div>'
     '<div class="field"><label for="reg_confirm">確認密碼</label>'
     '<input id="reg_confirm" name="confirm_password" type="password" autocomplete="new-password" required></div>'
-    '<div class="actions"><button type="submit" class="btn btn-primary">註冊</button>'
+    '<div class="actions"><button type="submit" class="btn btn-primary">建立帳號</button>'
     '<a class="btn" href="/portal/login">返回登入</a></div>'
     "</form></div></main>"
 )
@@ -191,18 +202,28 @@ def _render_shell(
     ytlite_entitled: bool = True,
 ) -> str:
     nav_html = ""
+    footer_html = ""
     if username:
         is_owner = (role or "").strip().lower() == "owner"
         links = [
-            ("dashboard", "/portal/", "裝置總覽"),
-            ("settings", "/portal/settings", "系統設定"),
-            ("history", "/portal/history", "對話紀錄"),
+            ("dashboard", "/portal/", "首頁"),
+            ("settings", "/portal/settings", "聲音與 AI"),
         ]
         if ytlite_entitled or is_owner:
-            links.append(("media", "/portal/media", "媒體偏好"))
+            links.append(("media", "/portal/media", "YouTube 與媒體"))
+        links.append(("history", "/portal/history", "對話紀錄"))
         if is_owner:
-            links.append(("users", "/portal/users", "使用者管理"))
-            links.append(("ytlite", "/portal/ytlite", "ytlite 媒體"))
+            links.append(("users", "/portal/users", "家庭成員"))
+            footer_html = (
+                '<footer class="container site-footer">'
+                '<details class="legacy-details">'
+                "<summary>進階系統維護（僅管理員）</summary>"
+                '<div class="actions section-gap-sm">'
+                '<a class="btn btn-sm" href="/portal/ytlite">媒體服務維護</a>'
+                "</div>"
+                "</details>"
+                "</footer>\n"
+            )
         items = []
         for key, href, label in links:
             cls = ' class="active"' if key == active_nav else ""
@@ -212,7 +233,7 @@ def _render_shell(
         nav_html = f'<nav class="nav">{"".join(items)}</nav>'
     topbar = (
         '<header class="topbar"><div class="topbar-inner">'
-        '<a class="brand" href="/portal/">小豹音箱管理後臺</a>'
+        '<a class="brand" href="/portal/">小豹音箱管理</a>'
         f"{nav_html}</div></header>"
     )
     return (
@@ -223,12 +244,13 @@ def _render_shell(
         '  <meta name="viewport" content="width=device-width, initial-scale=1">\n'
         f'  <meta name="csrf-token" content="{_esc(csrf_token)}">\n'
         f"  <title>{_esc(title)}</title>\n"
-        '  <link rel="stylesheet" href="/portal/static/style.css?v=7">\n'
+        '  <link rel="stylesheet" href="/portal/static/style.css?v=8">\n'
         "</head>\n"
         f'<body data-page="{_esc(page)}">\n'
         f"{topbar}\n"
         f"{body_html}\n"
-        '<script type="module" src="/portal/static/app.js?v=7"></script>\n'
+        f"{footer_html}"
+        '<script type="module" src="/portal/static/app.js?v=8"></script>\n'
         "</body>\n"
         "</html>\n"
     )

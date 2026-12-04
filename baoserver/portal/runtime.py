@@ -29,6 +29,7 @@ from baoserver.portal.crypto import (
     _validate_api_key,
     _validate_base_url,
     _validate_default_model,
+    build_validated_slot_parts,
     default_vendor_base_url,
     redact_secret,
 )
@@ -53,6 +54,8 @@ from baoserver.portal.settings import (
 )
 from baoserver.portal.telemetry import DeviceTelemetry
 from baoserver.providers.tts import TtsProviderError, VertexGeminiTtsProvider, build_tts_provider
+
+from baoserver.portal.vault_types import probe_byok_http_endpoint
 
 _SESSION_POLICY_TTL_S = 180.0
 _PREVIEW_CONTROL_CHARS_RX = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
@@ -663,14 +666,33 @@ class PortalRuntime:
         base_url: str = "",
         model: str = "",
         slot_id: str = "",
+        client_id: str = "",
+        account_mode: str | None = None,
+        auth_mode: str = "ed25519",
+        ed25519_private_key_pem: str = "",
+        bearer_token: str = "",
+        pinned_account_id: str = "",
+        gcp_project: str = "",
+        gcp_location: str = "",
+        sa_json: str = "",
+        inline_only: bool = False,
     ) -> dict[str, Any]:
         """Run a lightweight, secret-redacted connectivity probe (<= 10s) for a saved or unsaved slot."""
         raw_slot_id = str(slot_id or "").strip()
         raw_key = str(api_key or "").strip()
         raw_url = str(base_url or "").strip()
+        raw_pem = str(ed25519_private_key_pem or "").strip()
+        raw_bearer = str(bearer_token or "").strip()
+        raw_sa = str(sa_json or "").strip()
+        raw_cid = str(client_id or "").strip()
+        raw_pinned = str(pinned_account_id or "").strip()
+        raw_proj = str(gcp_project or "").strip()
+        raw_loc = str(gcp_location or "").strip()
         clean_model = _validate_default_model(str(model or ""))
+        has_inline_secret = bool(raw_key or raw_pem or raw_bearer or raw_sa)
+        has_inline_meta = bool(raw_url or raw_cid or raw_pinned or raw_proj)
 
-        if raw_slot_id and not raw_key:
+        if raw_slot_id and not has_inline_secret and not inline_only:
             cred = self.credentials.resolve_slot(user_id=user_id, slot_id=raw_slot_id)
             if cred is None:
                 raise PortalNotFoundError("PORTAL_CREDENTIAL_NOT_FOUND", "credential slot not found")
@@ -691,7 +713,51 @@ class PortalRuntime:
                 }
         else:
             clean_pid = self.credentials._validate_provider_id(provider_id)
-            if raw_key:
+            if clean_pid in ("cmsgw_relay", "gcp_vertex"):
+                if not inline_only and not has_inline_secret and not has_inline_meta:
+                    cred = self.credentials.resolve_decrypted_credential(
+                        user_id=user_id,
+                        preferred_provider_id=clean_pid,
+                    )
+                    if cred is not None:
+                        eff_url = _validate_base_url(clean_pid, raw_url) if raw_url else cred.base_url
+                        eff_model = clean_model or cred.default_model
+                        return {
+                            "ok": True,
+                            "provider_id": clean_pid,
+                            "slot_id": cred.slot_id,
+                            "endpoint": eff_url or "vertex-sa",
+                            "model": eff_model,
+                            "latency_ms": 0,
+                            "status_code": 200,
+                            "message": f"憑證槽位 {cred.label} 解密驗證通過。",
+                        }
+                built = build_validated_slot_parts(
+                    provider_kind=clean_pid,
+                    label=clean_pid,
+                    base_url=raw_url,
+                    default_model=clean_model,
+                    account_mode=account_mode,
+                    api_key=raw_key,
+                    client_id=raw_cid,
+                    auth_mode=auth_mode,
+                    ed25519_private_key_pem=raw_pem,
+                    bearer_token=raw_bearer,
+                    pinned_account_id=raw_pinned,
+                    gcp_project=raw_proj,
+                    gcp_location=raw_loc,
+                    sa_json=raw_sa,
+                )
+                return {
+                    "ok": True,
+                    "provider_id": clean_pid,
+                    "endpoint": built["base_url"] or "vertex-sa",
+                    "model": built["default_model"],
+                    "latency_ms": 0,
+                    "status_code": 200,
+                    "message": f"{clean_pid} 憑證與設定格式驗證通過。",
+                }
+            if raw_key or inline_only:
                 eff_key = _validate_api_key(raw_key)
                 eff_url = _validate_base_url(clean_pid, raw_url)
                 eff_model = clean_model
@@ -705,84 +771,15 @@ class PortalRuntime:
                 eff_key = cred.api_key
                 eff_url = _validate_base_url(clean_pid, raw_url) if raw_url else cred.base_url
                 eff_model = clean_model or cred.default_model
-                if clean_pid in ("cmsgw_relay", "gcp_vertex"):
-                    return {
-                        "ok": True,
-                        "provider_id": clean_pid,
-                        "slot_id": cred.slot_id,
-                        "endpoint": eff_url or "vertex-sa",
-                        "model": eff_model,
-                        "latency_ms": 0,
-                        "status_code": 200,
-                        "message": f"憑證槽位 {cred.label} 解密驗證通過。",
-                    }
 
-        timeout_s = 10.0
-        t0 = time.monotonic()
-        status_code = 0
-        ok = False
-        message = ""
-
-        if clean_pid == "gemini_ai_studio":
-            base = (eff_url or default_vendor_base_url("gemini_ai_studio")).rstrip("/")
-            endpoint = f"{base}/models" if base.endswith("/v1beta") else f"{base}/v1beta/models"
-            headers = {"x-goog-api-key": eff_key, "Accept": "application/json"}
-            try:
-                status_code, raw = self._byok_http_fn("GET", endpoint, headers, None, timeout_s)
-                if 200 <= status_code < 300:
-                    ok = True
-                    message = "連線成功，Gemini AI Studio API 金鑰有效。"
-                else:
-                    detail = redact_secret(raw.decode("utf-8", "replace")[:200], eff_key)
-                    message = f"HTTP {status_code}: {detail}"
-            except Exception as exc:
-                message = redact_secret(str(exc), eff_key)
-        else:
-            base = (eff_url or default_vendor_base_url("openai")).rstrip("/")
-            if base.endswith("/chat/completions"):
-                models_ep = base[: -len("/chat/completions")] + "/models"
-                chat_ep = base
-            elif base.endswith("/v1"):
-                models_ep = f"{base}/models"
-                chat_ep = f"{base}/chat/completions"
-            else:
-                models_ep = f"{base}/v1/models"
-                chat_ep = f"{base}/v1/chat/completions"
-            headers = {"Authorization": f"Bearer {eff_key}", "Accept": "application/json"}
-            endpoint = models_ep
-            try:
-                status_code, raw = self._byok_http_fn("GET", models_ep, headers, None, timeout_s)
-                if status_code in (404, 405) and eff_model:
-                    endpoint = chat_ep
-                    chat_hdrs = {**headers, "Content-Type": "application/json; charset=utf-8"}
-                    chat_body = json.dumps(
-                        {
-                            "model": eff_model,
-                            "messages": [{"role": "user", "content": "ping"}],
-                            "max_tokens": 1,
-                        },
-                        ensure_ascii=False,
-                    ).encode("utf-8")
-                    status_code, raw = self._byok_http_fn("POST", chat_ep, chat_hdrs, chat_body, timeout_s)
-                if 200 <= status_code < 300:
-                    ok = True
-                    message = "連線成功，OpenAI / 相容端點與金鑰驗證通過。"
-                else:
-                    detail = redact_secret(raw.decode("utf-8", "replace")[:200], eff_key)
-                    message = f"HTTP {status_code}: {detail}"
-            except Exception as exc:
-                message = redact_secret(str(exc), eff_key)
-
-        latency_ms = int(round(max(0.0, (time.monotonic() - t0) * 1000.0)))
-        return {
-            "ok": ok,
-            "provider_id": clean_pid,
-            "endpoint": redact_secret(endpoint, eff_key),
-            "model": eff_model,
-            "latency_ms": latency_ms,
-            "status_code": status_code,
-            "message": redact_secret(message, eff_key),
-        }
+        return probe_byok_http_endpoint(
+            provider_id=clean_pid,
+            api_key=eff_key,
+            base_url=eff_url,
+            model=eff_model,
+            http_fn=self._byok_http_fn,
+            timeout_s=10.0,
+        )
 
     def record_business_heartbeat(self, *, device_id: str) -> None:
         self.registry.register_or_touch(device_id, touch_turn=False)

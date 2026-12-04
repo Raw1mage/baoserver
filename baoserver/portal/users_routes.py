@@ -25,8 +25,8 @@ def _render_users_body_html() -> str:
         '<div id="users-status" class="status-banner hidden"></div>'
         '<section class="card">'
         '<div class="card-head">'
-        '<div><h1>成員與權限管理</h1>'
-        '<p class="muted">管理家庭成員邀請碼、獨立控制 ytlite 媒體使用權，或停用帳號（各帳號於「API 金鑰與憑證庫」自行管理 AI / TTS 憑證）。</p></div>'
+        '<div><h1>家庭成員與權限</h1>'
+        '<p class="muted">產生邀請碼讓家人加入，設定每位成員是否可使用 YouTube 語音播放，或停用不再使用的帳號。</p></div>'
         '<div class="actions">'
         '<button type="button" id="users-refresh-btn" class="btn btn-sm">重新整理</button>'
         '<button type="button" id="users-create-invite-btn" class="btn btn-primary btn-sm">產生新邀請碼</button>'
@@ -55,7 +55,7 @@ def handle_users_page(
     return html_resp_fn(
         200,
         render_shell_fn(
-            title="使用者管理 · 小豹音箱管理後臺",
+            title="家庭成員 · 小豹音箱管理",
             page="users",
             body_html=_render_users_body_html(),
             csrf_token=ctx.csrf_token,
