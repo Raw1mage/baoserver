@@ -273,7 +273,45 @@ class V6UsersAndMediaPrefsTest(unittest.TestCase):
 
             raise YtliteError("not_found", f"channel not found: {raw}", http_status=400)
 
-        rss = RssChannelClient(http_get_fn=lambda _u, _t: atom_xml, resolve_fn=_fake_resolve)
+        def _fake_search_channels(_q: str, _limit: int, _timeout: float):
+            return [
+                {
+                    "_type": "url",
+                    "ie_key": "YoutubeTab",
+                    "id": "UC_x5XG1OV2P6uZZ5FSM9Ttw",
+                    "channel_id": "UC_x5XG1OV2P6uZZ5FSM9Ttw",
+                    "title": "Taiwan Bar",
+                    "channel": "Taiwan Bar",
+                    "uploader_id": "@taiwanbar",
+                    "channel_follower_count": 1260000,
+                },
+                {
+                    "_type": "url",
+                    "ie_key": "YoutubeTab",
+                    "id": "UCQvsuaih5lE0n_Ne54nNezg",
+                    "channel_id": "UCQvsuaih5lE0n_Ne54nNezg",
+                    "title": "理財達人秀 EBCmoneyshow",
+                    "channel": "理財達人秀 EBCmoneyshow",
+                    "uploader_id": "@EBCmoneyshow",
+                    "channel_follower_count": 987000,
+                    "thumbnails": [{"url": "//yt3.googleusercontent.com/ytc/ebc=s176"}],
+                },
+                {
+                    "_type": "url",
+                    "ie_key": "Youtube",
+                    "id": "vidEbc00001",
+                    "title": "台股今日亮點",
+                    "channel": "理財達人秀 EBCmoneyshow",
+                    "channel_id": "UCQvsuaih5lE0n_Ne54nNezg",
+                    "uploader_id": "@EBCmoneyshow",
+                },
+            ]
+
+        rss = RssChannelClient(
+            http_get_fn=lambda _u, _t: atom_xml,
+            resolve_fn=_fake_resolve,
+            search_channels_fn=_fake_search_channels,
+        )
         static_dir = os.path.normpath(
             os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "portal", "static")
         )
@@ -361,6 +399,7 @@ class MockEl {
     this._attrs = {};
     this._listeners = {};
     this.children = [];
+    this.parentNode = null;
     this.classList = new MockClassList(this);
     this._className = "";
     this._textContent = "";
@@ -380,12 +419,25 @@ class MockEl {
   getAttribute(k) { return Object.prototype.hasOwnProperty.call(this._attrs, k) ? this._attrs[k] : null; }
   removeAttribute(k) { delete this._attrs[k]; }
   appendChild(child) {
-    if (child && typeof child === "object") this.children.push(child);
+    if (child && typeof child === "object") {
+      child.parentNode = this;
+      this.children.push(child);
+    }
     return child;
   }
   prepend(child) {
-    if (child && typeof child === "object") this.children.unshift(child);
+    if (child && typeof child === "object") {
+      child.parentNode = this;
+      this.children.unshift(child);
+    }
     return child;
+  }
+  remove() {
+    if (this.parentNode && Array.isArray(this.parentNode.children)) {
+      const idx = this.parentNode.children.indexOf(this);
+      if (idx >= 0) this.parentNode.children.splice(idx, 1);
+      this.parentNode = null;
+    }
   }
   replaceChildren(...nodes) {
     this.children = [];
@@ -416,6 +468,16 @@ function findButtons(root, matchFn) {
     for (const ch of node.children || []) walk(ch);
   })(root);
   return out;
+}
+
+function findById(root, targetId) {
+  let found = null;
+  (function walk(node) {
+    if (found || !node || typeof node !== "object") return;
+    if (node.id === targetId) { found = node; return; }
+    for (const ch of node.children || []) walk(ch);
+  })(root);
+  return found;
 }
 
 function setupDoc(idMap, sessionInfo) {
@@ -493,6 +555,7 @@ async function main() {
     "mc-pinned": new MockEl("input", "mc-pinned"),
     "mc-preview-btn": new MockEl("button", "mc-preview-btn"),
     "mc-add-btn": new MockEl("button", "mc-add-btn"),
+    "mc-open-search-btn": new MockEl("button", "mc-open-search-btn"),
     "media-channels-list": new MockEl("div", "media-channels-list"),
     "media-preview-box": new MockEl("div", "media-preview-box"),
     "media-topic-form": new MockEl("form", "media-topic-form"),
@@ -584,6 +647,70 @@ async function main() {
   assert(sawPinBusy, "pin PATCH executed");
   assert(pinBtns[0].disabled === false && pinBtns[0].getAttribute("aria-busy") === null, "pinBtn restored");
   assert(mediaNodes["media-channels-list"].textContent.includes("已設最愛"), "channel flipped to pinned");
+
+  // 2d) Floating YouTube Channel Search Card: open -> search -> preview -> subscribe -> close
+  await mediaNodes["mc-open-search-btn"].trigger("click");
+  const sModal = findById(document.body, "mc-search-modal");
+  assert(sModal !== null, "floating search modal opened");
+  const sForm = findById(sModal, "mc-search-form");
+  const sQuery = findById(sModal, "mc-search-query");
+  const sSubmit = findById(sModal, "mc-search-submit-btn");
+  const sResults = findById(sModal, "mc-search-results");
+  const sAlias = findById(sModal, "mc-search-alias");
+  const sPinned = findById(sModal, "mc-search-pinned");
+  const sClose = findById(sModal, "mc-search-close-btn");
+  assert(sForm && sQuery && sSubmit && sResults && sAlias && sPinned && sClose, "modal controls built");
+
+  sQuery.value = "理財";
+  let sawSearchBusy = false;
+  let sentSearchBody = "";
+  globalThis.setFetchHook((url, opts) => {
+    if (url.includes("/api/portal/media/channels/search")) {
+      sentSearchBody = opts.body;
+      assert(sSubmit.disabled === true && sSubmit.getAttribute("aria-busy") === "true", "search btn busy");
+      sawSearchBusy = true;
+    }
+  });
+  await sForm.trigger("submit");
+  globalThis.setFetchHook(null);
+  assert(sawSearchBusy, "channel search POST executed");
+  assert(sentSearchBody === '{"query":"理財","limit":6}', "search payload serialized");
+  assert(sSubmit.disabled === false && sSubmit.getAttribute("aria-busy") === null, "search btn restored");
+  assert(sResults.textContent.includes("理財達人秀 EBCmoneyshow"), "search result rendered");
+  assert(sResults.textContent.includes("台股今日亮點"), "sample video rendered");
+
+  // Already-subscribed Taiwan Bar shows disabled "已加入"; new EBC shows "加入常聽頻道"
+  const alreadyBtns = findButtons(sResults, (b) => b.textContent === "已加入");
+  const joinBtns = findButtons(sResults, (b) => b.textContent === "加入常聽頻道");
+  assert(alreadyBtns.length === 1 && alreadyBtns[0].disabled === true, "existing channel marked 已加入");
+  assert(joinBtns.length === 1 && joinBtns[0].disabled === false, "new channel ready to subscribe");
+
+  // Preview videos inside modal row
+  const modalPreviewBtns = findButtons(sResults, (b) => b.textContent === "預覽近期影片");
+  assert(modalPreviewBtns.length === 2, "preview buttons rendered");
+  await modalPreviewBtns[1].trigger("click");
+  assert(sResults.textContent.includes("vidAtom0001"), "preview videos rendered inline inside search card");
+
+  // Subscribe with optional alias & pinned -> fast-path POST + button remains disabled "已加入" after withButtonBusy
+  sAlias.value = "達人秀";
+  sPinned.checked = true;
+  let sentSubBody = "";
+  globalThis.setFetchHook((url, opts) => {
+    if (url === "/api/portal/media/channels" && opts.method === "POST") {
+      sentSubBody = opts.body;
+    }
+  });
+  await joinBtns[0].trigger("click");
+  globalThis.setFetchHook(null);
+  const subObj = JSON.parse(sentSubBody);
+  assert(subObj.channel_id === "UCQvsuaih5lE0n_Ne54nNezg", "canonical channel_id fast-path posted");
+  assert(subObj.alias === "達人秀" && subObj.pinned === true, "optional alias & pinned passed");
+  assert(joinBtns[0].textContent === "已加入" && joinBtns[0].disabled === true, "subscribed button stays disabled after withButtonBusy");
+  assert(mediaNodes["media-channels-list"].textContent.includes("理財達人秀 EBCmoneyshow"), "main channels list refreshed");
+
+  // Close modal removes it cleanly from document.body
+  await sClose.trigger("click");
+  assert(findById(document.body, "mc-search-modal") === null, "modal removed cleanly on close");
 
   mediaNodes["mt-name"].value = "財經新聞";
   mediaNodes["mt-query"].value = "台股 盤後";
@@ -706,9 +833,12 @@ main().catch((err) => {
 
                 # Confirm persisted SQLite state from real JS interactions
                 prefs = rt.media_prefs.list_preferences(member.user_id)
-                self.assertEqual(len(prefs["channels"]), 1)
-                self.assertTrue(prefs["channels"][0]["pinned"])
-                self.assertEqual(prefs["channels"][0]["alias"], "台灣吧")
+                self.assertEqual(len(prefs["channels"]), 2)
+                by_cid = {c["channel_id"]: c for c in prefs["channels"]}
+                self.assertTrue(by_cid["UC_x5XG1OV2P6uZZ5FSM9Ttw"]["pinned"])
+                self.assertEqual(by_cid["UC_x5XG1OV2P6uZZ5FSM9Ttw"]["alias"], "台灣吧")
+                self.assertTrue(by_cid["UCQvsuaih5lE0n_Ne54nNezg"]["pinned"])
+                self.assertEqual(by_cid["UCQvsuaih5lE0n_Ne54nNezg"]["alias"], "達人秀")
                 self.assertEqual(len(prefs["topics"]), 1)
                 self.assertEqual(prefs["topics"][0]["topic_name"], "財經新聞")
                 self.assertEqual(len(prefs["blocks"]), 1)

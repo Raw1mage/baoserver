@@ -19,7 +19,7 @@ from baoserver.providers.media.range_proxy import (
     StandaloneAudioStream,
     extract_url_expire_epoch,
 )
-from baoserver.providers.media.rss_channels import ResolvedChannel, RssChannelClient
+from baoserver.providers.media.rss_channels import ChannelSearchResult, ResolvedChannel, RssChannelClient
 from baoserver.providers.media.ytlite import MediaTrack, YtliteClient, YtliteError
 
 _VIDEO_ID_RX = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -357,6 +357,9 @@ class StandaloneMediaClient:
     def resolve_channel(self, raw_input: str) -> ResolvedChannel:
         return self.rss.resolve_channel(raw_input)
 
+    def search_channels(self, query: str, *, limit: int = 6) -> list[ChannelSearchResult]:
+        return self.rss.search_channels(query, limit=limit)
+
     def probe_health(
         self,
         query: str = "理財達人秀",
@@ -679,6 +682,9 @@ class MediaRouterClient:
 
     def resolve_channel(self, raw_input: str) -> ResolvedChannel:
         return self.standalone.resolve_channel(raw_input)
+
+    def search_channels(self, query: str, *, limit: int = 6) -> list[ChannelSearchResult]:
+        return self.standalone.search_channels(query, limit=limit)
 
     def probe_health(self, query: str = "理財達人秀", *, check_stream: bool = True) -> dict[str, Any]:
         with self._lock:

@@ -52,15 +52,17 @@ class PortalOnboardingPairAndMqttUxTest(unittest.TestCase):
                     html.index("</details>"),
                 )
 
-                # 2) Cache-buster v=11 across HTML and app.js + discrete alarm time picker assets
-                self.assertIn("style.css?v=11", html)
-                self.assertIn("app.js?v=11", html)
+                # 2) Cache-buster v=12 across HTML and app.js + discrete alarm time picker assets
+                self.assertIn("style.css?v=12", html)
+                self.assertIn("app.js?v=12", html)
                 self.assertNotIn("?v=10", html)
+                self.assertNotIn("?v=11", html)
                 r_app = router.handle("GET", "/portal/static/app.js")
                 self.assertEqual(r_app.status, 200)
                 app_txt = r_app.body.decode("utf-8")
                 self.assertNotIn("?v=10", app_txt)
-                for mod in ("portal_common.js?v=11", "dashboard.js?v=11", "box_controls.js?v=11", "credentials.js?v=11", "settings_dirty.js?v=11"):
+                self.assertNotIn("?v=11", app_txt)
+                for mod in ("portal_common.js?v=12", "dashboard.js?v=12", "box_controls.js?v=12", "credentials.js?v=12", "settings_dirty.js?v=12", "media_prefs.js?v=12"):
                     self.assertIn(mod, app_txt)
                 r_set = router.handle("GET", "/portal/settings", {"Cookie": f"bao_sid={tok}"})
                 self.assertEqual(r_set.status, 200)

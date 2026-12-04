@@ -544,9 +544,9 @@ function initSettingsPage() {
   async function initModularPanels() {
     try {
       await Promise.all([
-        import("/portal/static/credentials.js?v=11"),
-        import("/portal/static/box_controls.js?v=11"),
-        import("/portal/static/settings_dirty.js?v=11"),
+        import("/portal/static/credentials.js?v=12"),
+        import("/portal/static/box_controls.js?v=12"),
+        import("/portal/static/settings_dirty.js?v=12"),
       ]);
     } catch (err) {
       const msg = `載入設定模組失敗：${(err && err.message) || String(err || "未知錯誤")}`;
@@ -805,7 +805,7 @@ function mountPageScript(scriptUrl, initGlobalName, statusIds, label) {
 
 document.addEventListener("DOMContentLoaded", async () => {
   try {
-    await import("/portal/static/portal_common.js?v=11");
+    await import("/portal/static/portal_common.js?v=12");
   } catch (err) {
     surfaceImportError(["settings-status", "media-status", "users-status", "ytlite-status", "dashboard-status"], "portal_common.js", err);
     return;
@@ -814,10 +814,10 @@ document.addEventListener("DOMContentLoaded", async () => {
   common.bindLogout();
   const page = document.body.getAttribute("data-page") || "";
   const pageScripts = {
-    dashboard: ["/portal/static/dashboard.js?v=11", "initDashboardPage", ["dashboard-status"], "dashboard.js"],
-    ytlite: ["/portal/static/ytlite.js?v=11", "initYtlitePage", ["ytlite-status"], "ytlite.js"],
-    users: ["/portal/static/users.js?v=11", "initUsersPage", ["users-status"], "users.js"],
-    media: ["/portal/static/media_prefs.js?v=11", "initMediaPage", ["media-status", "mc-inline-status"], "media_prefs.js"],
+    dashboard: ["/portal/static/dashboard.js?v=12", "initDashboardPage", ["dashboard-status"], "dashboard.js"],
+    ytlite: ["/portal/static/ytlite.js?v=12", "initYtlitePage", ["ytlite-status"], "ytlite.js"],
+    users: ["/portal/static/users.js?v=12", "initUsersPage", ["users-status"], "users.js"],
+    media: ["/portal/static/media_prefs.js?v=12", "initMediaPage", ["media-status", "mc-inline-status"], "media_prefs.js"],
   };
   if (page === "login") common.initLoginPage();
   else if (page === "register") common.initRegisterPage();

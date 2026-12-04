@@ -5,7 +5,7 @@ import re
 from typing import Any, Callable, Mapping
 import urllib.parse
 
-from baoserver.portal.db import PortalNotFoundError, PortalValidationError
+from baoserver.portal.db import PortalError, PortalNotFoundError, PortalValidationError
 from baoserver.portal.media_prefs import CHANNEL_ID_RX, validate_uc_channel_id
 from baoserver.portal.sessions import SessionContext
 from baoserver.providers.media.ytlite import YtliteError
@@ -33,7 +33,11 @@ def _render_media_body_html(ctx: SessionContext) -> str:
         '<p class="muted">設定您常聽的 YouTube 頻道、喜歡的主題與想略過的內容，之後只要對小豹點播就會更貼近您的喜好。</p>'
         '</section>'
         '<section class="card">'
+        '<div class="device-grid-head">'
         '<h2>常聽 YouTube 頻道</h2>'
+        '<button type="button" id="mc-open-search-btn" class="btn btn-sm btn-primary">搜尋 YouTube 頻道</button>'
+        '</div>'
+        '<p class="muted">不知道頻道網址？點上方「搜尋 YouTube 頻道」可直接用關鍵字搜尋並加入；若已有連結也可直接貼上。</p>'
         '<form id="media-channel-form" class="grid-2">'
         '<div class="field"><label for="mc-input">貼上 YouTube 頻道網址，或輸入 @頻道名稱</label>'
         '<input id="mc-input" type="text" placeholder="例如：@taiwanbar 或 https://www.youtube.com/@taiwanbar" required></div>'
@@ -177,6 +181,40 @@ def handle_media_api(
         prefs = store.list_preferences(ctx.user_id)
         return json_resp_fn(200, {"ok": True, **prefs})
 
+    if path == "/api/portal/media/channels/search" and method == "POST":
+        router.media_resolve_limiter.consume(f"media-resolve:{ctx.user_id}")
+        payload = parse_json_fn(body, headers, required=True)
+        raw_query = payload.get("query")
+        clean_q = str(raw_query if raw_query is not None else "").strip()
+        if not clean_q or len(clean_q) > 100:
+            raise PortalValidationError("PORTAL_INVALID_INPUT", "搜尋關鍵字需介於 1 到 100 字元之間")
+        raw_limit = payload.get("limit", 6)
+        if isinstance(raw_limit, bool):
+            raise PortalValidationError("PORTAL_INVALID_INPUT", "limit must be an integer")
+        try:
+            eff_limit = max(1, min(10, int(raw_limit)))
+        except (TypeError, ValueError) as exc:
+            raise PortalValidationError("PORTAL_INVALID_INPUT", "limit must be an integer") from exc
+
+        client = router.runtime.ytlite_client
+        if client is None or not hasattr(client, "search_channels"):
+            raise PortalError("RSS_SEARCH_UNAVAILABLE", "目前未啟用 YouTube 頻道搜尋服務", http_status=503)
+        try:
+            hits = client.search_channels(clean_q, limit=eff_limit)
+        except YtliteError as exc:
+            http_st = exc.http_status or 502
+            if http_st == 400:
+                raise PortalValidationError("PORTAL_INVALID_INPUT", exc.message) from exc
+            raise PortalError(f"RSS_{exc.code.upper()}", exc.message, http_status=http_st) from exc
+        return json_resp_fn(
+            200,
+            {
+                "ok": True,
+                "query": clean_q,
+                "results": [item.to_dict() if hasattr(item, "to_dict") else dict(item) for item in hits],
+            },
+        )
+
     if path == "/api/portal/media/channels/resolve" and method == "POST":
         router.media_resolve_limiter.consume(f"media-resolve:{ctx.user_id}")
         payload = parse_json_fn(body, headers, required=True)
@@ -208,7 +246,9 @@ def handle_media_api(
         title_raw = str(payload.get("title") or "").strip()
         handle_raw = str(payload.get("channel_handle") or "").strip()
         if not cid_raw or not CHANNEL_ID_RX.fullmatch(cid_raw):
-            raw_in = str(payload.get("input") or cid_raw).strip()
+            raw_in = str(payload.get("input") or "").strip()
+            if cid_raw and not raw_in:
+                validate_uc_channel_id(cid_raw)
             if not raw_in:
                 raise PortalValidationError("PORTAL_INVALID_INPUT", "channel_id or input required")
             router.media_resolve_limiter.consume(f"media-resolve:{ctx.user_id}")

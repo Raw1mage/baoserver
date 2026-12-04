@@ -76,7 +76,7 @@ _CSP_HEADER = (
     "default-src 'self'; "
     "script-src 'self'; "
     "style-src 'self'; "
-    "img-src 'self' https://i.ytimg.com https://yt3.ggpht.com; "
+    "img-src 'self' https://i.ytimg.com https://yt3.ggpht.com https://yt3.googleusercontent.com; "
     "media-src 'self' blob:; "
     "connect-src 'self'; "
     "object-src 'none'; "
@@ -245,13 +245,13 @@ def _render_shell(
         '  <meta name="viewport" content="width=device-width, initial-scale=1">\n'
         f'  <meta name="csrf-token" content="{_esc(csrf_token)}">\n'
         f"  <title>{_esc(title)}</title>\n"
-        '  <link rel="stylesheet" href="/portal/static/style.css?v=11">\n'
+        '  <link rel="stylesheet" href="/portal/static/style.css?v=12">\n'
         "</head>\n"
         f'<body data-page="{_esc(page)}">\n'
         f"{topbar}\n"
         f"{body_html}\n"
         f"{footer_html}"
-        '<script type="module" src="/portal/static/app.js?v=11"></script>\n'
+        '<script type="module" src="/portal/static/app.js?v=12"></script>\n'
         "</body>\n"
         "</html>\n"
     )

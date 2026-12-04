@@ -10,6 +10,7 @@ from baoserver.providers.media.range_proxy import (
     parse_range,
 )
 from baoserver.providers.media.rss_channels import (
+    ChannelSearchResult,
     ResolvedChannel,
     RssChannelClient,
     parse_atom_feed,
@@ -29,6 +30,7 @@ from baoserver.providers.media.ytlite import (
 
 __all__ = [
     "ALLOWED_ENGINE_MODES",
+    "ChannelSearchResult",
     "MediaRouterClient",
     "MediaTrack",
     "RangeAudioProxy",

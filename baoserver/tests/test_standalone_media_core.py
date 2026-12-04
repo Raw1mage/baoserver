@@ -271,6 +271,86 @@ class StandaloneMediaCoreTest(unittest.TestCase):
         self.assertEqual(ext.calls, 2)
         self.assertEqual(tracks2[0].title, "Ext:other")
 
+    def test_rss_channel_search_dedup_ranking_ttl_cache_and_validation(self):
+        search_calls = []
+        now = [200.0]
+
+        def fake_search(q: str, fetch_limit: int, timeout_s: float):
+            search_calls.append((q, fetch_limit, timeout_s))
+            return [
+                {
+                    "_type": "url",
+                    "ie_key": "YoutubeTab",
+                    "id": "UCQvsuaih5lE0n_Ne54nNezg",
+                    "channel_id": "UCQvsuaih5lE0n_Ne54nNezg",
+                    "title": "理財達人秀 EBCmoneyshow",
+                    "channel": "理財達人秀 EBCmoneyshow",
+                    "uploader_id": "@EBCmoneyshow",
+                    "channel_follower_count": 987000,
+                    "description": "理財分析與盤後重點",
+                    "thumbnails": [{"url": "//yt3.googleusercontent.com/ytc/avatar_eb=s176"}],
+                },
+                {
+                    "_type": "url",
+                    "ie_key": "Youtube",
+                    "id": "vid11111111",
+                    "title": "台股今日亮點",
+                    "channel": "理財達人秀 EBCmoneyshow",
+                    "channel_id": "UCQvsuaih5lE0n_Ne54nNezg",
+                    "uploader_id": "@EBCmoneyshow",
+                    "thumbnails": [{"url": "https://i.ytimg.com/vi/vid11111111/hqdefault.jpg"}],
+                },
+                {
+                    "_type": "url",
+                    "ie_key": "Youtube",
+                    "id": "vid22222222",
+                    "title": "歷史動畫 EP1",
+                    "channel": "Taiwan Bar",
+                    "channel_id": "UC_x5XG1OV2P6uZZ5FSM9Ttw",
+                    "uploader_id": "@TaiwanBar",
+                    "thumbnails": [{"url": "http://insecure.example/evil.jpg"}],
+                },
+                {
+                    "_type": "url",
+                    "ie_key": "YoutubeTab",
+                    "id": "PLnotAchannelId",
+                    "title": "Skip Me",
+                },
+            ]
+
+        rss = RssChannelClient(search_channels_fn=fake_search, search_cache_ttl_s=180, clock=lambda: now[0])
+        st = StandaloneMediaClient(enabled=True, rss_client=rss)
+        mr = MediaRouterClient(engine_mode="standalone", standalone=st, enabled=True)
+
+        hits = mr.search_channels("理財達人秀", limit=5)
+        self.assertEqual(len(hits), 2)
+        self.assertEqual(hits[0].channel_id, "UCQvsuaih5lE0n_Ne54nNezg")
+        self.assertEqual(hits[0].channel_handle, "@EBCmoneyshow")
+        self.assertEqual(hits[0].subscriber_count, 987000)
+        self.assertEqual(hits[0].sample_video_title, "台股今日亮點")
+        self.assertEqual(hits[0].thumbnail, "https://yt3.googleusercontent.com/ytc/avatar_eb=s176")
+        self.assertEqual(hits[1].channel_id, "UC_x5XG1OV2P6uZZ5FSM9Ttw")
+        self.assertEqual(hits[1].thumbnail, "")
+        self.assertEqual(len(search_calls), 1)
+        self.assertGreaterEqual(search_calls[0][1], 12)
+
+        # Cached inside 180s TTL window
+        hits_cached = mr.search_channels("理財達人秀", limit=5)
+        self.assertEqual(hits_cached, hits)
+        self.assertEqual(len(search_calls), 1)
+
+        # Cache expires cleanly after TTL
+        now[0] += 181.0
+        mr.search_channels("理財達人秀", limit=5)
+        self.assertEqual(len(search_calls), 2)
+
+        # Input validation
+        for bad_q in ("", "   ", "hello\nworld", "x" * 101):
+            with self.assertRaises(YtliteError) as ctx:
+                mr.search_channels(bad_q)
+            self.assertEqual(ctx.exception.code, "invalid_query")
+            self.assertEqual(ctx.exception.http_status, 400)
+
 
 if __name__ == "__main__":
     unittest.main()

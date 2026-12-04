@@ -6,7 +6,7 @@ import re
 import socket
 import threading
 import time
-from typing import Any, Callable
+from typing import Any, Callable, Mapping, Sequence
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -17,6 +17,9 @@ from baoserver.providers.media.ytlite import MediaTrack, YtliteError
 CHANNEL_ID_RX = re.compile(r"^UC[A-Za-z0-9_-]{22}$")
 _HANDLE_RX = re.compile(r"^@[A-Za-z0-9._-]{2,80}$")
 _VIDEO_ID_RX = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_CONTROL_CHARS_RX = re.compile(r"[\x00-\x1f\x7f]")
+_SPACE_COLLAPSE_RX = re.compile(r"\s+")
+_SAFE_THUMB_HOSTS = frozenset({"i.ytimg.com", "yt3.ggpht.com", "yt3.googleusercontent.com"})
 MAX_RSS_BYTES = 1024 * 1024
 _UNSAFE_XML_RX = re.compile(rb"<!(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
 
@@ -32,6 +35,30 @@ class ResolvedChannel:
     channel_id: str
     channel_handle: str
     title: str
+
+
+@dataclass(frozen=True)
+class ChannelSearchResult:
+    """YouTube channel candidate aggregated from ytsearch flat results."""
+
+    channel_id: str
+    channel_handle: str
+    title: str
+    subscriber_count: int | None = None
+    description: str = ""
+    sample_video_title: str = ""
+    thumbnail: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "channel_id": self.channel_id,
+            "channel_handle": self.channel_handle,
+            "title": self.title,
+            "subscriber_count": self.subscriber_count,
+            "description": self.description,
+            "sample_video_title": self.sample_video_title,
+            "thumbnail": self.thumbnail,
+        }
 
 
 @dataclass
@@ -194,6 +221,173 @@ def _default_resolve_with_ytdlp(target_url: str, timeout_s: float) -> ResolvedCh
     return ResolvedChannel(channel_id=cid, channel_handle=handle, title=title[:120] or cid)
 
 
+def _clean_search_text(val: Any, *, max_len: int) -> str:
+    txt = _CONTROL_CHARS_RX.sub(" ", str(val if val is not None else ""))
+    txt = _SPACE_COLLAPSE_RX.sub(" ", txt).strip()
+    return txt[:max_len]
+
+
+def _normalize_thumb_url(raw_url: Any) -> str:
+    url = str(raw_url or "").strip()
+    if not url:
+        return ""
+    if url.startswith("//"):
+        url = f"https:{url}"
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme.lower() != "https":
+        return ""
+    if (parsed.hostname or "").lower() not in _SAFE_THUMB_HOSTS:
+        return ""
+    return url
+
+
+def _extract_entry_thumbnail(entry: Mapping[str, Any]) -> str:
+    thumbs = entry.get("thumbnails")
+    if isinstance(thumbs, Sequence) and not isinstance(thumbs, (str, bytes)):
+        for item in reversed(thumbs):
+            if isinstance(item, Mapping):
+                norm = _normalize_thumb_url(item.get("url"))
+                if norm:
+                    return norm
+    return _normalize_thumb_url(entry.get("thumbnail"))
+
+
+def _aggregate_channel_search_entries(
+    raw_entries: Sequence[Any],
+    query: str,
+    *,
+    limit: int,
+) -> list[ChannelSearchResult]:
+    acc: dict[str, dict[str, Any]] = {}
+    for entry in raw_entries:
+        if not isinstance(entry, Mapping):
+            continue
+        ie_key = str(entry.get("ie_key") or "").strip()
+        raw_id = str(entry.get("id") or "").strip()
+        cid = str(entry.get("channel_id") or "").strip()
+        if not CHANNEL_ID_RX.fullmatch(cid):
+            if CHANNEL_ID_RX.fullmatch(raw_id):
+                cid = raw_id
+            else:
+                cid = extract_direct_channel_id(str(entry.get("channel_url") or entry.get("url") or "")) or ""
+        if not cid or not CHANNEL_ID_RX.fullmatch(cid):
+            continue
+
+        is_tab = (ie_key == "YoutubeTab") or (raw_id == cid and str(entry.get("_type") or "") == "url")
+        raw_handle = str(entry.get("uploader_id") or "").strip()
+        handle = raw_handle if (raw_handle.startswith("@") and len(raw_handle) <= 80) else ""
+        if is_tab:
+            raw_title = entry.get("channel") or entry.get("uploader") or entry.get("title") or cid
+        else:
+            raw_title = entry.get("channel") or entry.get("uploader") or cid
+        title = _clean_search_text(raw_title, max_len=120) or cid
+
+        sub_raw = entry.get("channel_follower_count")
+        sub_count: int | None = None
+        if isinstance(sub_raw, int) and not isinstance(sub_raw, bool) and sub_raw >= 0:
+            sub_count = sub_raw
+
+        desc = _clean_search_text(entry.get("description"), max_len=160) if is_tab else ""
+        sample_vid = _clean_search_text(entry.get("title"), max_len=120) if not is_tab else ""
+        thumb = _extract_entry_thumbnail(entry)
+
+        bucket = acc.get(cid)
+        if bucket is None:
+            acc[cid] = {
+                "channel_id": cid,
+                "channel_handle": handle,
+                "title": title,
+                "title_from_tab": is_tab and bool(title != cid),
+                "subscriber_count": sub_count,
+                "description": desc,
+                "sample_video_title": sample_vid,
+                "thumbnail": thumb,
+                "thumb_from_tab": is_tab and bool(thumb),
+                "saw_tab": is_tab,
+                "hits": 1,
+                "order": len(acc),
+            }
+            continue
+
+        bucket["hits"] += 1
+        if is_tab:
+            bucket["saw_tab"] = True
+            if title != cid:
+                bucket["title"] = title
+                bucket["title_from_tab"] = True
+        elif not bucket["title_from_tab"] and bucket["title"] == cid and title != cid:
+            bucket["title"] = title
+
+        if handle and not bucket["channel_handle"]:
+            bucket["channel_handle"] = handle
+        if sub_count is not None and (bucket["subscriber_count"] is None or sub_count > bucket["subscriber_count"]):
+            bucket["subscriber_count"] = sub_count
+        if desc and (is_tab or not bucket["description"]):
+            bucket["description"] = desc
+        if sample_vid and not bucket["sample_video_title"]:
+            bucket["sample_video_title"] = sample_vid
+        if thumb and (is_tab and not bucket["thumb_from_tab"] or not bucket["thumbnail"]):
+            bucket["thumbnail"] = thumb
+            if is_tab:
+                bucket["thumb_from_tab"] = True
+
+    q_norm = _SPACE_COLLAPSE_RX.sub("", query).casefold()
+
+    def _rank_key(item: dict[str, Any]) -> tuple[int, int, int, int, int, int]:
+        t_norm = _SPACE_COLLAPSE_RX.sub("", item["title"]).casefold()
+        h_norm = _SPACE_COLLAPSE_RX.sub("", item["channel_handle"].lstrip("@")).casefold()
+        exact = 1 if (q_norm and (q_norm == t_norm or (h_norm and q_norm == h_norm))) else 0
+        contains = 1 if (q_norm and (q_norm in t_norm or (h_norm and q_norm in h_norm))) else 0
+        tab_score = 1 if item["saw_tab"] else 0
+        subs = int(item["subscriber_count"] or 0)
+        return (exact, contains, tab_score, item["hits"], subs, -item["order"])
+
+    ordered = sorted(acc.values(), key=_rank_key, reverse=True)[:limit]
+    return [
+        ChannelSearchResult(
+            channel_id=it["channel_id"],
+            channel_handle=it["channel_handle"],
+            title=it["title"],
+            subscriber_count=it["subscriber_count"],
+            description=it["description"],
+            sample_video_title=it["sample_video_title"],
+            thumbnail=it["thumbnail"],
+        )
+        for it in ordered
+    ]
+
+
+def _default_search_channels_with_ytdlp(query: str, fetch_limit: int, timeout_s: float) -> list[dict[str, Any]]:
+    try:
+        import yt_dlp  # type: ignore[import-not-found]
+    except ImportError as exc:
+        raise YtliteError(
+            "ytdlp_missing",
+            "yt-dlp 尚未安裝，無法搜尋頻道；請改貼上 UC... 頻道 ID 或安裝 yt-dlp",
+            http_status=503,
+        ) from exc
+
+    opts = {
+        "quiet": True,
+        "no_warnings": True,
+        "extract_flat": "in_playlist",
+        "skip_download": True,
+        "socket_timeout": max(2.0, float(timeout_s)),
+    }
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(f"ytsearch{int(fetch_limit)}:{query}", download=False)
+    except Exception as exc:
+        raise YtliteError("channel_search_failed", f"無法搜尋頻道：{exc}", http_status=502) from exc
+
+    if not isinstance(info, Mapping):
+        return []
+    raw_entries = info.get("entries")
+    if not isinstance(raw_entries, Sequence) or isinstance(raw_entries, (str, bytes)):
+        return []
+    return [e for e in raw_entries if isinstance(e, Mapping)]
+
+
 class RssChannelClient:
     """Cached zero-auth YouTube Atom XML channel client + safe handle resolver."""
 
@@ -204,17 +398,22 @@ class RssChannelClient:
         timeout_s: float = 8.0,
         http_get_fn: Callable[[str, float], bytes] | None = None,
         resolve_fn: Callable[[str, float], ResolvedChannel] | None = None,
+        search_channels_fn: Callable[[str, int, float], Sequence[Mapping[str, Any]]] | None = None,
+        search_cache_ttl_s: int = 180,
         clock: Callable[[], float] | None = None,
         log_fn: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
         self.cache_ttl_s = max(60, min(3600, int(cache_ttl_s)))
+        self.search_cache_ttl_s = max(30, min(1800, int(search_cache_ttl_s)))
         self.timeout_s = max(1.0, min(15.0, float(timeout_s)))
         self._http_get_fn = http_get_fn or _default_rss_http_get
         self._resolve_fn = resolve_fn
+        self._search_channels_fn = search_channels_fn
         self._clock = clock or time.monotonic
         self._log_fn = log_fn
         self._lock = threading.RLock()
         self._cache: dict[tuple[str, int], _RssCacheEntry] = {}
+        self._search_cache: dict[tuple[str, int], tuple[list[ChannelSearchResult], float]] = {}
         self.cache_hits = 0
         self.fetches = 0
         self.last_latency_ms = 0
@@ -326,6 +525,69 @@ class RssChannelClient:
             channel_handle=res.channel_handle or handle_hint,
             title=(res.title or handle_hint or cid)[:120],
         )
+
+    def search_channels(self, query: str, *, limit: int = 6) -> list[ChannelSearchResult]:
+        """Search YouTube channels by keyword using flat ytsearch aggregation and TTL cache."""
+        raw_q = str(query if query is not None else "")
+        if _CONTROL_CHARS_RX.search(raw_q):
+            raise YtliteError("invalid_query", "搜尋關鍵字包含無效控制字元", http_status=400)
+        q = _SPACE_COLLAPSE_RX.sub(" ", raw_q).strip()
+        if not q or len(q) > 100:
+            raise YtliteError("invalid_query", "搜尋關鍵字需介於 1 到 100 字元之間", http_status=400)
+        capped = max(1, min(10, int(limit)))
+        cache_key = (q.casefold(), capped)
+        now = self._clock()
+        with self._lock:
+            cached = self._search_cache.get(cache_key)
+            if cached is not None and now < cached[1]:
+                self._emit(
+                    {
+                        "kind": "ytlite.rss.channel_search",
+                        "cache_hit": True,
+                        "latency_ms": 0,
+                        "result_count": len(cached[0]),
+                        "ok": True,
+                    }
+                )
+                return list(cached[0])
+            timeout_s = self.timeout_s
+            ttl_s = self.search_cache_ttl_s
+
+        t0 = time.monotonic()
+        fetch_limit = min(24, max(12, capped * 3))
+        try:
+            if self._search_channels_fn is not None:
+                raw_entries = self._search_channels_fn(q, fetch_limit, timeout_s)
+            else:
+                raw_entries = _default_search_channels_with_ytdlp(q, fetch_limit, timeout_s)
+            results = _aggregate_channel_search_entries(raw_entries, q, limit=capped)
+        except YtliteError as exc:
+            lat_ms = max(0, int((time.monotonic() - t0) * 1000))
+            self._emit(
+                {
+                    "kind": "ytlite.rss.channel_search",
+                    "cache_hit": False,
+                    "latency_ms": lat_ms,
+                    "result_count": 0,
+                    "ok": False,
+                    "error_code": exc.code,
+                }
+            )
+            raise
+
+        lat_ms = max(0, int((time.monotonic() - t0) * 1000))
+        with self._lock:
+            self._search_cache[cache_key] = (list(results), self._clock() + float(ttl_s))
+        self._emit(
+            {
+                "kind": "ytlite.rss.channel_search",
+                "cache_hit": False,
+                "latency_ms": lat_ms,
+                "result_count": len(results),
+                "ok": True,
+            }
+        )
+        return list(results)
 
     def stats(self) -> dict[str, Any]:
         with self._lock:
