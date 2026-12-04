@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "state": "planned",
+  "state": "implementing",
   "profile": [],
   "history": [
     {
@@ -26,6 +26,35 @@
       "by": "pkcs12",
       "mode": "promote",
       "reason": "tasks.md, handoff.md, test-vectors.json, errors.md, observability.md, sequence.json complete"
+    },
+    {
+      "at": "2026-12-04T12:13:35.473Z",
+      "by": "pkcs12",
+      "mode": "sync",
+      "reason": "drift detected: baoserver/agent/__init__.py, baoserver/agent/llm_direct.py, baoserver/agent/llm_slot_dispatch.py",
+      "result": "warned",
+      "drift": [
+        "baoserver/agent/__init__.py",
+        "baoserver/agent/llm_direct.py",
+        "baoserver/agent/llm_slot_dispatch.py"
+      ],
+      "commit": "76106bb18ab648016fdb536ae9f85e9a3979420e"
+    },
+    {
+      "from": "planned",
+      "to": "implementing",
+      "at": "2026-12-04T12:13:50.681Z",
+      "by": "pkcs12",
+      "mode": "promote",
+      "reason": "Landed 7427baf, e6a52f6, 76106bb on master and verified live on CT 510 + speaker 000000000000001; T10 cross-repo gemini_cli_pool gate remains open"
+    },
+    {
+      "at": "2026-12-04T12:13:50.820Z",
+      "by": "pkcs12",
+      "mode": "sync",
+      "reason": "post-task sync, clean",
+      "result": "clean",
+      "commit": "76106bb18ab648016fdb536ae9f85e9a3979420e"
     }
   ],
   "tasks_contract": {
