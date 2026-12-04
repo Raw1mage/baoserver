@@ -273,16 +273,95 @@
       lblInp.type = "text";
       lblInp.placeholder = "備註（選填）";
       lblInp.maxLength = 64;
+      metaRow.appendChild(repSel);
+      metaRow.appendChild(lblInp);
+
+      const ringtoneRow = el("div", "actions alarm-ringtone-row");
+      const ringtoneLbl = el("label", "alarm-unit-label", "鬧鈴型態");
+      ringtoneLbl.setAttribute("for", "alarm-ringtone-type");
+      const ringtoneSel = document.createElement("select");
+      ringtoneSel.id = "alarm-ringtone-type";
+      ringtoneSel.setAttribute("aria-label", "鬧鈴型態");
+      ringtoneSel.appendChild(new Option("原廠預設鈴聲", "default"));
+      ringtoneSel.appendChild(new Option("自選 YouTube 連結", "youtube"));
+      ringtoneRow.appendChild(ringtoneLbl);
+      ringtoneRow.appendChild(ringtoneSel);
+
+      const ytGroup = el("div", "alarm-yt-fields hidden");
+      ytGroup.id = "alarm-yt-group";
+      ytGroup.hidden = true;
+      const ytUrlInp = document.createElement("input");
+      ytUrlInp.id = "alarm-yt-url";
+      ytUrlInp.type = "text";
+      ytUrlInp.placeholder = "貼上 YouTube 影片網址或 11 碼影片 ID（例：https://www.youtube.com/watch?v=...）";
+      const ytTitleInp = document.createElement("input");
+      ytTitleInp.id = "alarm-yt-title";
+      ytTitleInp.type = "text";
+      ytTitleInp.maxLength = 120;
+      ytTitleInp.placeholder = "曲名顯示名稱（選填，例：晨間鋼琴輕音樂）";
+      const ytHint = el("p", "muted", "響鈴時將即時串流該 YouTube 曲目循環播放；若網路異常會自動改播備援提示音。");
+      ytGroup.appendChild(ytUrlInp);
+      ytGroup.appendChild(ytTitleInp);
+      ytGroup.appendChild(ytHint);
+
+      const submitRow = el("div", "actions");
       const addBtn = el("button", "btn btn-sm btn-primary", "新增鬧鐘");
       addBtn.id = "alarm-submit-btn";
       addBtn.type = "submit";
-      metaRow.appendChild(repSel);
-      metaRow.appendChild(lblInp);
-      metaRow.appendChild(addBtn);
+      const cancelEditBtn = el("button", "btn btn-sm hidden", "取消編輯");
+      cancelEditBtn.id = "alarm-edit-cancel-btn";
+      cancelEditBtn.type = "button";
+      cancelEditBtn.hidden = true;
+      submitRow.appendChild(addBtn);
+      submitRow.appendChild(cancelEditBtn);
+
+      let editingAlarmId = "";
+
+      function syncRingtoneVisibility() {
+        const isYt = ringtoneSel.value === "youtube";
+        setElVisible(ytGroup, isYt);
+        ytUrlInp.required = isYt;
+      }
+
+      function resetAlarmForm() {
+        editingAlarmId = "";
+        lblInp.value = "";
+        ringtoneSel.value = "default";
+        ytUrlInp.value = "";
+        ytTitleInp.value = "";
+        addBtn.textContent = "新增鬧鐘";
+        setElVisible(cancelEditBtn, false);
+        syncRingtoneVisibility();
+      }
+
+      function enterEditAlarm(al) {
+        editingAlarmId = String(al.alarm_id || "");
+        const [hh, mm] = String(al.time_hhmm || "07:30").split(":");
+        hourUnit.sel.value = pad2(hh);
+        minUnit.sel.value = pad2(mm);
+        syncQuickChips();
+        repSel.value = al.repeat_mask || "";
+        lblInp.value = al.label || "";
+        ringtoneSel.value = al.ringtone_type === "youtube" ? "youtube" : "default";
+        ytUrlInp.value = al.ringtone_source || al.ringtone_video_id || "";
+        ytTitleInp.value = al.ringtone_title || "";
+        addBtn.textContent = "儲存鬧鐘變更";
+        setElVisible(cancelEditBtn, true);
+        syncRingtoneVisibility();
+        if (typeof form.scrollIntoView === "function") form.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
+
+      ringtoneSel.addEventListener("change", syncRingtoneVisibility);
+      cancelEditBtn.addEventListener("click", resetAlarmForm);
+      syncRingtoneVisibility();
+      form.__enterEditAlarm = enterEditAlarm;
 
       form.appendChild(picker);
       form.appendChild(quickRow);
       form.appendChild(metaRow);
+      form.appendChild(ringtoneRow);
+      form.appendChild(ytGroup);
+      form.appendChild(submitRow);
 
       const listDiv = el("div", "section-gap-sm");
       listDiv.id = "box-alarms-list";
@@ -293,22 +372,40 @@
         ev.preventDefault();
         if (!currentDevid) return;
         const timeHhmm = `${pad2(hourUnit.sel.value)}:${pad2(minUnit.sel.value)}`;
-        await runBusy(addBtn, "新增中…", async () => {
+        const rtype = ringtoneSel.value === "youtube" ? "youtube" : "default";
+        const ytSource = String(ytUrlInp.value || "").trim();
+        const ytTitle = String(ytTitleInp.value || "").trim();
+        if (rtype === "youtube" && !ytSource) {
+          setBanner(statusEl, "選擇 YouTube 鈴聲時請貼上 YouTube 影片網址或 11 碼影片 ID。", true);
+          return;
+        }
+        const wasEditId = editingAlarmId;
+        const busyText = wasEditId ? "儲存中…" : "新增中…";
+        await runBusy(addBtn, busyText, async () => {
           try {
-            const res = await apiJson(`/api/portal/devices/${encodeURIComponent(currentDevid)}/alarms`, {
-              method: "POST",
-              body: JSON.stringify({
-                time_hhmm: timeHhmm,
-                repeat_mask: repSel.value,
-                label: lblInp.value,
-                enabled: true,
-              }),
+            const payload = {
+              time_hhmm: timeHhmm,
+              repeat_mask: repSel.value,
+              label: lblInp.value,
+              ringtone_type: rtype,
+              ringtone_source: rtype === "youtube" ? ytSource : "",
+              ringtone_title: rtype === "youtube" ? ytTitle : "",
+            };
+            const url = wasEditId
+              ? `/api/portal/devices/${encodeURIComponent(currentDevid)}/alarms/${encodeURIComponent(wasEditId)}`
+              : `/api/portal/devices/${encodeURIComponent(currentDevid)}/alarms`;
+            const res = await apiJson(url, {
+              method: wasEditId ? "PATCH" : "POST",
+              body: JSON.stringify(wasEditId ? payload : Object.assign(payload, { enabled: true })),
             });
-            lblInp.value = "";
-            setBanner(statusEl, `已新增鬧鐘（${timeHhmm}）` + formatPushNote(res));
+            resetAlarmForm();
+            setBanner(
+              statusEl,
+              `${wasEditId ? "已更新鬧鐘" : "已新增鬧鐘"}（${timeHhmm}）` + formatPushNote(res)
+            );
             await loadForDevice(currentDevid);
           } catch (err) {
-            setBanner(statusEl, err.message || "新增鬧鐘失敗", true);
+            setBanner(statusEl, err.message || (wasEditId ? "更新鬧鐘失敗" : "新增鬧鐘失敗"), true);
           }
         });
       });
@@ -485,14 +582,27 @@
           } else {
             for (const al of alarms) {
               const row = el("div", "cred-item");
-              row.appendChild(
+              const infoBox = el("div", "alarm-row-main");
+              infoBox.appendChild(
                 el(
                   "span",
                   null,
                   `${al.time_hhmm} ${al.repeat_mask || "單次"} ${al.label ? `(${al.label})` : ""} · ${al.enabled ? "啟用" : "停用"}`
                 )
               );
+              const isYt = al.ringtone_type === "youtube";
+              const ytLabel = al.ringtone_title || al.ringtone_video_id || al.ringtone_source || "YouTube";
+              infoBox.appendChild(
+                el("span", isYt ? "badge badge-byok" : "badge badge-ok", isYt ? `YouTube：${ytLabel}` : "原廠鈴聲")
+              );
+              row.appendChild(infoBox);
               const acts = el("div", "actions");
+              const editBtn = el("button", "btn btn-sm", "編輯");
+              editBtn.type = "button";
+              editBtn.addEventListener("click", () => {
+                const f = document.getElementById("alarm-create-form");
+                if (f && typeof f.__enterEditAlarm === "function") f.__enterEditAlarm(al);
+              });
               const togBtn = el("button", "btn btn-sm", al.enabled ? "停用" : "啟用");
               togBtn.type = "button";
               togBtn.addEventListener("click", async () => {
@@ -513,6 +623,7 @@
                 setBanner(statusEl, "已刪除鬧鐘" + formatPushNote(res));
                 await loadForDevice(currentDevid);
               });
+              acts.appendChild(editBtn);
               acts.appendChild(togBtn);
               acts.appendChild(delBtn);
               row.appendChild(acts);

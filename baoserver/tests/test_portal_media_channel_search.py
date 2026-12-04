@@ -73,13 +73,13 @@ class PortalMediaChannelSearchTest(unittest.TestCase):
                 tok, ctx = rt.sessions.create_session(u.user_id)
                 h = {"Cookie": f"bao_sid={tok}", "X-CSRF-Token": ctx.csrf_token, "Content-Type": "application/json"}
 
-                # SSR page has floating search trigger and v=12 assets
+                # SSR page has floating search trigger and v=13 assets
                 r_page = router.handle("GET", "/portal/media", headers={"Cookie": f"bao_sid={tok}"})
                 self.assertEqual(r_page.status, 200)
                 page_html = r_page.body.decode("utf-8")
                 self.assertIn('id="mc-open-search-btn"', page_html)
-                self.assertIn("?v=12", page_html)
-                self.assertNotIn("?v=11", page_html)
+                self.assertIn("?v=13", page_html)
+                self.assertNotIn("?v=12", page_html)
 
                 # CSRF required on search POST
                 r_nocsrf = router.handle(

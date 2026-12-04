@@ -224,7 +224,7 @@ def _queue_nav_reply(device_id: str, action: str) -> TurnReply | None:
         return None
     coord = _active_ytlite_coordinator()
     pub_base = YTLITE_PUBLIC_BASE_URL
-    announce_title = True
+    announce_title = False
     if coord is not None:
         pol = coord.evaluate_device_policy(device_id, for_auto_next=False)
         if not pol.is_permitted:
@@ -261,7 +261,7 @@ def _queue_nav_reply(device_id: str, action: str) -> TurnReply | None:
     else:
         return None
     track, token, has_next = res
-    spoken = f"為您播放{track.title}" if announce_title else "為您播放音樂"
+    spoken = f"為您播放{track.title}" if announce_title else ""
     return TurnReply(
         speak_text=spoken,
         commands=[],
@@ -327,7 +327,7 @@ def dispatch_turn(
     if not clean_text.strip() and _is_auto_next_intent(intent_raw) and MEDIA_QUEUE is not None:
         coord = _active_ytlite_coordinator()
         pub_base = YTLITE_PUBLIC_BASE_URL
-        announce_title = True
+        announce_title = False
         auto_permitted = True
         if coord is not None:
             pol = coord.evaluate_device_policy(eff_device_id, for_auto_next=True)
@@ -339,7 +339,7 @@ def dispatch_turn(
         nxt = MEDIA_QUEUE.next_track(eff_device_id) if auto_permitted else None
         if nxt is not None:
             track, token, has_next = nxt
-            spoken = f"為您播放{track.title}" if announce_title else "為您播放音樂"
+            spoken = f"為您播放{track.title}" if announce_title else ""
             auto_reply = TurnReply(
                 speak_text=spoken,
                 commands=[],

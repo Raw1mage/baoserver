@@ -477,7 +477,7 @@ class YtliteMediaIntegrationTest(unittest.TestCase):
                     ytlite_public_base_url="http://192.168.50.12",
                 )
 
-                # 1. Voice request invokes play_audio_program -> music/play_audio, TA, data={"next": True}
+                # 1. Voice request invokes play_audio_program -> music/play_audio, A (silent start), data={"next": True}
                 req1 = Request(
                     "front",
                     "jp-ovs.ainirobot.com",
@@ -493,13 +493,14 @@ class YtliteMediaIntegrationTest(unittest.TestCase):
                 self.assertEqual(body1["domain"], "music")
                 self.assertEqual(body1["english_domain"], "music")
                 self.assertEqual(body1["intent"], "play_audio")
-                self.assertEqual(body1["answer"]["type"], "TA")
-                self.assertEqual(body1["answer"]["text"], "為您播放稻香")
+                self.assertEqual(body1["answer"]["type"], "A")
+                self.assertEqual(body1["answer"]["text"], "")
+                self.assertFalse(body1["answer"]["needHistoryReport"])
                 self.assertTrue(body1["answer"]["audio"].startswith("http://192.168.50.12/ainirobot/yt/"))
                 self.assertTrue(body1["answer"]["audio"].endswith(".m4a"))
                 self.assertEqual(body1["data"], {"next": True})
 
-                # 2. Voice "下一首" advances to track 2 (last track -> no data.next)
+                # 2. Voice "下一首" advances to track 2 (silent start, last track -> no data.next)
                 req2 = Request(
                     "front",
                     "jp-ovs.ainirobot.com",
@@ -514,8 +515,8 @@ class YtliteMediaIntegrationTest(unittest.TestCase):
                 body2 = json.loads(nlu.intent_invoke(req2).body.decode("utf-8"))
                 self.assertEqual(body2["domain"], "music")
                 self.assertEqual(body2["intent"], "play_audio")
-                self.assertEqual(body2["answer"]["type"], "TA")
-                self.assertEqual(body2["answer"]["text"], "為您播放晴天")
+                self.assertEqual(body2["answer"]["type"], "A")
+                self.assertEqual(body2["answer"]["text"], "")
                 self.assertNotIn("data", body2)
 
                 # 3. At end of queue, "下一首" speaks honest boundary message
@@ -534,7 +535,7 @@ class YtliteMediaIntegrationTest(unittest.TestCase):
                 self.assertEqual(body3["answer"]["type"], "T")
                 self.assertEqual(body3["answer"]["text"], "已經是最後一首了")
 
-                # 4. Voice "上一首" goes back to track 1 (with data={"next": True})
+                # 4. Voice "上一首" goes back to track 1 (silent start, with data={"next": True})
                 req4 = Request(
                     "front",
                     "jp-ovs.ainirobot.com",
@@ -549,7 +550,8 @@ class YtliteMediaIntegrationTest(unittest.TestCase):
                 body4 = json.loads(nlu.intent_invoke(req4).body.decode("utf-8"))
                 self.assertEqual(body4["domain"], "music")
                 self.assertEqual(body4["intent"], "play_audio")
-                self.assertEqual(body4["answer"]["text"], "為您播放稻香")
+                self.assertEqual(body4["answer"]["type"], "A")
+                self.assertEqual(body4["answer"]["text"], "")
                 self.assertEqual(body4["data"], {"next": True})
 
                 # 5. At first track, "上一首" speaks honest boundary message
@@ -584,8 +586,8 @@ class YtliteMediaIntegrationTest(unittest.TestCase):
                 body6 = json.loads(nlu.intent_invoke(req6).body.decode("utf-8"))
                 self.assertEqual(body6["domain"], "music")
                 self.assertEqual(body6["intent"], "play_audio")
-                self.assertEqual(body6["answer"]["type"], "TA")
-                self.assertEqual(body6["answer"]["text"], "為您播放晴天")
+                self.assertEqual(body6["answer"]["type"], "A")
+                self.assertEqual(body6["answer"]["text"], "")
 
                 # 7. Live-only error speaks honest error without faking playback
                 srv.mode = "live_only"

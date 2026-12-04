@@ -90,7 +90,7 @@ def _render_ytlite_body_html() -> str:
         '<div class="checkbox-grid">'
         '<label><input id="yt-skip-live" type="checkbox"> 略過直播項目 (skip_live)</label>'
         '<label><input id="yt-auto-next-enabled" type="checkbox"> 啟用自動連播下一首 (auto_next)</label>'
-        '<label><input id="yt-announce-track-title" type="checkbox"> 播放前播報曲名（為您播放…）</label>'
+        '<label><input id="yt-announce-track-title" type="checkbox"> 播放前播報曲名（預設關閉：靜默直接播放；勾選才簡短播報）</label>'
         "</div>"
         '<p id="ytlite-override-note" class="muted section-gap-sm"></p>'
         "</form></section>"

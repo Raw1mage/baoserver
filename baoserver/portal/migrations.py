@@ -1,6 +1,7 @@
 """Portal database v7 migration helper (split cleanly from db.py to keep LOC modular)."""
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -250,3 +251,30 @@ def apply_v7_migration(db: PortalDatabase, *, utc_now_iso_fn) -> None:
         )
         """
     )
+
+
+def apply_v9_migration(db: PortalDatabase) -> None:
+    """Apply idempotent v9 box_alarms ringtone columns and default silent YouTube start."""
+    a_cols = table_columns(db, "box_alarms")
+    if a_cols:
+        if "ringtone_type" not in a_cols:
+            db.execute("ALTER TABLE box_alarms ADD COLUMN ringtone_type TEXT NOT NULL DEFAULT 'default'")
+        if "ringtone_source" not in a_cols:
+            db.execute("ALTER TABLE box_alarms ADD COLUMN ringtone_source TEXT NOT NULL DEFAULT ''")
+        if "ringtone_title" not in a_cols:
+            db.execute("ALTER TABLE box_alarms ADD COLUMN ringtone_title TEXT NOT NULL DEFAULT ''")
+
+    y_cols = table_columns(db, "ytlite_settings")
+    if y_cols and "overrides_json" in y_cols:
+        row = db.fetchone("SELECT overrides_json FROM ytlite_settings WHERE settings_key = 'default'")
+        if row is not None and row.get("overrides_json"):
+            try:
+                parsed = json.loads(str(row["overrides_json"]))
+            except Exception:
+                parsed = None
+            if isinstance(parsed, dict) and parsed.get("announce_track_title") is True:
+                parsed["announce_track_title"] = False
+                db.execute(
+                    "UPDATE ytlite_settings SET overrides_json = ? WHERE settings_key = 'default'",
+                    (json.dumps(parsed, ensure_ascii=False),),
+                )

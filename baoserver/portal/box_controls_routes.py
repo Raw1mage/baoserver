@@ -43,6 +43,9 @@ def handle_box_controls_api(
                 repeat_mask=str(payload.get("repeat_mask") or ""),
                 label=str(payload.get("label") or ""),
                 enabled=payload.get("enabled", True),
+                ringtone_type=str(payload.get("ringtone_type") or "default"),
+                ringtone_source=str(payload.get("ringtone_source") or ""),
+                ringtone_title=str(payload.get("ringtone_title") or ""),
             )
             push_res = (
                 try_push_alarm(router.runtime, user_id=ctx.user_id, devid=devid, op="set_alarm", alarm=item)
@@ -57,6 +60,7 @@ def handle_box_controls_api(
         alarm_id = urllib.parse.unquote(m_al_it.group(2))
         if method in ("PATCH", "PUT"):
             payload = parse_json_fn(body, headers, required=True)
+            prev_alarm = store.get_alarm(user_id=ctx.user_id, devid=devid, alarm_id=alarm_id)
             item = store.update_alarm(
                 user_id=ctx.user_id,
                 devid=devid,
@@ -65,18 +69,30 @@ def handle_box_controls_api(
                 repeat_mask=payload.get("repeat_mask"),
                 label=payload.get("label"),
                 enabled=payload.get("enabled"),
+                ringtone_type=str(payload["ringtone_type"]) if "ringtone_type" in payload and payload["ringtone_type"] is not None else None,
+                ringtone_source=str(payload["ringtone_source"]) if "ringtone_source" in payload and payload["ringtone_source"] is not None else None,
+                ringtone_title=str(payload["ringtone_title"]) if "ringtone_title" in payload and payload["ringtone_title"] is not None else None,
             )
             op = "modify_alarm" if item.get("enabled", True) else "delete_alarm"
-            push_res = try_push_alarm(router.runtime, user_id=ctx.user_id, devid=devid, op=op, alarm=item)
+            push_res = try_push_alarm(
+                router.runtime,
+                user_id=ctx.user_id,
+                devid=devid,
+                op=op,
+                alarm=item,
+                prev_ringtone_type=str(prev_alarm.get("ringtone_type") or "default"),
+            )
             return json_resp_fn(200, {"ok": True, "devid": devid, "alarm": item, "mqtt_push": push_res})
         if method == "DELETE":
+            prev_alarm = store.get_alarm(user_id=ctx.user_id, devid=devid, alarm_id=alarm_id)
             store.delete_alarm(user_id=ctx.user_id, devid=devid, alarm_id=alarm_id)
             push_res = try_push_alarm(
                 router.runtime,
                 user_id=ctx.user_id,
                 devid=devid,
                 op="delete_alarm",
-                alarm={"alarm_id": alarm_id},
+                alarm=prev_alarm,
+                prev_ringtone_type=str(prev_alarm.get("ringtone_type") or "default"),
             )
             return json_resp_fn(200, {"ok": True, "devid": devid, "deleted": True, "alarm_id": alarm_id, "mqtt_push": push_res})
 

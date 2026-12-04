@@ -322,7 +322,7 @@ class YtliteConfig:
     min_duration_s: int = 0
     max_duration_s: int = 0
     auto_next_enabled: bool = True
-    announce_track_title: bool = True
+    announce_track_title: bool = False
     member_access: str = "owner_only"
     probe_rate_limit_rpm: int = 10
     max_queue_devices: int = 256

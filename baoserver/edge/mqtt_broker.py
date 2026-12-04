@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import socket
 import ssl
@@ -322,31 +322,107 @@ def build_inverse_control_push(
     raise MqttBrokerError("PORTAL_INVALID_INPUT", f"unsupported MQTT control command {command!r}", http_status=400)
 
 
-def build_alarm_push(op: str, alarm: dict[str, Any], *, now_dt: datetime | None = None) -> tuple[str, str, dict[str, Any]]:
-    """Build exact PushAlertProcessor AlarmBean payload (schedule/e.java:104-135)."""
-    clean_op = (op or "").strip().lower()
-    if clean_op not in ("set_alarm", "modify_alarm", "delete_alarm"):
-        raise ValueError(f"unsupported alarm push op {op!r}")
-    aid_int = alarm_uuid_to_int_id(str(alarm.get("alarm_id") or ""))
-    if clean_op == "delete_alarm":
-        return "BizSchedule", "delete_alarm", {"alarm_id": str(aid_int)}
+_TAIPEI_TZ = timezone(timedelta(hours=8))
 
+
+def _parse_repeat_week(repeat_mask: Any) -> list[int]:
+    rep = str(repeat_mask or "").strip().lower()
+    if rep == "daily":
+        return [1, 2, 3, 4, 5, 6, 7]
+    if rep == "weekdays":
+        return [1, 2, 3, 4, 5]
+    if rep == "weekends":
+        return [6, 7]
+    if rep:
+        return sorted({int(x) for x in rep.split(",") if x.isdigit() and 1 <= int(x) <= 7})
+    return []
+
+
+def _parse_alarm_time_and_date(alarm: dict[str, Any], *, now_dt: datetime | None = None) -> tuple[int, int, list[int], datetime]:
     hhmm = str(alarm.get("time_hhmm") or "07:00").strip()
     h_str, _, m_str = hhmm.partition(":")
     hour = int(h_str)
     minute = int(m_str)
-    rep = str(alarm.get("repeat_mask") or "").strip().lower()
-    week: list[int] = []
-    if rep == "daily":
-        week = [1, 2, 3, 4, 5, 6, 7]
-    elif rep == "weekdays":
-        week = [1, 2, 3, 4, 5]
-    elif rep == "weekends":
-        week = [6, 7]
-    elif rep:
-        week = sorted({int(x) for x in rep.split(",") if x.isdigit() and 1 <= int(x) <= 7})
+    week = _parse_repeat_week(alarm.get("repeat_mask"))
+    if now_dt is None:
+        dt = datetime.now(_TAIPEI_TZ)
+    elif now_dt.tzinfo is None:
+        dt = now_dt.replace(tzinfo=timezone.utc).astimezone(_TAIPEI_TZ)
+    else:
+        dt = now_dt.astimezone(_TAIPEI_TZ)
+    return hour, minute, week, dt
 
-    dt = now_dt or datetime.now(timezone.utc)
+
+def build_bigmaster_alarm_push(
+    alarm: dict[str, Any],
+    *,
+    public_base_url: str = "http://192.168.50.12",
+    now_dt: datetime | None = None,
+) -> tuple[str, str, dict[str, Any]]:
+    """Build BizSchedule/setBigMaster AlarmBigMasterSlots payload for YouTube/custom ringtone alarms."""
+    aid_str = str(alarm.get("alarm_id") or "").strip()
+    aid_int = alarm_uuid_to_int_id(aid_str)
+    hour, minute, week, tpe_now = _parse_alarm_time_and_date(alarm, now_dt=now_dt)
+
+    if not week:
+        super_type = 1
+        sub_type = 0
+        date_dt = tpe_now + timedelta(days=1) if (hour, minute) <= (tpe_now.hour, tpe_now.minute) else tpe_now
+        loop_dates: list[dict[str, Any]] = []
+    elif week == [1, 2, 3, 4, 5, 6, 7]:
+        super_type = 3
+        sub_type = 3
+        date_dt = tpe_now
+        loop_dates = []
+    else:
+        super_type = 3
+        sub_type = 4
+        date_dt = tpe_now
+        loop_dates = [
+            {
+                "loopWeek": ",".join(str(d) for d in week),
+                "loopHour": hour,
+                "loopMinute": minute,
+                "loopSecond": 0,
+            }
+        ]
+
+    pub = (public_base_url or "http://192.168.50.12").strip().rstrip("/")
+    intent_time: dict[str, Any] = {
+        "superType": super_type,
+        "subType": sub_type,
+        "dateYear": date_dt.year,
+        "dateMonth": date_dt.month,
+        "dateDay": date_dt.day,
+        "dateHour": hour,
+        "dateMinute": minute,
+        "dateSecond": 0,
+    }
+    if loop_dates:
+        intent_time["loopDates"] = loop_dates
+    return (
+        "BizSchedule",
+        "setBigMaster",
+        {
+            "alarmId": aid_int,
+            "soundUrl": f"{pub}/ainirobot/alarm/{aid_str}.m4a",
+            "intentTime": intent_time,
+        },
+    )
+
+
+def build_alarm_push(op: str, alarm: dict[str, Any], *, now_dt: datetime | None = None) -> tuple[str, str, dict[str, Any]]:
+    """Build exact PushAlertProcessor AlarmBean / cancelBigMaster payload (schedule/e.java:104-186)."""
+    clean_op = (op or "").strip().lower()
+    if clean_op not in ("set_alarm", "modify_alarm", "delete_alarm", "cancelbigmaster", "cancel_big_master"):
+        raise ValueError(f"unsupported alarm push op {op!r}")
+    aid_int = alarm_uuid_to_int_id(str(alarm.get("alarm_id") or ""))
+    if clean_op == "delete_alarm":
+        return "BizSchedule", "delete_alarm", {"alarm_id": str(aid_int)}
+    if clean_op in ("cancelbigmaster", "cancel_big_master"):
+        return "BizSchedule", "cancelBigMaster", {"alarmId": aid_int}
+
+    hour, minute, week, dt = _parse_alarm_time_and_date(alarm, now_dt=now_dt)
     bean = {
         "alarm_id": aid_int,
         "old_alarm_id": aid_int if clean_op == "modify_alarm" else -1,
@@ -359,6 +435,43 @@ def build_alarm_push(op: str, alarm: dict[str, Any], *, now_dt: datetime | None 
         "week": week,
     }
     return "BizSchedule", clean_op, bean
+
+
+def build_alarm_push_sequence(
+    op: str,
+    alarm: dict[str, Any],
+    *,
+    prev_ringtone_type: str | None = None,
+    public_base_url: str = "http://192.168.50.12",
+    now_dt: datetime | None = None,
+) -> list[tuple[str, str, dict[str, Any]]]:
+    """Return ordered BizSchedule packets handling setBigMaster duplicate-entry and delete quirks."""
+    clean_op = (op or "").strip().lower()
+    new_rtype = str(alarm.get("ringtone_type") or "default").strip().lower()
+    prev_rtype = str(prev_ringtone_type or new_rtype or "default").strip().lower()
+    enabled = bool(alarm.get("enabled", True))
+    involves_bigmaster = (new_rtype == "youtube") or (prev_rtype == "youtube")
+
+    if clean_op == "delete_alarm" or not enabled:
+        if involves_bigmaster:
+            return [
+                build_alarm_push("cancel_big_master", alarm, now_dt=now_dt),
+                build_alarm_push("delete_alarm", alarm, now_dt=now_dt),
+            ]
+        return [build_alarm_push("delete_alarm", alarm, now_dt=now_dt)]
+
+    active = (
+        build_bigmaster_alarm_push(alarm, public_base_url=public_base_url, now_dt=now_dt)
+        if new_rtype == "youtube"
+        else build_alarm_push("set_alarm" if involves_bigmaster else clean_op, alarm, now_dt=now_dt)
+    )
+    if involves_bigmaster:
+        return [
+            build_alarm_push("cancel_big_master", alarm, now_dt=now_dt),
+            build_alarm_push("delete_alarm", alarm, now_dt=now_dt),
+            active,
+        ]
+    return [active]
 
 
 def build_dnd_push(dnd_config: dict[str, Any]) -> tuple[str, str, dict[str, Any]]:
@@ -402,6 +515,7 @@ class MqttDownlinkBroker:
         auth_fn: Callable[[str, str, str], tuple[Any, ...]],
         session_state_fn: Callable[[str, bool, bool], None] | None = None,
         on_subscribe_fn: Callable[[str, list[str]], None] | None = None,
+        on_device_ready_fn: Callable[[str], None] | None = None,
         product_key: str = "a1baoserver",
         keepalive_s: int = 60,
         allow_insecure_dev: bool = False,
@@ -414,6 +528,7 @@ class MqttDownlinkBroker:
         self._auth_fn = auth_fn
         self._session_state_fn = session_state_fn
         self._on_subscribe_fn = on_subscribe_fn
+        self._on_device_ready_fn = on_device_ready_fn
         self.product_key = (product_key or "a1baoserver").strip()
         self.keepalive_s = max(15, int(keepalive_s))
         self.allow_insecure_dev = bool(allow_insecure_dev)
@@ -495,6 +610,19 @@ class MqttDownlinkBroker:
             except Exception:
                 pass
 
+    def _notify_device_ready(self, devid: str) -> None:
+        cb = self._on_device_ready_fn
+        if cb is None or not devid:
+            return
+
+        def _run() -> None:
+            try:
+                cb(devid)
+            except Exception as exc:
+                self._emit({"kind": "mqtt.device_ready_error", "devid": devid, "error": str(exc)})
+
+        threading.Thread(target=_run, name=f"baoserver-mqtt-ready-{devid[:12]}", daemon=True).start()
+
     def _serve_client(self, raw_conn: socket.socket, peer: Any) -> None:
         conn: socket.socket = raw_conn
         devid = ""
@@ -565,6 +693,7 @@ class MqttDownlinkBroker:
                         "reason": "reconnect_cache",
                     }
                 )
+                self._notify_device_ready(devid)
 
             while not self._stop_ev.is_set():
                 ptype, flags, body = read_mqtt_packet(conn)
@@ -586,6 +715,7 @@ class MqttDownlinkBroker:
                     with sess.write_lock:
                         conn.sendall(build_suback(pid, granted))
                     self._emit({"kind": "mqtt.client.subscribed", "devid": devid, "topics": topics})
+                    self._notify_device_ready(devid)
                 elif ptype == 10:  # UNSUBSCRIBE
                     if len(body) >= 2:
                         (pid,) = struct.unpack("!H", body[:2])

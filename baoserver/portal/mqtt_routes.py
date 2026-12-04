@@ -9,6 +9,7 @@ from baoserver.edge import h2tts
 from baoserver.edge.mqtt_broker import (
     MqttBrokerError,
     build_alarm_push,
+    build_alarm_push_sequence,
     build_dnd_push,
     build_inverse_control_push,
     check_tls_san,
@@ -71,6 +72,54 @@ def _require_live_broker(runtime: Any) -> Any:
     return broker
 
 
+def _resolve_alarm_public_base(runtime: Any) -> str:
+    coord = getattr(runtime, "ytlite_coordinator", None)
+    if coord is not None:
+        try:
+            eff = coord.effective_config()
+            if getattr(eff, "public_base_url", ""):
+                return str(eff.public_base_url).strip().rstrip("/")
+        except Exception:
+            pass
+    cfg_yt = getattr(getattr(runtime, "cfg", None), "ytlite", None)
+    pub = str(getattr(cfg_yt, "public_base_url", "") or "").strip().rstrip("/")
+    return pub or "http://192.168.50.12"
+
+
+def _sync_device_alarms(runtime: Any, broker: Any, *, user_id: str, devid: str) -> list[dict[str, Any]]:
+    alarms = runtime.box_controls.list_alarms(user_id=user_id, devid=devid)
+    pub_base = _resolve_alarm_public_base(runtime)
+    results: list[dict[str, Any]] = []
+    for al in alarms:
+        op = "set_alarm" if al.get("enabled", True) else "delete_alarm"
+        seq = build_alarm_push_sequence(op, al, public_base_url=pub_base)
+        for dom, intent, data in seq:
+            results.append(broker.publish_push_protocol(devid, domain=dom, intent=intent, data=data))
+        runtime.box_controls.mark_alarm_synced(user_id=user_id, devid=devid, alarm_id=al["alarm_id"])
+    return results
+
+
+def resync_device_alarms_on_ready(runtime: Any, devid: str) -> int:
+    """Re-push enabled box alarms on speaker MQTT CONNECT/SUBSCRIBE (compensates ScheduleManager.o)."""
+    broker = getattr(runtime, "mqtt_broker", None)
+    if not _is_broker_push_ready(broker, devid):
+        return 0
+    alarms = runtime.box_controls.list_alarms_for_device(devid)
+    if not alarms:
+        return 0
+    pub_base = _resolve_alarm_public_base(runtime)
+    pushed = 0
+    for al in alarms:
+        seq = build_alarm_push_sequence("set_alarm", al, public_base_url=pub_base)
+        for dom, intent, data in seq:
+            broker.publish_push_protocol(devid, domain=dom, intent=intent, data=data)
+            pushed += 1
+        uid = str(al.get("user_id") or "").strip()
+        if uid:
+            runtime.box_controls.mark_alarm_synced(user_id=uid, devid=devid, alarm_id=al["alarm_id"])
+    return pushed
+
+
 def send_device_mqtt_control(
     runtime: Any,
     *,
@@ -85,14 +134,7 @@ def send_device_mqtt_control(
     body = payload or {}
     cmd = (command or "").strip().lower()
     if cmd == "alarm_sync":
-        alarms = runtime.box_controls.list_alarms(user_id=user_id, devid=devid)
-        results = []
-        for al in alarms:
-            op = "set_alarm" if al.get("enabled", True) else "delete_alarm"
-            dom, intent, data = build_alarm_push(op, al)
-            res = broker.publish_push_protocol(devid, domain=dom, intent=intent, data=data)
-            runtime.box_controls.mark_alarm_synced(user_id=user_id, devid=devid, alarm_id=al["alarm_id"])
-            results.append(res)
+        results = _sync_device_alarms(runtime, broker, user_id=user_id, devid=devid)
         return {"command": cmd, "count": len(results), "deliveries": results}
 
     if cmd == "dnd_sync":
@@ -125,6 +167,7 @@ def try_push_alarm(
     devid: str,
     op: str,
     alarm: dict[str, Any],
+    prev_ringtone_type: str | None = None,
 ) -> dict[str, Any]:
     """Best-effort immediate MQTT push on box_alarms CRUD (never breaks SQLite save when offline)."""
     broker = getattr(runtime, "mqtt_broker", None)
@@ -136,12 +179,20 @@ def try_push_alarm(
             "message": _localize_mqtt_push_error("MQTT_DEVICE_OFFLINE", unsub_hint),
         }
     try:
-        dom, intent, data = build_alarm_push(op, alarm)
-        res = broker.publish_push_protocol(devid, domain=dom, intent=intent, data=data)
+        pub_base = _resolve_alarm_public_base(runtime)
+        seq = build_alarm_push_sequence(
+            op,
+            alarm,
+            prev_ringtone_type=prev_ringtone_type,
+            public_base_url=pub_base,
+        )
+        res: dict[str, Any] = {}
+        for dom, intent, data in seq:
+            res = broker.publish_push_protocol(devid, domain=dom, intent=intent, data=data)
         if op != "delete_alarm" and alarm.get("alarm_id"):
             runtime.box_controls.mark_alarm_synced(user_id=user_id, devid=devid, alarm_id=alarm["alarm_id"])
             alarm["synced_at"] = utc_now_iso()
-        return {"pushed": True, **res}
+        return {"pushed": True, "packet_count": len(seq), **res}
     except MqttBrokerError as exc:
         return {"pushed": False, "reason": exc.code, "message": _localize_mqtt_push_error(exc.code, exc.message)}
 

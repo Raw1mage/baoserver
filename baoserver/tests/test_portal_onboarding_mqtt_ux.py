@@ -52,17 +52,19 @@ class PortalOnboardingPairAndMqttUxTest(unittest.TestCase):
                     html.index("</details>"),
                 )
 
-                # 2) Cache-buster v=12 across HTML and app.js + discrete alarm time picker assets
-                self.assertIn("style.css?v=12", html)
-                self.assertIn("app.js?v=12", html)
+                # 2) Cache-buster v=13 across HTML and app.js + discrete alarm time picker assets
+                self.assertIn("style.css?v=13", html)
+                self.assertIn("app.js?v=13", html)
                 self.assertNotIn("?v=10", html)
                 self.assertNotIn("?v=11", html)
+                self.assertNotIn("?v=12", html)
                 r_app = router.handle("GET", "/portal/static/app.js")
                 self.assertEqual(r_app.status, 200)
                 app_txt = r_app.body.decode("utf-8")
                 self.assertNotIn("?v=10", app_txt)
                 self.assertNotIn("?v=11", app_txt)
-                for mod in ("portal_common.js?v=12", "dashboard.js?v=12", "box_controls.js?v=12", "credentials.js?v=12", "settings_dirty.js?v=12", "media_prefs.js?v=12"):
+                self.assertNotIn("?v=12", app_txt)
+                for mod in ("portal_common.js?v=13", "dashboard.js?v=13", "box_controls.js?v=13", "credentials.js?v=13", "settings_dirty.js?v=13", "media_prefs.js?v=13"):
                     self.assertIn(mod, app_txt)
                 r_set = router.handle("GET", "/portal/settings", {"Cookie": f"bao_sid={tok}"})
                 self.assertEqual(r_set.status, 200)
@@ -371,6 +373,32 @@ async function main() {
     await hourInc.trigger('click');
     await quick00.trigger('click');
     assert(hourSel.value === '00' && minSel.value === '00', 'hour+1 wraps 23->00 and quick 00 min chip snaps minute to 00');
+
+    // Ringtone selector default vs YouTube URL + edit badge flow
+    const rtypeSel = document.getElementById('alarm-ringtone-type');
+    const ytGrp = document.getElementById('alarm-yt-group');
+    const ytUrl = document.getElementById('alarm-yt-url');
+    const ytTitle = document.getElementById('alarm-yt-title');
+    assert(rtypeSel && ytGrp && ytUrl && ytTitle, 'ringtone selector controls present');
+    assert(ytGrp.hidden === true, 'YouTube input hidden when ringtone=default');
+    rtypeSel.value = 'youtube';
+    await rtypeSel.trigger('change');
+    assert(ytGrp.hidden === false, 'YouTube input revealed when ringtone=youtube');
+    hourSel.value = '06';
+    minSel.value = '00';
+    ytUrl.value = 'https://youtu.be/dQw4w9WgXcQ';
+    ytTitle.value = '早安輕音樂';
+    lblInp.value = 'YT 鬧鐘';
+    await alarmForm.trigger('submit');
+    assert(listEl.textContent.includes('YouTube：早安輕音樂'), 'alarm list shows YouTube ringtone badge: ' + listEl.textContent);
+    assert(listEl.textContent.includes('原廠鈴聲'), 'default alarms show 原廠鈴聲 badge');
+    const editBtns = walkNodes(listEl).filter((n) => n.tagName === 'BUTTON' && n.textContent === '編輯');
+    assert(editBtns.length === 3, 'edit button rendered for each alarm');
+    await editBtns[1].trigger('click');
+    assert(rtypeSel.value === 'youtube' && ytUrl.value.includes('dQw4w9WgXcQ'), 'edit populates YT ringtone fields');
+    ytTitle.value = '晨光音樂';
+    await alarmForm.trigger('submit');
+    assert(listEl.textContent.includes('YouTube：晨光音樂'), 'edited YT ringtone title updated');
   } else if (mode === 'mqtt_refresh_offline' || mode === 'mqtt_refresh_unsub' || mode === 'mqtt_refresh_ready') {
     const res = await runBoxControls(process.argv[5]);
     const refreshBtn = res.bn['mqtt-refresh-btn'];
@@ -572,7 +600,10 @@ main().catch((e) => { console.error(e); process.exit(1); });
                 self.assertEqual(r4.returncode, 0, r4.stderr + r4.stdout)
                 self.assertIn("ONBOARDING_MQTT_E2E_OK:alarm_picker", r4.stdout)
                 saved_alarms = rt.box_controls.list_alarms(user_id=owner.user_id, devid=devid)
-                self.assertEqual([a["time_hhmm"] for a in saved_alarms], ["00:00", "23:59"])
+                self.assertEqual([a["time_hhmm"] for a in saved_alarms], ["00:00", "06:00", "23:59"])
+                self.assertEqual(saved_alarms[1]["ringtone_type"], "youtube")
+                self.assertEqual(saved_alarms[1]["ringtone_video_id"], "dQw4w9WgXcQ")
+                self.assertEqual(saved_alarms[1]["ringtone_title"], "晨光音樂")
 
                 # 5) #mqtt-refresh-btn shows busy feedback & visible status banner on offline, unsubscribed, AND ready states
                 r5a = subprocess.run([node, "-e", driver, base_url, static_dir, auth_arg, "mqtt_refresh_offline", devid], capture_output=True, text=True, check=False)

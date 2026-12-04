@@ -10,11 +10,13 @@ Supports:
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import os
 import signal
 import sys
 import threading
+import wave
 
 from baoserver.agent import build_agent
 from baoserver.agent.hook import RuleTableHook
@@ -38,9 +40,11 @@ from baoserver.edge.mqtt_broker import MqttDownlinkBroker
 from baoserver.ops.health import HealthTracker, serve_health
 from baoserver.portal.runtime import PortalRuntime
 from baoserver.portal.http_server import serve_portal
+from baoserver.portal.mqtt_routes import resync_device_alarms_on_ready
+from baoserver.providers.media.range_proxy import RangeUnsatisfiableError, parse_range
 from baoserver.providers.media.standalone import MediaRouterClient
 from baoserver.providers.media.ytlite import YtliteClient, YtliteError
-from baoserver.providers.speech import LocalSpeechBackend
+from baoserver.providers.speech import LocalSpeechBackend, synthesize_tone_pcm
 from baoserver.providers.tts import build_tts_provider
 
 MIME = {
@@ -53,23 +57,78 @@ MEDIA_DIR = DEFAULT_MEDIA_DIR
 YTLITE_CLIENT: YtliteClient | None = None
 MEDIA_QUEUE: MediaQueueManager | None = None
 YTLITE_COORDINATOR = None
+PORTAL_RUNTIME: PortalRuntime | None = None
+_ALARM_CHIME_WAV_CACHE: bytes | None = None
 
 
-@route("media", "GET", r"/ainirobot/yt/[A-Za-z0-9_-]+\.m4a")
-def ytlite_media_proxy(req):
+def _build_alarm_chime_wav_bytes() -> bytes:
+    """Build seekable RIFF/WAV fallback chime (16kHz mono s16le) using synthesize_tone_pcm."""
+    global _ALARM_CHIME_WAV_CACHE
+    if _ALARM_CHIME_WAV_CACHE is not None:
+        return _ALARM_CHIME_WAV_CACHE
+    pcm, _meta = synthesize_tone_pcm(16000)
+    # Repeat 3 chimes (~1.3s+) so Android MediaPlayer reports duration > 0 cleanly.
+    full_pcm = (pcm + (b"\x00" * (16000 // 5) * 2)) * 3
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(16000)
+        wf.writeframes(full_pcm)
+    _ALARM_CHIME_WAV_CACHE = buf.getvalue()
+    return _ALARM_CHIME_WAV_CACHE
+
+
+def _serve_fallback_alarm_chime_wav(req) -> Response:
+    """Serve RIFF/WAV fallback alarm chime supporting HEAD, GET, and byte-Range 206."""
+    wav_bytes = _build_alarm_chime_wav_bytes()
+    total = len(wav_bytes)
+    rng = req.headers.get("Range", "")
+    req.note["range"] = rng or None
+    req.note["alarm_fallback_chime"] = True
+    try:
+        parsed_rng = parse_range(rng or None, total)
+    except RangeUnsatisfiableError:
+        return Response(
+            416,
+            b"",
+            "audio/wav",
+            {"Accept-Ranges": "bytes", "Content-Range": f"bytes */{total}"},
+            content_length=0,
+        )
+    if parsed_rng is not None:
+        start, end = parsed_rng
+        slice_len = end - start + 1
+        body = b"" if req.method == "HEAD" else wav_bytes[start : end + 1]
+        return Response(
+            206,
+            body,
+            "audio/wav",
+            {"Accept-Ranges": "bytes", "Content-Range": f"bytes {start}-{end}/{total}"},
+            content_length=slice_len,
+        )
+    body = b"" if req.method == "HEAD" else wav_bytes
+    return Response(
+        200,
+        body,
+        "audio/wav",
+        {"Accept-Ranges": "bytes"},
+        content_length=total,
+    )
+
+
+def _stream_ytlite_video(req, video_id: str, *, allow_chime_fallback: bool = False) -> Response:
     if (
         YTLITE_CLIENT is None
-        or MEDIA_QUEUE is None
-        or (YTLITE_COORDINATOR is not None and not YTLITE_COORDINATOR.is_enabled())
+        or (not allow_chime_fallback and YTLITE_COORDINATOR is not None and not YTLITE_COORDINATOR.is_enabled())
         or not YTLITE_CLIENT.is_enabled()
     ):
         if YTLITE_COORDINATOR is not None:
-            YTLITE_COORDINATOR.record_stream(False, 503, "", "YTLITE_DISABLED")
+            YTLITE_COORDINATOR.record_stream(False, 503, video_id, "YTLITE_DISABLED")
+        if allow_chime_fallback:
+            return _serve_fallback_alarm_chime_wav(req)
         return json_resp({"code": "503", "error": "YTLITE_DISABLED", "desc": "ytlite media proxy disabled"}, 503)
-    token = req.path[len("/ainirobot/yt/") : -len(".m4a")]
-    video_id = MEDIA_QUEUE.resolve_token(token)
-    if not video_id:
-        return json_resp({"code": "404", "desc": "media token not found or expired"}, 404)
+
     rng = req.headers.get("Range", "")
     req.note["range"] = rng or None
     try:
@@ -82,9 +141,12 @@ def ytlite_media_proxy(req):
         status = exc.http_status or 502
         if YTLITE_COORDINATOR is not None:
             YTLITE_COORDINATOR.record_stream(False, status, video_id, exc.code)
+        if allow_chime_fallback:
+            return _serve_fallback_alarm_chime_wav(req)
         return json_resp({"code": str(status), "error": exc.code, "desc": exc.message}, status)
 
-    hdrs = stream.response_headers()
+    hdrs = dict(stream.response_headers())
+    hdrs.setdefault("Accept-Ranges", "bytes")
     if stream.status not in (200, 206):
         if YTLITE_COORDINATOR is not None:
             YTLITE_COORDINATOR.record_stream(False, stream.status, video_id, f"http_{stream.status}")
@@ -92,6 +154,8 @@ def ytlite_media_proxy(req):
             err_body = b"" if req.method == "HEAD" else stream._resp.read(65536)
         finally:
             stream.close()
+        if allow_chime_fallback:
+            return _serve_fallback_alarm_chime_wav(req)
         return Response(
             stream.status,
             err_body,
@@ -122,6 +186,33 @@ def ytlite_media_proxy(req):
         content_length=stream.content_length,
         on_close=stream.close,
     )
+
+
+@route("media", "GET", r"/ainirobot/yt/[A-Za-z0-9_-]+\.m4a")
+def ytlite_media_proxy(req):
+    if MEDIA_QUEUE is None:
+        if YTLITE_COORDINATOR is not None:
+            YTLITE_COORDINATOR.record_stream(False, 503, "", "YTLITE_DISABLED")
+        return json_resp({"code": "503", "error": "YTLITE_DISABLED", "desc": "ytlite media proxy disabled"}, 503)
+    token = req.path[len("/ainirobot/yt/") : -len(".m4a")]
+    video_id = MEDIA_QUEUE.resolve_token(token)
+    if not video_id:
+        return json_resp({"code": "404", "desc": "media token not found or expired"}, 404)
+    return _stream_ytlite_video(req, video_id, allow_chime_fallback=False)
+
+
+@route("media", "GET", r"/ainirobot/alarm/[A-Za-z0-9_-]+\.m4a")
+def alarm_ringtone_proxy(req):
+    if PORTAL_RUNTIME is None:
+        return json_resp({"code": "404", "desc": "alarm ringtone unavailable"}, 404)
+    alarm_id = req.path[len("/ainirobot/alarm/") : -len(".m4a")]
+    alarm = PORTAL_RUNTIME.box_controls.get_alarm_by_id_for_audio(alarm_id)
+    if alarm is None or alarm.get("ringtone_type") != "youtube":
+        return json_resp({"code": "404", "desc": "alarm ringtone not found"}, 404)
+    vid = str(alarm.get("ringtone_video_id") or "").strip()
+    if not vid:
+        return _serve_fallback_alarm_chime_wav(req)
+    return _stream_ytlite_video(req, vid, allow_chime_fallback=True)
 
 
 @route("media", "GET", r"/ainirobot/[A-Za-z0-9._-]+")
@@ -233,8 +324,9 @@ def _load_effective_config(args) -> BaoConfig:
 
 
 def start_server(cfg: BaoConfig):
-    global MEDIA_DIR, YTLITE_CLIENT, MEDIA_QUEUE, YTLITE_COORDINATOR
+    global MEDIA_DIR, YTLITE_CLIENT, MEDIA_QUEUE, YTLITE_COORDINATOR, PORTAL_RUNTIME
     MEDIA_DIR = cfg.media.dir
+    PORTAL_RUNTIME = None
 
     with open(DEFAULT_PORTS_PATH, encoding="utf-8") as f:
         ports_def = json.load(f)["roles"]
@@ -339,6 +431,7 @@ def start_server(cfg: BaoConfig):
             media_queue=media_queue,
             log_fn=log.write,
         )
+        PORTAL_RUNTIME = portal_runtime
         YTLITE_COORDINATOR = portal_runtime.ytlite_coordinator
         nlu.PORTAL = portal_runtime
         nlu.YTLITE_COORDINATOR = portal_runtime.ytlite_coordinator
@@ -376,6 +469,7 @@ def start_server(cfg: BaoConfig):
             on_subscribe_fn=lambda devid, topics: portal_runtime.mqtt_store.mark_subscribed(
                 devid, topics
             ),
+            on_device_ready_fn=lambda devid: resync_device_alarms_on_ready(portal_runtime, devid),
             product_key=cfg.mqtt_broker.product_key,
             keepalive_s=cfg.mqtt_broker.keepalive_s,
             allow_insecure_dev=cfg.portal.allow_insecure_http_dev,

@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 import re
 from typing import Any, Callable
+import urllib.parse
 import uuid
 
 from baoserver.portal.db import (
@@ -17,6 +18,47 @@ from baoserver.portal.db import (
 _HHMM_RX = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 _REPEAT_RX = re.compile(r"^(?:|daily|weekdays|weekends|[1-7](?:,[1-7]){0,6})$")
 _CONTROL_CHARS_RX = re.compile(r"[\x00-\x1f\x7f]")
+_YT_VIDEO_ID_RX = re.compile(r"^[A-Za-z0-9_-]{11}$")
+_SAFE_ALARM_ID_RX = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_YT_WATCH_HOSTS = frozenset({"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"})
+VALID_RINGTONE_TYPES = frozenset({"default", "youtube"})
+
+
+def parse_youtube_alarm_video_id(raw_input: Any) -> str:
+    """Validate and extract canonical 11-char YouTube video_id from URL or bare ID."""
+    raw = str(raw_input if raw_input is not None else "").strip()
+    if not raw or _CONTROL_CHARS_RX.search(raw):
+        raise PortalValidationError("PORTAL_INVALID_INPUT", "請輸入有效的 YouTube 影片網址或 11 碼影片 ID")
+    if _YT_VIDEO_ID_RX.fullmatch(raw):
+        return raw
+    if not (raw.startswith("http://") or raw.startswith("https://")):
+        raise PortalValidationError("PORTAL_INVALID_INPUT", "請輸入有效的 YouTube 影片網址或 11 碼影片 ID")
+    parsed = urllib.parse.urlsplit(raw)
+    host = (parsed.hostname or "").lower()
+    parts = [urllib.parse.unquote(p) for p in parsed.path.split("/") if p]
+    vid = ""
+    if host == "youtu.be":
+        vid = parts[0] if parts else ""
+    elif host in _YT_WATCH_HOSTS:
+        if parsed.path in ("/watch", "/watch/"):
+            q = urllib.parse.parse_qs(parsed.query)
+            vid = str((q.get("v") or [""])[0] or "").strip()
+        elif len(parts) >= 2 and parts[0] in ("shorts", "live", "embed", "v"):
+            vid = parts[1].strip()
+    if not _YT_VIDEO_ID_RX.fullmatch(vid):
+        raise PortalValidationError("PORTAL_INVALID_INPUT", "無法辨識該 YouTube 影片網址（需為 watch / shorts / live / youtu.be）")
+    return vid
+
+
+def _clean_ringtone_type(raw: Any) -> str:
+    val = str(raw if raw is not None else "default").strip().lower() or "default"
+    if val not in VALID_RINGTONE_TYPES:
+        raise PortalValidationError("PORTAL_INVALID_INPUT", "ringtone_type must be 'default' or 'youtube'")
+    return val
+
+
+def _clean_ringtone_title(raw: Any) -> str:
+    return _CONTROL_CHARS_RX.sub(" ", str(raw or "")).strip()[:120]
 
 
 def _clean_time_hhmm(raw: str) -> str:
@@ -41,6 +83,17 @@ def _clean_label(raw: Any) -> str:
 
 
 def _serialize_alarm(row: dict[str, Any]) -> dict[str, Any]:
+    rtype = str(row.get("ringtone_type") or "default").strip().lower()
+    if rtype not in VALID_RINGTONE_TYPES:
+        rtype = "default"
+    rsrc = str(row.get("ringtone_source") or "").strip()
+    rtitle = str(row.get("ringtone_title") or "").strip()
+    vid = ""
+    if rtype == "youtube" and rsrc:
+        try:
+            vid = parse_youtube_alarm_video_id(rsrc)
+        except PortalValidationError:
+            vid = ""
     return {
         "alarm_id": row["alarm_id"],
         "user_id": row["user_id"],
@@ -49,6 +102,10 @@ def _serialize_alarm(row: dict[str, Any]) -> dict[str, Any]:
         "repeat_mask": row.get("repeat_mask") or "",
         "label": row.get("label") or "",
         "enabled": bool(int(row.get("enabled", 1))),
+        "ringtone_type": rtype,
+        "ringtone_source": rsrc if rtype == "youtube" else "",
+        "ringtone_title": rtitle if rtype == "youtube" else "",
+        "ringtone_video_id": vid,
         "synced_at": row.get("synced_at"),
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
@@ -76,10 +133,12 @@ class BoxControlsStore:
         db: PortalDatabase,
         *,
         now_fn: Callable[[], datetime] | None = None,
+        resolve_video_title_fn: Callable[[str], str] | None = None,
         log_fn: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
         self.db = db
         self._now_fn = now_fn or utc_now
+        self._resolve_video_title_fn = resolve_video_title_fn
         self._log_fn = log_fn
 
     def _now(self) -> datetime:
@@ -107,6 +166,25 @@ class BoxControlsStore:
         )
         return [_serialize_alarm(r) for r in rows]
 
+    def get_alarm(self, *, user_id: str, devid: str, alarm_id: str) -> dict[str, Any]:
+        self.db.assert_device_owner(devid, user_id)
+        clean_aid = (alarm_id or "").strip()
+        row = self.db.fetchone(
+            "SELECT * FROM box_alarms WHERE alarm_id = ? AND user_id = ? AND devid = ?",
+            (clean_aid, user_id, devid),
+        )
+        if row is None:
+            raise PortalNotFoundError("PORTAL_NOT_FOUND", "alarm not found")
+        return _serialize_alarm(row)
+
+    def get_alarm_by_id_for_audio(self, alarm_id: str) -> dict[str, Any] | None:
+        """Look up alarm by alarm_id for LAN audio playback (verified ringtone endpoint)."""
+        clean_aid = (alarm_id or "").strip()
+        if not clean_aid or not _SAFE_ALARM_ID_RX.fullmatch(clean_aid):
+            return None
+        row = self.db.fetchone("SELECT * FROM box_alarms WHERE alarm_id = ?", (clean_aid,))
+        return _serialize_alarm(row) if row is not None else None
+
     def list_alarms_for_device(self, devid: str) -> list[dict[str, Any]]:
         """List enabled alarms for the device's current active owner (for BizSpeaker/alarm_list)."""
         dev = self.db.fetchone("SELECT owner_user_id FROM devices WHERE devid = ?", (devid,))
@@ -123,6 +201,26 @@ class BoxControlsStore:
         )
         return [_serialize_alarm(r) for r in rows]
 
+    def _prepare_ringtone(
+        self,
+        *,
+        ringtone_type: str,
+        ringtone_source: str,
+        ringtone_title: str,
+    ) -> tuple[str, str, str]:
+        rtype = _clean_ringtone_type(ringtone_type)
+        if rtype == "default":
+            return "default", "", ""
+        vid = parse_youtube_alarm_video_id(ringtone_source)
+        canon_url = f"https://www.youtube.com/watch?v={vid}"
+        title = _clean_ringtone_title(ringtone_title)
+        if not title and self._resolve_video_title_fn is not None:
+            try:
+                title = _clean_ringtone_title(self._resolve_video_title_fn(vid))
+            except Exception:
+                title = ""
+        return "youtube", canon_url, title
+
     def create_alarm(
         self,
         *,
@@ -132,6 +230,9 @@ class BoxControlsStore:
         repeat_mask: str = "",
         label: str = "",
         enabled: bool = True,
+        ringtone_type: str = "default",
+        ringtone_source: str = "",
+        ringtone_title: str = "",
     ) -> dict[str, Any]:
         self.db.assert_device_owner(devid, user_id)
         hhmm = _clean_time_hhmm(time_hhmm)
@@ -139,6 +240,11 @@ class BoxControlsStore:
         lbl = _clean_label(label)
         if not isinstance(enabled, bool):
             raise PortalValidationError("PORTAL_INVALID_INPUT", "enabled must be a boolean")
+        rtype, rsrc, rtitle = self._prepare_ringtone(
+            ringtone_type=ringtone_type,
+            ringtone_source=ringtone_source,
+            ringtone_title=ringtone_title,
+        )
         alarm_id = str(uuid.uuid4())
         now_s = utc_now_iso(self._now())
         with self.db.transaction():
@@ -146,15 +252,16 @@ class BoxControlsStore:
                 """
                 INSERT INTO box_alarms (
                     alarm_id, user_id, devid, time_hhmm, repeat_mask, label,
-                    enabled, synced_at, created_at, updated_at
+                    enabled, ringtone_type, ringtone_source, ringtone_title,
+                    synced_at, created_at, updated_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
                 """,
-                (alarm_id, user_id, devid, hhmm, rep, lbl, 1 if enabled else 0, now_s, now_s),
+                (alarm_id, user_id, devid, hhmm, rep, lbl, 1 if enabled else 0, rtype, rsrc, rtitle, now_s, now_s),
             )
             row = self.db.fetchone("SELECT * FROM box_alarms WHERE alarm_id = ?", (alarm_id,))
         assert row is not None
-        self._emit({"kind": "portal.box.alarm_created", "user_id": user_id, "devid": devid, "alarm_id": alarm_id})
+        self._emit({"kind": "portal.box.alarm_created", "user_id": user_id, "devid": devid, "alarm_id": alarm_id, "ringtone_type": rtype})
         return _serialize_alarm(row)
 
     def update_alarm(
@@ -167,6 +274,9 @@ class BoxControlsStore:
         repeat_mask: str | None = None,
         label: str | None = None,
         enabled: bool | None = None,
+        ringtone_type: str | None = None,
+        ringtone_source: str | None = None,
+        ringtone_title: str | None = None,
     ) -> dict[str, Any]:
         self.db.assert_device_owner(devid, user_id)
         clean_aid = (alarm_id or "").strip()
@@ -183,14 +293,29 @@ class BoxControlsStore:
             if enabled is not None and not isinstance(enabled, bool):
                 raise PortalValidationError("PORTAL_INVALID_INPUT", "enabled must be a boolean")
             new_en = int(row["enabled"]) if enabled is None else (1 if enabled else 0)
+            eff_rtype = (row.get("ringtone_type") or "default") if ringtone_type is None else _clean_ringtone_type(ringtone_type)
+            eff_rsrc_in = (row.get("ringtone_source") or "") if ringtone_source is None else ringtone_source
+            if ringtone_title is not None:
+                eff_rtitle_in = ringtone_title
+            elif ringtone_source is not None and str(ringtone_source).strip() != str(row.get("ringtone_source") or "").strip():
+                eff_rtitle_in = ""
+            else:
+                eff_rtitle_in = str(row.get("ringtone_title") or "")
+            new_rtype, new_rsrc, new_rtitle = self._prepare_ringtone(
+                ringtone_type=eff_rtype,
+                ringtone_source=eff_rsrc_in,
+                ringtone_title=eff_rtitle_in,
+            )
             now_s = utc_now_iso(self._now())
             self.db.execute(
                 """
                 UPDATE box_alarms
-                SET time_hhmm = ?, repeat_mask = ?, label = ?, enabled = ?, updated_at = ?
+                SET time_hhmm = ?, repeat_mask = ?, label = ?, enabled = ?,
+                    ringtone_type = ?, ringtone_source = ?, ringtone_title = ?,
+                    updated_at = ?
                 WHERE alarm_id = ? AND user_id = ? AND devid = ?
                 """,
-                (new_time, new_rep, new_lbl, new_en, now_s, clean_aid, user_id, devid),
+                (new_time, new_rep, new_lbl, new_en, new_rtype, new_rsrc, new_rtitle, now_s, clean_aid, user_id, devid),
             )
             updated = self.db.fetchone("SELECT * FROM box_alarms WHERE alarm_id = ?", (clean_aid,))
         assert updated is not None

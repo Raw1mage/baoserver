@@ -851,4 +851,8 @@ body {
   margin-top: 4px;
   word-break: break-word;
 }
+.alarm-ringtone-row { align-items: center; }
+.alarm-yt-fields { display: flex; flex-direction: column; gap: 6px; min-width: 0; max-width: 100%; }
+.alarm-yt-fields p { margin: 0; font-size: 0.85rem; }
+.alarm-row-main { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 

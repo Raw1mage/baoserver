@@ -38,7 +38,7 @@ class YtliteTurnPolicy:
     access_allowed: bool
     refusal_text: str = ""
     public_base_url: str = "http://192.168.50.12"
-    announce_track_title: bool = True
+    announce_track_title: bool = False
     denial_reason: str = ""
     policy_source: str = "local"
     owner_user_id: str = ""
@@ -216,7 +216,7 @@ def resolve_turn_ytlite_policy(
             allowed = bool(res[1])
             refusal = str(res[2] or "") if len(res) >= 3 else ""
             res_pub = (str(res[3] or pub) if len(res) >= 4 else pub).strip().rstrip("/")
-            announce = bool(res[4]) if len(res) >= 5 else True
+            announce = bool(res[4]) if len(res) >= 5 else False
             reason = str(res[5] or "") if len(res) >= 6 else ("" if (enabled and allowed) else ("disabled" if not enabled else "member_owner_only"))
             return YtliteTurnPolicy(
                 enabled=enabled,
@@ -231,7 +231,7 @@ def resolve_turn_ytlite_policy(
         access_allowed=bool(static_enabled),
         refusal_text="" if static_enabled else YTLITE_DISABLED_SPOKEN,
         public_base_url=pub,
-        announce_track_title=True,
+        announce_track_title=False,
         denial_reason="" if static_enabled else "disabled",
         policy_source="legacy_static",
     )
@@ -375,7 +375,7 @@ def execute_play_audio_program(
     if policy.announce_track_title:
         spoken = cleaner(f"為您播放{track.title}") or "為您播放音樂"
     else:
-        spoken = "為您播放音樂"
+        spoken = ""
     return TurnReply(
         speak_text=spoken,
         commands=[],
