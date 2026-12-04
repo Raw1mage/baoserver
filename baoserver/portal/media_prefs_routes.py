@@ -45,6 +45,7 @@ def _render_media_body_html(ctx: SessionContext) -> str:
         '<button type="submit" id="mc-add-btn" class="btn btn-primary">加入常聽頻道</button>'
         '</div>'
         '</form>'
+        '<div id="mc-inline-status" class="status-banner hidden section-gap-sm" role="status" aria-live="polite"></div>'
         '<div id="media-channels-list" class="section-gap-sm"></div>'
         '<div id="media-preview-box" class="section-gap-sm hidden"></div>'
         '</section>'

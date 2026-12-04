@@ -1,10 +1,14 @@
 """Unit tests for A2 v6 schema migration, owner /portal/users (D-13), and /portal/media isolation."""
 from __future__ import annotations
 
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 import re
+import shutil
+import subprocess
 import tempfile
+import threading
 import unittest
 
 from baoserver.core.config import BaoConfig
@@ -241,12 +245,486 @@ class V6UsersAndMediaPrefsTest(unittest.TestCase):
             os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "portal", "static")
         )
         unsafe_rx = re.compile(r"(innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\()")
-        for fname in ("app.js", "ytlite.js", "users.js", "media_prefs.js"):
+        for fname in ("app.js", "ytlite.js", "users.js", "media_prefs.js", "portal_common.js"):
             p = os.path.join(static_dir, fname)
             self.assertTrue(os.path.isfile(p), fname)
             with open(p, encoding="utf-8") as f:
                 txt = f.read()
             self.assertIsNone(unsafe_rx.search(txt), f"unsafe DOM sink in {fname}")
+
+    def test_real_js_apijson_serialization_busy_states_and_portal_router_e2e(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node binary unavailable")
+
+        atom_xml = (
+            b'<?xml version="1.0" encoding="UTF-8"?>'
+            b'<feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns="http://www.w3.org/2005/Atom">'
+            b"<title>Taiwan Bar</title>"
+            b"<entry><yt:videoId>vidAtom0001</yt:videoId><title>EP 1 History</title>"
+            b"<author><name>Taiwan Bar</name></author><yt:channelId>UC_x5XG1OV2P6uZZ5FSM9Ttw</yt:channelId></entry>"
+            b"</feed>"
+        )
+
+        def _fake_resolve(raw: str, _timeout: float) -> ResolvedChannel:
+            if "taiwanbar" in raw or raw == "UC_x5XG1OV2P6uZZ5FSM9Ttw":
+                return ResolvedChannel("UC_x5XG1OV2P6uZZ5FSM9Ttw", "@taiwanbar", "Taiwan Bar")
+            from baoserver.providers.media.ytlite import YtliteError
+
+            raise YtliteError("not_found", f"channel not found: {raw}", http_status=400)
+
+        rss = RssChannelClient(http_get_fn=lambda _u, _t: atom_xml, resolve_fn=_fake_resolve)
+        static_dir = os.path.normpath(
+            os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "portal", "static")
+        )
+        with tempfile.TemporaryDirectory() as td:
+            rt, router = _make_runtime(td, rss_client=rss)
+            srv = None
+            th = None
+            try:
+                owner = rt.auth.create_user("owner1", "OwnerPass!123", role="owner", host_quota_entitled=True)
+                member = rt.auth.create_user("alice", "AlicePass!123", role="member", host_quota_entitled=True)
+                tok_owner, ctx_owner = rt.sessions.create_session(owner.user_id)
+                tok_mem, ctx_mem = rt.sessions.create_session(member.user_id)
+
+                # Negative control: raw "[object Object]" still rejected 400 PORTAL_INVALID_JSON by _parse_json_body
+                r_bad_obj = router.handle(
+                    "POST",
+                    "/api/portal/media/channels/resolve",
+                    headers={
+                        "Cookie": f"bao_sid={tok_mem}",
+                        "X-CSRF-Token": ctx_mem.csrf_token,
+                        "Content-Type": "application/json",
+                    },
+                    body=b"[object Object]",
+                )
+                self.assertEqual(r_bad_obj.status, 400)
+                self.assertEqual(json.loads(r_bad_obj.body)["error"]["code"], "PORTAL_INVALID_JSON")
+
+                class _RouterBridgeHandler(BaseHTTPRequestHandler):
+                    def log_message(self, fmt, *args):
+                        return
+
+                    def _dispatch(self):
+                        clen = int(self.headers.get("Content-Length") or "0")
+                        req_body = self.rfile.read(clen) if clen > 0 else b""
+                        hdrs = {k: v for k, v in self.headers.items()}
+                        resp = router.handle(self.command, self.path, headers=hdrs, body=req_body)
+                        self.send_response(resp.status)
+                        self.send_header("Content-Type", resp.content_type)
+                        self.send_header("Content-Length", str(len(resp.body)))
+                        if resp.headers:
+                            for hk, hv in resp.headers.items():
+                                self.send_header(hk, hv)
+                        self.end_headers()
+                        if self.command != "HEAD":
+                            self.wfile.write(resp.body)
+
+                    do_GET = _dispatch
+                    do_POST = _dispatch
+                    do_PATCH = _dispatch
+                    do_DELETE = _dispatch
+
+                srv = ThreadingHTTPServer(("127.0.0.1", 0), _RouterBridgeHandler)
+                th = threading.Thread(target=srv.serve_forever, daemon=True)
+                th.start()
+                port = srv.server_address[1]
+                base_url = f"http://127.0.0.1:{port}"
+
+                driver = r"""
+const fs = require("fs");
+const path = require("path");
+const baseUrl = process.argv[1];
+const staticDir = process.argv[2];
+const memberSession = JSON.parse(process.argv[3]);
+const ownerSession = JSON.parse(process.argv[4]);
+
+function assert(cond, msg) {
+  if (!cond) throw new Error("ASSERT_FAIL: " + msg);
+}
+
+class MockClassList {
+  constructor(node) { this.node = node; this.set = new Set(); }
+  _syncFrom(clsStr) {
+    this.set = new Set(String(clsStr || "").split(/\s+/).filter(Boolean));
+  }
+  _syncTo() { this.node._className = Array.from(this.set).join(" "); }
+  add(...items) { items.forEach((c) => c && this.set.add(c)); this._syncTo(); }
+  remove(...items) { items.forEach((c) => this.set.delete(c)); this._syncTo(); }
+  contains(item) { return this.set.has(item); }
+}
+
+class MockEl {
+  constructor(tag, id = "") {
+    this.tagName = String(tag || "div").toUpperCase();
+    this.id = id;
+    this._attrs = {};
+    this._listeners = {};
+    this.children = [];
+    this.classList = new MockClassList(this);
+    this._className = "";
+    this._textContent = "";
+    this.value = "";
+    this.checked = false;
+    this.disabled = false;
+    this.type = "";
+  }
+  get className() { return this._className; }
+  set className(v) { this.classList._syncFrom(v); this._className = String(v || ""); }
+  get textContent() {
+    if (this.children.length === 0) return this._textContent;
+    return this._textContent + this.children.map((c) => c.textContent).join(" ");
+  }
+  set textContent(v) { this._textContent = String(v ?? ""); }
+  setAttribute(k, v) { this._attrs[k] = String(v); }
+  getAttribute(k) { return Object.prototype.hasOwnProperty.call(this._attrs, k) ? this._attrs[k] : null; }
+  removeAttribute(k) { delete this._attrs[k]; }
+  appendChild(child) {
+    if (child && typeof child === "object") this.children.push(child);
+    return child;
+  }
+  prepend(child) {
+    if (child && typeof child === "object") this.children.unshift(child);
+    return child;
+  }
+  replaceChildren(...nodes) {
+    this.children = [];
+    this._textContent = "";
+    for (const n of nodes) if (n && typeof n === "object") this.children.push(n);
+  }
+  addEventListener(type, fn) {
+    (this._listeners[type] ||= []).push(fn);
+  }
+  querySelector(sel) {
+    if (sel === 'button[type="submit"]') {
+      return this.children.find((c) => c.tagName === "BUTTON" && c.type === "submit") || null;
+    }
+    return null;
+  }
+  querySelectorAll() { return []; }
+  async trigger(type, ev = { preventDefault() {} }) {
+    const fns = this._listeners[type] || [];
+    for (const fn of fns) { await fn(ev); }
+  }
+}
+
+function findButtons(root, matchFn) {
+  const out = [];
+  (function walk(node) {
+    if (!node || typeof node !== "object") return;
+    if (node.tagName === "BUTTON" && matchFn(node)) out.push(node);
+    for (const ch of node.children || []) walk(ch);
+  })(root);
+  return out;
+}
+
+function setupDoc(idMap, sessionInfo) {
+  const body = new MockEl("body");
+  const doc = {
+    body,
+    createElement: (tag) => new MockEl(tag),
+    createTextNode: (txt) => {
+      const n = new MockEl("#text");
+      n.textContent = String(txt ?? "");
+      return n;
+    },
+    getElementById: (id) => idMap[id] || null,
+    querySelector: (sel) => {
+      if (sel === 'meta[name="csrf-token"]') return { getAttribute: () => sessionInfo.csrf };
+      if (sel === "main.container") return idMap["main-container"] || body;
+      return null;
+    },
+    querySelectorAll: () => [],
+    addEventListener: () => {},
+  };
+  globalThis.document = doc;
+  globalThis.window = { location: { href: baseUrl + "/portal/" } };
+  const realFetch = globalThis.__realFetch || globalThis.fetch;
+  globalThis.__realFetch = realFetch;
+  let fetchHook = null;
+  globalThis.setFetchHook = (fn) => { fetchHook = fn; };
+  globalThis.fetch = async (url, opts = {}) => {
+    const target = String(url).startsWith("http") ? url : (baseUrl + url);
+    if (fetchHook) fetchHook(String(url), opts);
+    const mergedHeaders = { ...(opts.headers || {}), Cookie: "bao_sid=" + sessionInfo.token };
+    return realFetch(target, { ...opts, headers: mergedHeaders });
+  };
+}
+
+async function main() {
+  const portalCommonSrc = fs.readFileSync(path.join(staticDir, "portal_common.js"), "utf8");
+  const mediaPrefsSrc = fs.readFileSync(path.join(staticDir, "media_prefs.js"), "utf8");
+  const usersSrc = fs.readFileSync(path.join(staticDir, "users.js"), "utf8");
+  const appSrc = fs.readFileSync(path.join(staticDir, "app.js"), "utf8");
+
+  // 1) Test BaoPortalCommon.apiJson raw-vs-object serialization behavior directly
+  setupDoc({}, memberSession);
+  new Function(portalCommonSrc)();
+  assert(typeof globalThis.BaoPortalCommon.apiJson === "function", "BaoPortalCommon.apiJson missing");
+  assert(typeof globalThis.BaoPortalCommon.withButtonBusy === "function", "BaoPortalCommon.withButtonBusy missing");
+
+  // Verify non-string raw payloads (URLSearchParams, Uint8Array, ArrayBuffer) are NOT JSON.stringified
+  let capturedBodies = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (_u, opts) => {
+    capturedBodies.push({ body: opts.body, ctype: (opts.headers || {})["Content-Type"] });
+    return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+  const usp = new URLSearchParams({ k: "v" });
+  const bytes = new Uint8Array([1, 2, 3]);
+  const ab = new ArrayBuffer(4);
+  await globalThis.BaoPortalCommon.apiJson("/x", { method: "POST", body: usp });
+  await globalThis.BaoPortalCommon.apiJson("/x", { method: "POST", body: bytes });
+  await globalThis.BaoPortalCommon.apiJson("/x", { method: "POST", body: ab });
+  await globalThis.BaoPortalCommon.apiJson("/x", { method: "POST", body: { hello: "world" } });
+  assert(capturedBodies[0].body instanceof URLSearchParams && !capturedBodies[0].ctype, "URLSearchParams preserved");
+  assert(ArrayBuffer.isView(capturedBodies[1].body) && !capturedBodies[1].ctype, "TypedArray preserved");
+  assert(capturedBodies[2].body instanceof ArrayBuffer && !capturedBodies[2].ctype, "ArrayBuffer preserved");
+  assert(capturedBodies[3].body === '{"hello":"world"}' && capturedBodies[3].ctype === "application/json", "Plain object JSON-stringified");
+  globalThis.fetch = origFetch;
+
+  // 2) Real media_prefs.js + apiJson against live PortalRouter (member session)
+  const mediaNodes = {
+    "media-status": new MockEl("div", "media-status"),
+    "mc-inline-status": new MockEl("div", "mc-inline-status"),
+    "media-channel-form": new MockEl("form", "media-channel-form"),
+    "mc-input": new MockEl("input", "mc-input"),
+    "mc-alias": new MockEl("input", "mc-alias"),
+    "mc-pinned": new MockEl("input", "mc-pinned"),
+    "mc-preview-btn": new MockEl("button", "mc-preview-btn"),
+    "mc-add-btn": new MockEl("button", "mc-add-btn"),
+    "media-channels-list": new MockEl("div", "media-channels-list"),
+    "media-preview-box": new MockEl("div", "media-preview-box"),
+    "media-topic-form": new MockEl("form", "media-topic-form"),
+    "mt-name": new MockEl("input", "mt-name"),
+    "mt-query": new MockEl("input", "mt-query"),
+    "mt-min-dur": new MockEl("input", "mt-min-dur"),
+    "mt-max-dur": new MockEl("input", "mt-max-dur"),
+    "mt-skip-live": new MockEl("input", "mt-skip-live"),
+    "mt-pinned": new MockEl("input", "mt-pinned"),
+    "media-topics-list": new MockEl("div", "media-topics-list"),
+    "media-block-form": new MockEl("form", "media-block-form"),
+    "mb-type": new MockEl("select", "mb-type"),
+    "mb-pattern": new MockEl("input", "mb-pattern"),
+    "mb-label": new MockEl("input", "mb-label"),
+    "media-blocks-list": new MockEl("div", "media-blocks-list"),
+  };
+  mediaNodes["mc-preview-btn"].textContent = "解析並預覽";
+  mediaNodes["mc-add-btn"].type = "submit";
+  mediaNodes["mc-add-btn"].textContent = "加入常聽頻道";
+  mediaNodes["media-preview-box"].className = "section-gap-sm hidden";
+  mediaNodes["mc-inline-status"].className = "status-banner hidden";
+  const tpBtn = new MockEl("button"); tpBtn.type = "submit"; tpBtn.textContent = "新增主題";
+  mediaNodes["media-topic-form"].appendChild(tpBtn);
+  const blBtn = new MockEl("button"); blBtn.type = "submit"; blBtn.textContent = "新增封鎖規則";
+  mediaNodes["media-block-form"].appendChild(blBtn);
+
+  setupDoc(mediaNodes, memberSession);
+  new Function(portalCommonSrc)();
+  new Function(mediaPrefsSrc)();
+
+  globalThis.initMediaPage({
+    apiJson: globalThis.BaoPortalCommon.apiJson,
+    setBanner: globalThis.BaoPortalCommon.setBanner,
+    confirmModal: async () => true,
+    withButtonBusy: globalThis.BaoPortalCommon.withButtonBusy,
+  });
+  await new Promise((r) => setTimeout(r, 30));
+
+  // 2a) Positive control: mc-preview-btn sends real JSON, toggles busy -> restored, renders preview & inline feedback
+  mediaNodes["mc-input"].value = "@taiwanbar";
+  let sawPreviewBusy = false;
+  let sentPreviewBody = "";
+  globalThis.setFetchHook((url, opts) => {
+    if (url.includes("/channels/resolve")) {
+      sentPreviewBody = opts.body;
+      assert(mediaNodes["mc-preview-btn"].disabled === true, "previewBtn disabled while resolving");
+      assert(mediaNodes["mc-preview-btn"].getAttribute("aria-busy") === "true", "previewBtn aria-busy while resolving");
+      assert(mediaNodes["mc-preview-btn"].textContent === "解析中…", "previewBtn label while resolving");
+      sawPreviewBusy = true;
+    }
+  });
+  await mediaNodes["mc-preview-btn"].trigger("click");
+  globalThis.setFetchHook(null);
+  assert(sawPreviewBusy, "expected preview fetch hook");
+  assert(sentPreviewBody === '{"input":"@taiwanbar","preview":true,"save":false}', "sent serialized resolve payload");
+  assert(mediaNodes["mc-preview-btn"].disabled === false, "previewBtn re-enabled in finally");
+  assert(mediaNodes["mc-preview-btn"].getAttribute("aria-busy") === null, "previewBtn aria-busy cleared");
+  assert(mediaNodes["mc-preview-btn"].textContent === "解析並預覽", "previewBtn label restored");
+  assert(!mediaNodes["media-preview-box"].classList.contains("hidden"), "preview box visible");
+  assert(mediaNodes["media-preview-box"].textContent.includes("vidAtom0001"), "preview video rendered");
+  assert(mediaNodes["mc-inline-status"].classList.contains("ok"), "inline status ok shown");
+
+  // 2b) Error re-parse clears stale preview and restores button
+  mediaNodes["mc-input"].value = "@nonexistent_xyz";
+  await mediaNodes["mc-preview-btn"].trigger("click");
+  assert(mediaNodes["mc-preview-btn"].disabled === false, "previewBtn restored on error");
+  assert(mediaNodes["media-preview-box"].classList.contains("hidden"), "stale preview cleared on error");
+  assert(mediaNodes["mc-inline-status"].classList.contains("err"), "inline error shown beside button");
+
+  // 2c) Add channel, pin channel, add topic, add block
+  mediaNodes["mc-input"].value = "@taiwanbar";
+  mediaNodes["mc-alias"].value = "台灣吧";
+  mediaNodes["mc-pinned"].checked = false;
+  await mediaNodes["media-channel-form"].trigger("submit");
+  assert(mediaNodes["media-channels-list"].textContent.includes("Taiwan Bar"), "added channel rendered");
+
+  const pinBtns = findButtons(mediaNodes["media-channels-list"], (b) => b.textContent === "釘選");
+  assert(pinBtns.length === 1, "pin button rendered");
+  let sawPinBusy = false;
+  globalThis.setFetchHook((url, opts) => {
+    if (opts.method === "PATCH" && url.includes("/api/portal/media/channels/")) {
+      assert(typeof opts.body === "string" && JSON.parse(opts.body).pinned === true, "pin body JSON serialized");
+      assert(pinBtns[0].disabled === true && pinBtns[0].getAttribute("aria-busy") === "true", "pinBtn busy state");
+      sawPinBusy = true;
+    }
+  });
+  await pinBtns[0].trigger("click");
+  globalThis.setFetchHook(null);
+  assert(sawPinBusy, "pin PATCH executed");
+  assert(pinBtns[0].disabled === false && pinBtns[0].getAttribute("aria-busy") === null, "pinBtn restored");
+  assert(mediaNodes["media-channels-list"].textContent.includes("已釘選"), "channel flipped to pinned");
+
+  mediaNodes["mt-name"].value = "財經新聞";
+  mediaNodes["mt-query"].value = "台股 盤後";
+  mediaNodes["mt-min-dur"].value = "60";
+  mediaNodes["mt-max-dur"].value = "1800";
+  mediaNodes["mt-skip-live"].checked = true;
+  mediaNodes["mt-pinned"].checked = true;
+  await mediaNodes["media-topic-form"].trigger("submit");
+  assert(mediaNodes["media-topics-list"].textContent.includes("財經新聞"), "topic rendered after submit");
+
+  mediaNodes["mb-type"].value = "keyword";
+  mediaNodes["mb-pattern"].value = "業配";
+  mediaNodes["mb-label"].value = "廣告";
+  await mediaNodes["media-block-form"].trigger("submit");
+  assert(mediaNodes["media-blocks-list"].textContent.includes("業配"), "block rendered after submit");
+
+  // 3) Real users.js + apiJson against live PortalRouter (owner session)
+  const userNodes = {
+    "users-status": new MockEl("div", "users-status"),
+    "users-list": new MockEl("div", "users-list"),
+    "users-invites-list": new MockEl("div", "users-invites-list"),
+    "users-new-invite-box": new MockEl("div", "users-new-invite-box"),
+    "users-refresh-btn": new MockEl("button", "users-refresh-btn"),
+    "users-create-invite-btn": new MockEl("button", "users-create-invite-btn"),
+  };
+  userNodes["users-new-invite-box"].className = "callout hidden";
+  userNodes["users-create-invite-btn"].textContent = "產生新邀請碼";
+  userNodes["users-refresh-btn"].textContent = "重新整理";
+
+  setupDoc(userNodes, ownerSession);
+  new Function(portalCommonSrc)();
+  new Function(usersSrc)();
+  globalThis.initUsersPage({
+    apiJson: globalThis.BaoPortalCommon.apiJson,
+    setBanner: globalThis.BaoPortalCommon.setBanner,
+    confirmModal: async () => true,
+    withButtonBusy: globalThis.BaoPortalCommon.withButtonBusy,
+  });
+  await new Promise((r) => setTimeout(r, 40));
+
+  // Toggle alice ytlite_entitled (true -> false)
+  const ytBtns = findButtons(userNodes["users-list"], (b) => b.textContent.startsWith("ytlite 媒體：開啟"));
+  assert(ytBtns.length >= 2, "expected owner & alice ytlite buttons");
+  const aliceYtBtn = ytBtns[1];
+  let sawYtBusy = false;
+  globalThis.setFetchHook((url, opts) => {
+    if (opts.method === "PATCH" && url.includes("/api/portal/admin/users/")) {
+      assert(typeof opts.body === "string" && JSON.parse(opts.body).ytlite_entitled === false, "patch ytlite body JSON serialized");
+      assert(aliceYtBtn.disabled === true && aliceYtBtn.getAttribute("aria-busy") === "true", "ytBtn busy during PATCH");
+      sawYtBusy = true;
+    }
+  });
+  await aliceYtBtn.trigger("click");
+  globalThis.setFetchHook(null);
+  assert(sawYtBusy, "alice PATCH executed");
+  assert(aliceYtBtn.disabled === false && aliceYtBtn.getAttribute("aria-busy") === null, "ytBtn restored in finally");
+  assert(userNodes["users-list"].textContent.includes("ytlite 媒體：關閉"), "alice entitlement updated in UI");
+
+  // Disable last owner (returns 409) -> busy state MUST still be cleaned up in finally + error banner shown
+  const ownerDisableBtns = findButtons(userNodes["users-list"], (b) => b.textContent === "停用帳號");
+  assert(ownerDisableBtns.length >= 1, "owner disable button present");
+  await ownerDisableBtns[0].trigger("click");
+  assert(ownerDisableBtns[0].disabled === false, "disableBtn re-enabled after 409 error");
+  assert(ownerDisableBtns[0].getAttribute("aria-busy") === null, "disableBtn aria-busy cleared after error");
+  assert(ownerDisableBtns[0].textContent === "停用帳號", "disableBtn text restored after error");
+  assert(userNodes["users-status"].classList.contains("err"), "error banner shown for last owner guard");
+
+  // Generate invite button busy state & JSON POST
+  let sawInviteBusy = false;
+  globalThis.setFetchHook((url, opts) => {
+    if (opts.method === "POST" && url.includes("/api/portal/admin/invites")) {
+      assert(typeof opts.body === "string" && Number(JSON.parse(opts.body).ttl_s) === 7 * 86400, "invite body JSON serialized");
+      assert(userNodes["users-create-invite-btn"].disabled === true && userNodes["users-create-invite-btn"].getAttribute("aria-busy") === "true", "invite btn busy");
+      sawInviteBusy = true;
+    }
+  });
+  await userNodes["users-create-invite-btn"].trigger("click");
+  globalThis.setFetchHook(null);
+  assert(sawInviteBusy, "invite POST executed");
+  assert(userNodes["users-create-invite-btn"].disabled === false, "invite btn restored");
+  assert(userNodes["users-create-invite-btn"].textContent === "產生新邀請碼", "invite btn label restored");
+  assert(!userNodes["users-new-invite-box"].classList.contains("hidden"), "invite code box revealed");
+  assert(userNodes["users-new-invite-box"].textContent.includes("BAO-"), "invite code rendered");
+
+  // 4) Verify app.js dynamic import error surfacing helper
+  const mediaBanner = new MockEl("div", "media-status");
+  mediaBanner.className = "status-banner hidden";
+  setupDoc({ "media-status": mediaBanner }, memberSession);
+  new Function(portalCommonSrc)();
+  const errFnStart = appSrc.indexOf("function surfaceImportError");
+  const errFnEnd = appSrc.indexOf('document.addEventListener("DOMContentLoaded"');
+  const surfaceImportError = new Function(appSrc.slice(errFnStart, errFnEnd) + "; return surfaceImportError;")();
+  surfaceImportError(["media-status", "mc-inline-status"], "media_prefs.js", new Error("network timeout"));
+  assert(mediaBanner.classList.contains("err") && mediaBanner.textContent.includes("media_prefs.js"), "import error surfaced");
+
+  console.log("JS_TO_ROUTER_E2E_OK");
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
+"""
+                res = subprocess.run(
+                    [
+                        node,
+                        "-e",
+                        driver,
+                        base_url,
+                        static_dir,
+                        json.dumps({"token": tok_mem, "csrf": ctx_mem.csrf_token}),
+                        json.dumps({"token": tok_owner, "csrf": ctx_owner.csrf_token}),
+                    ],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+                self.assertIn("JS_TO_ROUTER_E2E_OK", res.stdout)
+
+                # Confirm persisted SQLite state from real JS interactions
+                prefs = rt.media_prefs.list_preferences(member.user_id)
+                self.assertEqual(len(prefs["channels"]), 1)
+                self.assertTrue(prefs["channels"][0]["pinned"])
+                self.assertEqual(prefs["channels"][0]["alias"], "台灣吧")
+                self.assertEqual(len(prefs["topics"]), 1)
+                self.assertEqual(prefs["topics"][0]["topic_name"], "財經新聞")
+                self.assertEqual(len(prefs["blocks"]), 1)
+                self.assertEqual(prefs["blocks"][0]["pattern"], "業配")
+
+                users_after = {u["username"]: u for u in rt.auth.list_users(actor_user_id=owner.user_id)}
+                self.assertFalse(users_after["alice"]["ytlite_entitled"])
+                invites = rt.auth.list_invites(actor_user_id=owner.user_id)
+                self.assertGreaterEqual(len(invites), 1)
+            finally:
+                if srv is not None:
+                    srv.shutdown()
+                    srv.server_close()
+                if th is not None:
+                    th.join(timeout=2.0)
+                rt.close()
 
 
 if __name__ == "__main__":

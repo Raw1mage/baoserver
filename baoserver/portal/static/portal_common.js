@@ -16,21 +16,62 @@ function setBanner(el, msg, isError = false) {
   el.className = isError ? "status-banner err" : "status-banner ok";
 }
 
+function isRawBodyPayload(body) {
+  if (typeof body === "string") return true;
+  if (typeof FormData !== "undefined" && body instanceof FormData) return true;
+  if (typeof Blob !== "undefined" && body instanceof Blob) return true;
+  if (typeof URLSearchParams !== "undefined" && body instanceof URLSearchParams) return true;
+  if (typeof ArrayBuffer !== "undefined" && (body instanceof ArrayBuffer || ArrayBuffer.isView(body))) {
+    return true;
+  }
+  return false;
+}
+
+async function withButtonBusy(btn, busyText, fn) {
+  if (!btn) return fn();
+  if (btn.disabled) return undefined;
+  const origText = btn.textContent;
+  btn.disabled = true;
+  if (typeof btn.setAttribute === "function") {
+    btn.setAttribute("aria-busy", "true");
+  }
+  if (busyText !== undefined && busyText !== null) {
+    btn.textContent = String(busyText);
+  }
+  try {
+    return await fn();
+  } finally {
+    btn.disabled = false;
+    if (typeof btn.removeAttribute === "function") {
+      btn.removeAttribute("aria-busy");
+    } else if (typeof btn.setAttribute === "function") {
+      btn.setAttribute("aria-busy", "false");
+    }
+    btn.textContent = origText;
+  }
+}
+
 async function apiJson(url, options = {}) {
   const headers = { ...(options.headers || {}) };
   const method = (options.method || "GET").toUpperCase();
-  if (method !== "GET" && method !== "HEAD") {
-    headers["X-CSRF-Token"] = getCsrfToken();
-    if (options.body !== undefined) {
-      headers["Content-Type"] = "application/json";
-    }
-  }
-  const resp = await fetch(url, {
+  const fetchOptions = {
     ...options,
     method,
     headers,
     credentials: "same-origin",
-  });
+  };
+  if (options.body !== undefined) {
+    if (!isRawBodyPayload(options.body)) {
+      fetchOptions.body = JSON.stringify(options.body);
+    }
+    if (method !== "GET" && method !== "HEAD" && typeof fetchOptions.body === "string") {
+      headers["Content-Type"] = headers["Content-Type"] || "application/json";
+    }
+  }
+  if (method !== "GET" && method !== "HEAD") {
+    headers["X-CSRF-Token"] = getCsrfToken();
+  }
+  const resp = await fetch(url, fetchOptions);
   let payload = {};
   try {
     payload = await resp.json();
@@ -636,6 +677,7 @@ function initHistoryPage() {
 globalThis.BaoPortalCommon = {
   getCsrfToken,
   setBanner,
+  withButtonBusy,
   apiJson,
   confirmModal,
   bindLogout,

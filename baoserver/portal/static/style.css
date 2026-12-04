@@ -230,6 +230,12 @@ body {
   font-size: 0.85rem;
 }
 
+.btn:disabled,
+.btn[aria-busy="true"] {
+  opacity: 0.65;
+  cursor: wait;
+}
+
 .status-banner {
   padding: 10px 14px;
   border-radius: 8px;

@@ -10,6 +10,10 @@ function confirmModal(title, message) {
   return globalThis.BaoPortalCommon.confirmModal(title, message);
 }
 
+function withButtonBusy(btn, busyText, fn) {
+  return globalThis.BaoPortalCommon.withButtonBusy(btn, busyText, fn);
+}
+
 function tokenizeShellCommand(cmd) {
   const normalized = String(cmd || "").replace(/\\\r?\n/g, " ");
   const tokens = [];
@@ -553,10 +557,17 @@ function initSettingsPage() {
   let boxControlsCtrl = null;
 
   async function initModularPanels() {
-    await Promise.all([
-      import("/portal/static/credentials.js?v=7"),
-      import("/portal/static/box_controls.js?v=7"),
-    ]);
+    try {
+      await Promise.all([
+        import("/portal/static/credentials.js?v=7"),
+        import("/portal/static/box_controls.js?v=7"),
+      ]);
+    } catch (err) {
+      const msg = `載入設定模組失敗：${(err && err.message) || String(err || "未知錯誤")}`;
+      setBanner(statusEl, msg, true);
+      setBanner(byokStatus, msg, true);
+      return;
+    }
     if (typeof globalThis.initCredentialsVault === "function") {
       vaultCtrl = globalThis.initCredentialsVault({
         apiJson,
@@ -789,8 +800,37 @@ function initSettingsPage() {
   initModularPanels();
 }
 
+function surfaceImportError(statusIds, scriptLabel, err) {
+  const msg = `載入頁面腳本失敗（${scriptLabel}）：${(err && err.message) || String(err || "未知錯誤")}`;
+  for (const id of statusIds) {
+    const el = document.getElementById(id);
+    if (el) {
+      if (globalThis.BaoPortalCommon && typeof globalThis.BaoPortalCommon.setBanner === "function") {
+        globalThis.BaoPortalCommon.setBanner(el, msg, true);
+      } else {
+        el.textContent = msg;
+        el.className = "status-banner err";
+      }
+      return;
+    }
+  }
+  const container = document.querySelector("main.container") || document.body;
+  if (container && typeof document.createElement === "function") {
+    const banner = document.createElement("div");
+    banner.className = "status-banner err";
+    banner.textContent = msg;
+    if (typeof container.prepend === "function") container.prepend(banner);
+    else container.appendChild(banner);
+  }
+}
+
 document.addEventListener("DOMContentLoaded", async () => {
-  await import("/portal/static/portal_common.js?v=6");
+  try {
+    await import("/portal/static/portal_common.js?v=7");
+  } catch (err) {
+    surfaceImportError(["settings-status", "media-status", "users-status", "ytlite-status", "dashboard-status"], "portal_common.js", err);
+    return;
+  }
   const common = globalThis.BaoPortalCommon;
   common.bindLogout();
   const page = document.body.getAttribute("data-page") || "";
@@ -800,22 +840,34 @@ document.addEventListener("DOMContentLoaded", async () => {
   else if (page === "settings") initSettingsPage();
   else if (page === "history") common.initHistoryPage();
   else if (page === "ytlite") {
-    import("/portal/static/ytlite.js?v=6").then(() => {
-      if (typeof globalThis.initYtlitePage === "function") {
-        globalThis.initYtlitePage({ apiJson, setBanner, confirmModal });
-      }
-    });
+    import("/portal/static/ytlite.js?v=7")
+      .then(() => {
+        if (typeof globalThis.initYtlitePage === "function") {
+          globalThis.initYtlitePage({ apiJson, setBanner, confirmModal, withButtonBusy });
+        } else {
+          surfaceImportError(["ytlite-status"], "ytlite.js", new Error("initYtlitePage unavailable"));
+        }
+      })
+      .catch((err) => surfaceImportError(["ytlite-status"], "ytlite.js", err));
   } else if (page === "users") {
-    import("/portal/static/users.js?v=6").then(() => {
-      if (typeof globalThis.initUsersPage === "function") {
-        globalThis.initUsersPage({ apiJson, setBanner, confirmModal });
-      }
-    });
+    import("/portal/static/users.js?v=7")
+      .then(() => {
+        if (typeof globalThis.initUsersPage === "function") {
+          globalThis.initUsersPage({ apiJson, setBanner, confirmModal, withButtonBusy });
+        } else {
+          surfaceImportError(["users-status"], "users.js", new Error("initUsersPage unavailable"));
+        }
+      })
+      .catch((err) => surfaceImportError(["users-status"], "users.js", err));
   } else if (page === "media") {
-    import("/portal/static/media_prefs.js?v=6").then(() => {
-      if (typeof globalThis.initMediaPage === "function") {
-        globalThis.initMediaPage({ apiJson, setBanner, confirmModal });
-      }
-    });
+    import("/portal/static/media_prefs.js?v=7")
+      .then(() => {
+        if (typeof globalThis.initMediaPage === "function") {
+          globalThis.initMediaPage({ apiJson, setBanner, confirmModal, withButtonBusy });
+        } else {
+          surfaceImportError(["media-status", "mc-inline-status"], "media_prefs.js", new Error("initMediaPage unavailable"));
+        }
+      })
+      .catch((err) => surfaceImportError(["media-status", "mc-inline-status"], "media_prefs.js", err));
   }
 });

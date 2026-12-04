@@ -14,12 +14,18 @@
       `${label}：${active ? "開啟" : "關閉"}`
     );
     btn.type = "button";
-    btn.addEventListener("click", onClick);
+    btn.addEventListener("click", () => onClick(btn));
     return btn;
   }
 
   globalThis.initUsersPage = function initUsersPage(deps) {
     const { apiJson, setBanner, confirmModal } = deps;
+    const withButtonBusy = (btn, busyText, fn) => {
+      const helper =
+        (deps && deps.withButtonBusy) ||
+        (globalThis.BaoPortalCommon && globalThis.BaoPortalCommon.withButtonBusy);
+      return typeof helper === "function" ? helper(btn, busyText, fn) : fn();
+    };
     const statusEl = document.getElementById("users-status");
     const listEl = document.getElementById("users-list");
     const invitesEl = document.getElementById("users-invites-list");
@@ -27,17 +33,19 @@
     const refreshBtn = document.getElementById("users-refresh-btn");
     const createInviteBtn = document.getElementById("users-create-invite-btn");
 
-    async function patchUser(user, body) {
-      try {
-        await apiJson(`/api/portal/admin/users/${encodeURIComponent(user.user_id)}`, {
-          method: "PATCH",
-          body,
-        });
-        setBanner(statusEl, `已更新使用者 ${user.username} 權限設定。`);
-        await loadAll();
-      } catch (err) {
-        setBanner(statusEl, err.message || "更新使用者權限失敗", true);
-      }
+    async function patchUser(user, body, btn, busyText) {
+      await withButtonBusy(btn, busyText || "儲存中…", async () => {
+        try {
+          await apiJson(`/api/portal/admin/users/${encodeURIComponent(user.user_id)}`, {
+            method: "PATCH",
+            body,
+          });
+          setBanner(statusEl, `已更新使用者 ${user.username} 權限設定。`);
+          await loadAll();
+        } catch (err) {
+          setBanner(statusEl, err.message || "更新使用者權限失敗", true);
+        }
+      });
     }
 
     function renderUsers(users) {
@@ -62,8 +70,8 @@
         }
 
         const actions = el("div", "actions");
-        const ytBtn = makeToggleBtn("ytlite 媒體", !!u.ytlite_entitled, () =>
-          patchUser(u, { ytlite_entitled: !u.ytlite_entitled })
+        const ytBtn = makeToggleBtn("ytlite 媒體", !!u.ytlite_entitled, (btn) =>
+          patchUser(u, { ytlite_entitled: !u.ytlite_entitled }, btn, "更新中…")
         );
         const disableBtn = el(
           "button",
@@ -79,7 +87,7 @@
             );
             if (!ok) return;
           }
-          await patchUser(u, { disabled: !u.disabled });
+          await patchUser(u, { disabled: !u.disabled }, disableBtn, "處理中…");
         });
 
         actions.appendChild(ytBtn);
@@ -121,27 +129,31 @@
     }
 
     if (refreshBtn) {
-      refreshBtn.addEventListener("click", loadAll);
+      refreshBtn.addEventListener("click", () => withButtonBusy(refreshBtn, "載入中…", loadAll));
     }
 
     if (createInviteBtn) {
       createInviteBtn.addEventListener("click", async () => {
-        try {
-          const data = await apiJson("/api/portal/admin/invites", {
-            method: "POST",
-            body: { ttl_s: 7 * 86400 },
-          });
-          const inv = data.invite || {};
-          if (inviteBoxEl) {
-            inviteBoxEl.classList.remove("hidden");
-            inviteBoxEl.replaceChildren();
-            inviteBoxEl.appendChild(el("strong", null, "新成員邀請碼（僅顯示一次，請複製傳送給成員）："));
-            inviteBoxEl.appendChild(el("code", null, inv.code || ""));
+        setBanner(statusEl, "");
+        await withButtonBusy(createInviteBtn, "產生中…", async () => {
+          try {
+            const data = await apiJson("/api/portal/admin/invites", {
+              method: "POST",
+              body: { ttl_s: 7 * 86400 },
+            });
+            const inv = data.invite || {};
+            if (inviteBoxEl) {
+              inviteBoxEl.classList.remove("hidden");
+              inviteBoxEl.replaceChildren();
+              inviteBoxEl.appendChild(el("strong", null, "新成員邀請碼（僅顯示一次，請複製傳送給成員）："));
+              inviteBoxEl.appendChild(el("code", null, inv.code || ""));
+            }
+            setBanner(statusEl, "已產生新成員邀請碼。");
+            await loadAll();
+          } catch (err) {
+            setBanner(statusEl, err.message || "產生邀請碼失敗", true);
           }
-          await loadAll();
-        } catch (err) {
-          setBanner(statusEl, err.message || "產生邀請碼失敗", true);
-        }
+        });
       });
     }
 
