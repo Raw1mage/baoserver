@@ -1,0 +1,31 @@
+[
+  {
+    "id": "SEQ-1",
+    "title": "3-Tier Playback Resolution (Tier-1 Hit vs Tier-2 Live Fallback)",
+    "steps": [
+      { "from": "Speaker/Portal", "to": "range_proxy.stream_ytlite_video", "action": "GET /ainirobot/yt/<token>.m4a (Range: bytes=0-65535)" },
+      { "from": "range_proxy.stream_ytlite_video", "to": "shared_store.open_ready_audio", "action": "Resolve v1/<vid[:2]>/<video_id>/meta.json + audio.m4a" },
+      { "from": "shared_store.open_ready_audio", "to": "file_range.serve_file_range", "action": "On hit: stream 64 KiB chunks (206 Partial Content, audio/mp4)" },
+      { "from": "range_proxy.stream_ytlite_video", "to": "ytlite_client.open_audio_stream", "action": "On miss or NAS unmounted: immediate non-blocking Tier-2 live stream" }
+    ]
+  },
+  {
+    "id": "SEQ-2",
+    "title": "Alarm / Playlist Auto-Ingest & Atomic NFS Commit",
+    "steps": [
+      { "from": "portal/box_controls_routes|playlist_routes", "to": "media_ingest.enqueue", "action": "Trigger background ingest for YouTube video_id" },
+      { "from": "media_ingest.enqueue", "to": "media_ingest._inflight", "action": "Check ready cache and deduplicate concurrent video_id" },
+      { "from": "media_ingest._run_job", "to": "ffmpeg", "action": "Remux itag 140 or AAC transcode with -movflags +faststart to .tmp.<host>.<pid>.<uuid>" },
+      { "from": "media_ingest._run_job", "to": "shared_store.commit_track", "action": "fsync + chmod 0644 + os.replace audio.m4a, cover.jpg, then meta.json last" }
+    ]
+  },
+  {
+    "id": "SEQ-3",
+    "title": "CT 510 Sole Quota GC Sweep",
+    "steps": [
+      { "from": "main/scheduler", "to": "media_gc.sweep_unpinned_cache", "action": "Pass pinned_video_ids from SQLite (media_playlist_items + box_alarms)" },
+      { "from": "media_gc.sweep_unpinned_cache", "to": "shared_store.list_entries", "action": "Compute unpinned bytes and sort unpinned entries by meta.json mtime ASC" },
+      { "from": "media_gc.sweep_unpinned_cache", "to": "shared_store.remove_entry", "action": "Delete oldest unpinned dirs until <= cache_max_unpinned_gb; retain all pinned IDs" }
+    ]
+  }
+]

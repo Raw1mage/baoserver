@@ -38,6 +38,7 @@ from baoserver.providers.media.range_proxy import (
     serve_static_media_file,
     stream_ytlite_video,
 )
+from baoserver.providers.media.shared_store import SharedMediaStore
 from baoserver.providers.media.standalone import MediaRouterClient
 from baoserver.providers.media.ytlite import YtliteClient
 from baoserver.providers.speech import LocalSpeechBackend
@@ -48,6 +49,9 @@ YTLITE_CLIENT: YtliteClient | None = None
 MEDIA_QUEUE: MediaQueueManager | None = None
 YTLITE_COORDINATOR = None
 PORTAL_RUNTIME: PortalRuntime | None = None
+SHARED_MEDIA_STORE: SharedMediaStore | None = None
+MEDIA_INGEST: Any = None
+CACHE_ON_PLAY: bool = False
 
 
 @route("media", "GET", r"/ainirobot/yt/[A-Za-z0-9_-]+\.m4a")
@@ -59,7 +63,11 @@ def ytlite_media_proxy(req):
     video_id = MEDIA_QUEUE.resolve_token(req.path[len("/ainirobot/yt/") : -len(".m4a")])
     if not video_id:
         return json_resp({"code": "404", "desc": "media token not found or expired"}, 404)
-    return stream_ytlite_video(req, video_id, ytlite_client=YTLITE_CLIENT, coordinator=YTLITE_COORDINATOR, allow_chime_fallback=False)
+    return stream_ytlite_video(
+        req, video_id,
+        ytlite_client=YTLITE_CLIENT, coordinator=YTLITE_COORDINATOR, allow_chime_fallback=False,
+        shared_store=SHARED_MEDIA_STORE, ingest_worker=MEDIA_INGEST, cache_on_play=CACHE_ON_PLAY,
+    )
 
 
 @route("media", "GET", r"/ainirobot/alarm/[A-Za-z0-9_-]+\.m4a")
@@ -73,7 +81,11 @@ def alarm_ringtone_proxy(req):
     vid = str(alarm.get("ringtone_video_id") or "").strip()
     if not vid:
         return serve_fallback_alarm_chime_wav(req)
-    return stream_ytlite_video(req, vid, ytlite_client=YTLITE_CLIENT, coordinator=YTLITE_COORDINATOR, allow_chime_fallback=True)
+    return stream_ytlite_video(
+        req, vid,
+        ytlite_client=YTLITE_CLIENT, coordinator=YTLITE_COORDINATOR, allow_chime_fallback=True,
+        shared_store=SHARED_MEDIA_STORE, ingest_worker=MEDIA_INGEST, cache_on_play=CACHE_ON_PLAY,
+    )
 
 
 @route("media", "GET", r"/ainirobot/[A-Za-z0-9._-]+")
@@ -162,11 +174,12 @@ def _start_listeners(cfg: BaoConfig, role_ports: dict[str, int], log: JsonlLog, 
 
 
 def _wire_portal_and_mqtt(cfg: BaoConfig, log: JsonlLog, tracker: HealthTracker, tts_provider, ytlite_client, media_queue, agent):
-    global YTLITE_COORDINATOR, PORTAL_RUNTIME
+    global YTLITE_COORDINATOR, PORTAL_RUNTIME, SHARED_MEDIA_STORE, MEDIA_INGEST
     if not cfg.portal.enabled:
         return None, None, None
     portal_runtime = PortalRuntime(cfg, tts_provider=tts_provider, ytlite_client=ytlite_client, media_queue=media_queue, log_fn=log.write)
     PORTAL_RUNTIME, YTLITE_COORDINATOR = portal_runtime, portal_runtime.ytlite_coordinator
+    SHARED_MEDIA_STORE, MEDIA_INGEST = portal_runtime.shared_media_store, portal_runtime.media_ingest
     ports.configure_services(
         agent=agent, portal=portal_runtime, mqtt_store=portal_runtime.mqtt_store,
         extract_device_id_fn=extract_device_id, is_pairing_utterance_fn=is_pairing_utterance,
@@ -213,8 +226,11 @@ def _wire_portal_and_mqtt(cfg: BaoConfig, log: JsonlLog, tracker: HealthTracker,
 
 def start_server(cfg: BaoConfig):
     """Compose and start A1..A6 runtime components and return handle dictionary."""
-    global MEDIA_DIR, YTLITE_CLIENT, MEDIA_QUEUE, YTLITE_COORDINATOR, PORTAL_RUNTIME
+    global MEDIA_DIR, YTLITE_CLIENT, MEDIA_QUEUE, YTLITE_COORDINATOR, PORTAL_RUNTIME, SHARED_MEDIA_STORE, MEDIA_INGEST, CACHE_ON_PLAY
     MEDIA_DIR, PORTAL_RUNTIME, YTLITE_COORDINATOR = cfg.media.dir, None, None
+    SHARED_MEDIA_STORE = SharedMediaStore(getattr(cfg.media, "shared_dir", "")) if getattr(cfg.media, "shared_dir", "") else None
+    MEDIA_INGEST = None
+    CACHE_ON_PLAY = bool(getattr(cfg.media, "cache_on_play", False))
     with open(DEFAULT_PORTS_PATH, encoding="utf-8") as f:
         role_ports = {r: cfg.listen.base_port + v["offset"] for r, v in json.load(f)["roles"].items()}
 

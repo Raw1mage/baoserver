@@ -5,8 +5,8 @@ from dataclasses import dataclass, field
 import http.client
 import io
 import json
+import logging
 import os
-import re
 import socket
 import ssl
 import threading
@@ -15,76 +15,23 @@ from typing import Any, Callable, Iterator, Mapping
 import urllib.parse
 import wave
 
+from baoserver.providers.media.file_range import (
+    MEDIA_MIME as _MEDIA_MIME,
+    MediaResponse,
+    READ_CHUNK,
+    RangeUnsatisfiableError,
+    json_resp as _json_resp,
+    parse_byte_range as parse_range,
+    serve_file_range,
+)
+from baoserver.providers.media.shared_store import SharedStoreError, validate_video_id
 from baoserver.providers.media.ytlite import YtliteError
 from baoserver.providers.speech import synthesize_tone_pcm
 
-
-class MediaResponse:
-    """Duck-typed HTTP response compatible with edge.http1 Handler without edge import."""
-
-    def __init__(
-        self, status: int = 200, body: Any = b"", ctype: str = "application/json; charset=utf-8",
-        headers: dict[str, str] | None = None, stream: Iterator[bytes] | None = None,
-        content_length: int | None = None, on_close: Callable[[], Any] | None = None,
-    ) -> None:
-        if stream is None:
-            body = json.dumps(body, ensure_ascii=False).encode("utf-8") if isinstance(body, (dict, list)) else (body.encode("utf-8") if isinstance(body, str) else body)
-        self.status, self.body, self.ctype, self.headers = status, body, ctype, headers or {}
-        self.stream, self.content_length, self.on_close = stream, content_length, on_close
-
-
-def _json_resp(obj: Any, status: int = 200) -> MediaResponse:
-    return MediaResponse(status, obj)
-
+_LOGGER = logging.getLogger("baoserver.providers.media.range_proxy")
 UPSTREAM_CHUNK = 8 * 1024 * 1024  # 8 MiB segment window
-READ_CHUNK = 64 * 1024  # 64 KiB read/stream slice
 DEFAULT_YTDLP_CACHE_TTL_S = 600
 EXPIRE_SAFETY_MARGIN_S = 300
-_RANGE_RX = re.compile(r"^bytes=(\d*)-(\d*)$")
-
-
-class RangeUnsatisfiableError(YtliteError):
-    """Raised when an HTTP Range header falls outside [0, total_size - 1]."""
-
-    def __init__(self, total_size: int) -> None:
-        self.total_size = max(0, int(total_size))
-        super().__init__(
-            "range_unsatisfiable",
-            f"requested range not satisfiable for length {self.total_size}",
-            http_status=416,
-        )
-
-
-def parse_range(range_header: str | None, total_size: int) -> tuple[int, int] | None:
-    """Parse single RFC 9110 byte-range header into inclusive (start, end) tuple or None."""
-    raw = (range_header or "").strip()
-    if not raw:
-        return None
-    if total_size <= 0:
-        raise RangeUnsatisfiableError(total_size)
-    m = _RANGE_RX.fullmatch(raw)
-    if not m:
-        raise RangeUnsatisfiableError(total_size)
-    start_s, end_s = m.group(1), m.group(2)
-    if not start_s and not end_s:
-        raise RangeUnsatisfiableError(total_size)
-    if not start_s:
-        # Suffix-byte-range: bytes=-N
-        suffix_len = int(end_s)
-        if suffix_len <= 0:
-            raise RangeUnsatisfiableError(total_size)
-        start = max(0, total_size - suffix_len)
-        end = total_size - 1
-        return start, end
-    start = int(start_s)
-    if start >= total_size:
-        raise RangeUnsatisfiableError(total_size)
-    if not end_s:
-        return start, total_size - 1
-    end = int(end_s)
-    if end < start:
-        raise RangeUnsatisfiableError(total_size)
-    return start, min(end, total_size - 1)
 
 
 def extract_url_expire_epoch(url: str) -> float | None:
@@ -133,6 +80,15 @@ class UpstreamSegmentResponse:
         self.close_fn()
 
 
+def _close_quietly(*objs: Any) -> None:
+    for obj in objs:
+        if obj is not None:
+            try:
+                obj.close()
+            except Exception:
+                pass
+
+
 class _EmptyRespShim:
     """Compat shim for callers inspecting stream._resp on non-200/206 status."""
 
@@ -150,28 +106,16 @@ class StandaloneAudioStream:
     """Buffered 8 MiB segmented audio stream exposing the UpstreamAudioStream contract."""
 
     def __init__(
-        self,
-        *,
-        status: int,
-        content_type: str,
-        content_length: int | None,
-        content_range: str | None,
-        accept_ranges: str | None = "bytes",
-        method: str = "GET",
+        self, *, status: int, content_type: str, content_length: int | None,
+        content_range: str | None, accept_ranges: str | None = "bytes", method: str = "GET",
         chunk_iter_fn: Callable[[int], Iterator[bytes]] | None = None,
-        on_close: Callable[[], None] | None = None,
-        error_body: bytes = b"",
+        on_close: Callable[[], None] | None = None, error_body: bytes = b"",
     ) -> None:
-        self.status = int(status)
-        self.content_type = content_type
-        self.content_length = content_length
-        self.content_range = content_range
-        self.accept_ranges = accept_ranges
+        self.status, self.content_type = int(status), content_type
+        self.content_length, self.content_range, self.accept_ranges = content_length, content_range, accept_ranges
         self._method = (method or "GET").upper()
-        self._chunk_iter_fn = chunk_iter_fn
-        self._on_close = on_close
-        self._resp = _EmptyRespShim(error_body)
-        self._closed = False
+        self._chunk_iter_fn, self._on_close = chunk_iter_fn, on_close
+        self._resp, self._closed = _EmptyRespShim(error_body), False
 
     def response_headers(self) -> dict[str, str]:
         hdrs: dict[str, str] = {}
@@ -193,10 +137,7 @@ class StandaloneAudioStream:
         if self._closed:
             return
         self._closed = True
-        try:
-            self._resp.close()
-        except Exception:
-            pass
+        _close_quietly(self._resp)
         if self._on_close is not None:
             try:
                 self._on_close()
@@ -205,12 +146,8 @@ class StandaloneAudioStream:
 
 
 def default_open_upstream_segment(
-    url: str,
-    byte_start: int | None,
-    byte_end: int | None,
-    http_headers: Mapping[str, str],
-    method: str,
-    timeout_s: float,
+    url: str, byte_start: int | None, byte_end: int | None,
+    http_headers: Mapping[str, str], method: str, timeout_s: float,
 ) -> UpstreamSegmentResponse:
     """Open one HTTPS/HTTP CDN segment via http.client cleanly without buffering whole audio."""
     parsed = urllib.parse.urlsplit(url)
@@ -218,40 +155,23 @@ def default_open_upstream_segment(
         raise YtliteError("invalid_upstream_url", "resolved media URL invalid", http_status=502)
     host = parsed.hostname
     port = parsed.port or (443 if parsed.scheme == "https" else 80)
-    path = parsed.path or "/"
-    if parsed.query:
-        path = f"{path}?{parsed.query}"
-
-    if parsed.scheme == "https":
-        ctx = ssl.create_default_context()
-        conn: http.client.HTTPConnection = http.client.HTTPSConnection(
-            host,
-            port,
-            timeout=timeout_s,
-            context=ctx,
-        )
-    else:
-        conn = http.client.HTTPConnection(host, port, timeout=timeout_s)
-
+    path = f"{parsed.path or '/'}?{parsed.query}" if parsed.query else (parsed.path or "/")
+    conn: http.client.HTTPConnection = (
+        http.client.HTTPSConnection(host, port, timeout=timeout_s, context=ssl.create_default_context())
+        if parsed.scheme == "https" else http.client.HTTPConnection(host, port, timeout=timeout_s)
+    )
     hdrs = {str(k): str(v) for k, v in (http_headers or {}).items()}
     hdrs.setdefault("User-Agent", "Mozilla/5.0")
     if method.upper() != "HEAD" and byte_start is not None and byte_end is not None:
         hdrs["Range"] = f"bytes={byte_start}-{byte_end}"
-
     try:
         conn.request(method.upper(), path, headers=hdrs)
         resp = conn.getresponse()
     except (TimeoutError, socket.timeout) as exc:
-        try:
-            conn.close()
-        except Exception:
-            pass
+        _close_quietly(conn)
         raise YtliteError("timeout", f"upstream CDN timed out after {timeout_s}s: {exc}", http_status=504) from exc
     except (http.client.HTTPException, OSError) as exc:
-        try:
-            conn.close()
-        except Exception:
-            pass
+        _close_quietly(conn)
         raise YtliteError("network_error", f"upstream CDN request failed: {type(exc).__name__}", http_status=502) from exc
 
     resp_hdrs = {k.lower(): v for k, v in resp.getheaders()}
@@ -260,32 +180,11 @@ def default_open_upstream_segment(
             resp.read(0)
         except Exception:
             pass
-        try:
-            conn.close()
-        except Exception:
-            pass
-        return UpstreamSegmentResponse(
-            status=int(resp.status),
-            headers=resp_hdrs,
-            read_fn=lambda _n=READ_CHUNK: b"",
-            close_fn=lambda: None,
-        )
-
-    def _close() -> None:
-        try:
-            resp.close()
-        except Exception:
-            pass
-        try:
-            conn.close()
-        except Exception:
-            pass
+        _close_quietly(conn)
+        return UpstreamSegmentResponse(int(resp.status), resp_hdrs, lambda _n=READ_CHUNK: b"", lambda: None)
 
     return UpstreamSegmentResponse(
-        status=int(resp.status),
-        headers=resp_hdrs,
-        read_fn=resp.read,
-        close_fn=_close,
+        status=int(resp.status), headers=resp_hdrs, read_fn=resp.read, close_fn=lambda: _close_quietly(resp, conn),
     )
 
 
@@ -464,21 +363,9 @@ class RangeAudioProxy:
         return base
 
     def _open_segment_with_retry(
-        self,
-        video_id: str,
-        info: ResolvedStreamUrl,
-        seg_start: int | None,
-        seg_end: int | None,
-        method: str,
+        self, video_id: str, info: ResolvedStreamUrl, seg_start: int | None, seg_end: int | None, method: str,
     ) -> tuple[ResolvedStreamUrl, UpstreamSegmentResponse]:
-        seg = self._open_segment_fn(
-            info.url,
-            seg_start,
-            seg_end,
-            info.http_headers,
-            method,
-            self.timeout_s,
-        )
+        seg = self._open_segment_fn(info.url, seg_start, seg_end, info.http_headers, method, self.timeout_s)
         if seg.status in (403, 410):
             seg.close()
             self._inc_retry()
@@ -486,31 +373,15 @@ class RangeAudioProxy:
             fresh_info, _, _ = self.cache.get_or_resolve(video_id, self._resolve_fn)
             if fresh_info.content_length != info.content_length:
                 self._emit({"kind": "ytlite.standalone.range_retry", "video_id": video_id, "http_status": seg.status, "retry_ok": False})
-                raise YtliteError(
-                    "upstream_size_mismatch",
-                    f"re-resolved audio size changed ({info.content_length} -> {fresh_info.content_length})",
-                    http_status=502,
-                )
-            retry_seg = self._open_segment_fn(
-                fresh_info.url,
-                seg_start,
-                seg_end,
-                fresh_info.http_headers,
-                method,
-                self.timeout_s,
-            )
+                raise YtliteError("upstream_size_mismatch", f"re-resolved audio size changed ({info.content_length} -> {fresh_info.content_length})", http_status=502)
+            retry_seg = self._open_segment_fn(fresh_info.url, seg_start, seg_end, fresh_info.http_headers, method, self.timeout_s)
             ok = retry_seg.status in (200, 206)
             self._emit({"kind": "ytlite.standalone.range_retry", "video_id": video_id, "http_status": seg.status, "retry_ok": ok})
             if not ok:
                 code = retry_seg.status
                 retry_seg.close()
-                raise YtliteError(
-                    "upstream_forbidden",
-                    f"upstream CDN rejected retry with HTTP {code}",
-                    http_status=502,
-                )
-            info = fresh_info
-            seg = retry_seg
+                raise YtliteError("upstream_forbidden", f"upstream CDN rejected retry with HTTP {code}", http_status=502)
+            info, seg = fresh_info, retry_seg
         return info, seg
 
     def open_audio_stream(
@@ -667,7 +538,7 @@ class RangeAudioProxy:
         )
 
 
-_MEDIA_MIME = {".mp3": "audio/mpeg", ".wav": "audio/wav", ".ogg": "audio/ogg", ".m4a": "audio/mp4"}
+# Local LAN media serving uses file_range.MEDIA_MIME via serve_static_media_file().
 _ALARM_CHIME_WAV_CACHE: bytes | None = None
 
 
@@ -721,20 +592,86 @@ def schedule_next_track_prewarm(
         return False
 
 
+def _emit_tier_event(shared_store: Any, event: dict[str, Any]) -> None:
+    fn = getattr(shared_store, "_log_fn", None)
+    if fn is not None:
+        try:
+            fn(event)
+            return
+        except Exception:
+            pass
+    _LOGGER.info("%s", json.dumps(event, ensure_ascii=False))
+
+
+def _try_tier1_shared_media(
+    req: Any, video_id: str, *, shared_store: Any, ytlite_client: Any,
+    coordinator: Any, next_video_id: str, prewarm_next_fn: Callable[[str], Any] | None,
+) -> tuple[MediaResponse | None, str]:
+    """Attempt Tier-1 local NFS read via SharedMediaStore + file_range.serve_file_range."""
+    if shared_store is None or not shared_store.is_configured():
+        return None, ""
+    try:
+        validate_video_id(video_id)
+    except SharedStoreError:
+        return None, "invalid_id"
+    try:
+        if not shared_store.is_mounted():
+            return None, "unmounted"
+        ready = shared_store.get_ready_paths(video_id)
+    except Exception:
+        return None, "io_error"
+    if not ready:
+        return None, "miss"
+
+    shared_store.touch_lru(video_id)
+    meta = ready["meta"]
+    resp = serve_file_range(req, ready["audio_path"], str(meta.get("content_type") or "audio/mp4"))
+    note = getattr(req, "note", None)
+    if isinstance(note, dict):
+        note["tier"] = "tier1_nfs"
+    ok = resp.status in (200, 206)
+    if coordinator is not None:
+        coordinator.record_stream(ok, resp.status, video_id, None if ok else "RANGE_NOT_SATISFIABLE")
+    _emit_tier_event(shared_store, {
+        "kind": "media.stream.tier1_hit", "video_id": video_id, "status": resp.status,
+        "range": (getattr(req, "headers", None) or {}).get("Range") or None, "bytes_total": meta.get("audio_bytes"),
+    })
+    if ok and str(getattr(req, "method", "GET") or "GET").upper() != "HEAD":
+        schedule_next_track_prewarm(next_video_id, ytlite_client=ytlite_client, prewarm_fn=prewarm_next_fn)
+    return resp, "hit"
+
+
 def stream_ytlite_video(
-    req: Any,
-    video_id: str,
-    *,
-    ytlite_client: Any,
-    coordinator: Any = None,
-    allow_chime_fallback: bool = False,
-    next_video_id: str = "",
+    req: Any, video_id: str, *, ytlite_client: Any, coordinator: Any = None,
+    allow_chime_fallback: bool = False, next_video_id: str = "",
     prewarm_next_fn: Callable[[str], Any] | None = None,
+    shared_store: Any = None, ingest_worker: Any = None, cache_on_play: bool = False,
 ) -> MediaResponse:
-    """Stream YouTube M4A audio via ytlite_client with HEAD/GET/Range support and next-track pre-warming."""
+    """Stream YouTube M4A audio: Tier-1 NFS cache first, then Tier-2 ytlite live fallback."""
+    tier1_resp, tier1_reason = _try_tier1_shared_media(
+        req, video_id, shared_store=shared_store, ytlite_client=ytlite_client,
+        coordinator=coordinator, next_video_id=next_video_id, prewarm_next_fn=prewarm_next_fn,
+    )
+    if tier1_resp is not None:
+        return tier1_resp
+
+    if cache_on_play and tier1_reason == "miss" and ingest_worker is not None and str(getattr(req, "method", "GET")).upper() != "HEAD":
+        try:
+            ingest_worker.enqueue(video_id, trigger="play")
+        except Exception:
+            pass
+
+    def _emit_tier2_log(status: int) -> None:
+        if shared_store is not None and shared_store.is_configured() and tier1_reason in ("miss", "unmounted", "io_error"):
+            note = getattr(req, "note", None)
+            if isinstance(note, dict):
+                note["tier"] = "tier2_live"
+            _emit_tier_event(shared_store, {"kind": "media.stream.tier2_fallback", "video_id": video_id, "reason": tier1_reason, "status": status})
+
     if ytlite_client is None or (not allow_chime_fallback and coordinator is not None and not coordinator.is_enabled()) or not ytlite_client.is_enabled():
         if coordinator is not None:
             coordinator.record_stream(False, 503, video_id, "YTLITE_DISABLED")
+        _emit_tier2_log(503)
         return serve_fallback_alarm_chime_wav(req) if allow_chime_fallback else _json_resp({"code": "503", "error": "YTLITE_DISABLED", "desc": "ytlite media proxy disabled"}, 503)
 
     rng = req.headers.get("Range", "")
@@ -745,6 +682,7 @@ def stream_ytlite_video(
         status = exc.http_status or 502
         if coordinator is not None:
             coordinator.record_stream(False, status, video_id, exc.code)
+        _emit_tier2_log(status)
         return serve_fallback_alarm_chime_wav(req) if allow_chime_fallback else _json_resp({"code": str(status), "error": exc.code, "desc": exc.message}, status)
 
     hdrs = dict(stream.response_headers())
@@ -756,10 +694,12 @@ def stream_ytlite_video(
             err_body = b"" if req.method == "HEAD" else stream._resp.read(65536)
         finally:
             stream.close()
+        _emit_tier2_log(stream.status)
         return serve_fallback_alarm_chime_wav(req) if allow_chime_fallback else MediaResponse(stream.status, err_body, stream.content_type, hdrs, content_length=stream.content_length if req.method == "HEAD" else None)
 
     if coordinator is not None:
         coordinator.record_stream(True, stream.status, video_id, None)
+    _emit_tier2_log(stream.status)
     if req.method == "HEAD":
         stream.close()
         return MediaResponse(stream.status, b"", stream.content_type, hdrs, content_length=stream.content_length)
@@ -768,18 +708,5 @@ def stream_ytlite_video(
 
 
 def serve_static_media_file(req: Any, media_dir: str) -> MediaResponse:
-    """Serve local LAN media asset file with optional byte-Range 206 response."""
-    p = os.path.join(media_dir, os.path.basename(req.path))
-    if not os.path.isfile(p):
-        return _json_resp({"code": "404"}, 404)
-    with open(p, "rb") as f:
-        data = f.read()
-    rng = req.headers.get("Range", "")
-    req.note["range"] = rng or None
-    ct = _MEDIA_MIME.get(os.path.splitext(p)[1], "application/octet-stream")
-    if rng.startswith("bytes="):
-        a, _, b = rng[6:].partition("-")
-        a_i, b_i = int(a or 0), (int(b) if b else len(data) - 1)
-        part = data[a_i : b_i + 1]
-        return MediaResponse(206, part, ct, {"Content-Range": f"bytes {a_i}-{a_i + len(part) - 1}/{len(data)}", "Accept-Ranges": "bytes"})
-    return MediaResponse(200, data, ct, {"Accept-Ranges": "bytes"})
+    """Serve local LAN media asset file with O(64 KiB) chunked byte-Range streaming."""
+    return serve_file_range(req, os.path.join(media_dir, os.path.basename(req.path)))

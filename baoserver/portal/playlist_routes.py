@@ -13,7 +13,9 @@ from baoserver.portal.db import PortalError, PortalForbiddenError, PortalValidat
 from baoserver.portal.mqtt_routes import _is_broker_push_ready, _resolve_alarm_public_base, try_push_alarm
 from baoserver.portal.sessions import SessionContext
 from baoserver.portal.views_shell import PortalHttpResponse, _get_header
+from baoserver.providers.media.file_range import RangeUnsatisfiableError, parse_byte_range
 from baoserver.providers.media.playlist_ingest import PlaylistIngestor
+from baoserver.providers.media.shared_store import SharedStoreError
 from baoserver.providers.media.ytlite import YtliteError
 
 _PLAYLIST_ITEM_RX = re.compile(r"^/api/portal/playlists/([^/]+)$")
@@ -137,10 +139,43 @@ def _playback_snapshot(router: Any, *, user_id: str, devid: str) -> dict[str, An
 
 def _handle_preview_stream(router: Any, ctx: SessionContext, video_id: str, headers: Mapping[str, str]) -> PortalHttpResponse:
     _require_entitled(ctx)
+    rng = _get_header(headers, "Range") or "bytes=0-524287"
+    shared_store = getattr(router.runtime, "shared_media_store", None)
+    if shared_store is not None and shared_store.is_mounted():
+        try:
+            ready = shared_store.get_ready_paths(video_id)
+        except Exception:
+            ready = None
+        if ready is not None:
+            import os
+            ap = ready["audio_path"]
+            total_size = int(os.path.getsize(ap))
+            try:
+                parsed = parse_byte_range(rng, total_size)
+            except RangeUnsatisfiableError as exc:
+                raise PortalError("RANGE_NOT_SATISFIABLE", str(exc), http_status=416) from exc
+            start, end = parsed if parsed is not None else (0, min(total_size - 1, 524287))
+            end = min(end, start + 2 * 1024 * 1024 - 1)
+            with open(ap, "rb") as fh:
+                if start > 0:
+                    fh.seek(start)
+                body = fh.read(end - start + 1)
+            shared_store.touch_lru(video_id)
+            resp_hdrs = {
+                "Accept-Ranges": "bytes",
+                "Cache-Control": "no-store",
+                "Content-Range": f"bytes {start}-{start + len(body) - 1}/{total_size}",
+            }
+            return PortalHttpResponse(
+                status=206 if total_size > 0 else 200,
+                body=body,
+                content_type=str(ready["meta"].get("content_type") or "audio/mp4"),
+                headers=resp_hdrs,
+            )
+
     yt_client = getattr(router.runtime, "ytlite_client", None)
     if yt_client is None or not getattr(yt_client, "enabled", True) or not hasattr(yt_client, "open_audio_stream"):
         raise PortalError("YTLITE_UNAVAILABLE", "目前未啟用 YouTube 音訊串流服務", http_status=503)
-    rng = _get_header(headers, "Range") or "bytes=0-524287"
     try:
         stream = yt_client.open_audio_stream(video_id, method="GET", range_header=rng)
     except YtliteError as exc:
@@ -311,6 +346,28 @@ def _handle_playlist_routes(
             raise PortalValidationError("PORTAL_INVALID_INPUT", "limit and offset must be integers") from exc
         return json_resp_fn(200, {"ok": True, "items": store.list_history(ctx.user_id, limit=lim, offset=off)})
 
+    if path == "/api/portal/media/cache/status" and method == "GET":
+        return json_resp_fn(200, router.runtime.get_media_cache_status())
+
+    if path == "/api/portal/media/cache/pin" and method == "POST":
+        _require_entitled(ctx)
+        p = parse_json_fn(body, headers, required=True)
+        raw_dur = p.get("duration_sec")
+        try:
+            dur = int(raw_dur) if raw_dur is not None else None
+        except (TypeError, ValueError) as exc:
+            raise PortalValidationError("PORTAL_INVALID_INPUT", "duration_sec must be an integer") from exc
+        try:
+            res = router.runtime.pin_media_cache_item(
+                str(p.get("video_id") or p.get("videoId") or ""),
+                title=str(p["title"]).strip() if p.get("title") is not None else None,
+                channel_title=str(p["channel_title"]).strip() if p.get("channel_title") is not None else None,
+                duration_sec=dur,
+            )
+        except SharedStoreError as exc:
+            raise PortalValidationError(exc.code, exc.message) from exc
+        return json_resp_fn(200, res)
+
     if (m := _MEDIA_PREVIEW_RX.match(path)) and method == "GET":
         return _handle_preview_stream(router, ctx, m.group(1), headers)
 
@@ -460,6 +517,8 @@ def handle_playlist_api(
         "/api/portal/media/import",
         "/api/portal/media/search",
         "/api/portal/media/history",
+        "/api/portal/media/cache/status",
+        "/api/portal/media/cache/pin",
     ) or path.startswith("/api/portal/media/preview/"):
         return _handle_playlist_routes(
             router, ctx, method, path, qparams, body, headers,

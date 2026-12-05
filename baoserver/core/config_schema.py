@@ -55,6 +55,11 @@ class TlsConfig:
 class MediaConfig:
     host: str = "192.168.50.10"
     dir: str = DEFAULT_MEDIA_DIR
+    shared_dir: str = ""
+    cache_max_unpinned_gb: float = 20.0
+    cache_ingest_concurrency: int = 2
+    cache_on_play: bool = False
+    ffmpeg_bin: str = "ffmpeg"
 
 
 @dataclass

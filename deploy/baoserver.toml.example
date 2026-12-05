@@ -13,6 +13,12 @@ key_file = "/etc/baoserver/tls/leaf.key"
 [media]
 host = "192.168.50.12"
 dir = "/srv/baoserver/media"
+# Optional shared NFS media cache root (v1/<vid[:2]>/<video_id>/). Leave "" to disable.
+shared_dir = ""
+cache_max_unpinned_gb = 20.0
+cache_ingest_concurrency = 2
+cache_on_play = false
+ffmpeg_bin = "ffmpeg"
 
 [device]
 default_id = "bao-01"

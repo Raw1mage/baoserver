@@ -116,6 +116,7 @@
         ringtone_type: al.ringtone_type === "youtube" ? "youtube" : "default",
         ringtone_source: String(al.ringtone_source || al.ringtone_video_id || ""),
         ringtone_title: String(al.ringtone_title || ""),
+        cached_offline: Boolean(al.cached_offline),
       };
 
       const tdEn = el("td", "col-en"), cbEn = mkCtrl("input", "alarm-cell-check", `啟用 ${saved.hh}:${saved.mm} 鬧鐘`, "", "", { type: "checkbox", checked: saved.enabled });
@@ -129,6 +130,7 @@
       tdRtype.appendChild(rtypeSel);
       const tdYt = el("td", "col-yt"), ytInp = mkCtrl("input", "alarm-cell-input alarm-cell-yt", "YouTube 連結", "", "", { type: "text" });
       const ytSub = Object.assign(el("div", "alarm-yt-sub hidden"), { hidden: true });
+      const cachedBadge = Object.assign(el("span", "badge badge-ok alarm-cached-badge hidden", "✓ 離線"), { hidden: true, title: "已快取至共用媒體庫，可離線快速響鈴" });
       const cellStatus = el("span", "alarm-cell-status is-saved", "✓ 已存");
       cellStatus.setAttribute("aria-live", "polite");
 
@@ -140,7 +142,7 @@
         cellStatus.textContent = labelText;
       };
       const ytGroup = buildYtCellGroup(ytInp, () => saved.ringtone_title, setRowState);
-      tdYt.appendChild(ytGroup.rowWrap); tdYt.appendChild(ytSub);
+      tdYt.appendChild(ytGroup.rowWrap); tdYt.appendChild(ytSub); tdYt.appendChild(cachedBadge);
       const tdAct = el("td", "col-act"), actWrap = el("div", "alarm-cell-actions");
       const delBtn = Object.assign(el("button", "btn btn-danger btn-sm alarm-del-btn", "刪除"), { type: "button" });
       actWrap.appendChild(cellStatus); actWrap.appendChild(delBtn); tdAct.appendChild(actWrap);
@@ -151,14 +153,15 @@
         setVisible(ytSub, Boolean(text));
         if (text && !isHint) ytInp.title = text; else ytInp.removeAttribute("title");
       };
-      const applyRingtoneUi = (rtype, sourceVal, titleVal) => {
+      const applyRingtoneUi = (rtype, sourceVal, titleVal, cachedFlag = saved.cached_offline) => {
         const isYt = rtype === "youtube";
         ytGroup.syncBtns(isYt); ytInp.disabled = !isYt;
         ytInp.placeholder = isYt ? "貼上連結或 11 碼 ID" : "原廠預設";
         ytInp.value = isYt ? (sourceVal || "") : "";
         syncYtSub(isYt ? (titleVal || "") : "", false);
+        setVisible(cachedBadge, isYt && Boolean(cachedFlag));
       };
-      applyRingtoneUi(saved.ringtone_type, saved.ringtone_source, saved.ringtone_title);
+      applyRingtoneUi(saved.ringtone_type, saved.ringtone_source, saved.ringtone_title, saved.cached_offline);
 
       let reqSeq = 0, committingLabel = null, committingYtKey = "";
       async function patchRow(fields, rollbackFn) {
@@ -176,10 +179,11 @@
               ringtone_type: updated.ringtone_type === "youtube" ? "youtube" : "default",
               ringtone_source: String(updated.ringtone_source || updated.ringtone_video_id || ""),
               ringtone_title: String(updated.ringtone_title || ""),
+              cached_offline: Boolean(updated.cached_offline),
             });
             const srcSent = Object.prototype.hasOwnProperty.call(fields, "ringtone_source");
             if (document.activeElement !== ytInp || (srcSent && ytInp.value.trim() === String(fields.ringtone_source || "").trim())) {
-              applyRingtoneUi(saved.ringtone_type, saved.ringtone_source, saved.ringtone_title);
+              applyRingtoneUi(saved.ringtone_type, saved.ringtone_source, saved.ringtone_title, saved.cached_offline);
             } else if (saved.ringtone_type === "youtube" && saved.ringtone_title) syncYtSub(saved.ringtone_title, false);
           }
           if (curReq === reqSeq) setRowState("saved", "✓ 已存");

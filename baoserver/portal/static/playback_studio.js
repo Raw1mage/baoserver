@@ -202,7 +202,11 @@
           const tdSel = document.createElement("td"); tdSel.appendChild(cb);
           tr.appendChild(tdSel);
           tr.appendChild(el("td", null, String(idx + 1)));
-          tr.appendChild(el("td", null, it.title));
+          const tdTitle = el("td", null, it.title);
+          if (it.cached_offline) {
+            tdTitle.appendChild(el("span", "badge badge-ok", "✓ 離線"));
+          }
+          tr.appendChild(tdTitle);
           tr.appendChild(el("td", "muted", it.channel_title || ""));
           tr.appendChild(el("td", "muted", fmtDur(it.duration_sec)));
           const tdAct = document.createElement("td");
@@ -218,12 +222,32 @@
             await apiJson(`/api/portal/playlists/${encodeURIComponent(activePlaylist.playlist_id)}/items/reorder`, { method: "POST", body: JSON.stringify({ ordered_item_ids: ids }) });
             await reloadPlaylists(activePlaylist.playlist_id);
           });
+          const pinBtn = Object.assign(el("button", "btn btn-sm", "📌"), {
+            type: "button",
+            disabled: Boolean(it.cached_offline),
+            title: it.cached_offline ? "已快取至共用媒體庫" : "預先快取至離線媒體庫",
+          });
+          pinBtn.addEventListener("click", async () => {
+            await runBusy(pinBtn, "…", async () => {
+              const res = await apiJson("/api/portal/media/cache/pin", {
+                method: "POST",
+                body: JSON.stringify({
+                  video_id: it.video_id,
+                  title: it.title || "",
+                  channel_title: it.channel_title || "",
+                  duration_sec: it.duration_sec || 0,
+                }),
+              });
+              setBanner(statusEl, res && res.status === "ready" ? "曲目已可供離線播放。" : "已排入離線媒體庫快取背景作業。");
+              await reloadPlaylists(activePlaylist.playlist_id);
+            });
+          });
           const remBtn = Object.assign(el("button", "btn btn-sm btn-danger", "刪"), { type: "button" });
           remBtn.addEventListener("click", async () => {
             await apiJson(`/api/portal/playlists/${encodeURIComponent(activePlaylist.playlist_id)}/items/${encodeURIComponent(it.item_id)}`, { method: "DELETE" });
             await reloadPlaylists(activePlaylist.playlist_id);
           });
-          for (const b of [pSpk, pBrw, upBtn, remBtn]) acts.appendChild(b);
+          for (const b of [pSpk, pBrw, pinBtn, upBtn, remBtn]) acts.appendChild(b);
           tdAct.appendChild(acts); tr.appendChild(tdAct);
           tbody.appendChild(tr);
         });

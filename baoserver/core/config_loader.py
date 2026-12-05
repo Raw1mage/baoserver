@@ -102,7 +102,22 @@ def _populate_sections(cfg: BaoConfig, data: dict[str, Any], base_dir: str) -> N
         cfg.listen.h2_sni = [str(x).strip().lower() for x in lsec["h2_sni"]]
 
     _apply_section(data.get("tls") or {}, cfg.tls, base_dir, paths=("cert_file", "key_file"))
-    _apply_section(data.get("media") or {}, cfg.media, base_dir, strs=("host",), paths=("dir",))
+    msec = data.get("media") or {}
+    _apply_section(
+        msec, cfg.media, base_dir,
+        strs=("host", "ffmpeg_bin"),
+        ints=("cache_ingest_concurrency",),
+        floats=("cache_max_unpinned_gb",),
+        bools=("cache_on_play",),
+        paths=("dir",),
+    )
+    if "shared_dir" in msec and msec["shared_dir"] is not None:
+        raw_shared = str(msec["shared_dir"]).strip()
+        cfg.media.shared_dir = resolve_config_path(base_dir, raw_shared) if raw_shared else ""
+    if "ffmpeg_bin" in msec and msec["ffmpeg_bin"] is not None:
+        cfg.media.ffmpeg_bin = str(msec["ffmpeg_bin"]).strip() or "ffmpeg"
+    _check_range("media.cache_max_unpinned_gb", cfg.media.cache_max_unpinned_gb, 0.0, None)
+    _check_range("media.cache_ingest_concurrency", cfg.media.cache_ingest_concurrency, 1, 8)
     _apply_section(
         data.get("device") or {}, cfg.device, base_dir,
         strs=("default_id", "locale"),

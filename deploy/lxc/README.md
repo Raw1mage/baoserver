@@ -14,6 +14,7 @@ This directory holds the deployment artifacts for Proxmox CT 510 (`baoserver`, `
   - `/srv/baoserver/models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/` (`model.int8.onnx`, `tokens.txt`)
   - `/srv/baoserver/models/vits-icefall-zh-aishell3/` (`model.onnx`, `lexicon.txt`, `tokens.txt`, `rule.far`, `*.fst`)
   - `/srv/baoserver/media/` (`m1.mp3`, non-secret audio fixture)
+  - `/srv/baoserver/shared-media/` (optional NFS mount shared `ro` with sibling media services; configured via `[media].shared_dir`)
   - `/srv/baoserver/state/` (`0750 baoserver:baoserver`)
   - `/srv/baoserver/log/` (`baoserver.jsonl`, `error.jsonl`, `0750 baoserver:baoserver`)
 - Runtime config & TLS (`/etc/baoserver/`, `0750 root:baoserver`):

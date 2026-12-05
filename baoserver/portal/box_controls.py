@@ -134,12 +134,39 @@ class BoxControlsStore:
         *,
         now_fn: Callable[[], datetime] | None = None,
         resolve_video_title_fn: Callable[[str], str] | None = None,
+        shared_store: Any = None,
+        ingest_worker: Any = None,
         log_fn: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
         self.db = db
         self._now_fn = now_fn or utc_now
         self._resolve_video_title_fn = resolve_video_title_fn
+        self._shared_store = shared_store
+        self._ingest_worker = ingest_worker
         self._log_fn = log_fn
+
+    def configure_shared_cache(self, *, store: Any = None, ingest_worker: Any = None) -> None:
+        self._shared_store = store
+        self._ingest_worker = ingest_worker
+
+    def _enrich_alarm(self, alarm: dict[str, Any]) -> dict[str, Any]:
+        vid = str(alarm.get("ringtone_video_id") or "").strip()
+        cached = False
+        if alarm.get("ringtone_type") == "youtube" and vid and self._shared_store is not None:
+            try:
+                cached = bool(self._shared_store.is_ready(vid))
+            except Exception:
+                cached = False
+        alarm["cached_offline"] = cached
+        return alarm
+
+    def _enqueue_alarm_ingest(self, alarm: dict[str, Any]) -> None:
+        vid = str(alarm.get("ringtone_video_id") or "").strip()
+        if alarm.get("ringtone_type") == "youtube" and vid and self._ingest_worker is not None:
+            try:
+                self._ingest_worker.enqueue(vid, title=alarm.get("ringtone_title") or None, trigger="alarm")
+            except Exception:
+                pass
 
     def _now(self) -> datetime:
         dt = self._now_fn()
@@ -164,7 +191,7 @@ class BoxControlsStore:
             """,
             (user_id, devid),
         )
-        return [_serialize_alarm(r) for r in rows]
+        return [self._enrich_alarm(_serialize_alarm(r)) for r in rows]
 
     def get_alarm(self, *, user_id: str, devid: str, alarm_id: str) -> dict[str, Any]:
         self.db.assert_device_owner(devid, user_id)
@@ -175,7 +202,7 @@ class BoxControlsStore:
         )
         if row is None:
             raise PortalNotFoundError("PORTAL_NOT_FOUND", "alarm not found")
-        return _serialize_alarm(row)
+        return self._enrich_alarm(_serialize_alarm(row))
 
     def get_alarm_by_id_for_audio(self, alarm_id: str) -> dict[str, Any] | None:
         """Look up alarm by alarm_id for LAN audio playback (verified ringtone endpoint)."""
@@ -262,7 +289,9 @@ class BoxControlsStore:
             row = self.db.fetchone("SELECT * FROM box_alarms WHERE alarm_id = ?", (alarm_id,))
         assert row is not None
         self._emit({"kind": "portal.box.alarm_created", "user_id": user_id, "devid": devid, "alarm_id": alarm_id, "ringtone_type": rtype})
-        return _serialize_alarm(row)
+        out = self._enrich_alarm(_serialize_alarm(row))
+        self._enqueue_alarm_ingest(out)
+        return out
 
     def update_alarm(
         self,
@@ -319,7 +348,9 @@ class BoxControlsStore:
             )
             updated = self.db.fetchone("SELECT * FROM box_alarms WHERE alarm_id = ?", (clean_aid,))
         assert updated is not None
-        return _serialize_alarm(updated)
+        out = self._enrich_alarm(_serialize_alarm(updated))
+        self._enqueue_alarm_ingest(out)
+        return out
 
     def mark_alarm_synced(self, *, user_id: str, devid: str, alarm_id: str) -> None:
         now_s = utc_now_iso(self._now())

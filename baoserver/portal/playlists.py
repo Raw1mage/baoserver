@@ -98,9 +98,39 @@ def _item_to_media_track(row: dict[str, Any]) -> MediaTrack:
 class PlaylistStore:
     """Tenant-isolated SQLite v10 playlist, item reorder, playback state, and play history store."""
 
-    def __init__(self, db: PortalDatabase, *, log_fn: Callable[[dict[str, Any]], None] | None = None) -> None:
+    def __init__(
+        self,
+        db: PortalDatabase,
+        *,
+        shared_store: Any = None,
+        ingest_worker: Any = None,
+        log_fn: Callable[[dict[str, Any]], None] | None = None,
+    ) -> None:
         self.db = db
+        self._shared_store = shared_store
+        self._ingest_worker = ingest_worker
         self._log_fn = log_fn
+
+    def configure_shared_cache(self, *, store: Any = None, ingest_worker: Any = None) -> None:
+        self._shared_store = store
+        self._ingest_worker = ingest_worker
+
+    def _is_cached_offline(self, video_id: str) -> bool:
+        if self._shared_store is None:
+            return False
+        try:
+            return bool(self._shared_store.is_ready(video_id))
+        except Exception:
+            return False
+
+    def _enqueue_tracks(self, items: Sequence[tuple[str, str, str, int]], *, trigger: str = "playlist") -> None:
+        if self._ingest_worker is None or not items:
+            return
+        for vid, title, ch, dur in items:
+            try:
+                self._ingest_worker.enqueue(vid, title=title or None, channel_title=ch or None, duration_sec=dur, trigger=trigger)
+            except Exception:
+                pass
 
     def _emit(self, event: dict[str, Any]) -> None:
         if self._log_fn is not None:
@@ -182,7 +212,7 @@ class PlaylistStore:
             (row["playlist_id"],),
         )
         out = _serialize_playlist(row)
-        out["items"] = [_serialize_item(it) for it in items]
+        out["items"] = [{**_serialize_item(it), "cached_offline": self._is_cached_offline(str(it["video_id"]))} for it in items]
         out["item_count"] = len(out["items"])
         return out
 
@@ -267,6 +297,7 @@ class PlaylistStore:
         now_iso = utc_now_iso()
         added_count = 0
         skipped_duplicates = 0
+        to_enqueue: list[tuple[str, str, str, int]] = []
         with self.db.transaction():
             pl = self._require_owned_playlist(uid, playlist_id)
             pid = str(pl["playlist_id"])
@@ -299,6 +330,7 @@ class PlaylistStore:
                     raise PortalValidationError("PORTAL_INVALID_INPUT", f"playlist exceeds max {MAX_PLAYLIST_ITEMS} items")
                 seen_vids.add(vid)
                 to_insert.append((uuid.uuid4().hex, pid, next_pos, vid, title, ch, dur, thumb, now_iso))
+                to_enqueue.append((vid, title, ch, dur))
                 next_pos += 1
             if to_insert:
                 self.db.executemany(
@@ -311,6 +343,7 @@ class PlaylistStore:
                 )
                 self.db.execute("UPDATE media_playlists SET updated_at = ? WHERE playlist_id = ?", (now_iso, pid))
                 added_count = len(to_insert)
+        self._enqueue_tracks(to_enqueue, trigger="playlist")
         updated = self.get_playlist(uid, playlist_id)
         return {
             "playlist_id": updated["playlist_id"],

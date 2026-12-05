@@ -1,0 +1,131 @@
+{
+  "diagram_title": "baoserver 單寫入端共享 rawdb NFS 媒體庫 (IDEF0)",
+  "node_reference": "A0",
+  "activities": [
+    {
+      "id": "A1",
+      "title": "解析共享媒體佈局與健康度",
+      "description": "Validate shared_media_dir mount readiness, resolve content-addressed v1/<vid[:2]>/<video_id>/ paths, and commit atomic meta.json markers without PII, user_id, SQLite, or flock/xattr.",
+      "decomposition": null,
+      "modules": [
+        {"path": "baoserver/core/config_schema.py", "responsibility": "Add shared_dir, cache_max_unpinned_gb, cache_ingest_concurrency, cache_on_play, ffmpeg_bin to MediaConfig"},
+        {"path": "baoserver/providers/media/shared_store.py", "responsibility": "Content-addressed SharedMediaStore (<= 400 LOC, 0 upward imports, atomic fsync+replace)"}
+      ]
+    },
+    {
+      "id": "A2",
+      "title": "分段Range與三層回退串流",
+      "description": "Serve Tier-1 local NFS hits via O(64 KiB) chunked byte-range responses (200/206/416) or fall back non-blockingly to Tier-2 live ytlite_core streaming.",
+      "decomposition": {
+        "diagram_title": "A2 分段 Range 與三層回退串流",
+        "node_reference": "A2",
+        "activities": [
+          {
+            "id": "A21",
+            "title": "路由本機命中或即時回退",
+            "description": "Check SharedMediaStore readiness; route hits to chunked file reader and misses or NAS-offline requests to live ytlite_core stream.",
+            "decomposition": null,
+            "modules": [
+              {"path": "baoserver/providers/media/range_proxy.py", "responsibility": "Shrink <= 720 LOC; check SharedMediaStore hit before live proxy in stream_ytlite_video()"}
+            ]
+          },
+          {
+            "id": "A22",
+            "title": "分段輸出檔案位元組範圍",
+            "description": "Parse Range headers and yield 64 KiB chunks for HEAD/GET 200, 206 Partial Content, and 416 Range Not Satisfiable.",
+            "decomposition": null,
+            "modules": [
+              {"path": "baoserver/providers/media/file_range.py", "responsibility": "O(64 KiB) chunked byte-range iterator (<= 220 LOC) for audio.m4a and static media"}
+            ]
+          }
+        ],
+        "arrows": [
+          {"id": "AR2_1", "source": "EXTERNAL", "target": "A21:input", "type": "input", "label": "音箱與預覽HTTP請求"},
+          {"id": "AR2_2", "source": "EXTERNAL", "target": "A21:input", "type": "input", "label": "已就緒本機媒體控制碼"},
+          {"id": "AR2_3", "source": "EXTERNAL", "target": "A21:control", "type": "control", "label": "三層回退與Range規則"},
+          {"id": "AR2_4", "source": "EXTERNAL", "target": "A21:mechanism", "type": "mechanism", "label": "RangeProxy路由器"},
+          {"id": "AR2_5", "source": "A21:output", "target": "A22:input", "type": "input", "label": "本機檔案串流參數"},
+          {"id": "AR2_6", "source": "A21:output", "target": "EXTERNAL", "type": "output", "label": "即時上游代理回應"},
+          {"id": "AR2_7", "source": "A21:output", "target": "EXTERNAL", "type": "output", "label": "未命中補快取事件"},
+          {"id": "AR2_8", "source": "EXTERNAL", "target": "A22:control", "type": "control", "label": "HTTP位元組範圍規格"},
+          {"id": "AR2_9", "source": "EXTERNAL", "target": "A22:mechanism", "type": "mechanism", "label": "file_range迭代器"},
+          {"id": "AR2_10", "source": "A22:output", "target": "EXTERNAL", "type": "output", "label": "分段串流HTTP回應"}
+        ]
+      }
+    },
+    {
+      "id": "A3",
+      "title": "背景入庫去重與Faststart轉檔",
+      "description": "Deduplicate per-video_id background jobs, fetch audio and cover art, remux/transcode to faststart M4A via ffmpeg, and commit atomically.",
+      "decomposition": {
+        "diagram_title": "A3 背景入庫去重與 Faststart 轉檔",
+        "node_reference": "A3",
+        "activities": [
+          {
+            "id": "A31",
+            "title": "排入並去重影片入庫工作",
+            "description": "Check ready cache and in-flight video_id set under lock; skip duplicates or submit bounded worker task.",
+            "decomposition": null,
+            "modules": [
+              {"path": "baoserver/providers/media/media_ingest.py", "shared": true, "responsibility": "Bounded queue + per-video_id dedup set"}
+            ]
+          },
+          {
+            "id": "A32",
+            "title": "轉檔Faststart並原子提交",
+            "description": "Fetch itag 140 or AAC transcode with ffmpeg -movflags +faststart to temp file, fsync, and replace atomically with meta.json last.",
+            "decomposition": null,
+            "modules": [
+              {"path": "baoserver/providers/media/media_ingest.py", "shared": true, "responsibility": "ffmpeg remux + same-dir atomic write (<= 380 LOC)"}
+            ]
+          }
+        ],
+        "arrows": [
+          {"id": "AR3_1", "source": "EXTERNAL", "target": "A31:input", "type": "input", "label": "入庫與釘選任務"},
+          {"id": "AR3_2", "source": "EXTERNAL", "target": "A31:input", "type": "input", "label": "未命中補快取事件"},
+          {"id": "AR3_3", "source": "EXTERNAL", "target": "A31:control", "type": "control", "label": "並發上限與去重鎖"},
+          {"id": "AR3_4", "source": "EXTERNAL", "target": "A31:mechanism", "type": "mechanism", "label": "ThreadPool與去重集"},
+          {"id": "AR3_5", "source": "A31:output", "target": "A32:input", "type": "input", "label": "已去重下載工作"},
+          {"id": "AR3_6", "source": "EXTERNAL", "target": "A32:control", "type": "control", "label": "Faststart與原子寫入"},
+          {"id": "AR3_7", "source": "EXTERNAL", "target": "A32:mechanism", "type": "mechanism", "label": "ffmpeg與原子替換"},
+          {"id": "AR3_8", "source": "A32:output", "target": "EXTERNAL", "type": "output", "label": "音訊與封裝位元流"},
+          {"id": "AR3_9", "source": "A32:output", "target": "EXTERNAL", "type": "output", "label": "入庫完成狀態回報"}
+        ]
+      }
+    },
+    {
+      "id": "A4",
+      "title": "執行釘選保護與配額清理",
+      "description": "Protect playlist and alarm video_ids from eviction, sweep oldest unpinned cache over quota as CT 510 sole GC owner, and expose offline-ready status and pin actions in Portal UI.",
+      "decomposition": null,
+      "modules": [
+        {"path": "baoserver/providers/media/media_gc.py", "responsibility": "CT 510 sole GC owner LRU sweep protecting pinned IDs (<= 240 LOC)"},
+        {"path": "baoserver/portal/playlist_routes.py", "responsibility": "Trigger ingest on playlist add + /api/portal/media/cache/(status|pin)"},
+        {"path": "baoserver/portal/box_controls_routes.py", "responsibility": "Trigger ingest on YouTube alarm ringtone bind"},
+        {"path": "baoserver/portal/static/playback_studio.js", "responsibility": "Show cached_offline badge & pin button (0 innerHTML)"},
+        {"path": "baoserver/portal/static/box_alarms.js", "responsibility": "Show alarm ringtone offline-ready badge (0 innerHTML)"}
+      ]
+    }
+  ],
+  "arrows": [
+    {"id": "AR1", "source": "EXTERNAL", "target": "A1:input", "type": "input", "label": "曲目識別請求"},
+    {"id": "AR2", "source": "A3:output", "target": "A1:input", "type": "input", "label": "音訊與封裝位元流"},
+    {"id": "AR3", "source": "EXTERNAL", "target": "A1:control", "type": "control", "label": "零個資與路徑規範"},
+    {"id": "AR4", "source": "EXTERNAL", "target": "A1:mechanism", "type": "mechanism", "label": "SharedMediaStore"},
+    {"id": "AR5", "source": "A1:output", "target": "A2:input", "type": "input", "label": "已就緒本機媒體控制碼"},
+    {"id": "AR6", "source": "A1:output", "target": "A4:input", "type": "input", "label": "儲存健康與目錄狀態"},
+    {"id": "AR7", "source": "EXTERNAL", "target": "A2:input", "type": "input", "label": "音箱與預覽HTTP請求"},
+    {"id": "AR8", "source": "EXTERNAL", "target": "A2:control", "type": "control", "label": "三層回退與Range規則"},
+    {"id": "AR9", "source": "EXTERNAL", "target": "A2:mechanism", "type": "mechanism", "label": "FileRange與Proxy"},
+    {"id": "AR10", "source": "A2:output", "target": "EXTERNAL", "type": "output", "label": "分段串流HTTP回應"},
+    {"id": "AR11", "source": "A2:output", "target": "A3:input", "type": "input", "label": "未命中補快取事件"},
+    {"id": "AR12", "source": "A4:output", "target": "A3:input", "type": "input", "label": "入庫與釘選任務"},
+    {"id": "AR13", "source": "EXTERNAL", "target": "A3:control", "type": "control", "label": "並發上限與編碼設定"},
+    {"id": "AR14", "source": "EXTERNAL", "target": "A3:mechanism", "type": "mechanism", "label": "MediaIngestWorker"},
+    {"id": "AR15", "source": "A3:output", "target": "EXTERNAL", "type": "output", "label": "入庫完成狀態回報"},
+    {"id": "AR16", "source": "EXTERNAL", "target": "A4:input", "type": "input", "label": "歌單與鬧鐘操作"},
+    {"id": "AR17", "source": "EXTERNAL", "target": "A4:control", "type": "control", "label": "容量上限與釘選保護"},
+    {"id": "AR18", "source": "EXTERNAL", "target": "A4:mechanism", "type": "mechanism", "label": "MediaGC與Portal介面"},
+    {"id": "AR19", "source": "A4:output", "target": "EXTERNAL", "type": "output", "label": "離線狀態與清理結果"}
+  ]
+}

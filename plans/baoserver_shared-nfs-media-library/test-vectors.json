@@ -1,0 +1,58 @@
+[
+  {
+    "id": "TV-1",
+    "name": "Chunked File Range Serving (HEAD, GET 200, 206, 416)",
+    "module": "baoserver/providers/media/file_range.py",
+    "input": { "file_bytes": 262144, "requests": ["HEAD /", "GET Range: bytes=0-65535", "GET Range: bytes=65536-", "GET Range: bytes=999999-1000000"] },
+    "expected": { "statuses": [200, 206, 206, 416], "chunk_size_max": 65536, "head_body_len": 0, "no_full_file_read": true }
+  },
+  {
+    "id": "TV-2",
+    "name": "Atomic Commit Order (meta.json Written Last, 0644/0755, Zero PII)",
+    "module": "baoserver/providers/media/shared_store.py",
+    "input": { "video_id": "dQw4w9WgXcQ", "audio_bytes": "fake-m4a", "meta": { "title": "Track", "duration_sec": 213 } },
+    "expected": { "path": "v1/dQ/dQw4w9WgXcQ/meta.json", "mode_file": "0644", "mode_dir": "0755", "contains_user_id": false, "partial_without_meta_not_ready": true }
+  },
+  {
+    "id": "TV-3",
+    "name": "Tier-1 Local Hit Bypasses Live Upstream Proxy",
+    "module": "baoserver/providers/media/range_proxy.py",
+    "input": { "video_id": "dQw4w9WgXcQ", "shared_store_ready": true, "range": "bytes=0-1023" },
+    "expected": { "status": 206, "content_type": "audio/mp4", "ytlite_client_called": false }
+  },
+  {
+    "id": "TV-4",
+    "name": "NAS Unmounted / OSError Graceful Tier-2 Fallback",
+    "module": "baoserver/providers/media/shared_store.py",
+    "input": { "shared_dir": "/nonexistent/unmounted-nfs", "video_id": "dQw4w9WgXcQ" },
+    "expected": { "startup_crash": false, "probe_mounted": false, "tier2_live_stream_served": true }
+  },
+  {
+    "id": "TV-5",
+    "name": "Per-video_id Ingest Deduplication & Faststart Remux",
+    "module": "baoserver/providers/media/media_ingest.py",
+    "input": { "concurrent_enqueues": ["dQw4w9WgXcQ", "dQw4w9WgXcQ", "dQw4w9WgXcQ"] },
+    "expected": { "ffmpeg_invocations": 1, "flags_include": ["-movflags", "+faststart"] }
+  },
+  {
+    "id": "TV-6",
+    "name": "GC Pin Protection for Playlists & Box Alarms",
+    "module": "baoserver/providers/media/media_gc.py",
+    "input": { "pinned_playlist": ["plVid000001"], "pinned_alarm": ["alVid000002"], "unpinned": ["oldUnpin001", "newUnpin002"], "max_unpinned_bytes": 1024 },
+    "expected": { "retained": ["plVid000001", "alVid000002", "newUnpin002"], "evicted": ["oldUnpin001"] }
+  },
+  {
+    "id": "TV-7",
+    "name": "Portal Cache Pin & Status Endpoints",
+    "module": "baoserver/portal/playlist_routes.py",
+    "input": { "post": "/api/portal/media/cache/pin", "body": { "video_id": "dQw4w9WgXcQ" } },
+    "expected": { "status": 200, "json_status_in": ["ready", "queued", "already_inflight"] }
+  },
+  {
+    "id": "TV-8",
+    "name": "Zero innerHTML & Layer DAG Gate",
+    "module": "baoserver/portal/static/{playback_studio.js,box_alarms.js}",
+    "input": { "static_checks": ["rg innerHTML", "import_layer_dag", "wc -l range_proxy.py <= 800"] },
+    "expected": { "innerHTML_matches": 0, "upward_imports": 0, "scc_cycles": 0, "range_proxy_loc_le": 800 }
+  }
+]

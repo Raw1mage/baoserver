@@ -1,0 +1,50 @@
+<svg width="988.1" height="609.1" viewBox="-104.8 -157.5 988.1 609.1" xmlns="http://www.w3.org/2000/svg">
+<defs>
+<marker id="arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="black" /></marker>
+<marker id="call_arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 M 0 2 L 6 5 L 0 8" fill="none" stroke="black" stroke-width="1" /></marker>
+</defs>
+<rect x="-104.8" y="-157.5" width="988.1" height="609.1" fill="white" />
+<rect x="130.0" y="205.8" width="200.0" height="120.0" stroke="black" fill="white" stroke-width="1.5" data-id="A21" />
+<text x="230.0" y="241.0" text-anchor="middle" font-size="21" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A21" >A21</text>
+<text x="230.0" y="281.0" text-anchor="middle" font-size="23" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A21" >路由本機命</text>
+<text x="230.0" y="309.8" text-anchor="middle" font-size="23" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A21" >中或即時回退</text>
+<rect x="448.6" y="205.8" width="200.0" height="120.0" stroke="black" fill="white" stroke-width="1.5" data-id="A22" />
+<text x="548.6" y="241.0" text-anchor="middle" font-size="21" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A22" >A22</text>
+<text x="548.6" y="281.0" text-anchor="middle" font-size="23" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A22" >分段輸出檔</text>
+<text x="548.6" y="309.8" text-anchor="middle" font-size="23" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A22" >案位元組範圍</text>
+<rect x="80.0" y="60.0" width="618.6" height="381.6" stroke="black" fill="none" stroke-width="2" />
+<rect x="253.8" y="-147.5" width="271.0" height="117.5" stroke="black" fill="white" stroke-width="1.5" data-id="A2" />
+<text x="389.3" y="-113.5" text-anchor="middle" font-size="21" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A2" >A2</text>
+<text x="389.3" y="-73.5" text-anchor="middle" font-size="23" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A2" >A2 分段 RANGE</text>
+<text x="389.3" y="-44.8" text-anchor="middle" font-size="23" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A2" >與三層回退串流</text>
+<line x1="253.8" y1="-147.5" x2="80.0" y2="60.0" stroke="red" stroke-dasharray="5,5" stroke-width="1.0" opacity="0.6" />
+<line x1="524.8" y1="-147.5" x2="698.6" y2="60.0" stroke="red" stroke-dasharray="5,5" stroke-width="1.0" opacity="0.6" />
+<path d="M 330.0 285.8 L 448.6 285.8" stroke="black" stroke-width="1.2" data-arrow-id="AR2_5" data-waypoints="330.0,285.8 448.6,285.8" marker-end="url(#arrow)" fill="none" />
+<path d="M 30.0 265.8 L 130.0 265.8" stroke="black" stroke-width="1.2" data-arrow-id="AR2_1" data-waypoints="30.0,265.8 130.0,265.8" marker-end="url(#arrow)" fill="none" />
+<path d="M 230.0 170.0 L 230.0 205.8" stroke="black" stroke-width="1.2" data-arrow-id="AR2_3" data-waypoints="230.0,170.0 230.0,205.8" marker-end="url(#arrow)" fill="none" />
+<path d="M 230.0 361.6 L 230.0 325.8" stroke="black" stroke-width="1.2" data-arrow-id="AR2_4" data-waypoints="230.0,361.6 230.0,325.8" marker-end="url(#arrow)" fill="none" />
+<path d="M 330.0 245.8 L 379.3 245.8 Q 389.3 245.8 389.3 235.8 L 389.3 110.0 Q 389.3 100.0 399.3 100.0 L 748.6 100.0" stroke="black" stroke-width="1.2" data-arrow-id="AR2_6" data-waypoints="330.0,245.8 389.3,245.8 389.3,100.0 748.6,100.0" marker-end="url(#arrow)" fill="none" />
+<path d="M 548.6 170.0 L 548.6 205.8" stroke="black" stroke-width="1.2" data-arrow-id="AR2_8" data-waypoints="548.6,170.0 548.6,205.8" marker-end="url(#arrow)" fill="none" />
+<path d="M 548.6 361.6 L 548.6 325.8" stroke="black" stroke-width="1.2" data-arrow-id="AR2_9" data-waypoints="548.6,361.6 548.6,325.8" marker-end="url(#arrow)" fill="none" />
+<path d="M 648.6 265.8 L 748.6 265.8" stroke="black" stroke-width="1.2" data-arrow-id="AR2_10" data-waypoints="648.6,265.8 748.6,265.8" marker-end="url(#arrow)" fill="none" />
+<text x="230.0" y="127.9" font-size="23" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR2_3">三層回退與</text>
+<text x="230.0" y="157.4" font-size="23" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR2_3">Range規則</text>
+<text x="230.0" y="390.6" font-size="23" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR2_4">RangeProxy路</text>
+<text x="230.0" y="420.2" font-size="23" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR2_4">由器</text>
+<text x="548.6" y="127.9" font-size="23" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR2_8">HTTP位元</text>
+<text x="548.6" y="157.4" font-size="23" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR2_8">組範圍規格</text>
+<text x="548.6" y="390.6" font-size="23" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR2_9">file_range迭</text>
+<text x="548.6" y="420.2" font-size="23" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR2_9">代器</text>
+<text x="389.3" y="277.6" font-size="23" font-weight="bold" fill="black" text-anchor="middle" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR2_5">本機檔案</text>
+<text x="389.3" y="309.3" font-size="23" font-weight="bold" fill="black" text-anchor="middle" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR2_5">串流參數</text>
+<text x="26.0" y="226.9" font-size="23" text-anchor="end" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR2_1">音箱與預覽</text>
+<text x="26.0" y="255.9" font-size="23" text-anchor="end" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR2_1">HTTP請求 /</text>
+<text x="26.0" y="284.9" font-size="23" text-anchor="end" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR2_1">已就緒本機</text>
+<text x="26.0" y="313.9" font-size="23" text-anchor="end" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR2_1">媒體控制碼</text>
+<text x="752.6" y="61.1" font-size="23" text-anchor="start" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR2_6">即時上游</text>
+<text x="752.6" y="90.1" font-size="23" text-anchor="start" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR2_6">代理回應 /</text>
+<text x="752.6" y="119.1" font-size="23" text-anchor="start" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR2_6">未命中補</text>
+<text x="752.6" y="148.1" font-size="23" text-anchor="start" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR2_6">快取事件</text>
+<text x="752.6" y="255.9" font-size="23" text-anchor="start" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR2_10">分段串流</text>
+<text x="752.6" y="284.9" font-size="23" text-anchor="start" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR2_10">HTTP回應</text>
+</svg>

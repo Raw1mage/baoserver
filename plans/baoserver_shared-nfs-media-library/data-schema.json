@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-09/schema",
+  "title": "baoserver Shared NFS Media Library Data Contracts",
+  "definitions": {
+    "MetaJsonV1": {
+      "type": "object",
+      "required": ["schema_version", "video_id", "content_type", "audio_bytes", "codec", "faststart", "created_at"],
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": { "type": "integer", "const": 1 },
+        "video_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{6,32}$" },
+        "title": { "type": "string" },
+        "channel_title": { "type": "string" },
+        "duration_sec": { "type": "integer", "minimum": 0 },
+        "content_type": { "type": "string", "const": "audio/mp4" },
+        "audio_bytes": { "type": "integer", "minimum": 1 },
+        "codec": { "type": "string", "enum": ["aac", "m4a_copy"] },
+        "faststart": { "type": "boolean", "const": true },
+        "has_cover": { "type": "boolean" },
+        "source_itag": { "type": "string" },
+        "created_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "MediaConfigExt": {
+      "type": "object",
+      "required": ["shared_dir", "cache_max_unpinned_gb", "cache_ingest_concurrency", "cache_on_play", "ffmpeg_bin"],
+      "properties": {
+        "shared_dir": { "type": "string", "default": "" },
+        "cache_max_unpinned_gb": { "type": "number", "minimum": 0.0, "default": 20.0 },
+        "cache_ingest_concurrency": { "type": "integer", "minimum": 1, "maximum": 8, "default": 2 },
+        "cache_on_play": { "type": "boolean", "default": false },
+        "ffmpeg_bin": { "type": "string", "default": "ffmpeg" }
+      }
+    },
+    "CacheStatusResponse": {
+      "type": "object",
+      "required": ["ok", "configured", "mounted", "ready_count", "pinned_count", "unpinned_bytes", "max_unpinned_bytes", "inflight_count"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "configured": { "type": "boolean" },
+        "mounted": { "type": "boolean" },
+        "shared_dir": { "type": "string" },
+        "ready_count": { "type": "integer", "minimum": 0 },
+        "pinned_count": { "type": "integer", "minimum": 0 },
+        "unpinned_bytes": { "type": "integer", "minimum": 0 },
+        "max_unpinned_bytes": { "type": "integer", "minimum": 0 },
+        "inflight_count": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "CachePinRequest": {
+      "type": "object",
+      "required": ["video_id"],
+      "properties": {
+        "video_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{6,32}$" },
+        "title": { "type": "string" },
+        "channel_title": { "type": "string" },
+        "duration_sec": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "CachePinResponse": {
+      "type": "object",
+      "required": ["ok", "video_id", "status"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "video_id": { "type": "string" },
+        "status": { "type": "string", "enum": ["ready", "queued", "already_inflight", "unavailable"] }
+      }
+    }
+  }
+}

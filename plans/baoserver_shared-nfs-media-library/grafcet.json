@@ -1,0 +1,67 @@
+[
+  {
+    "StepNumber": 0,
+    "ModuleRef": "A1",
+    "StepType": "initial",
+    "StepAction": "MOUNT_PROBE: Check shared_media_dir; degrade cleanly to live_only when unmounted",
+    "LinkInputType": ["convergence_or"],
+    "LinkInputNumber": [1, 2, 3, 4],
+    "LinkOutputNumber": [1, 2, 3, 4],
+    "LinkOutputType": "divergence_or",
+    "Condition": [
+      "playback_req AND shared_dir_mounted AND meta_ready",
+      "playback_req AND (NOT shared_dir_mounted OR cache_miss)",
+      "playlist_add OR alarm_youtube_bind OR manual_pin",
+      "gc_interval_elapsed AND unpinned_bytes > max_unpinned_gb"
+    ],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 1,
+    "ModuleRef": "A2",
+    "StepType": "normal",
+    "StepAction": "TIER1_RANGE: Open audio.m4a via SharedMediaStore and yield 64 KiB Range 200/206/416",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [0],
+    "LinkOutputNumber": [0],
+    "LinkOutputType": "track",
+    "Condition": ["range_stream_closed"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 2,
+    "ModuleRef": "A2",
+    "StepType": "normal",
+    "StepAction": "TIER2_LIVE: Stream non-blocking live audio via ytlite_core / RangeAudioProxy",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [0],
+    "LinkOutputNumber": [0],
+    "LinkOutputType": "track",
+    "Condition": ["live_stream_closed"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 3,
+    "ModuleRef": "A3",
+    "StepType": "normal",
+    "StepAction": "TIER3_INGEST: Deduplicate video_id, ffmpeg -movflags +faststart, fsync + replace meta.json",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [0],
+    "LinkOutputNumber": [0],
+    "LinkOutputType": "track",
+    "Condition": ["atomic_commit_done OR ingest_failed"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 4,
+    "ModuleRef": "A4",
+    "StepType": "normal",
+    "StepAction": "QUOTA_GC: Protect playlist + box_alarms pinned IDs and evict oldest unpinned dirs",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [0],
+    "LinkOutputNumber": [0],
+    "LinkOutputType": "track",
+    "Condition": ["gc_sweep_complete"],
+    "SubGrafcet": []
+  }
+]

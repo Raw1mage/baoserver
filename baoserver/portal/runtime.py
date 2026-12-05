@@ -9,9 +9,9 @@ from baoserver.core.config import BaoConfig
 from baoserver.core.media_queue import MediaQueueManager
 from baoserver.portal.agents import AgentStore
 from baoserver.portal.auth import AuthService
-from baoserver.portal.box_controls import BoxControlsStore
+from baoserver.portal.box_controls import BoxControlsStore, parse_youtube_alarm_video_id
 from baoserver.portal.crypto import ByokCrypto, CredentialStore
-from baoserver.portal.db import PortalDatabase
+from baoserver.portal.db import PortalDatabase, PortalValidationError
 from baoserver.portal.devices import DeviceRegistry
 from baoserver.portal.history import HistoryStore
 from baoserver.portal.mcp_server import McpServer
@@ -36,6 +36,9 @@ from baoserver.portal.telemetry import DeviceTelemetry
 from baoserver.portal.voice_broker import VoiceBridgeBroker
 from baoserver.portal.ytlite_admin import YtliteSettingsStore
 from baoserver.portal.ytlite_coordinator import YtliteRuntimeCoordinator
+from baoserver.providers.media.media_gc import MediaGarbageCollector
+from baoserver.providers.media.media_ingest import MediaIngestWorker
+from baoserver.providers.media.shared_store import SharedMediaStore, SharedStoreError, validate_video_id
 from baoserver.providers.media.standalone import MediaRouterClient
 from baoserver.providers.media.ytlite import YtliteClient
 from baoserver.providers.media.ytlite_bridge import YtliteCoreBridge
@@ -60,6 +63,9 @@ class PortalRuntime:
         ytlite_client: YtliteClient | None = None,
         ytlite_bridge: YtliteCoreBridge | None = None,
         media_queue: MediaQueueManager | None = None,
+        shared_media_store: SharedMediaStore | None = None,
+        media_ingest: MediaIngestWorker | None = None,
+        media_gc: MediaGarbageCollector | None = None,
         log_fn: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
         self.cfg = cfg
@@ -144,8 +150,68 @@ class PortalRuntime:
             log_fn=log_fn,
         )
         self.ytlite_coordinator.apply_reload()
+        media_cfg = getattr(cfg, "media", None)
+        self.shared_media_store = shared_media_store or SharedMediaStore(getattr(media_cfg, "shared_dir", ""), log_fn=log_fn)
+        if self.shared_media_store.is_configured():
+            self.shared_media_store.probe_mount(reason="startup")
+        self.media_gc = media_gc or MediaGarbageCollector(
+            self.shared_media_store,
+            max_unpinned_gb=float(getattr(media_cfg, "cache_max_unpinned_gb", 20.0)),
+            pinned_ids_fn=self.collect_pinned_video_ids,
+            log_fn=log_fn,
+        )
+        self.media_ingest = media_ingest or MediaIngestWorker(
+            self.shared_media_store,
+            bridge=self.ytlite_bridge,
+            gc=self.media_gc,
+            ffmpeg_bin=str(getattr(media_cfg, "ffmpeg_bin", "ffmpeg") or "ffmpeg"),
+            concurrency=int(getattr(media_cfg, "cache_ingest_concurrency", 2) or 2),
+            log_fn=log_fn,
+        )
+        self._gc_stop_fn = (
+            self.media_gc.start_periodic_timer(3600.0)
+            if self.shared_media_store.is_configured()
+            else None
+        )
+        self.playlists.configure_shared_cache(store=self.shared_media_store, ingest_worker=self.media_ingest)
+        self.box_controls.configure_shared_cache(store=self.shared_media_store, ingest_worker=self.media_ingest)
         self.mcp_server = McpServer(self)
         self.voice_broker = VoiceBridgeBroker(self.db, mcp_server=self.mcp_server, log_fn=log_fn)
+
+    def collect_pinned_video_ids(self) -> set[str]:
+        """Collect distinct video IDs referenced by media playlists or YouTube box alarms."""
+        pinned: set[str] = set()
+        for row in self.db.fetchall("SELECT DISTINCT video_id FROM media_playlist_items WHERE video_id IS NOT NULL AND video_id != ''"):
+            try:
+                pinned.add(validate_video_id(str(row["video_id"])))
+            except SharedStoreError:
+                pass
+        for row in self.db.fetchall("SELECT DISTINCT ringtone_source FROM box_alarms WHERE ringtone_type = 'youtube' AND ringtone_source != ''"):
+            try:
+                vid = parse_youtube_alarm_video_id(str(row["ringtone_source"]))
+                pinned.add(validate_video_id(vid))
+            except Exception:
+                pass
+        return pinned
+
+    def get_media_cache_status(self) -> dict[str, Any]:
+        return self.media_gc.compute_status(inflight_count=self.media_ingest.inflight_count())
+
+    def pin_media_cache_item(
+        self,
+        video_id: str,
+        *,
+        title: str | None = None,
+        channel_title: str | None = None,
+        duration_sec: int | None = None,
+    ) -> dict[str, Any]:
+        return self.media_ingest.enqueue(
+            video_id,
+            title=title,
+            channel_title=channel_title,
+            duration_sec=duration_sec,
+            trigger="pin",
+        )
 
     def resolve_device_owner_info(self, device_id: str) -> tuple[str | None, bool, str]:
         """Return (owner_role, legacy_mode, owner_username) for a speaker devid."""
@@ -318,6 +384,16 @@ class PortalRuntime:
         self.mqtt_broker = broker
 
     def close(self) -> None:
+        if getattr(self, "_gc_stop_fn", None) is not None:
+            try:
+                self._gc_stop_fn()
+            except Exception:
+                pass
+        if getattr(self, "media_ingest", None) is not None:
+            try:
+                self.media_ingest.shutdown(wait=False)
+            except Exception:
+                pass
         if getattr(self, "ytlite_bridge", None) is not None:
             try:
                 self.ytlite_bridge.close()
