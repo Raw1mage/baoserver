@@ -37,5 +37,5 @@
 - [x] W5-5: split: baoserver/portal/static/media_prefs.js — Extract `media_channels.js`, `media_topics.js`, and add `playlist_routes.py` + `playback_studio.js` + `playback_player.js` (zero `innerHTML`, all `< 800` LOC). artifact: baoserver/portal/static/media_prefs.js
 
 ### Wave 6 — Smoke Verification, Gate Audit & Before/After Delta Ledger
-- [ ] W6-1: Run runtime smoke instantiation of every facade (`BaoConfig`, `PortalRuntime`, `PortalRouter`, `MqttDownlinkBroker`, `MediaRouterClient`, `CmsaiHookAgent`, `LlmDirectAgent`) and verify `194+/194+` unit tests pass.
-- [ ] W6-2: Verify `0` files `> 800` LOC, `0` import cycles, `0` upward imports, `plan-sync.ts` clean, `plan-validate.ts --placeholders block` 0 blockers, and publish measured before/after delta ledger to `gdrive:products/cmsai/metrics/`.
+- [x] W6-1: Run runtime smoke instantiation of every facade (`BaoConfig`, `PortalRuntime`, `PortalRouter`, `MqttDownlinkBroker`, `MediaRouterClient`, `CmsaiHookAgent`, `LlmDirectAgent`) and verify `194+/194+` unit tests pass. artifact: work/baoserver/after-metrics.json
+- [x] W6-2: Verify `0` files `> 800` LOC, `0` import cycles, `0` upward imports, `plan-sync.ts` clean, `plan-validate.ts --placeholders block` 0 blockers, and publish measured before/after delta ledger to `gdrive:products/cmsai/metrics/`. artifact: work/baoserver/delta-ledger.md

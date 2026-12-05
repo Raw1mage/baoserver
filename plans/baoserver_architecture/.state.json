@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "state": "implementing",
+  "state": "verified",
   "profile": [],
   "history": [
     {
@@ -225,6 +225,49 @@
       "reason": "post-task sync, clean",
       "result": "clean",
       "commit": "0975ca847d5bebd4757fd44fcd28d525323e9c31"
+    },
+    {
+      "at": "2026-12-05T03:27:33.272Z",
+      "by": "pkcs12",
+      "mode": "sync",
+      "reason": "drift detected: baoserver/portal/static/dashboard.js, baoserver/tests/test_alarm_ringtone_and_silent_yt.py, baoserver/tests/test_portal_media_topics_excel.py, baoserver/tests/test_portal_onboarding_mqtt_ux.py, baoserver/tests/test_portal_playback_studio_js_e2e.py, baoserver/tests/test_portal_voices_byok_ux.py, baoserver/tests/test_portal_ytlite_control.py, baoserver/tests/test_v6_users_media_prefs.py, baoserver/tests/test_v7_box_ui_api.py",
+      "result": "warned",
+      "drift": [
+        "baoserver/portal/static/dashboard.js",
+        "baoserver/tests/test_alarm_ringtone_and_silent_yt.py",
+        "baoserver/tests/test_portal_media_topics_excel.py",
+        "baoserver/tests/test_portal_onboarding_mqtt_ux.py",
+        "baoserver/tests/test_portal_playback_studio_js_e2e.py",
+        "baoserver/tests/test_portal_voices_byok_ux.py",
+        "baoserver/tests/test_portal_ytlite_control.py",
+        "baoserver/tests/test_v6_users_media_prefs.py",
+        "baoserver/tests/test_v7_box_ui_api.py"
+      ],
+      "commit": "c62691aa6665069f8c745c02d356d7cc442e0785"
+    },
+    {
+      "from": "implementing",
+      "to": "verified",
+      "at": "2026-12-05T03:27:33.509Z",
+      "by": "pkcs12",
+      "mode": "promote",
+      "reason": "Wave 0-6 complete: 0 files >800 LOC, 0 SCC cycles, 0 upward cross-layer imports, 216/216 tests pass, facade smoke OK"
+    },
+    {
+      "at": "2026-12-05T03:27:37.940Z",
+      "by": "pkcs12",
+      "mode": "sync",
+      "reason": "post-task sync, clean",
+      "result": "clean",
+      "commit": "c62691aa6665069f8c745c02d356d7cc442e0785"
+    },
+    {
+      "at": "2026-12-05T03:28:02.087Z",
+      "by": "pkcs12",
+      "mode": "sync",
+      "reason": "post-task sync, clean",
+      "result": "clean",
+      "commit": "c62691aa6665069f8c745c02d356d7cc442e0785"
     }
   ],
   "tasks_contract": {
