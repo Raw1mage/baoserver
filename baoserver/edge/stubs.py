@@ -6,7 +6,7 @@ import secrets
 from typing import Any, Callable
 
 from baoserver.edge.http1 import json_resp, route
-from baoserver.portal.settings import extract_device_id
+from baoserver.edge.ports import extract_device_id
 
 ALARMS_LIST_PROVIDER: Callable[[str], list[dict[str, Any]]] | None = None
 MQTT_REGISTER_PROVIDER: Callable[[str], dict[str, Any]] | None = None

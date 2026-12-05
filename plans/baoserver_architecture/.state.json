@@ -84,6 +84,43 @@
       "reason": "post-task sync, clean",
       "result": "clean",
       "commit": "2c8fca47b510e6e908b31647e47c51e26df1bead"
+    },
+    {
+      "at": "2026-12-05T02:19:42.875Z",
+      "by": "pkcs12",
+      "mode": "sync",
+      "reason": "drift detected: baoserver/core/media_queue.py, baoserver/providers/media/range_proxy.py, baoserver/tests/test_media_queue_modes.py",
+      "result": "warned",
+      "drift": [
+        "baoserver/core/media_queue.py",
+        "baoserver/providers/media/range_proxy.py",
+        "baoserver/tests/test_media_queue_modes.py"
+      ],
+      "commit": "85e21c7d58f9f798983e7d94d7d134ffb3a1ba67"
+    },
+    {
+      "at": "2026-12-05T02:20:53.173Z",
+      "by": "pkcs12",
+      "mode": "sync",
+      "reason": "post-task sync, clean",
+      "result": "clean",
+      "commit": "85e21c7d58f9f798983e7d94d7d134ffb3a1ba67"
+    },
+    {
+      "at": "2026-12-05T02:22:03.407Z",
+      "by": "pkcs12",
+      "mode": "sync",
+      "reason": "post-task sync, clean",
+      "result": "clean",
+      "commit": "85e21c7d58f9f798983e7d94d7d134ffb3a1ba67"
+    },
+    {
+      "at": "2026-12-05T02:22:32.130Z",
+      "by": "pkcs12",
+      "mode": "sync",
+      "reason": "post-task sync, clean",
+      "result": "clean",
+      "commit": "85e21c7d58f9f798983e7d94d7d134ffb3a1ba67"
     }
   ],
   "tasks_contract": {

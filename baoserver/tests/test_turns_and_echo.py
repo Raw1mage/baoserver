@@ -300,8 +300,10 @@ class AgentRegistryAndEdgeWiringTest(unittest.TestCase):
             def handle(self, request: TurnRequest) -> TurnReply:
                 raise AgentError("upstream_down", "simulated error", adapter=self.name)
 
+        from baoserver.edge.ports import EdgeAgentError
+
         nlu.configure(agent=_BoomAgent(), turn_store=store, deadline_ms=500)
-        with self.assertRaises(AgentError):
+        with self.assertRaises((AgentError, EdgeAgentError)):
             nlu.dispatch_turn(sid="sid-boom", source="invoke", text="你好")
 
         # h2asr catches AgentError, logs provider_error, and speaks fixed error line (no fallback)

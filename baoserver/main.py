@@ -7,7 +7,7 @@ import os
 import signal
 import threading
 
-from baoserver.agent import build_agent
+from baoserver.agent import AgentError, build_agent
 from baoserver.agent.hook import RuleTableHook
 from baoserver.core.config import (
     DEFAULT_CONFIG_PATH,
@@ -23,13 +23,16 @@ from baoserver.core.conversation import ConversationManager
 from baoserver.core.mapper import DEFAULT_MAPPER
 from baoserver.core.media_queue import MediaQueueManager
 from baoserver.core.turns import TurnStore
-from baoserver.edge import h2asr, h2tts, http1, mux, nlu, stubs  # noqa: F401
+from baoserver.edge import h2asr, h2tts, http1, mux, nlu, ports, stubs  # noqa: F401
 from baoserver.edge.http1 import JsonlLog, json_resp, route
 from baoserver.edge.mqtt_broker import MqttDownlinkBroker
 from baoserver.ops.health import HealthTracker, serve_health
+from baoserver.portal.db import PortalQuotaError, PortalRateLimitError
 from baoserver.portal.http_server import serve_portal
 from baoserver.portal.mqtt_routes import resync_device_alarms_on_ready
+from baoserver.portal.pairing import is_pairing_utterance
 from baoserver.portal.runtime import PortalRuntime
+from baoserver.portal.settings import extract_device_id
 from baoserver.providers.media.range_proxy import (
     serve_fallback_alarm_chime_wav,
     serve_static_media_file,
@@ -164,6 +167,12 @@ def _wire_portal_and_mqtt(cfg: BaoConfig, log: JsonlLog, tracker: HealthTracker,
         return None, None, None
     portal_runtime = PortalRuntime(cfg, tts_provider=tts_provider, ytlite_client=ytlite_client, media_queue=media_queue, log_fn=log.write)
     PORTAL_RUNTIME, YTLITE_COORDINATOR = portal_runtime, portal_runtime.ytlite_coordinator
+    ports.configure_services(
+        agent=agent, portal=portal_runtime, mqtt_store=portal_runtime.mqtt_store,
+        extract_device_id_fn=extract_device_id, is_pairing_utterance_fn=is_pairing_utterance,
+        agent_error_factory=AgentError, agent_error_types=(AgentError,),
+        quota_error_types=(PortalQuotaError,), rate_limit_error_types=(PortalRateLimitError,),
+    )
     nlu.PORTAL, nlu.YTLITE_COORDINATOR = portal_runtime, portal_runtime.ytlite_coordinator
     if hasattr(agent, "set_ytlite_runtime"):
         agent.set_ytlite_runtime(
@@ -227,6 +236,11 @@ def start_server(cfg: BaoConfig):
         agent=agent, turn_store=turn_store, conversation=conversation, mapper=DEFAULT_MAPPER,
         hook=nlu.AgentHookBridge(agent), deadline_ms=conversation.compute_deadline_ms(),
         device_id=cfg.device.default_id, locale=cfg.device.locale, media_queue=media_queue, ytlite_public_base_url=ytlite_public_base,
+    )
+    ports.configure_services(
+        agent=agent, extract_device_id_fn=extract_device_id, is_pairing_utterance_fn=is_pairing_utterance,
+        agent_error_factory=AgentError, agent_error_types=(AgentError,),
+        quota_error_types=(PortalQuotaError,), rate_limit_error_types=(PortalRateLimitError,),
     )
     backend = LocalSpeechBackend(
         canned_fallback=cfg.stt.canned_fallback, tts_speed=cfg.tts.speed, rules_path=rt.path,

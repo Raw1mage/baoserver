@@ -13,12 +13,10 @@ import threading
 import time
 from collections import Counter
 
-from baoserver.agent.base import AgentError
-from baoserver.agent.hook import utterance
 from baoserver.codec.kratos_opus import decode_opus_rms
 from baoserver.core.turns import TurnReply
 from baoserver.edge import http1, nlu
-from baoserver.portal.settings import extract_device_id
+from baoserver.edge.ports import extract_device_id, is_agent_error
 
 BOUND = b"--DD**ASR**LIB"
 PKT_END = b"\r\n--DD**ASR**LIB--\r\n"
@@ -278,16 +276,18 @@ def respond_packets(pk, backend=None, min_bytes=MIN_AUDIO_BYTES, min_rms=MIN_OPU
                 agent_adapter = turn_meta.get("agent_adapter")
                 agent_deadline = bool(turn_meta.get("agent_deadline"))
                 replayed = bool(turn_meta.get("replayed"))
-            except AgentError as exc:
+            except Exception as exc:
+                if not is_agent_error(exc):
+                    raise
                 rkind = "agent_error"
-                agent_adapter = exc.adapter or "unknown"
+                agent_adapter = getattr(exc, "adapter", "") or "unknown"
                 http1.LOG.write(
                     {
                         "kind": "provider_error",
                         "role": "agent",
                         "provider": agent_adapter,
-                        "code": exc.code,
-                        "detail": _sanitize_provider_error_detail(exc.message, max_len=512),
+                        "code": getattr(exc, "code", "agent_error"),
+                        "detail": _sanitize_provider_error_detail(getattr(exc, "message", str(exc)), max_len=512),
                     }
                 )
                 ip = nlu.MAPPER.map(
