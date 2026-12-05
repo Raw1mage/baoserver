@@ -122,11 +122,9 @@ def render_settings_body_html(*, select_html: str, esc_fn: Callable[[Any], str],
         '<div id="tts-local-notice" class="causal-notice">'
         "<span>目前使用<strong>免費本機語音</strong>（無需 API 金鑰，音色固定但反應迅速，可直接於下方調整語速並試聽）。</span></div>"
         '<div id="tts-slot-group" class="field hidden"><label for="tts_slot_id">選擇用來發聲的雲端 AI 連線</label>'
-        '<div class="actions"><select id="tts_slot_id" form="settings-form"><option value="none">不使用（改用免費本機語音）</option></select>'
-        '<a class="btn btn-sm" href="/portal/settings?section=ai#byok-card">管理 AI 金鑰 →</a></div></div>'
+        '<select id="tts_slot_id" form="settings-form"><option value="none">不使用（改用免費本機語音）</option></select></div>'
         '<div id="tts-slot-required-notice" class="causal-notice hidden">'
-        "<span>請先於下方新增一組支援語音的雲端 AI 連線後，即可挑選 30 種以上雲端自然人聲音色。</span>"
-        '<a class="btn btn-sm btn-primary" href="/portal/settings?section=ai#byok-card">前往新增 AI 連線</a></div>'
+        "<span>目前尚未設定支援語音的雲端 AI 連線；未設定前仍可使用免費本機語音，或於「AI 與對話設定」新增支援語音的連線後再挑選雲端音色。</span></div>"
         '<div id="tts-cloud-voice-group" class="field hidden">'
         '<label for="tts_voice_select">雲端語音音色（多種自然人聲或自訂名稱）</label>'
         f'<select id="tts_voice_select" form="settings-form">{voice_opts}</select>'

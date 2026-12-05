@@ -11,13 +11,17 @@
     return node;
   }
 
-  function svgIcon(paths, size = 14) {
+  function svgIcon(paths, size = 14, strokeMode = false) {
     const svg = document.createElementNS(SVG_NS, "svg");
     svg.setAttribute("viewBox", "0 0 24 24");
     svg.setAttribute("width", String(size));
     svg.setAttribute("height", String(size));
-    svg.setAttribute("fill", "currentColor");
     svg.setAttribute("aria-hidden", "true");
+    if (strokeMode) {
+      for (const [k, v] of [["fill", "none"], ["stroke", "currentColor"], ["stroke-width", "2"], ["stroke-linecap", "round"], ["stroke-linejoin", "round"]]) svg.setAttribute(k, v);
+    } else {
+      svg.setAttribute("fill", "currentColor");
+    }
     for (const d of paths) {
       const p = document.createElementNS(SVG_NS, "path");
       p.setAttribute("d", d);
@@ -159,7 +163,7 @@
         if (!isCustom && activePreview && activePreview.btn === toggleBtn) stopActivePreview({ sendPause: true, notify: false });
       };
 
-      toggleBtn.addEventListener("ended", () => resetSelf("saved", "✓ 已存"));
+      toggleBtn.addEventListener("ended", () => resetSelf("saved", ""));
       toggleBtn.addEventListener("error", () => resetSelf("err", "⚠ 失敗"));
 
       toggleBtn.addEventListener("click", async () => {
@@ -225,30 +229,32 @@
       const { tdTime, hourSel, minSel } = buildTimeCell(saved.hh, saved.mm, "", "", "", "鬧鐘小時", "鬧鐘分鐘");
       const tdRep = el("td", "col-rep"), repSel = buildRepeatSelect("重複週期", saved.repeat_mask, "", "");
       tdRep.appendChild(repSel);
-      const tdLbl = el("td", "col-lbl"), lblInp = mkCtrl("input", "alarm-cell-input alarm-cell-label", "備註", "", "", { type: "text", placeholder: "（無）", maxLength: 64, value: saved.label });
-      tdLbl.appendChild(lblInp);
       const modeCell = mkModeCell({ initial: saved, onCommit: (vals) => patchRow(vals, () => modeCell.applyValues(saved)) });
       const tdRtype = el("td", "col-rtype"), rtypeSel = buildRingtoneSelect("", "", "鬧鈴型態", saved.ringtone_type);
       tdRtype.appendChild(rtypeSel);
       const tdYt = el("td", "col-yt"), ytInp = mkCtrl("input", "alarm-cell-input alarm-cell-yt", "鈴聲或定時廣播內容", "", "", { type: "text" });
       const ytSub = Object.assign(el("div", "alarm-yt-sub hidden"), { hidden: true });
       const cachedBadge = Object.assign(el("span", "badge badge-ok alarm-cached-badge hidden", "✓ 離線"), { hidden: true, title: "已快取至本機／共用媒體庫，可離線快速響鈴" });
-      const cellStatus = el("span", "alarm-cell-status is-saved", "✓ 已存");
+      const cellStatus = Object.assign(el("span", "alarm-cell-status is-saved hidden", ""), { hidden: true });
       cellStatus.setAttribute("aria-live", "polite");
 
       const setRowState = (kind, labelText) => {
         tr.classList.remove("is-err", "is-pending");
         if (kind === "err") tr.classList.add("is-err");
         else if (kind === "pending") tr.classList.add("is-pending");
+        const txt = kind === "saved" ? "" : String(labelText || "");
         cellStatus.className = "alarm-cell-status" + (kind ? ` is-${kind}` : "");
-        cellStatus.textContent = labelText;
+        cellStatus.textContent = txt;
+        setVisible(cellStatus, Boolean(txt));
       };
       const ytGroup = buildYtCellGroup(ytInp, () => rtypeSel.value, () => (rtypeSel.value === "youtube" ? saved.ringtone_title : ""), setRowState, { isAddRow: false });
       tdYt.appendChild(ytGroup.rowWrap); tdYt.appendChild(ytSub); tdYt.appendChild(cachedBadge);
       const tdAct = el("td", "col-act"), actWrap = el("div", "alarm-cell-actions");
-      const delBtn = Object.assign(el("button", "btn btn-danger btn-sm alarm-del-btn", "刪除"), { type: "button" });
+      const delBtn = Object.assign(el("button", "btn btn-danger btn-sm alarm-del-btn"), { type: "button", title: "刪除鬧鐘" });
+      delBtn.setAttribute("aria-label", "刪除鬧鐘");
+      delBtn.appendChild(svgIcon(["M3 6h18", "M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2", "M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6", "M10 11v6", "M14 11v6"], 16, true));
       actWrap.appendChild(cellStatus); actWrap.appendChild(delBtn); tdAct.appendChild(actWrap);
-      for (const td of [tdEn, tdTime, tdRep, tdLbl, modeCell.td, tdRtype, tdYt, tdAct]) tr.appendChild(td);
+      for (const td of [tdEn, tdTime, tdRep, modeCell.td, tdRtype, tdYt, tdAct]) tr.appendChild(td);
 
       const syncYtSub = (text, isHint) => {
         ytSub.textContent = text || ""; setVisible(ytSub, Boolean(text));
@@ -264,7 +270,7 @@
       };
       applyRingtoneUi(saved.ringtone_type, saved.ringtone_source, saved.ringtone_title, saved.cached_offline);
 
-      let reqSeq = 0, committingLabel = null, committingYtKey = "";
+      let reqSeq = 0, committingYtKey = "";
       async function patchRow(fields, rollbackFn) {
         if (!currentDevid) return false;
         const curReq = ++reqSeq;
@@ -289,7 +295,7 @@
               applyRingtoneUi(saved.ringtone_type, saved.ringtone_source, saved.ringtone_title, saved.cached_offline);
             } else if (saved.ringtone_type === "youtube" && saved.ringtone_title) syncYtSub(saved.ringtone_title, false);
           }
-          if (curReq === reqSeq) setRowState("saved", "✓ 已存");
+          if (curReq === reqSeq) setRowState("saved", "");
           setBanner(statusEl, `已更新鬧鐘（${(updated && updated.time_hhmm) || `${hourSel.value}:${minSel.value}`}）` + formatPushNote(res));
           return true;
         } catch (err) {
@@ -310,26 +316,13 @@
         return next === prev ? undefined : patchRow({ repeat_mask: next }, () => { repSel.value = prev; });
       });
 
-      async function commitLabel() {
-        const nextLbl = String(lblInp.value || "").trim(), prevLbl = saved.label;
-        if (nextLbl === prevLbl || committingLabel === nextLbl) return;
-        committingLabel = nextLbl;
-        try { await patchRow({ label: nextLbl }, () => { lblInp.value = prevLbl; }); }
-        finally { if (committingLabel === nextLbl) committingLabel = null; }
-      }
-      lblInp.addEventListener("change", commitLabel); lblInp.addEventListener("blur", commitLabel);
-      lblInp.addEventListener("keydown", async (ev) => {
-        if (ev.key === "Enter") { ev.preventDefault(); await commitLabel(); if (typeof lblInp.blur === "function") lblInp.blur(); }
-        else if (ev.key === "Escape") { lblInp.value = saved.label; if (typeof lblInp.blur === "function") lblInp.blur(); }
-      });
-
       async function commitYtUrl() {
         const rtype = rtypeSel.value;
         if (rtype !== "youtube" && rtype !== "tts") return;
         const nextSrc = String(ytInp.value || "").trim();
         if (!nextSrc) { setRowState("pending", rtype === "tts" ? "待輸內容" : "待貼連結"); syncYtSub("按 Enter 或離開欄位儲存", true); return; }
         const key = `${rtype}|${nextSrc}`;
-        if ((saved.ringtone_type === rtype && nextSrc === saved.ringtone_source) || committingYtKey === key) { setRowState("saved", "✓ 已存"); return; }
+        if ((saved.ringtone_type === rtype && nextSrc === saved.ringtone_source) || committingYtKey === key) { setRowState("saved", ""); return; }
         committingYtKey = key;
         try { if (await patchRow({ ringtone_type: rtype, ringtone_source: nextSrc })) syncYtSub(saved.ringtone_type === "youtube" ? (saved.ringtone_title || "") : "", false); }
         finally { if (committingYtKey === key) committingYtKey = ""; }
@@ -339,7 +332,7 @@
         const nextType = normType(rtypeSel.value);
         if (nextType === "default") {
           committingYtKey = ""; applyRingtoneUi("default", "", "");
-          if (saved.ringtone_type === "default") { setRowState("saved", "✓ 已存"); return undefined; }
+          if (saved.ringtone_type === "default") { setRowState("saved", ""); return undefined; }
           return patchRow({ ringtone_type: "default", ringtone_source: "", ringtone_title: "" }, () => {
             rtypeSel.value = saved.ringtone_type; applyRingtoneUi(saved.ringtone_type, saved.ringtone_source, saved.ringtone_title);
           });
@@ -364,11 +357,11 @@
         if (ev.key === "Escape") {
           committingYtKey = ""; rtypeSel.value = saved.ringtone_type;
           applyRingtoneUi(saved.ringtone_type, saved.ringtone_source, saved.ringtone_title);
-          setRowState("saved", "✓ 已存"); if (typeof ytInp.blur === "function") ytInp.blur();
+          setRowState("saved", ""); if (typeof ytInp.blur === "function") ytInp.blur();
         }
         return undefined;
       });
-      delBtn.addEventListener("click", () => runBusy(delBtn, "刪除中…", async () => {
+      delBtn.addEventListener("click", () => runBusy(delBtn, null, async () => {
         try {
           if (activePreview && activePreview.btn === ytGroup.toggleBtn) {
             await stopActivePreview({ sendPause: true, notify: false });
@@ -384,12 +377,12 @@
     function buildAlarmScaffold() {
       alarmsPanel.replaceChildren();
       alarmsPanel.appendChild(el("h3", null, "本機鬧鐘"));
-      alarmsPanel.appendChild(el("p", "muted alarm-sheet-hint", "直接在表格內修改時間、重複、備註、模式或鬧鈴內容即可原地儲存。"));
+      alarmsPanel.appendChild(el("p", "muted alarm-sheet-hint", "直接在表格內修改時間、重複、模式或鬧鈴內容即可原地儲存。"));
       const nagBanner = Object.assign(el("div", "alarm-nag-banner hidden"), { id: "alarm-active-nag-banner", hidden: true });
       const form = Object.assign(el("form", "alarm-create-form"), { id: "alarm-create-form" });
       const wrap = Object.assign(el("div", "alarm-sheet-wrap section-gap-sm"), { id: "box-alarms-list" });
       const table = el("table", "alarm-sheet"), thead = document.createElement("thead"), hdrRow = document.createElement("tr");
-      for (const [cls, txt] of [["col-en", "啟用"], ["col-time", "時間"], ["col-rep", "重複"], ["col-lbl", "備註"], ["col-mode", "模式"], ["col-rtype", "鬧鈴型態"], ["col-yt", "鈴聲 / 廣播內容"], ["col-act", "操作"]]) {
+      for (const [cls, txt] of [["col-en", "啟用"], ["col-time", "時間"], ["col-rep", "重複"], ["col-mode", "模式"], ["col-rtype", "鬧鈴型態"], ["col-yt", "鈴聲 / 廣播內容"], ["col-act", "操作"]]) {
         hdrRow.appendChild(el("th", cls, txt));
       }
       thead.appendChild(hdrRow);
@@ -399,8 +392,6 @@
       const { tdTime: tdAddTime, hourSel, minSel } = buildTimeCell("07", "30", "alarm-hour", "alarm-min", "alarm-create-form", "新增鬧鐘小時", "新增鬧鐘分鐘");
       const tdAddRep = el("td", "col-rep"), repSel = buildRepeatSelect("新增重複週期", "", "alarm-repeat", "alarm-create-form");
       tdAddRep.appendChild(repSel);
-      const tdAddLbl = el("td", "col-lbl"), lblInp = mkCtrl("input", "alarm-cell-input alarm-cell-label", "新增備註", "alarm-label", "alarm-create-form", { type: "text", placeholder: "備註（選填）", maxLength: 64 });
-      tdAddLbl.appendChild(lblInp);
       const addModeCell = mkModeCell({ initial: {}, formId: "alarm-create-form", modeId: "alarm-mode", intId: "alarm-nag-interval", maxId: "alarm-nag-max", dndId: "alarm-override-dnd" });
       const tdAddRtype = el("td", "col-rtype"), ringtoneSel = buildRingtoneSelect("alarm-ringtone-type", "alarm-create-form", "新增鬧鈴型態", "default");
       tdAddRtype.appendChild(ringtoneSel);
@@ -410,7 +401,7 @@
       const tdAddAct = el("td", "col-act"), addActs = el("div", "alarm-cell-actions");
       const addBtn = Object.assign(el("button", "btn btn-sm btn-primary", "+ 新增"), { id: "alarm-submit-btn", type: "submit" });
       addBtn.setAttribute("form", "alarm-create-form"); addActs.appendChild(addBtn); tdAddAct.appendChild(addActs);
-      for (const td of [tdAddEn, tdAddTime, tdAddRep, tdAddLbl, addModeCell.td, tdAddRtype, tdAddYt, tdAddAct]) addRow.appendChild(td);
+      for (const td of [tdAddEn, tdAddTime, tdAddRep, addModeCell.td, tdAddRtype, tdAddYt, tdAddAct]) addRow.appendChild(td);
       tfoot.appendChild(addRow); table.appendChild(thead); table.appendChild(tbody); table.appendChild(tfoot);
       wrap.appendChild(table); alarmsPanel.appendChild(nagBanner); alarmsPanel.appendChild(form); alarmsPanel.appendChild(wrap);
 
@@ -439,9 +430,9 @@
           await runBusy(addBtn, "新增中…", async () => {
             try {
               const res = await apiJson(`/api/portal/devices/${encodeURIComponent(currentDevid)}/alarms`, {
-                method: "POST", body: JSON.stringify({ time_hhmm: timeHhmm, repeat_mask: repSel.value, label: lblInp.value, enabled: true, ringtone_type: rtype, ringtone_source: rtype !== "default" ? ytSource : "", ringtone_title: "", ...addModeCell.readValues() }),
+                method: "POST", body: JSON.stringify({ time_hhmm: timeHhmm, repeat_mask: repSel.value, label: "", enabled: true, ringtone_type: rtype, ringtone_source: rtype !== "default" ? ytSource : "", ringtone_title: "", ...addModeCell.readValues() }),
               });
-              lblInp.value = ""; repSel.value = ""; ringtoneSel.value = "default"; addModeCell.applyValues({}); syncAddRingtone(false);
+              repSel.value = ""; ringtoneSel.value = "default"; addModeCell.applyValues({}); syncAddRingtone(false);
               setBanner(statusEl, `已新增鬧鐘（${timeHhmm}）` + formatPushNote(res));
               if (typeof onReload === "function") await onReload(currentDevid);
             } catch (err) { setBanner(statusEl, err.message || "新增鬧鐘失敗", true); }
@@ -469,7 +460,7 @@
         const items = Array.isArray(alarms) ? alarms : [];
         if (!items.length) {
           const emptyTr = el("tr", "alarm-empty-row"), emptyTd = el("td", "muted", "尚未設定鬧鐘，請直接在下方最後一列輸入後按「+ 新增」。");
-          emptyTd.colSpan = 8; emptyTd.setAttribute("colspan", "8"); emptyTr.appendChild(emptyTd); tbody.appendChild(emptyTr);
+          emptyTd.colSpan = 7; emptyTd.setAttribute("colspan", "7"); emptyTr.appendChild(emptyTd); tbody.appendChild(emptyTr);
           return;
         }
         for (const al of items) tbody.appendChild(buildAlarmSheetRow(al));

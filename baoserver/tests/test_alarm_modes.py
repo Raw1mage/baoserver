@@ -283,6 +283,14 @@ class AlarmModesTests(unittest.TestCase):
                 r_get = router.handle("GET", f"/api/portal/devices/{devid}/alarms", {"Cookie": f"bao_sid={tok_o}"})
                 self.assertEqual(len(json.loads(r_get.body)["active_nags"]), 1)
 
+                # SSR #panel-tts must contain zero links jumping into section=ai / manage AI keys
+                r_set_page = router.handle("GET", "/portal/settings?section=box", {"Cookie": f"bao_sid={tok_o}"})
+                self.assertEqual(r_set_page.status, 200)
+                set_html = r_set_page.body.decode("utf-8")
+                tts_card = set_html[set_html.index('id="panel-tts"'):set_html.index('id="panel-mqtt"')]
+                for forbidden_tok in ("管理 AI 金鑰", "前往新增 AI 連線", "#byok-card"):
+                    self.assertNotIn(forbidden_tok, tts_card)
+
                 class _Bridge(BaseHTTPRequestHandler):
                     def log_message(self, *_a): pass
                     def _run(self, m: str) -> None:
@@ -348,6 +356,13 @@ globalThis.fetch = (u, opts = {}) => rf(String(u).startsWith("http") ? u : baseU
   }
   const bc = globalThis.initBoxControls({ apiJson: globalThis.BaoPortalCommon.apiJson, setBanner: globalThis.BaoPortalCommon.setBanner, formatMqttError: globalThis.BaoPortalCommon.formatMqttError, withButtonBusy: globalThis.BaoPortalCommon.withButtonBusy });
   await bc.loadForDevice(devid);
+  const ths = findAll(nodes["box-alarms-panel"], (n) => n.tagName === "TH");
+  assert(ths.length === 7 && !ths.some((n) => n.textContent.includes("備註")), "7 alarm columns without 備註 header");
+  assert(!document.getElementById("alarm-label") && !findAll(nodes["box-alarms-panel"], (n) => n.classList.contains("alarm-cell-label")).length, "no alarm-label or .alarm-cell-label inputs rendered");
+  const delBtns = findAll(nodes["box-alarms-panel"], (n) => n.classList.contains("alarm-del-btn"));
+  assert(delBtns.length === 1 && delBtns[0].getAttribute("aria-label") === "刪除鬧鐘" && !delBtns[0].textContent.trim() && findAll(delBtns[0], (c) => c.tagName === "SVG").length === 1, "alarm delete button is SVG trash icon only");
+  const stCells = findAll(nodes["box-alarms-panel"], (n) => n.classList.contains("alarm-cell-status"));
+  assert(stCells.length === 1 && stCells[0].hidden && !stCells[0].textContent.includes("已存"), "no permanent 已存 clutter in action column");
   const banner = findAll(nodes["box-alarms-panel"], (n) => n.id === "alarm-active-nag-banner")[0];
   assert(banner && !banner.hidden && banner.textContent.includes("催促提醒中"), "active nag banner shown");
   const ackBtn = findAll(banner, (n) => n.classList.contains("alarm-nag-ack-btn"))[0];
@@ -355,7 +370,7 @@ globalThis.fetch = (u, opts = {}) => rf(String(u).startsWith("http") ? u : baseU
   await new Promise((r) => setTimeout(r, 40));
   assert(banner.hidden, "manual ack hid active nag banner");
 
-  // Create a nag alarm from footer inputs
+  // Create a nag alarm from footer inputs with empty label
   const mSel = findAll(nodes["box-alarms-panel"], (n) => n.id === "alarm-mode")[0];
   const iInp = findAll(nodes["box-alarms-panel"], (n) => n.id === "alarm-nag-interval")[0];
   const xInp = findAll(nodes["box-alarms-panel"], (n) => n.id === "alarm-nag-max")[0];
@@ -365,6 +380,11 @@ globalThis.fetch = (u, opts = {}) => rf(String(u).startsWith("http") ? u : baseU
   await findAll(nodes["box-alarms-panel"], (n) => n.id === "alarm-create-form")[0].trigger("submit");
   await new Promise((r) => setTimeout(r, 40));
   assert(findAll(nodes["box-alarms-panel"], (n) => n.classList.contains("alarm-row")).length === 2, "created second nag alarm row");
+
+  // Empty state renders colspan=7 matching 7 header columns
+  globalThis.initBoxAlarms({ alarmsPanel: nodes["box-alarms-panel"], statusEl: nodes["box-controls-status"], apiJson: globalThis.BaoPortalCommon.apiJson, setBanner: globalThis.BaoPortalCommon.setBanner, runBusy: async (_b, _l, fn) => fn(), mapMqttErr: (e) => String(e), formatPushNote: () => "" }).renderAlarms([], []);
+  const emptyCell = findAll(nodes["box-alarms-panel"], (n) => n.tagName === "TD" && n.getAttribute("colspan") === "7")[0];
+  assert(Boolean(emptyCell), "empty state row uses colspan=7");
   console.log("ALARM_MODES_UI_OK");
 })().catch((e) => { console.error(e); process.exit(1); });
 """
@@ -373,7 +393,9 @@ globalThis.fetch = (u, opts = {}) => rf(String(u).startsWith("http") ? u : baseU
                 self.assertIn("ALARM_MODES_UI_OK", proc.stdout)
                 self.assertFalse(rt.alarm_scheduler.has_active_nags(devid))
                 all_als = rt.box_controls.list_alarms(user_id=owner.user_id, devid=devid)
-                self.assertTrue(any(a["nag_interval_s"] == 45 and a["nag_max_attempts"] == 6 and a["override_dnd"] for a in all_als))
+                created_no_lbl = next(a for a in all_als if a["nag_interval_s"] == 45 and a["nag_max_attempts"] == 6 and a["override_dnd"])
+                self.assertEqual(created_no_lbl["label"], "")
+                self.assertEqual(build_nag_prompt_text(created_no_lbl), "時間到了，請回應。")
             finally:
                 if srv is not None:
                     srv.shutdown()

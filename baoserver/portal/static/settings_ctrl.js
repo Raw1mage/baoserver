@@ -204,14 +204,14 @@ function initSettingsPage() {
   async function initModularPanels() {
     try {
       await Promise.all([
-        import("/portal/static/curl_parser.js?v=29"),
-        import("/portal/static/credentials.js?v=29"),
-        import("/portal/static/box_alarms_nag_ui.js?v=29"),
-        import("/portal/static/box_alarms.js?v=29"),
-        import("/portal/static/box_timers.js?v=29"),
-        import("/portal/static/box_playback_deck.js?v=29"),
-        import("/portal/static/box_controls.js?v=29"),
-        import("/portal/static/settings_dirty.js?v=29"),
+        import("/portal/static/curl_parser.js?v=30"),
+        import("/portal/static/credentials.js?v=30"),
+        import("/portal/static/box_alarms_nag_ui.js?v=30"),
+        import("/portal/static/box_alarms.js?v=30"),
+        import("/portal/static/box_timers.js?v=30"),
+        import("/portal/static/box_playback_deck.js?v=30"),
+        import("/portal/static/box_controls.js?v=30"),
+        import("/portal/static/settings_dirty.js?v=30"),
       ]);
     } catch (err) {
       const msg = `載入設定模組失敗：${(err && err.message) || String(err || "未知錯誤")}`;

@@ -383,7 +383,7 @@ class V11AgentsOnboardingTests(unittest.TestCase):
                 self.assertIn('id="sidebar-pin-btn"', dash_html)
                 self.assertIn('id="portal-sidebar-backdrop"', dash_html)
                 self.assertIn('id="onboarding-details" class="onboarding-details">', dash_html)
-                self.assertIn("?v=29", dash_html)
+                self.assertIn("?v=30", dash_html)
 
                 r_box = router.handle("GET", "/portal/settings", hdr)
                 box_html = r_box.body.decode("utf-8")

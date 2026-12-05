@@ -53,8 +53,8 @@ class PortalOnboardingPairAndMqttUxTest(unittest.TestCase):
                 )
 
                 # 2) Cache-buster v=19 across HTML + Excel inline alarm & topic sheet assets in style_studio.css
-                self.assertIn("style.css?v=29", html)
-                self.assertIn("app.js?v=29", html)
+                self.assertIn("style.css?v=30", html)
+                self.assertIn("app.js?v=30", html)
                 self.assertNotIn("?v=14", html)
                 self.assertNotIn("?v=15", html)
                 self.assertNotIn("?v=16", html)
@@ -66,12 +66,12 @@ class PortalOnboardingPairAndMqttUxTest(unittest.TestCase):
                 self.assertNotIn("?v=14", app_txt)
                 self.assertNotIn("?v=15", app_txt)
                 self.assertNotIn("?v=16", app_txt)
-                for mod in ("portal_common.js?v=29", "sidebar_nav.js?v=29", "agents.js?v=29", "dashboard.js?v=29", "settings_ctrl.js?v=29", "media_channels.js?v=29", "media_topics.js?v=29", "playback_studio.js?v=29", "playback_player.js?v=29", "media_prefs.js?v=29"):
+                for mod in ("portal_common.js?v=30", "sidebar_nav.js?v=30", "agents.js?v=30", "dashboard.js?v=30", "settings_ctrl.js?v=30", "media_channels.js?v=30", "media_topics.js?v=30", "playback_studio.js?v=30", "playback_player.js?v=30", "media_prefs.js?v=30"):
                     self.assertIn(mod, app_txt)
                 r_sctrl = router.handle("GET", "/portal/static/settings_ctrl.js")
                 self.assertEqual(r_sctrl.status, 200)
                 sctrl_txt = r_sctrl.body.decode("utf-8")
-                for mod in ("curl_parser.js?v=29", "credentials.js?v=29", "box_alarms_nag_ui.js?v=29", "box_alarms.js?v=29", "box_timers.js?v=29", "box_playback_deck.js?v=29", "box_controls.js?v=29", "settings_dirty.js?v=29"):
+                for mod in ("curl_parser.js?v=30", "credentials.js?v=30", "box_alarms_nag_ui.js?v=30", "box_alarms.js?v=30", "box_timers.js?v=30", "box_playback_deck.js?v=30", "box_controls.js?v=30", "settings_dirty.js?v=30"):
                     self.assertIn(mod, sctrl_txt)
                 r_set = router.handle("GET", "/portal/settings", {"Cookie": f"bao_sid={tok}"})
                 self.assertEqual(r_set.status, 200)
@@ -93,7 +93,7 @@ class PortalOnboardingPairAndMqttUxTest(unittest.TestCase):
                 r_studio = router.handle("GET", "/portal/static/style_studio.css")
                 self.assertEqual(r_css.status, 200)
                 self.assertEqual(r_studio.status, 200)
-                self.assertIn("style_studio.css?v=29", r_css.body.decode("utf-8"))
+                self.assertIn("style_studio.css?v=30", r_css.body.decode("utf-8"))
                 css_txt = r_studio.body.decode("utf-8")
                 for cls_rule in (".alarm-create-form", ".alarm-sheet-wrap", ".alarm-sheet", ".alarm-cell-input", ".alarm-cell-select", ".alarm-add-row"):
                     self.assertIn(cls_rule, css_txt)
@@ -373,9 +373,10 @@ async function main() {
     const minSel = document.getElementById('alarm-min');
     const repSel = document.getElementById('alarm-repeat');
     const alarmForm = document.getElementById('alarm-create-form');
-    const lblInp = document.getElementById('alarm-label');
     const rtypeSel = document.getElementById('alarm-ringtone-type');
     const ytUrl = document.getElementById('alarm-yt-url');
+    assert(!document.getElementById('alarm-label'), 'label column input must be removed');
+    assert(!allNodes.some((n) => n.tagName === 'TH' && n.textContent.includes('備註')), 'label column header must be removed');
     assert(hourSel && hourSel.children.length === 24 && hourSel.value === '07', 'add-row hour select defaults to 07');
     assert(minSel && minSel.children.length === 60 && minSel.value === '30', 'add-row minute select defaults to 30');
     assert(rtypeSel && ytUrl && ytUrl.disabled === true, 'add-row YT URL cell disabled by default');
@@ -383,13 +384,11 @@ async function main() {
     // Add 00:00 and 23:59 default alarms via single add-row
     hourSel.value = '00';
     minSel.value = '00';
-    lblInp.value = '午夜測試';
     await alarmForm.trigger('submit');
     assert(!res.docStatus.classList.contains('err'), '00:00 alarm submit succeeded: ' + res.docStatus.textContent);
 
     hourSel.value = '23';
     minSel.value = '59';
-    lblInp.value = '睡前提醒';
     await alarmForm.trigger('submit');
     assert(!res.docStatus.classList.contains('err'), '23:59 alarm submit succeeded');
 
@@ -400,7 +399,6 @@ async function main() {
     hourSel.value = '06';
     minSel.value = '00';
     ytUrl.value = 'https://youtu.be/dQw4w9WgXcQ';
-    lblInp.value = 'YT 鬧鐘';
     await alarmForm.trigger('submit');
     assert(!res.docStatus.classList.contains('err'), 'YT alarm submit succeeded');
 
@@ -422,17 +420,15 @@ async function main() {
     assert(r0St.textContent.includes('待貼連結'), 'row 0 displays pending cue before URL entry: ' + r0St.textContent);
     r0Yt.value = 'https://www.youtube.com/shorts/9bZkp7q19f0';
     await r0Yt.trigger('keydown', { key: 'Enter', preventDefault() {} });
-    assert(!res.docStatus.classList.contains('err') && r0St.textContent.includes('已存'), 'row 0 Enter saved inline YT ringtone');
+    assert(!res.docStatus.classList.contains('err') && r0St.classList.contains('is-saved') && r0St.hidden === true && !r0St.textContent.includes('已存'), 'row 0 Enter saved inline YT ringtone without permanent 已存 label');
     assert(r0Yt.value === 'https://www.youtube.com/watch?v=9bZkp7q19f0', 'row 0 URL canonicalized: ' + r0Yt.value);
 
-    // Excel inline editing on Row 1 (06:00): edit label + repeat + revert YT -> default directly in place
+    // Excel inline editing on Row 1 (06:00): edit repeat + revert YT -> default directly in place
     const r1Nodes = walkNodes(rows[1]);
-    const r1Lbl = r1Nodes.find((n) => n.tagName === 'INPUT' && n.classList.contains('alarm-cell-label'));
+    assert(!r1Nodes.some((n) => n.classList && n.classList.contains('alarm-cell-label')), 'saved row omits removed label input');
     const r1Rep = r1Nodes.find((n) => n.tagName === 'SELECT' && n.classList.contains('alarm-cell-rep'));
     const r1Rtype = r1Nodes.find((n) => n.tagName === 'SELECT' && n.classList.contains('alarm-cell-rtype'));
     const r1Yt = r1Nodes.find((n) => n.tagName === 'INPUT' && n.classList.contains('alarm-cell-yt'));
-    r1Lbl.value = '早安晨曲';
-    await r1Lbl.trigger('blur');
     r1Rep.value = 'daily';
     await r1Rep.trigger('change');
     r1Rtype.value = 'default';
@@ -699,7 +695,7 @@ main().catch((e) => { console.error(e); process.exit(1); });
                 self.assertEqual([a["time_hhmm"] for a in saved_alarms], ["00:00", "06:00", "22:45"])
                 self.assertEqual(saved_alarms[0]["ringtone_type"], "youtube")
                 self.assertEqual(saved_alarms[0]["ringtone_video_id"], "9bZkp7q19f0")
-                self.assertEqual(saved_alarms[1]["label"], "早安晨曲")
+                self.assertEqual(saved_alarms[1]["label"], "")
                 self.assertEqual(saved_alarms[1]["repeat_mask"], "daily")
                 self.assertEqual(saved_alarms[1]["ringtone_type"], "default")
                 self.assertEqual(saved_alarms[1]["ringtone_video_id"], "")

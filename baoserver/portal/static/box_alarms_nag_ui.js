@@ -116,7 +116,8 @@
     setVisible(container, true);
     for (const nag of list) {
       const item = el("div", "alarm-nag-item");
-      const title = nag.label ? `${nag.label}（${nag.time_hhmm || ""}）` : (nag.time_hhmm || nag.alarm_id);
+      const desc = nag.label || nag.ringtone_title || "";
+      const title = desc ? `${desc}（${nag.time_hhmm || ""}）` : (nag.time_hhmm || nag.alarm_id);
       item.appendChild(el("span", "alarm-nag-text", `🔔 催促提醒中：${title}（第 ${nag.attempt_count || 1}/${nag.nag_max_attempts || 10} 次）`));
       const stopBtn = Object.assign(el("button", "btn btn-sm btn-danger alarm-nag-ack-btn", "⏹ 停止催促"), { type: "button" });
       stopBtn.setAttribute("data-ack-alarm-id", String(nag.alarm_id || ""));

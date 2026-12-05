@@ -165,7 +165,7 @@ class AlarmNagScheduler:
             params.append(user_id)
         rows = self.runtime.db.fetchall(
             f"""
-            SELECT s.alarm_id, s.attempt_count, a.nag_max_attempts, a.label, a.time_hhmm,
+            SELECT s.alarm_id, s.attempt_count, a.nag_max_attempts, a.label, a.ringtone_title, a.time_hhmm,
                    s.started_at, s.next_nag_at
             FROM alarm_nag_state s
             JOIN box_alarms a ON a.alarm_id = s.alarm_id
@@ -180,6 +180,7 @@ class AlarmNagScheduler:
                 "attempt_count": int(r.get("attempt_count") or 0),
                 "nag_max_attempts": int(r.get("nag_max_attempts") or 10),
                 "label": str(r.get("label") or ""),
+                "ringtone_title": str(r.get("ringtone_title") or ""),
                 "time_hhmm": str(r.get("time_hhmm") or ""),
                 "started_at": r.get("started_at"),
                 "next_nag_at": r.get("next_nag_at"),
