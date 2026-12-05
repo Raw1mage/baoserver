@@ -32,7 +32,7 @@ This directory holds the deployment artifacts for Proxmox CT 510 (`baoserver`, `
 4. Create `baoserver` user and directory permissions.
 5. Create Python 3.11 venv `/opt/baoserver/venv` and install `h2>=4.1,<5`, `numpy>=1.26`, `sherpa-onnx==2.0.3`, `"httpx>=0.25"`, `"yt-dlp>=2026.11.23"`, and `pip install --no-deps -e /opt/baoserver/vendor/ytlite`.
 6. Stage models directly onto CT `/srv/baoserver/models/` (lands on `mp0` `local-lvm`, never PVE `/`).
-7. Copy `deploy/systemd/baoserver.service` to `/etc/systemd/system/baoserver.service` and `deploy/logrotate/baoserver` to `/etc/logrotate.d/baoserver`.
+7. Copy `deploy/systemd/baoserver.service` (allows optional `rw` on `-/srv/baoserver/shared-media` under `ProtectSystem=strict`) to `/etc/systemd/system/baoserver.service`, run `systemctl daemon-reload`, and copy `deploy/logrotate/baoserver` to `/etc/logrotate.d/baoserver`.
 8. Place `/etc/baoserver/baoserver.toml`, `/etc/baoserver/rules.json`, and runtime TLS certs (`0640 root:baoserver`), then `systemctl enable --now baoserver`.
 
 ## Operations & verification
