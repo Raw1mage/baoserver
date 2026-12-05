@@ -47,9 +47,11 @@ class _FakeAsyncCoreClient:
 
     async def search_videos(self, query: str, *, page: int = 1, limit: int = 20):
         self.calls.append(("search", query, page, limit))
+        vid1 = "dQw4w9WgXcQ" if page == 1 else f"pg{page}VidOne001"
+        vid2 = "9bZkp7q19f0" if page == 1 else f"pg{page}VidTwo002"
         tracks = [
-            {"video_id": "dQw4w9WgXcQ", "title": f"{query} One p{page}", "author": "Ch1", "author_id": "UC1", "length_seconds": 185},
-            {"video_id": "9bZkp7q19f0", "title": f"{query} Two p{page}", "author": "Ch2", "author_id": "UC2", "length_seconds": 212},
+            {"video_id": vid1, "title": f"{query} One p{page}", "author": "Ch1", "author_id": "UC1", "length_seconds": 185},
+            {"video_id": vid2, "title": f"{query} Two p{page}", "author": "Ch2", "author_id": "UC2", "length_seconds": 212},
         ]
         return SimpleNamespace(query=query, page=page, limit=limit, has_more=(page == 1), tracks=tracks, source="mock")
 
@@ -656,3 +658,84 @@ run().catch((e) => { console.error(e); process.exit(1); });
                 rt.close()
         finally:
             shutil.rmtree(td, ignore_errors=True)
+
+    def test_tv8_search_dedup_canonical_edge_cases_and_tenant_isolation(self) -> None:
+        calls: list[tuple[str, Any]] = []
+
+        class _DupCoreClient(_FakeAsyncCoreClient):
+            async def search_videos(self, query: str, *, page: int = 1, limit: int = 20):
+                self.calls.append(("dup_search", query, page, limit))
+                tracks = [
+                    {"video_id": "vid_main_01", "title": "孤勇者 (Official Video)", "author": "Eason Chan", "length_seconds": 273},
+                    {"video_id": "vid_main_01", "title": "孤勇者 Exact ID Dup", "author": "Eason Chan", "length_seconds": 273},
+                    {"video_id": "vid_mv___02", "title": "孤勇者 [MV]", "author": "Eason Chan - Topic", "length_seconds": 273},
+                    {"video_id": "vid_pure_03", "title": "孤勇者 【純享版】", "author": "Another Uploader", "length_seconds": 271},
+                    {"video_id": "vid_full_04", "title": "孤勇者 （Lyrics）", "author": "LyricCh", "length_seconds": 275},
+                    {"video_id": "vid_live_05", "title": "孤勇者 (Live)", "author": "Eason Chan", "length_seconds": 340},
+                    {"video_id": "vid_part_06", "title": "晴天 (Part 1)", "author": "Jay", "length_seconds": 240},
+                    {"video_id": "vid_part_07", "title": "晴天 (Part 2)", "author": "Jay", "length_seconds": 240},
+                    {"video_id": "vid_cov__08", "title": "晴天", "author": "Artist A", "length_seconds": 240},
+                    {"video_id": "vid_cov__09", "title": "晴天", "author": "Artist B", "length_seconds": 310},
+                    {"video_id": "vid_pun__10", "title": "!!!", "author": "NoiseCh1", "length_seconds": 120},
+                    {"video_id": "vid_pun__11", "title": "???", "author": "NoiseCh2", "length_seconds": 120},
+                    {"video_id": "vid_noi__12", "title": "(Official Video)", "author": "NoiseCh3", "length_seconds": 150},
+                    {"video_id": "vid_noi__13", "title": "[MV]", "author": "NoiseCh4", "length_seconds": 150},
+                ]
+                return SimpleNamespace(query=query, page=page, limit=limit, has_more=False, tracks=tracks[:limit], source="mock")
+
+            async def search_playlists(self, query: str, *, page: int = 1, limit: int = 10):
+                self.calls.append(("dup_pls", query, page, limit))
+                pls = [
+                    {"playlist_id": "PL_01", "title": "周杰倫精選 (Official)", "author": "UserA", "video_count": 20},
+                    {"playlist_id": "PL_01", "title": "周杰倫精選 Exact Dup", "author": "UserA", "video_count": 20},
+                    {"playlist_id": "PL_02", "title": "周杰倫精選【純享版】", "author": "UserA - Topic", "video_count": 20},
+                    {"playlist_id": "PL_03", "title": "周杰倫精選", "author": "UserB", "video_count": 60},
+                ]
+                return SimpleNamespace(query=query, page=page, limit=limit, has_more=False, playlists=pls[:limit], source="mock")
+
+        bridge = YtliteCoreBridge(client_factory=lambda: _DupCoreClient(calls), cache_ttl_s=60.0)
+        try:
+            # Verify dedup happens before truncating to limit=8
+            cat = bridge.search_catalog(user_id="u_alpha", query="孤勇者", page=1, limit=8, playlist_limit=4)
+            vids = [t.video_id for t in cat["tracks"]]
+            self.assertEqual(
+                vids,
+                [
+                    "vid_main_01",
+                    "vid_part_06",
+                    "vid_part_07",
+                    "vid_cov__08",
+                    "vid_cov__09",
+                    "vid_pun__10",
+                    "vid_pun__11",
+                    "vid_noi__12",
+                ],
+            )
+            self.assertTrue(cat["has_more"], "over-fetch discovered 9 unique tracks > limit=8")
+            self.assertEqual([p["playlist_id"] for p in cat["playlists"]], ["PL_01", "PL_03"])
+
+            # Verify search_videos keeps all 9 unique tracks in exact ranking order at limit=20
+            sv = bridge.search_videos(user_id="u_alpha", query="孤勇者", page=1, limit=20)
+            self.assertEqual(
+                [t.video_id for t in sv["tracks"]],
+                [
+                    "vid_main_01",
+                    "vid_part_06",
+                    "vid_part_07",
+                    "vid_cov__08",
+                    "vid_cov__09",
+                    "vid_pun__10",
+                    "vid_pun__11",
+                    "vid_noi__12",
+                    "vid_noi__13",
+                ],
+            )
+
+            # Tenant isolation: second user must miss cache & fetch separately
+            calls_before = len(calls)
+            bridge.search_catalog(user_id="u_alpha", query="孤勇者", page=1, limit=8, playlist_limit=4)
+            self.assertEqual(len(calls), calls_before)
+            bridge.search_catalog(user_id="u_beta", query="孤勇者", page=1, limit=8, playlist_limit=4)
+            self.assertGreater(len(calls), calls_before)
+        finally:
+            bridge.close()

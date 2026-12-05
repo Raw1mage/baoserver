@@ -451,3 +451,142 @@ main().catch((e) => { console.error(e); process.exit(1); });
                 rt.close()
         finally:
             shutil.rmtree(td, ignore_errors=True)
+
+    def test_ytlite_curation_search_and_pagination_dedup_e2e(self) -> None:
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node binary unavailable")
+        td = _scratch_dir("curation-dedup-e2e")
+        srv = None
+        th = None
+        try:
+            class _PaginatedDupBridge:
+                def search_catalog(self, *, user_id: str, query: str, page: int = 1, limit: int = 20, playlist_limit: int = 6):
+                    del user_id, limit, playlist_limit
+                    if page == 1:
+                        return {
+                            "query": query,
+                            "page": 1,
+                            "has_more": True,
+                            "tracks": [
+                                {"video_id": "v_a1", "title": "星晴 (Official Video)", "author": "Jay Chou", "length_seconds": 258},
+                                {"video_id": "v_a1", "title": "星晴 Dup ID", "author": "Jay Chou", "length_seconds": 258},
+                                {"video_id": "v_a2", "title": "星晴 【純享版】", "author": "OtherCh", "length_seconds": 257},
+                                {"video_id": "v_b1", "title": "!!!", "author": "Sym1", "length_seconds": 100},
+                                {"video_id": "v_b2", "title": "???", "author": "Sym2", "length_seconds": 100},
+                            ],
+                            "playlists": [
+                                {"playlist_id": "PLd1", "title": "精選合輯 [MV]", "author": "CuratorA", "video_count": 10},
+                                {"playlist_id": "PLd2", "title": "精選合輯 (Lyrics)", "author": "CuratorA - Topic", "video_count": 10},
+                            ],
+                            "source": "mock",
+                        }
+                    return {
+                        "query": query,
+                        "page": 2,
+                        "has_more": False,
+                        "tracks": [
+                            {"video_id": "v_a1", "title": "星晴 (Page2 Overlap)", "author": "Jay Chou", "length_seconds": 258},
+                            {"video_id": "v_a3", "title": "星晴 （Lyrics）", "author": "Jay Chou - Topic", "length_seconds": 259},
+                            {"video_id": "v_c1", "title": "七里香", "author": "Jay Chou", "length_seconds": 304},
+                        ],
+                        "playlists": [],
+                        "source": "mock",
+                    }
+
+            cfg = BaoConfig()
+            cfg.portal.enabled = True
+            cfg.portal.db_path = os.path.join(td, "portal.db")
+            cfg.portal.allow_insecure_http_dev = True
+            cfg.ytlite.enabled = True
+            rt = PortalRuntime(cfg, master_key=secrets.token_bytes(32), ytlite_bridge=_PaginatedDupBridge())
+            try:
+                owner = rt.auth.create_user("dedup_u", "StrongPass!123", role="owner", ytlite_entitled=True)
+                tok, ctx = rt.sessions.create_session(owner.user_id)
+                router = PortalRouter(rt)
+
+                class _Bridge(BaseHTTPRequestHandler):
+                    def log_message(self, *args): pass
+                    def _handle(self, m: str) -> None:
+                        n = int(self.headers.get("Content-Length") or "0")
+                        b = self.rfile.read(n) if n > 0 else b""
+                        r = router.handle(m, self.path, {k: v for k, v in self.headers.items()}, b)
+                        self.send_response(r.status); self.send_header("Content-Type", r.content_type)
+                        self.send_header("Content-Length", str(len(r.body))); self.end_headers()
+                        if r.body: self.wfile.write(r.body)
+                    def do_GET(self): self._handle("GET")
+                    def do_POST(self): self._handle("POST")
+
+                srv = ThreadingHTTPServer(("127.0.0.1", 0), _Bridge)
+                th = threading.Thread(target=srv.serve_forever, daemon=True)
+                th.start()
+                base_url = f"http://127.0.0.1:{srv.server_address[1]}"
+                static_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "portal", "static")
+                auth_json = json.dumps({"token": tok, "csrf": ctx.csrf_token})
+
+                driver = r"""
+const fs = require('fs');
+const path = require('path');
+const [baseUrl, staticDir, authRaw] = process.argv.slice(1);
+const auth = JSON.parse(authRaw);
+const assert = (c, m) => { if (!c) throw new Error('ASSERT_FAIL: ' + m); };
+const rf = globalThis.fetch;
+globalThis.fetch = (u, opts = {}) => rf(String(u).startsWith('http') ? u : baseUrl + u, {
+  ...opts, headers: { ...(opts.headers || {}), Cookie: 'bao_sid=' + auth.token },
+});
+class N {
+  constructor(tag, id = '') { this.tagName = String(tag).toUpperCase(); this.id = id; this.children = []; this._l = {}; this._a = {}; this._t = ''; this.className = ''; this.value = ''; this.hidden = false; this.disabled = false; this.checked = false; }
+  get textContent() { return this.children.length ? this._t + this.children.map((c) => c.textContent).join(' ') : this._t; }
+  set textContent(v) { this._t = String(v ?? ''); }
+  setAttribute(k, v) { this._a[k] = String(v); }
+  getAttribute(k) { return Object.prototype.hasOwnProperty.call(this._a, k) ? this._a[k] : null; }
+  removeAttribute(k) { delete this._a[k]; }
+  appendChild(c) { if (c && typeof c === 'object') this.children.push(c); return c; }
+  replaceChildren(...ns) { this.children = []; this._t = ''; ns.forEach((n) => this.appendChild(n)); }
+  addEventListener(t, fn) { (this._l[t] ||= []).push(fn); }
+  async trigger(t, ev = { preventDefault() {} }) { for (const fn of (this._l[t] || [])) await fn(ev); }
+}
+globalThis.Option = function(l, v) { const o = new N('option'); o.textContent = l; o.value = v; return o; };
+const findAll = (r, pred) => { const out = []; (function w(n) { if (!n || typeof n !== 'object') return; if (pred(n)) out.push(n); (n.children || []).forEach(w); })(r); return out; };
+const root = new N('div', 'studio-discover-root'), st = new N('div', 'media-status');
+globalThis.document = {
+  body: new N('body'), createElement: (t) => new N(t), createElementNS: (_ns, t) => new N(t),
+  getElementById: (id) => (id === 'studio-discover-root' ? root : id === 'media-status' ? st : findAll(root, (x) => x.id === id)[0] || null),
+  querySelector: (s) => s === 'meta[name="csrf-token"]' ? { getAttribute: () => auth.csrf } : null,
+  querySelectorAll: () => [],
+};
+async function run() {
+  for (const fn of ['portal_common.js', 'ytlite_curation.js']) new Function(fs.readFileSync(path.join(staticDir, fn), 'utf8'))();
+  const c = globalThis.BaoPortalCommon;
+  globalThis.initYtliteCuration({ rootEl: root, statusEl: st, apiJson: c.apiJson, setBanner: c.setBanner, withButtonBusy: c.withButtonBusy });
+  await new Promise((r) => setTimeout(r, 30));
+  const qInp = findAll(root, (n) => n.id === 'disc-search-query')[0];
+  const form = findAll(root, (n) => n.tagName === 'FORM')[0];
+  qInp.value = '星晴';
+  await form.trigger('submit');
+  await new Promise((r) => setTimeout(r, 40));
+  assert(findAll(root, (n) => n.className === 'omni-pl-card').length === 1, 'deduped public playlists to 1');
+  assert(findAll(root, (n) => n.className === 'preview-track-row').length === 3, 'page 1 deduped to 3 unique tracks');
+  assert(root.textContent.includes('!!!') && root.textContent.includes('???'), 'punctuation-only fallback kept both');
+  const moreBtn = findAll(root, (n) => n.tagName === 'BUTTON' && n.textContent.includes('載入更多'))[0];
+  assert(Boolean(moreBtn), 'load more button shown');
+  await moreBtn.trigger('click');
+  await new Promise((r) => setTimeout(r, 40));
+  assert(findAll(root, (n) => n.className === 'preview-track-row').length === 4, 'page 2 merged without duplicates -> 4 unique tracks');
+  assert(root.textContent.includes('七里香'), 'fresh page 2 track appended');
+  console.log('CURATION_PAGINATED_DEDUP_OK');
+}
+run().catch((e) => { console.error(e); process.exit(1); });
+"""
+                proc = subprocess.run([node, "-e", driver, base_url, static_dir, auth_json], capture_output=True, text=True, check=False)
+                self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+                self.assertIn("CURATION_PAGINATED_DEDUP_OK", proc.stdout)
+            finally:
+                if srv is not None:
+                    srv.shutdown()
+                    srv.server_close()
+                if th is not None:
+                    th.join(timeout=2)
+                rt.close()
+        finally:
+            shutil.rmtree(td, ignore_errors=True)

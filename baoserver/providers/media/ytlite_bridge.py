@@ -14,6 +14,11 @@ import urllib.parse
 
 from baoserver.core.media_models import MediaTrack
 from baoserver.providers.media.ytlite import YtliteError, media_track_from_ytlite
+from baoserver.providers.media.ytlite_dedup import dedup_playlists, dedup_tracks
+
+
+def _overfetch_limit(limit: int, ceiling: int, *, max_extra: int = 12, min_extra: int = 6) -> int:
+    return limit if limit >= ceiling else min(ceiling, limit + min(max_extra, max(min_extra, limit // 2)))
 
 _VENDOR_YTLITE_DIR = os.path.abspath(
     os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "vendor", "ytlite")
@@ -187,19 +192,22 @@ class YtliteCoreBridge:
         ck = (uid, "search", q.lower(), p, lim)
         hit, cached = self._cache_get(ck)
         if hit:
-            return dict(cached)
-        res = self._run_client_op(lambda c: c.search_videos(q, page=p, limit=lim))
+            return {**cached, "tracks": list(cached.get("tracks") or [])}
+        fetch_lim = _overfetch_limit(lim, 50)
+        res = self._run_client_op(lambda c: c.search_videos(q, page=p, limit=fetch_lim))
         raw_tracks = getattr(res, "tracks", None) if not isinstance(res, dict) else res.get("tracks", [])
+        deduped = dedup_tracks([media_track_from_ytlite(t) for t in (raw_tracks or [])])
+        raw_more = bool(getattr(res, "has_more", False) if not isinstance(res, dict) else res.get("has_more", False))
         out = {
             "query": q,
             "page": p,
             "limit": lim,
-            "has_more": bool(getattr(res, "has_more", False) if not isinstance(res, dict) else res.get("has_more", False)),
-            "tracks": [media_track_from_ytlite(t) for t in (raw_tracks or [])],
+            "has_more": raw_more or len(deduped) > lim,
+            "tracks": deduped[:lim],
             "source": str(getattr(res, "source", "ytlite_core") if not isinstance(res, dict) else res.get("source", "ytlite_core")),
         }
         self._cache_set(ck, out)
-        return dict(out)
+        return {**out, "tracks": list(out["tracks"])}
 
     def get_video_metadata(self, *, user_id: str, video_id: str) -> dict[str, Any]:
         uid = self._require_user_id(user_id)
@@ -285,19 +293,21 @@ class YtliteCoreBridge:
         ck = (uid, "search_pl", q.lower(), p, lim)
         hit, cached = self._cache_get(ck)
         if hit:
-            return dict(cached)
-        res = self._run_client_op(lambda c: c.search_playlists(q, page=p, limit=lim))
+            return {**cached, "playlists": list(cached.get("playlists") or [])}
+        fetch_lim = _overfetch_limit(lim, 30, max_extra=6, min_extra=3)
+        res = self._run_client_op(lambda c: c.search_playlists(q, page=p, limit=fetch_lim))
         raw_pls = _fld(res, "playlists") or []
+        deduped = dedup_playlists([self._playlist_summary_dict(row) for row in raw_pls])
         out = {
             "query": q,
             "page": p,
             "limit": lim,
-            "has_more": bool(_fld(res, "has_more", False)),
-            "playlists": [self._playlist_summary_dict(row) for row in raw_pls],
+            "has_more": bool(_fld(res, "has_more", False)) or len(deduped) > lim,
+            "playlists": deduped[:lim],
             "source": str(_fld(res, "source", "ytlite_core")),
         }
         self._cache_set(ck, out)
-        return dict(out)
+        return {**out, "playlists": list(out["playlists"])}
 
     def search_catalog(
         self,
@@ -319,19 +329,27 @@ class YtliteCoreBridge:
         ck = (uid, "search_catalog", q.lower(), p, lim, pl_lim)
         hit, cached = self._cache_get(ck)
         if hit:
-            return dict(cached)
-        res = self._run_client_op(lambda c: c.search_catalog(q, page=p, limit=lim, playlist_limit=pl_lim))
+            return {
+                **cached,
+                "tracks": list(cached.get("tracks") or []),
+                "playlists": list(cached.get("playlists") or []),
+            }
+        fetch_lim = _overfetch_limit(lim, 50)
+        fetch_pl_lim = 0 if pl_lim == 0 else _overfetch_limit(pl_lim, 20, max_extra=6, min_extra=3)
+        res = self._run_client_op(lambda c: c.search_catalog(q, page=p, limit=fetch_lim, playlist_limit=fetch_pl_lim))
+        deduped_tracks = dedup_tracks([media_track_from_ytlite(t) for t in (_fld(res, "tracks") or [])])
+        deduped_pls = dedup_playlists([self._playlist_summary_dict(row) for row in (_fld(res, "playlists") or [])])
         out = {
             "query": q,
             "page": p,
             "limit": lim,
-            "has_more": bool(_fld(res, "has_more", False)),
-            "tracks": [media_track_from_ytlite(t) for t in (_fld(res, "tracks") or [])],
-            "playlists": [self._playlist_summary_dict(row) for row in (_fld(res, "playlists") or [])],
+            "has_more": bool(_fld(res, "has_more", False)) or len(deduped_tracks) > lim,
+            "tracks": deduped_tracks[:lim],
+            "playlists": deduped_pls[:pl_lim],
             "source": str(_fld(res, "source", "ytlite_core")),
         }
         self._cache_set(ck, out)
-        return dict(out)
+        return {**out, "tracks": list(out["tracks"]), "playlists": list(out["playlists"])}
 
     def get_playlist_details(
         self,

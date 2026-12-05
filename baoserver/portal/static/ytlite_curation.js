@@ -12,19 +12,61 @@
   function svgIcon(d) {
     if (typeof document.createElementNS !== "function") return el("span", null, "⋯");
     const svg = document.createElementNS(NS_SVG, "svg");
-    svg.setAttribute("viewBox", "0 0 24 24");
-    svg.setAttribute("width", "18");
-    svg.setAttribute("height", "18");
-    svg.setAttribute("fill", "none");
-    svg.setAttribute("stroke", "currentColor");
-    svg.setAttribute("stroke-width", "2");
-    svg.setAttribute("stroke-linecap", "round");
-    svg.setAttribute("stroke-linejoin", "round");
-    svg.setAttribute("aria-hidden", "true");
+    for (const [k, v] of [["viewBox", "0 0 24 24"], ["width", "18"], ["height", "18"], ["fill", "none"], ["stroke", "currentColor"], ["stroke-width", "2"], ["stroke-linecap", "round"], ["stroke-linejoin", "round"], ["aria-hidden", "true"]]) svg.setAttribute(k, v);
     const p = document.createElementNS(NS_SVG, "path");
     p.setAttribute("d", d);
     svg.appendChild(p);
     return svg;
+  }
+
+  const _NOISE_ATOM = "(?:official(?:\\s+(?:music\\s+)?(?:video|m/?v|mv|audio|lyric(?:s)?(?:\\s+video)?|visualizer|channel))?|music\\s+video|lyric(?:s)?(?:\\s*(?:video|mv))?|m/?v|mv|audio|visualizer|live(?:\\s*(?:版|version|ver\\.?))?|純享版?|完整版|歌詞版?|動態歌詞|拼音歌詞|字幕版?|中字(?:幕)?|高音質|無損(?:音質)?|乾淨無廣告版?|無廣告版?|hd|hq|4k|uhd|1080p|720p|full\\s*(?:ver\\.?|version)|pure(?:\\s*version)?|topic)";
+  const _NOISE_FULL_RX = new RegExp(`^${_NOISE_ATOM}(?:[\\s/|·•\\-–—_,+]+${_NOISE_ATOM})*$`);
+  const _BRACKET_RX = /([(\[【〔])([^)\]}】〕]{1,80})([)\]}】〕])/g;
+  const _TRAILING_TITLE_RX = new RegExp(`(?:\\s*[\\-–—|·•/]+\\s*|\\s+)${_NOISE_ATOM}\\s*$`);
+  const _TRAILING_AUTHOR_RX = /(?:\s*[\-–—|·•/]+\s*topic|\s+official(?:\s+channel)?)\s*$/;
+  function canonicalText(raw, isAuthor = false) {
+    const base = String(raw || "").normalize("NFKC").trim().toLowerCase().replace(/\s+/g, " ");
+    if (!base) return "";
+    let cur = isAuthor ? base.replace(_TRAILING_AUTHOR_RX, "").trim() : base;
+    if (!isAuthor) {
+      for (let i = 0; i < 4; i += 1) {
+        const nxt = cur.replace(_BRACKET_RX, (m, _l, s) => (_NOISE_FULL_RX.test(s.trim()) ? " " : m)).replace(_TRAILING_TITLE_RX, "").trim();
+        if (nxt === cur) break;
+        cur = nxt;
+      }
+    }
+    return cur.replace(/[\p{P}\p{S}]+/gu, " ").replace(/\s+/g, " ").trim() || base;
+  }
+  function dedupTracks(list) {
+    const kept = [], seenVids = new Set(), seenTA = new Set(), seenNoMeta = new Set(), dursByTitle = new Map();
+    for (const tr of list || []) {
+      const vid = String((tr && tr.video_id) || "").trim();
+      if (vid && seenVids.has(vid)) continue;
+      const ct = canonicalText(tr && tr.title, false), ca = canonicalText(tr && tr.author, true);
+      const dur = Math.max(0, Number((tr && tr.length_seconds) || 0) | 0);
+      if (ct && ((ca && seenTA.has(`${ct}\0${ca}`)) || (!ca && dur === 0 && seenNoMeta.has(ct)) || (dur > 0 && (dursByTitle.get(ct) || []).some((pd) => Math.abs(dur - pd) <= 5)))) continue;
+      kept.push(tr);
+      if (vid) seenVids.add(vid);
+      if (ct) {
+        if (ca) seenTA.add(`${ct}\0${ca}`);
+        else if (dur === 0) seenNoMeta.add(ct);
+        if (dur > 0) { const arr = dursByTitle.get(ct) || []; arr.push(dur); dursByTitle.set(ct, arr); }
+      }
+    }
+    return kept;
+  }
+  function dedupPlaylists(list) {
+    const kept = [], seenPids = new Set(), seenKeys = new Set();
+    for (const pl of list || []) {
+      const pid = String((pl && pl.playlist_id) || "").trim();
+      if (pid && seenPids.has(pid)) continue;
+      const ct = canonicalText(pl && pl.title, false), ca = canonicalText(pl && pl.author, true);
+      if (ct && seenKeys.has(`${ct}\0${ca}`)) continue;
+      kept.push(pl);
+      if (pid) seenPids.add(pid);
+      if (ct) seenKeys.add(`${ct}\0${ca}`);
+    }
+    return kept;
   }
 
   function fmtDur(sec) {
@@ -85,13 +127,9 @@
     const getTargetPlaylist = () => playlists.find((p) => p.playlist_id === getExistingTargetPid()) || null;
     const getTargetName = () => (getTargetPlaylist() && getTargetPlaylist().name) || "新歌單";
 
-    const playerWrap = el("div", "omni-browser-player");
-    playerWrap.hidden = true;
-    const playerMeta = el("div", "omni-browser-player-meta");
-    const playerTitleEl = el("div", "omni-preview-title");
-    const playerStateEl = el("span", "muted omni-preview-state");
-    playerMeta.appendChild(playerTitleEl);
-    playerMeta.appendChild(playerStateEl);
+    const playerWrap = Object.assign(el("div", "omni-browser-player"), { hidden: true });
+    const playerMeta = el("div", "omni-browser-player-meta"), playerTitleEl = el("div", "omni-preview-title"), playerStateEl = el("span", "muted omni-preview-state");
+    playerMeta.appendChild(playerTitleEl); playerMeta.appendChild(playerStateEl);
     const playerCtrl = el("div", "omni-browser-player-ctrl");
     const audioEl = Object.assign(el("audio"), { controls: true, preload: "metadata" });
     audioEl.setAttribute("aria-label", "網頁試聽音訊播放器");
@@ -271,9 +309,9 @@
       if (existingPid) qs.set("playlist_id", existingPid);
       const res = await apiJson(`/api/portal/ytlite/search?${qs.toString()}`);
       const next = Array.isArray(res && res.tracks) ? res.tracks : [];
-      tracks = page > 1 ? tracks.concat(next) : next;
+      tracks = dedupTracks(page > 1 ? tracks.concat(next) : next);
       if (page === 1) {
-        publicPlaylists = Array.isArray(res && res.playlists) ? res.playlists : [];
+        publicPlaylists = dedupPlaylists(Array.isArray(res && res.playlists) ? res.playlists : []);
         resolvedMeta = null;
         expandedPlId = "";
         batchNameDraft = q;
@@ -294,8 +332,8 @@
       });
       lastMode = "resolve";
       resolvedMeta = { kind: res.kind, source_id: res.source_id, title: res.title || res.source_id || clean, url: clean };
-      tracks = Array.isArray(res && res.tracks) ? res.tracks : [];
-      publicPlaylists = Array.isArray(res && res.playlists) ? res.playlists : [];
+      tracks = dedupTracks(Array.isArray(res && res.tracks) ? res.tracks : []);
+      publicPlaylists = dedupPlaylists(Array.isArray(res && res.playlists) ? res.playlists : []);
       expandedPlId = "";
       hasMore = false;
       batchNameDraft = resolvedMeta.title;
@@ -551,7 +589,7 @@
     render();
     return {
       reloadTargetPlaylists: (preferId) => loadPlaylists(preferId),
-      setTracks: (list) => { tracks = Array.isArray(list) ? list : []; render(); },
+      setTracks: (list) => { tracks = dedupTracks(Array.isArray(list) ? list : []); render(); },
     };
   };
 })();

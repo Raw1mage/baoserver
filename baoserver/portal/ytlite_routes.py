@@ -11,6 +11,7 @@ from baoserver.portal.playlist_helpers import _handle_preview_stream
 from baoserver.portal.sessions import SessionContext
 from baoserver.portal.views_pages import render_ytlite_body_html
 from baoserver.providers.media.ytlite import YtliteError
+from baoserver.providers.media.ytlite_dedup import dedup_playlists, dedup_tracks
 
 _YTLITE_QUEUE_CLEAR_RX = re.compile(r"^/api/portal/admin/ytlite/queues/([^/]+)/clear$")
 _YTLITE_CHANNEL_RX = re.compile(r"^/api/portal/ytlite/channel/([^/]+)$")
@@ -116,8 +117,8 @@ def _handle_discovery_api(
             "query": res["query"],
             "page": res["page"],
             "has_more": bool(res["has_more"]),
-            "tracks": _annotate_tracks(res["tracks"], existing),
-            "playlists": list(res.get("playlists") or []) if include_pls else [],
+            "tracks": dedup_tracks(_annotate_tracks(res["tracks"], existing)),
+            "playlists": dedup_playlists(list(res.get("playlists") or [])) if include_pls else [],
             "source": res.get("source", "ytlite_core"),
         })
 
