@@ -21,7 +21,15 @@ _CONTROL_CHARS_RX = re.compile(r"[\x00-\x1f\x7f]")
 _YT_VIDEO_ID_RX = re.compile(r"^[A-Za-z0-9_-]{11}$")
 _SAFE_ALARM_ID_RX = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _YT_WATCH_HOSTS = frozenset({"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"})
-VALID_RINGTONE_TYPES = frozenset({"default", "youtube"})
+VALID_RINGTONE_TYPES = frozenset({"default", "youtube", "tts"})
+
+
+def clean_tts_alarm_text(raw_input: Any) -> str:
+    """Validate 1..200 char scheduled TTS broadcast text and strip control characters."""
+    txt = _CONTROL_CHARS_RX.sub(" ", str(raw_input if raw_input is not None else "")).strip()
+    if not txt or len(txt) > 200:
+        raise PortalValidationError("PORTAL_INVALID_INPUT", "合成語音提醒內容需介於 1 到 200 字之間")
+    return txt
 
 
 def parse_youtube_alarm_video_id(raw_input: Any) -> str:
@@ -53,7 +61,7 @@ def parse_youtube_alarm_video_id(raw_input: Any) -> str:
 def _clean_ringtone_type(raw: Any) -> str:
     val = str(raw if raw is not None else "default").strip().lower() or "default"
     if val not in VALID_RINGTONE_TYPES:
-        raise PortalValidationError("PORTAL_INVALID_INPUT", "ringtone_type must be 'default' or 'youtube'")
+        raise PortalValidationError("PORTAL_INVALID_INPUT", "ringtone_type must be 'default', 'youtube', or 'tts'")
     return val
 
 
@@ -103,8 +111,8 @@ def _serialize_alarm(row: dict[str, Any]) -> dict[str, Any]:
         "label": row.get("label") or "",
         "enabled": bool(int(row.get("enabled", 1))),
         "ringtone_type": rtype,
-        "ringtone_source": rsrc if rtype == "youtube" else "",
-        "ringtone_title": rtitle if rtype == "youtube" else "",
+        "ringtone_source": rsrc if rtype in ("youtube", "tts") else "",
+        "ringtone_title": rtitle if rtype in ("youtube", "tts") else "",
         "ringtone_video_id": vid,
         "synced_at": row.get("synced_at"),
         "created_at": row["created_at"],
@@ -141,30 +149,46 @@ class BoxControlsStore:
         self.db = db
         self._now_fn = now_fn or utc_now
         self._resolve_video_title_fn = resolve_video_title_fn
-        self._shared_store = shared_store
-        self._ingest_worker = ingest_worker
+        self._shared_store, self._ingest_worker, self._tts_cache = shared_store, ingest_worker, None
         self._log_fn = log_fn
 
-    def configure_shared_cache(self, *, store: Any = None, ingest_worker: Any = None) -> None:
-        self._shared_store = store
-        self._ingest_worker = ingest_worker
+    def configure_shared_cache(self, *, store: Any = None, ingest_worker: Any = None, tts_cache: Any = None) -> None:
+        self._shared_store, self._ingest_worker, self._tts_cache = store, ingest_worker, tts_cache
 
     def _enrich_alarm(self, alarm: dict[str, Any]) -> dict[str, Any]:
+        rtype = alarm.get("ringtone_type")
         vid = str(alarm.get("ringtone_video_id") or "").strip()
         cached = False
-        if alarm.get("ringtone_type") == "youtube" and vid and self._shared_store is not None:
+        if rtype == "youtube" and vid and self._shared_store is not None:
             try:
                 cached = bool(self._shared_store.is_ready(vid))
+            except Exception:
+                cached = False
+        elif rtype == "tts" and self._tts_cache is not None:
+            try:
+                cached = bool(self._tts_cache.is_cached(alarm))
             except Exception:
                 cached = False
         alarm["cached_offline"] = cached
         return alarm
 
     def _enqueue_alarm_ingest(self, alarm: dict[str, Any]) -> None:
+        rtype = alarm.get("ringtone_type")
+        aid = str(alarm.get("alarm_id") or "").strip()
         vid = str(alarm.get("ringtone_video_id") or "").strip()
-        if alarm.get("ringtone_type") == "youtube" and vid and self._ingest_worker is not None:
+        if rtype == "youtube" and vid and self._ingest_worker is not None:
             try:
                 self._ingest_worker.enqueue(vid, title=alarm.get("ringtone_title") or None, trigger="alarm")
+            except Exception:
+                pass
+        elif rtype == "tts" and self._tts_cache is not None:
+            try:
+                self._tts_cache.prerender_async(alarm)
+            except Exception:
+                pass
+        elif rtype != "tts" and aid and self._tts_cache is not None:
+            try:
+                self._tts_cache.cleanup_alarm(aid)
             except Exception:
                 pass
 
@@ -183,23 +207,12 @@ class BoxControlsStore:
 
     def list_alarms(self, *, user_id: str, devid: str) -> list[dict[str, Any]]:
         self.db.assert_device_owner(devid, user_id)
-        rows = self.db.fetchall(
-            """
-            SELECT * FROM box_alarms
-            WHERE user_id = ? AND devid = ?
-            ORDER BY time_hhmm ASC, created_at ASC
-            """,
-            (user_id, devid),
-        )
+        rows = self.db.fetchall("SELECT * FROM box_alarms WHERE user_id = ? AND devid = ? ORDER BY time_hhmm ASC, created_at ASC", (user_id, devid))
         return [self._enrich_alarm(_serialize_alarm(r)) for r in rows]
 
     def get_alarm(self, *, user_id: str, devid: str, alarm_id: str) -> dict[str, Any]:
         self.db.assert_device_owner(devid, user_id)
-        clean_aid = (alarm_id or "").strip()
-        row = self.db.fetchone(
-            "SELECT * FROM box_alarms WHERE alarm_id = ? AND user_id = ? AND devid = ?",
-            (clean_aid, user_id, devid),
-        )
+        row = self.db.fetchone("SELECT * FROM box_alarms WHERE alarm_id = ? AND user_id = ? AND devid = ?", ((alarm_id or "").strip(), user_id, devid))
         if row is None:
             raise PortalNotFoundError("PORTAL_NOT_FOUND", "alarm not found")
         return self._enrich_alarm(_serialize_alarm(row))
@@ -218,35 +231,24 @@ class BoxControlsStore:
         owner_uid = str((dev or {}).get("owner_user_id") or "").strip()
         if not owner_uid:
             return []
-        rows = self.db.fetchall(
-            """
-            SELECT * FROM box_alarms
-            WHERE user_id = ? AND devid = ? AND enabled = 1
-            ORDER BY time_hhmm ASC, created_at ASC
-            """,
-            (owner_uid, devid),
-        )
+        rows = self.db.fetchall("SELECT * FROM box_alarms WHERE user_id = ? AND devid = ? AND enabled = 1 ORDER BY time_hhmm ASC, created_at ASC", (owner_uid, devid))
         return [_serialize_alarm(r) for r in rows]
 
-    def _prepare_ringtone(
-        self,
-        *,
-        ringtone_type: str,
-        ringtone_source: str,
-        ringtone_title: str,
-    ) -> tuple[str, str, str]:
+    def _prepare_ringtone(self, *, ringtone_type: str, ringtone_source: str, ringtone_title: str) -> tuple[str, str, str]:
         rtype = _clean_ringtone_type(ringtone_type)
         if rtype == "default":
             return "default", "", ""
+        if rtype == "tts":
+            txt = clean_tts_alarm_text(ringtone_source)
+            return "tts", txt, _clean_ringtone_title(ringtone_title) or _clean_ringtone_title(txt)[:36]
         vid = parse_youtube_alarm_video_id(ringtone_source)
-        canon_url = f"https://www.youtube.com/watch?v={vid}"
         title = _clean_ringtone_title(ringtone_title)
         if not title and self._resolve_video_title_fn is not None:
             try:
                 title = _clean_ringtone_title(self._resolve_video_title_fn(vid))
             except Exception:
                 title = ""
-        return "youtube", canon_url, title
+        return "youtube", f"https://www.youtube.com/watch?v={vid}", title
 
     def create_alarm(
         self,
@@ -364,28 +366,21 @@ class BoxControlsStore:
         self.db.assert_device_owner(devid, user_id)
         clean_aid = (alarm_id or "").strip()
         with self.db.transaction():
-            cnt = self.db.execute(
-                "DELETE FROM box_alarms WHERE alarm_id = ? AND user_id = ? AND devid = ?",
-                (clean_aid, user_id, devid),
-            )
+            cnt = self.db.execute("DELETE FROM box_alarms WHERE alarm_id = ? AND user_id = ? AND devid = ?", (clean_aid, user_id, devid))
         if cnt <= 0:
             raise PortalNotFoundError("PORTAL_NOT_FOUND", "alarm not found")
+        if self._tts_cache is not None:
+            try:
+                self._tts_cache.cleanup_alarm(clean_aid)
+            except Exception:
+                pass
         self._emit({"kind": "portal.box.alarm_deleted", "user_id": user_id, "devid": devid, "alarm_id": clean_aid})
         return True
 
     def set_alarm_ringtone_from_track(
-        self,
-        user_id: str,
-        devid: str,
-        alarm_id_or_payload: str | dict[str, Any] = "",
-        *,
-        alarm_id: str = "",
-        video_id: str = "",
-        title: str = "",
-        time_hhmm: str = "",
-        repeat_mask: str = "",
-        label: str = "",
-        enabled: bool = True,
+        self, user_id: str, devid: str, alarm_id_or_payload: str | dict[str, Any] = "", *,
+        alarm_id: str = "", video_id: str = "", title: str = "", time_hhmm: str = "",
+        repeat_mask: str = "", label: str = "", enabled: bool = True,
     ) -> dict[str, Any]:
         """Bind a YouTube playlist track as ringtone on an existing or newly created box alarm."""
         payload = dict(alarm_id_or_payload) if isinstance(alarm_id_or_payload, dict) else {}
@@ -398,25 +393,8 @@ class BoxControlsStore:
         eff_en = bool(payload["enabled"]) if "enabled" in payload else enabled
         clean_vid = parse_youtube_alarm_video_id(eff_src)
         if eff_aid:
-            return self.update_alarm(
-                user_id=user_id,
-                devid=devid,
-                alarm_id=eff_aid,
-                ringtone_type="youtube",
-                ringtone_source=clean_vid,
-                ringtone_title=eff_title,
-            )
-        return self.create_alarm(
-            user_id=user_id,
-            devid=devid,
-            time_hhmm=eff_hhmm,
-            repeat_mask=eff_rep,
-            label=eff_lbl,
-            enabled=eff_en,
-            ringtone_type="youtube",
-            ringtone_source=clean_vid,
-            ringtone_title=eff_title,
-        )
+            return self.update_alarm(user_id=user_id, devid=devid, alarm_id=eff_aid, ringtone_type="youtube", ringtone_source=clean_vid, ringtone_title=eff_title)
+        return self.create_alarm(user_id=user_id, devid=devid, time_hhmm=eff_hhmm, repeat_mask=eff_rep, label=eff_lbl, enabled=eff_en, ringtone_type="youtube", ringtone_source=clean_vid, ringtone_title=eff_title)
 
     def list_timers(self, *, user_id: str, devid: str) -> list[dict[str, Any]]:
         self.db.assert_device_owner(devid, user_id)

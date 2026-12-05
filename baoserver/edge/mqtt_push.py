@@ -156,10 +156,10 @@ def build_alarm_push_sequence(
     clean_op = (op or "").strip().lower()
     new_rtype = str(alarm.get("ringtone_type") or "default").strip().lower()
     prev_rtype = str(prev_ringtone_type or new_rtype or "default").strip().lower()
-    involves_bigmaster = (new_rtype == "youtube") or (prev_rtype == "youtube")
+    involves_bigmaster = (new_rtype in ("youtube", "tts")) or (prev_rtype in ("youtube", "tts"))
     if clean_op == "delete_alarm" or not bool(alarm.get("enabled", True)):
         return [build_alarm_push("cancel_big_master", alarm, now_dt=now_dt), build_alarm_push("delete_alarm", alarm, now_dt=now_dt)] if involves_bigmaster else [build_alarm_push("delete_alarm", alarm, now_dt=now_dt)]
-    active = build_bigmaster_alarm_push(alarm, public_base_url=public_base_url, now_dt=now_dt) if new_rtype == "youtube" else build_alarm_push("set_alarm" if involves_bigmaster else clean_op, alarm, now_dt=now_dt)
+    active = build_bigmaster_alarm_push(alarm, public_base_url=public_base_url, now_dt=now_dt) if new_rtype in ("youtube", "tts") else build_alarm_push("set_alarm" if involves_bigmaster else clean_op, alarm, now_dt=now_dt)
     if involves_bigmaster:
         return [build_alarm_push("cancel_big_master", alarm, now_dt=now_dt), build_alarm_push("delete_alarm", alarm, now_dt=now_dt), active]
     return [active]

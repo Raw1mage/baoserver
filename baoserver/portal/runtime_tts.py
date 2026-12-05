@@ -104,6 +104,17 @@ def synthesize_byok_gemini_tts(rt: Any, chunk_text: str, params: dict[str, Any])
     return get_byok_gemini_tts_provider(rt).synthesize_tts(chunk_text, params)
 
 
+def resolve_tts_fingerprint(rt: Any, *, user_id: str, devid: str = "") -> tuple[str, str, float, str]:
+    """Return effective (provider, voice, speed, slot_id) for cache-key fingerprinting."""
+    clean_devid = (devid or "").strip()
+    policy = rt.settings.get_settings_for_user(user_id=user_id, devid=clean_devid) if clean_devid else None
+    eff_voice = (policy.tts_voice if policy else rt.cfg.tts.voice) or "Kore"
+    eff_speed = float(policy.tts_speed if policy and policy.tts_speed is not None else (rt.cfg.tts.speed or 1.0))
+    eff_prov = normalize_tts_provider(policy.tts_provider if policy else "sherpa_local", strict=False)
+    eff_slot = (policy.tts_slot_id if policy else "none") or "none"
+    return eff_prov, eff_voice, eff_speed, eff_slot
+
+
 def synthesize_tts_preview(
     rt: Any,
     *,
@@ -115,14 +126,16 @@ def synthesize_tts_preview(
     tts_provider: str = "",
     tts_slot_id: str = "",
     text: str = "",
+    max_text_len: int = 80,
 ) -> tuple[bytes, str, dict[str, Any]]:
     """Validate inputs, enforce A5 quota isolation, and synthesize playable preview audio."""
     clean_devid = (devid or "").strip()
     policy = rt.settings.get_settings_for_user(user_id=user_id, devid=clean_devid) if clean_devid else None
 
     raw_text = _PREVIEW_CONTROL_CHARS_RX.sub("", str(text or "")).strip() or DEFAULT_TTS_PREVIEW_TEXT
-    if len(raw_text) > 80:
-        raise PortalValidationError("PORTAL_INVALID_INPUT", "preview text must be <= 80 characters")
+    cap = max(1, int(max_text_len or 80))
+    if len(raw_text) > cap:
+        raise PortalValidationError("PORTAL_INVALID_INPUT", f"preview text must be <= {cap} characters")
 
     eff_voice = (voice or "").strip() or (policy.tts_voice if policy else rt.cfg.tts.voice) or "Kore"
     if not VOICE_RX.match(eff_voice):
@@ -173,7 +186,8 @@ def synthesize_tts_preview(
         raise PortalError(f"TTS_PREVIEW_{exc.code.upper()}", f"語音試聽合成失敗：{safe_msg}", http_status=502) from exc
 
     audio_bytes, ctype = pcm16_to_audio_response(pcm_bytes, sample_rate=getattr(prov, "sample_rate", SAMPLE_RATE))
-    return audio_bytes, ctype, {"mode": target.mode, "voice": eff_voice, "provider_id": target.provider_id, "engine": engine_name}
+    meta = {"mode": target.mode, "voice": eff_voice, "speed": eff_speed, "provider_id": target.provider_id, "slot_id": eff_slot_id, "engine": engine_name}
+    return audio_bytes, ctype, meta
 
 
 __all__ = [
@@ -181,6 +195,7 @@ __all__ = [
     "get_byok_gemini_tts_provider",
     "get_host_tts_provider",
     "pcm16_to_audio_response",
+    "resolve_tts_fingerprint",
     "synthesize_byok_gemini_tts",
     "synthesize_tts_preview",
 ]

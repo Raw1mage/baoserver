@@ -1,6 +1,7 @@
 """Coordinated portal runtime facade linking SQLite stores with live voice pipeline hooks (A53)."""
 from __future__ import annotations
 
+import os
 import threading
 import time
 from typing import Any, Callable
@@ -8,6 +9,7 @@ from typing import Any, Callable
 from baoserver.core.config import BaoConfig
 from baoserver.core.media_queue import MediaQueueManager
 from baoserver.portal.agents import AgentStore
+from baoserver.portal.alarm_tts_cache import AlarmTtsCache
 from baoserver.portal.auth import AuthService
 from baoserver.portal.box_controls import BoxControlsStore, parse_youtube_alarm_video_id
 from baoserver.portal.crypto import ByokCrypto, CredentialStore
@@ -66,10 +68,12 @@ class PortalRuntime:
         shared_media_store: SharedMediaStore | None = None,
         media_ingest: MediaIngestWorker | None = None,
         media_gc: MediaGarbageCollector | None = None,
+        alarm_tts_cache: AlarmTtsCache | None = None,
         log_fn: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
         self.cfg = cfg
-        self.db = PortalDatabase(db_path or cfg.portal.db_path)
+        eff_db_path = db_path or cfg.portal.db_path
+        self.db = PortalDatabase(eff_db_path)
         self.auth = AuthService(self.db, default_ytlite_entitled=getattr(cfg.portal, "default_ytlite_entitled", True), log_fn=log_fn)
         self.media_prefs = MediaPrefsStore(self.db, log_fn=log_fn)
         self.playlists = PlaylistStore(self.db, log_fn=log_fn)
@@ -173,8 +177,15 @@ class PortalRuntime:
             if self.shared_media_store.is_configured()
             else None
         )
+        tts_cache_dir = os.path.join(os.path.dirname(os.path.abspath(eff_db_path)), "alarm_tts") if eff_db_path and eff_db_path != ":memory:" else ""
+        self.alarm_tts_cache = alarm_tts_cache or AlarmTtsCache(
+            self,
+            cache_dir=tts_cache_dir,
+            ffmpeg_bin=str(getattr(media_cfg, "ffmpeg_bin", "ffmpeg") or "ffmpeg"),
+            log_fn=log_fn,
+        )
         self.playlists.configure_shared_cache(store=self.shared_media_store, ingest_worker=self.media_ingest)
-        self.box_controls.configure_shared_cache(store=self.shared_media_store, ingest_worker=self.media_ingest)
+        self.box_controls.configure_shared_cache(store=self.shared_media_store, ingest_worker=self.media_ingest, tts_cache=self.alarm_tts_cache)
         self.mcp_server = McpServer(self)
         self.voice_broker = VoiceBridgeBroker(self.db, mcp_server=self.mcp_server, log_fn=log_fn)
 
@@ -392,6 +403,11 @@ class PortalRuntime:
         if getattr(self, "media_ingest", None) is not None:
             try:
                 self.media_ingest.shutdown(wait=False)
+            except Exception:
+                pass
+        if getattr(self, "alarm_tts_cache", None) is not None:
+            try:
+                self.alarm_tts_cache.close()
             except Exception:
                 pass
         if getattr(self, "ytlite_bridge", None) is not None:

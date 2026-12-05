@@ -15,7 +15,7 @@ from baoserver.edge.mqtt_broker import (
     build_inverse_control_push,
     check_tls_san,
 )
-from baoserver.portal.box_controls import parse_youtube_alarm_video_id
+from baoserver.portal.box_controls import clean_tts_alarm_text, parse_youtube_alarm_video_id
 from baoserver.portal.db import PortalError, PortalValidationError, utc_now_iso
 from baoserver.portal.sessions import SessionContext
 from baoserver.providers.media.ytlite import YtliteError
@@ -209,92 +209,60 @@ def try_push_alarm(
 
 
 def trigger_alarm_ringtone_preview(
-    runtime: Any,
-    *,
-    user_id: str,
-    devid: str,
-    ringtone_source: str,
-    ringtone_title: str = "",
+    runtime: Any, *, user_id: str, devid: str, ringtone_source: str, ringtone_title: str = "", ringtone_type: str = "youtube",
 ) -> dict[str, Any]:
-    """Pre-flight probe YouTube audio stream, issue non-destructive preview token, and push speaker trigger."""
+    """Probe/stage custom alarm audio (YouTube or synthesized TTS) and trigger non-destructive speaker preview."""
     runtime.db.assert_device_owner(devid, user_id)
-    vid = parse_youtube_alarm_video_id(ringtone_source)
+    rtype = str(ringtone_type or "youtube").strip().lower() or "youtube"
+    if rtype not in ("youtube", "tts"):
+        raise PortalValidationError("PORTAL_INVALID_INPUT", "ringtone_type must be 'youtube' or 'tts'")
+    vid = "" if rtype == "tts" else parse_youtube_alarm_video_id(ringtone_source)
+    tts_txt = clean_tts_alarm_text(ringtone_source) if rtype == "tts" else ""
 
     broker = getattr(runtime, "mqtt_broker", None)
     if not _is_broker_push_ready(broker, devid):
         unsub_hint = "not subscribed" if (broker is not None and broker.is_device_online(devid)) else "offline"
-        raise PortalError(
-            "MQTT_DEVICE_OFFLINE",
-            _localize_mqtt_push_error("MQTT_DEVICE_OFFLINE", unsub_hint),
-            http_status=409,
-        )
+        raise PortalError("MQTT_DEVICE_OFFLINE", _localize_mqtt_push_error("MQTT_DEVICE_OFFLINE", unsub_hint), http_status=409)
 
-    yt_client = getattr(runtime, "ytlite_client", None)
-    media_queue = getattr(runtime, "media_queue", None)
-    if (
-        yt_client is None
-        or not getattr(yt_client, "enabled", True)
-        or not hasattr(yt_client, "open_audio_stream")
-        or media_queue is None
-    ):
-        raise PortalError(
-            "YTLITE_UNAVAILABLE",
-            "目前未啟用 YouTube 音訊預聽服務，無法測試播放。",
-            http_status=503,
-        )
+    pub_base = _resolve_alarm_public_base(runtime)
+    if rtype == "tts":
+        tts_cache = getattr(runtime, "alarm_tts_cache", None)
+        if tts_cache is None or not tts_cache.enabled:
+            raise PortalError("TTS_SYNTHESIS_FAILED", "目前未啟用鬧鐘語音快取服務，無法預聽。", http_status=503)
+        tok, _ = tts_cache.stage_preview(user_id=user_id, devid=devid, text=tts_txt)
+        audio_url, label_out = f"{pub_base}/ainirobot/alarm_tts_preview/{tok}.m4a", str(ringtone_title or tts_txt[:36]).strip()
+    else:
+        yt_client, media_queue = getattr(runtime, "ytlite_client", None), getattr(runtime, "media_queue", None)
+        if yt_client is None or not getattr(yt_client, "enabled", True) or not hasattr(yt_client, "open_audio_stream") or media_queue is None:
+            raise PortalError("YTLITE_UNAVAILABLE", "目前未啟用 YouTube 音訊預聽服務，無法測試播放。", http_status=503)
+        try:
+            stream = yt_client.open_audio_stream(vid, method="GET", range_header="bytes=0-1023")
+        except YtliteError as exc:
+            st = exc.http_status if isinstance(getattr(exc, "http_status", None), int) and 400 <= exc.http_status < 600 else 502
+            raise PortalError("YT_PREVIEW_PROBE_FAILED", f"無法取得該 YouTube 音訊串流（{exc.message}）", http_status=st) from exc
+        except Exception as exc:
+            raise PortalError("YT_PREVIEW_PROBE_FAILED", f"無法取得該 YouTube 音訊串流（{exc}）", http_status=502) from exc
+        try:
+            st_code = int(getattr(stream, "status", 0) or 0)
+            if st_code not in (200, 206):
+                raise PortalError("YT_PREVIEW_PROBE_FAILED", f"無法取得該 YouTube 音訊串流（HTTP {st_code or 'unknown'}）", http_status=502)
+        finally:
+            if callable(close_fn := getattr(stream, "close", None)):
+                try:
+                    close_fn()
+                except Exception:
+                    pass
+        token = media_queue.issue_preview_token(vid, ttl_s=300.0)
+        audio_url, label_out = f"{pub_base}/ainirobot/yt/{token}.m4a", str(ringtone_title or vid).strip()
 
-    try:
-        stream = yt_client.open_audio_stream(vid, method="GET", range_header="bytes=0-1023")
-    except YtliteError as exc:
-        http_st = exc.http_status if isinstance(getattr(exc, "http_status", None), int) and 400 <= exc.http_status < 600 else 502
-        raise PortalError(
-            "YT_PREVIEW_PROBE_FAILED",
-            f"無法取得該 YouTube 音訊串流（{exc.message}）",
-            http_status=http_st,
-        ) from exc
-    except Exception as exc:
-        raise PortalError(
-            "YT_PREVIEW_PROBE_FAILED",
-            f"無法取得該 YouTube 音訊串流（{exc}）",
-            http_status=502,
-        ) from exc
-
-    try:
-        status_code = int(getattr(stream, "status", 0) or 0)
-        if status_code not in (200, 206):
-            raise PortalError(
-                "YT_PREVIEW_PROBE_FAILED",
-                f"無法取得該 YouTube 音訊串流（HTTP {status_code or 'unknown'}）",
-                http_status=502,
-            )
-    finally:
-        close_fn = getattr(stream, "close", None)
-        if callable(close_fn):
-            try:
-                close_fn()
-            except Exception:
-                pass
-
-    token = media_queue.issue_preview_token(vid, ttl_s=300.0)
-    audio_url = f"{_resolve_alarm_public_base(runtime)}/ainirobot/yt/{token}.m4a"
-    nonce = secrets.token_urlsafe(12)
-    sentinel = f"{h2tts.YT_PREVIEW_SENTINEL_PREFIX}{nonce}"
-    h2tts.register_pending_yt_preview(
-        sentinel,
-        audio_url,
-        title=str(ringtone_title or vid).strip(),
-        ttl_s=30.0,
-    )
+    sentinel = f"{h2tts.YT_PREVIEW_SENTINEL_PREFIX}{secrets.token_urlsafe(12)}"
+    h2tts.register_pending_yt_preview(sentinel, audio_url, title=label_out, ttl_s=30.0)
     dom, intent, data = build_inverse_control_push("tts_broadcast", text=sentinel)
     try:
         push_res = broker.publish_push_protocol(devid, domain=dom, intent=intent, data=data)
     except MqttBrokerError as exc:
         raise PortalError(exc.code, exc.message, http_status=exc.http_status) from exc
-    return {
-        "video_id": vid,
-        "audio_url": audio_url,
-        "mqtt_push": {"pushed": True, **push_res},
-    }
+    return {"ringtone_type": rtype, "video_id": vid, "ringtone_title": label_out, "audio_url": audio_url, "mqtt_push": {"pushed": True, **push_res}}
 
 
 def try_push_dnd(

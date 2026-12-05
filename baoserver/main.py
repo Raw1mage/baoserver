@@ -33,6 +33,7 @@ from baoserver.portal.mqtt_routes import resync_device_alarms_on_ready
 from baoserver.portal.pairing import is_pairing_utterance
 from baoserver.portal.runtime import PortalRuntime
 from baoserver.portal.settings import extract_device_id
+from baoserver.providers.media.file_range import serve_file_range
 from baoserver.providers.media.range_proxy import (
     serve_fallback_alarm_chime_wav,
     serve_static_media_file,
@@ -76,7 +77,15 @@ def alarm_ringtone_proxy(req):
         return json_resp({"code": "404", "desc": "alarm ringtone unavailable"}, 404)
     alarm_id = req.path[len("/ainirobot/alarm/") : -len(".m4a")]
     alarm = PORTAL_RUNTIME.box_controls.get_alarm_by_id_for_audio(alarm_id)
-    if alarm is None or alarm.get("ringtone_type") != "youtube":
+    if alarm is None:
+        return json_resp({"code": "404", "desc": "alarm ringtone not found"}, 404)
+    rtype = alarm.get("ringtone_type")
+    if rtype == "tts":
+        path, _outcome = PORTAL_RUNTIME.alarm_tts_cache.get_or_render(alarm)
+        if path:
+            return serve_file_range(req, path, "audio/mp4")
+        return serve_fallback_alarm_chime_wav(req)
+    if rtype != "youtube":
         return json_resp({"code": "404", "desc": "alarm ringtone not found"}, 404)
     vid = str(alarm.get("ringtone_video_id") or "").strip()
     if not vid:
@@ -86,6 +95,17 @@ def alarm_ringtone_proxy(req):
         ytlite_client=YTLITE_CLIENT, coordinator=YTLITE_COORDINATOR, allow_chime_fallback=True,
         shared_store=SHARED_MEDIA_STORE, ingest_worker=MEDIA_INGEST, cache_on_play=CACHE_ON_PLAY,
     )
+
+
+@route("media", "GET", r"/ainirobot/alarm_tts_preview/[A-Za-z0-9_-]+\.m4a")
+def alarm_tts_preview_proxy(req):
+    if PORTAL_RUNTIME is None:
+        return json_resp({"code": "404", "desc": "tts preview unavailable"}, 404)
+    tok = req.path[len("/ainirobot/alarm_tts_preview/") : -len(".m4a")]
+    path = PORTAL_RUNTIME.alarm_tts_cache.resolve_preview_path(tok)
+    if not path:
+        return json_resp({"code": "404", "desc": "tts preview not found"}, 404)
+    return serve_file_range(req, path, "audio/mp4")
 
 
 @route("media", "GET", r"/ainirobot/[A-Za-z0-9._-]+")

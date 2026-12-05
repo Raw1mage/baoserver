@@ -67,7 +67,8 @@
     const sel = mkCtrl("select", "alarm-cell-select alarm-cell-rtype", ariaLabel, id, formId);
     sel.appendChild(new Option("原廠鈴聲", "default"));
     sel.appendChild(new Option("自選 YouTube", "youtube"));
-    sel.value = val === "youtube" ? "youtube" : "default";
+    sel.appendChild(new Option("合成語音提醒", "tts"));
+    sel.value = val === "youtube" || val === "tts" ? val : "default";
     return sel;
   }
 
@@ -79,7 +80,7 @@
 
     const formatPreviewError = (err, fallback) => {
       const msg = String((err && err.message) || ""), code = String((err && err.code) || "");
-      return (code === "YT_PREVIEW_PROBE_FAILED" || code === "YTLITE_UNAVAILABLE" || (err && err.status === 502 && msg))
+      return (code.startsWith("YT_") || code.startsWith("TTS_") || code.startsWith("QUOTA_") || code === "PORTAL_INVALID_INPUT" || (err && err.status === 502 && msg))
         ? (msg || fallback) : mapMqttErr(err, fallback);
     };
 
@@ -91,7 +92,7 @@
       btn.className = active ? "btn btn-sm btn-danger alarm-yt-preview-btn is-playing" : "btn btn-sm alarm-yt-preview-btn";
       btn.setAttribute("aria-pressed", active ? "true" : "false");
       btn.setAttribute("aria-label", active ? "停止預聽" : "預聽鬧鐘鈴聲");
-      btn.title = active ? "點擊停止小豹音箱預聽" : "傳送到小豹音箱試聽此 YouTube 音訊";
+      btn.title = active ? "點擊停止小豹音箱預聽" : "傳送到小豹音箱試聽鬧鐘音訊或語音提醒";
     }
 
     async function sendPauseSilent(devid) {
@@ -134,29 +135,21 @@
       }
     }
 
-    function buildYtCellGroup(ytInp, getTitleFn, onState, { isAddRow = false } = {}) {
+    function buildYtCellGroup(ytInp, getRtypeFn, getTitleFn, onState, { isAddRow = false } = {}) {
       const rowWrap = el("div", "alarm-yt-cell-wrap");
       const toggleBtn = Object.assign(el("button", "btn btn-sm alarm-yt-preview-btn"), { type: "button" });
       setPreviewToggleUi(toggleBtn, false);
-      rowWrap.appendChild(ytInp);
-      rowWrap.appendChild(toggleBtn);
+      rowWrap.appendChild(ytInp); rowWrap.appendChild(toggleBtn);
 
       const resetSelf = (statusKind, statusLabel) => {
-        if (activePreview && activePreview.btn === toggleBtn) {
-          activePreview.aborted = true;
-          activePreview = null;
-          previewSeq += 1;
-        }
+        if (activePreview && activePreview.btn === toggleBtn) { activePreview.aborted = true; activePreview = null; previewSeq += 1; }
         setPreviewToggleUi(toggleBtn, false);
         if (statusKind && onState) onState(statusKind, statusLabel || "");
       };
 
-      const syncBtns = (isYt) => {
-        toggleBtn.disabled = !isYt;
-        setVisible(toggleBtn, isYt);
-        if (!isYt && activePreview && activePreview.btn === toggleBtn) {
-          stopActivePreview({ sendPause: true, notify: false });
-        }
+      const syncBtns = (isCustom) => {
+        toggleBtn.disabled = !isCustom; setVisible(toggleBtn, isCustom);
+        if (!isCustom && activePreview && activePreview.btn === toggleBtn) stopActivePreview({ sendPause: true, notify: false });
       };
 
       toggleBtn.addEventListener("ended", () => resetSelf("saved", "✓ 已存"));
@@ -168,37 +161,23 @@
           await runBusy(toggleBtn, null, () => stopActivePreview({ sendPause: true, notify: true }));
           return;
         }
+        const rtype = (typeof getRtypeFn === "function" ? getRtypeFn() : "youtube") === "tts" ? "tts" : "youtube";
         const src = String(ytInp.value || "").trim();
         if (!src) {
-          if (onState) onState("pending", "待貼連結");
-          setBanner(statusEl, "請先貼上 YouTube 連結或 11 碼影片 ID 再預聽。", true);
+          if (onState) onState("pending", rtype === "tts" ? "待輸內容" : "待貼連結");
+          setBanner(statusEl, rtype === "tts" ? "請先輸入定時廣播內容（1–200 字）再預聽。" : "請先貼上 YouTube 連結或 11 碼影片 ID 再預聽。", true);
           if (typeof ytInp.focus === "function") ytInp.focus();
           return;
         }
-        if (activePreview) {
-          const prev = activePreview;
-          activePreview = null;
-          prev.aborted = true;
-          prev.setIdle();
-        }
-        const devidAtStart = currentDevid;
-        const mySeq = ++previewSeq;
-        const entry = {
-          seq: mySeq,
-          btn: toggleBtn,
-          isAddRow,
-          aborted: false,
-          started: false,
-          onState,
-          setIdle: () => setPreviewToggleUi(toggleBtn, false),
-        };
-        activePreview = entry;
-        setPreviewToggleUi(toggleBtn, true);
-        if (onState) onState("saving", "送出中…");
+        if (activePreview) { const prev = activePreview; activePreview = null; prev.aborted = true; prev.setIdle(); }
+        const devidAtStart = currentDevid, mySeq = ++previewSeq;
+        const entry = { seq: mySeq, btn: toggleBtn, isAddRow, aborted: false, started: false, onState, setIdle: () => setPreviewToggleUi(toggleBtn, false) };
+        activePreview = entry; setPreviewToggleUi(toggleBtn, true);
+        if (onState) onState("saving", rtype === "tts" ? "合成中…" : "送出中…");
         try {
           const res = await apiJson(`/api/portal/devices/${encodeURIComponent(devidAtStart)}/alarms/preview-ringtone`, {
             method: "POST",
-            body: JSON.stringify({ ringtone_source: src, ringtone_title: typeof getTitleFn === "function" ? getTitleFn() : "" }),
+            body: JSON.stringify({ ringtone_type: rtype, ringtone_source: src, ringtone_title: typeof getTitleFn === "function" ? getTitleFn() : "" }),
           });
           if (entry.aborted || mySeq !== previewSeq || currentDevid !== devidAtStart) {
             if (!activePreview) await sendPauseSilent(devidAtStart).catch(() => {});
@@ -206,13 +185,12 @@
           }
           entry.started = true;
           if (onState) onState("saved", "預聽中");
-          setBanner(statusEl, `已傳送預聽至小豹（${(res && res.video_id) || src}）`);
+          setBanner(statusEl, `已傳送預聽至小豹（${(res && (res.video_id || res.ringtone_title)) || src.slice(0, 24)}）`);
         } catch (err) {
           if (entry.aborted || mySeq !== previewSeq) return;
-          activePreview = null;
-          setPreviewToggleUi(toggleBtn, false);
+          activePreview = null; setPreviewToggleUi(toggleBtn, false);
           if (onState) onState("err", "⚠ 失敗");
-          setBanner(statusEl, formatPreviewError(err, "無法傳送 YouTube 預聽至小豹"), true);
+          setBanner(statusEl, formatPreviewError(err, rtype === "tts" ? "無法合成或播放語音預聽" : "無法傳送 YouTube 預聽至小豹"), true);
         }
       });
 
@@ -223,10 +201,11 @@
       const tr = el("tr", "alarm-row");
       tr.setAttribute("data-alarm-id", String(al.alarm_id || ""));
       const parts = String(al.time_hhmm || "07:30").split(":");
+      const normType = (v) => (v === "youtube" || v === "tts" ? v : "default");
       const saved = {
         enabled: Boolean(al.enabled), hh: pad2(parts[0] || "07"), mm: pad2(parts[1] || "30"),
         repeat_mask: String(al.repeat_mask || ""), label: String(al.label || ""),
-        ringtone_type: al.ringtone_type === "youtube" ? "youtube" : "default",
+        ringtone_type: normType(al.ringtone_type),
         ringtone_source: String(al.ringtone_source || al.ringtone_video_id || ""),
         ringtone_title: String(al.ringtone_title || ""),
         cached_offline: Boolean(al.cached_offline),
@@ -241,9 +220,9 @@
       tdLbl.appendChild(lblInp);
       const tdRtype = el("td", "col-rtype"), rtypeSel = buildRingtoneSelect("", "", "鬧鈴型態", saved.ringtone_type);
       tdRtype.appendChild(rtypeSel);
-      const tdYt = el("td", "col-yt"), ytInp = mkCtrl("input", "alarm-cell-input alarm-cell-yt", "YouTube 連結", "", "", { type: "text" });
+      const tdYt = el("td", "col-yt"), ytInp = mkCtrl("input", "alarm-cell-input alarm-cell-yt", "鈴聲或定時廣播內容", "", "", { type: "text" });
       const ytSub = Object.assign(el("div", "alarm-yt-sub hidden"), { hidden: true });
-      const cachedBadge = Object.assign(el("span", "badge badge-ok alarm-cached-badge hidden", "✓ 離線"), { hidden: true, title: "已快取至共用媒體庫，可離線快速響鈴" });
+      const cachedBadge = Object.assign(el("span", "badge badge-ok alarm-cached-badge hidden", "✓ 離線"), { hidden: true, title: "已快取至本機／共用媒體庫，可離線快速響鈴" });
       const cellStatus = el("span", "alarm-cell-status is-saved", "✓ 已存");
       cellStatus.setAttribute("aria-live", "polite");
 
@@ -254,7 +233,7 @@
         cellStatus.className = "alarm-cell-status" + (kind ? ` is-${kind}` : "");
         cellStatus.textContent = labelText;
       };
-      const ytGroup = buildYtCellGroup(ytInp, () => saved.ringtone_title, setRowState, { isAddRow: false });
+      const ytGroup = buildYtCellGroup(ytInp, () => rtypeSel.value, () => (rtypeSel.value === "youtube" ? saved.ringtone_title : ""), setRowState, { isAddRow: false });
       tdYt.appendChild(ytGroup.rowWrap); tdYt.appendChild(ytSub); tdYt.appendChild(cachedBadge);
       const tdAct = el("td", "col-act"), actWrap = el("div", "alarm-cell-actions");
       const delBtn = Object.assign(el("button", "btn btn-danger btn-sm alarm-del-btn", "刪除"), { type: "button" });
@@ -262,17 +241,16 @@
       for (const td of [tdEn, tdTime, tdRep, tdLbl, tdRtype, tdYt, tdAct]) tr.appendChild(td);
 
       const syncYtSub = (text, isHint) => {
-        ytSub.textContent = text || "";
-        setVisible(ytSub, Boolean(text));
+        ytSub.textContent = text || ""; setVisible(ytSub, Boolean(text));
         if (text && !isHint) ytInp.title = text; else ytInp.removeAttribute("title");
       };
       const applyRingtoneUi = (rtype, sourceVal, titleVal, cachedFlag = saved.cached_offline) => {
-        const isYt = rtype === "youtube";
-        ytGroup.syncBtns(isYt); ytInp.disabled = !isYt;
-        ytInp.placeholder = isYt ? "貼上連結或 11 碼 ID" : "原廠預設";
-        ytInp.value = isYt ? (sourceVal || "") : "";
-        syncYtSub(isYt ? (titleVal || "") : "", false);
-        setVisible(cachedBadge, isYt && Boolean(cachedFlag));
+        const isCustom = rtype === "youtube" || rtype === "tts", isTts = rtype === "tts";
+        ytGroup.syncBtns(isCustom); ytInp.disabled = !isCustom; ytInp.maxLength = isTts ? 200 : 512;
+        ytInp.placeholder = isTts ? "輸入定時廣播內容（1–200字）" : (isCustom ? "貼上連結或 11 碼 ID" : "原廠預設");
+        ytInp.value = isCustom ? (sourceVal || "") : "";
+        syncYtSub(rtype === "youtube" ? (titleVal || "") : "", false);
+        setVisible(cachedBadge, isCustom && Boolean(cachedFlag));
       };
       applyRingtoneUi(saved.ringtone_type, saved.ringtone_source, saved.ringtone_title, saved.cached_offline);
 
@@ -289,7 +267,7 @@
             Object.assign(saved, {
               enabled: Boolean(updated.enabled), hh: pad2(p[0] || saved.hh), mm: pad2(p[1] || saved.mm),
               repeat_mask: String(updated.repeat_mask || ""), label: String(updated.label || ""),
-              ringtone_type: updated.ringtone_type === "youtube" ? "youtube" : "default",
+              ringtone_type: normType(updated.ringtone_type),
               ringtone_source: String(updated.ringtone_source || updated.ringtone_video_id || ""),
               ringtone_title: String(updated.ringtone_title || ""),
               cached_offline: Boolean(updated.cached_offline),
@@ -334,27 +312,32 @@
       });
 
       async function commitYtUrl() {
-        if (rtypeSel.value !== "youtube") return;
+        const rtype = rtypeSel.value;
+        if (rtype !== "youtube" && rtype !== "tts") return;
         const nextSrc = String(ytInp.value || "").trim();
-        if (!nextSrc) { setRowState("pending", "待貼連結"); syncYtSub("按 Enter 或離開欄位儲存", true); return; }
-        const key = `youtube|${nextSrc}`;
-        if ((saved.ringtone_type === "youtube" && nextSrc === saved.ringtone_source) || committingYtKey === key) { setRowState("saved", "✓ 已存"); return; }
+        if (!nextSrc) { setRowState("pending", rtype === "tts" ? "待輸內容" : "待貼連結"); syncYtSub("按 Enter 或離開欄位儲存", true); return; }
+        const key = `${rtype}|${nextSrc}`;
+        if ((saved.ringtone_type === rtype && nextSrc === saved.ringtone_source) || committingYtKey === key) { setRowState("saved", "✓ 已存"); return; }
         committingYtKey = key;
-        try { if (await patchRow({ ringtone_type: "youtube", ringtone_source: nextSrc })) syncYtSub(saved.ringtone_title || "", false); }
+        try { if (await patchRow({ ringtone_type: rtype, ringtone_source: nextSrc })) syncYtSub(saved.ringtone_type === "youtube" ? (saved.ringtone_title || "") : "", false); }
         finally { if (committingYtKey === key) committingYtKey = ""; }
       }
 
       rtypeSel.addEventListener("change", () => {
-        if (rtypeSel.value === "default") {
+        const nextType = normType(rtypeSel.value);
+        if (nextType === "default") {
           committingYtKey = ""; applyRingtoneUi("default", "", "");
           if (saved.ringtone_type === "default") { setRowState("saved", "✓ 已存"); return undefined; }
           return patchRow({ ringtone_type: "default", ringtone_source: "", ringtone_title: "" }, () => {
             rtypeSel.value = saved.ringtone_type; applyRingtoneUi(saved.ringtone_type, saved.ringtone_source, saved.ringtone_title);
           });
         }
-        ytGroup.syncBtns(true); ytInp.disabled = false; ytInp.placeholder = "貼上連結或 11 碼 ID";
+        const switchedOther = saved.ringtone_type !== nextType && ytInp.value.trim() === saved.ringtone_source;
+        if (switchedOther) ytInp.value = "";
+        ytGroup.syncBtns(true); ytInp.disabled = false; ytInp.maxLength = nextType === "tts" ? 200 : 512;
+        ytInp.placeholder = nextType === "tts" ? "輸入定時廣播內容（1–200字）" : "貼上連結或 11 碼 ID";
         if (!String(ytInp.value || "").trim()) {
-          setRowState("pending", "待貼連結"); syncYtSub("按 Enter 或離開欄位儲存", true);
+          setRowState("pending", nextType === "tts" ? "待輸內容" : "待貼連結"); syncYtSub("按 Enter 或離開欄位儲存", true);
           if (typeof ytInp.focus === "function") ytInp.focus();
           if (typeof ytInp.select === "function") ytInp.select();
           return undefined;
@@ -389,11 +372,11 @@
     function buildAlarmScaffold() {
       alarmsPanel.replaceChildren();
       alarmsPanel.appendChild(el("h3", null, "本機鬧鐘"));
-      alarmsPanel.appendChild(el("p", "muted alarm-sheet-hint", "直接在表格儲存格內修改時間、重複、備註、鬧鈴型態或 YouTube 連結即可原地儲存；切換「自選 YouTube」後請於右側貼上連結。"));
+      alarmsPanel.appendChild(el("p", "muted alarm-sheet-hint", "直接在表格內修改時間、重複、備註、鬧鈴型態或鈴聲／定時廣播內容即可原地儲存。"));
       const form = Object.assign(el("form", "alarm-create-form"), { id: "alarm-create-form" });
       const wrap = Object.assign(el("div", "alarm-sheet-wrap section-gap-sm"), { id: "box-alarms-list" });
       const table = el("table", "alarm-sheet"), thead = document.createElement("thead"), hdrRow = document.createElement("tr");
-      for (const [cls, txt] of [["col-en", "啟用"], ["col-time", "時間"], ["col-rep", "重複"], ["col-lbl", "備註"], ["col-rtype", "鬧鈴型態"], ["col-yt", "YouTube 連結"], ["col-act", "操作"]]) {
+      for (const [cls, txt] of [["col-en", "啟用"], ["col-time", "時間"], ["col-rep", "重複"], ["col-lbl", "備註"], ["col-rtype", "鬧鈴型態"], ["col-yt", "鈴聲 / 廣播內容"], ["col-act", "操作"]]) {
         hdrRow.appendChild(el("th", cls, txt));
       }
       thead.appendChild(hdrRow);
@@ -407,8 +390,8 @@
       tdAddLbl.appendChild(lblInp);
       const tdAddRtype = el("td", "col-rtype"), ringtoneSel = buildRingtoneSelect("alarm-ringtone-type", "alarm-create-form", "新增鬧鈴型態", "default");
       tdAddRtype.appendChild(ringtoneSel);
-      const tdAddYt = el("td", "col-yt"), ytUrlInp = mkCtrl("input", "alarm-cell-input alarm-cell-yt", "新增 YouTube 連結", "alarm-yt-url", "alarm-create-form", { type: "text", placeholder: "原廠預設", disabled: true });
-      const addYtGroup = buildYtCellGroup(ytUrlInp, () => "", null, { isAddRow: true });
+      const tdAddYt = el("td", "col-yt"), ytUrlInp = mkCtrl("input", "alarm-cell-input alarm-cell-yt", "新增鈴聲或定時廣播內容", "alarm-yt-url", "alarm-create-form", { type: "text", placeholder: "原廠預設", disabled: true });
+      const addYtGroup = buildYtCellGroup(ytUrlInp, () => ringtoneSel.value, () => "", null, { isAddRow: true });
       tdAddYt.appendChild(addYtGroup.rowWrap);
       const tdAddAct = el("td", "col-act"), addActs = el("div", "alarm-cell-actions");
       const addBtn = Object.assign(el("button", "btn btn-sm btn-primary", "+ 新增"), { id: "alarm-submit-btn", type: "submit" });
@@ -418,10 +401,11 @@
       wrap.appendChild(table); alarmsPanel.appendChild(form); alarmsPanel.appendChild(wrap);
 
       const syncAddRingtone = (focusUrl) => {
-        const isYt = ringtoneSel.value === "youtube";
-        addYtGroup.syncBtns(isYt); ytUrlInp.disabled = !isYt; ytUrlInp.required = isYt;
-        ytUrlInp.placeholder = isYt ? "貼上連結或 11 碼 ID" : "原廠預設";
-        if (!isYt) ytUrlInp.value = ""; else if (focusUrl && typeof ytUrlInp.focus === "function") ytUrlInp.focus();
+        const rt = ringtoneSel.value, isCustom = rt === "youtube" || rt === "tts", isTts = rt === "tts";
+        addYtGroup.syncBtns(isCustom); ytUrlInp.disabled = !isCustom; ytUrlInp.required = isCustom;
+        ytUrlInp.maxLength = isTts ? 200 : 512;
+        ytUrlInp.placeholder = isTts ? "輸入定時廣播內容（1–200字）" : (isCustom ? "貼上連結或 11 碼 ID" : "原廠預設");
+        if (!isCustom) ytUrlInp.value = ""; else if (focusUrl && typeof ytUrlInp.focus === "function") ytUrlInp.focus();
       };
       ringtoneSel.addEventListener("change", () => syncAddRingtone(true));
       syncAddRingtone(false);
@@ -430,9 +414,10 @@
       form.addEventListener("submit", async (ev) => {
         ev.preventDefault();
         if (!currentDevid || creating) return;
-        const timeHhmm = `${pad2(hourSel.value)}:${pad2(minSel.value)}`, rtype = ringtoneSel.value === "youtube" ? "youtube" : "default", ytSource = String(ytUrlInp.value || "").trim();
-        if (rtype === "youtube" && !ytSource) {
-          setBanner(statusEl, "選擇 YouTube 鈴聲時請貼上 YouTube 影片網址或 11 碼影片 ID。", true);
+        const timeHhmm = `${pad2(hourSel.value)}:${pad2(minSel.value)}`, rtVal = ringtoneSel.value;
+        const rtype = rtVal === "youtube" || rtVal === "tts" ? rtVal : "default", ytSource = String(ytUrlInp.value || "").trim();
+        if (rtype !== "default" && !ytSource) {
+          setBanner(statusEl, rtype === "tts" ? "選擇合成語音提醒時請輸入定時廣播內容（1–200 字）。" : "選擇 YouTube 鈴聲時請貼上 YouTube 影片網址或 11 碼影片 ID。", true);
           if (typeof ytUrlInp.focus === "function") ytUrlInp.focus(); return;
         }
         creating = true;
@@ -440,7 +425,7 @@
           await runBusy(addBtn, "新增中…", async () => {
             try {
               const res = await apiJson(`/api/portal/devices/${encodeURIComponent(currentDevid)}/alarms`, {
-                method: "POST", body: JSON.stringify({ time_hhmm: timeHhmm, repeat_mask: repSel.value, label: lblInp.value, enabled: true, ringtone_type: rtype, ringtone_source: rtype === "youtube" ? ytSource : "", ringtone_title: "" }),
+                method: "POST", body: JSON.stringify({ time_hhmm: timeHhmm, repeat_mask: repSel.value, label: lblInp.value, enabled: true, ringtone_type: rtype, ringtone_source: rtype !== "default" ? ytSource : "", ringtone_title: "" }),
               });
               lblInp.value = ""; repSel.value = ""; ringtoneSel.value = "default"; syncAddRingtone(false);
               setBanner(statusEl, `已新增鬧鐘（${timeHhmm}）` + formatPushNote(res));

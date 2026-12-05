@@ -68,6 +68,7 @@ def handle_box_controls_api(
             devid=devid,
             ringtone_source=str(raw_src or ""),
             ringtone_title=str(payload.get("ringtone_title") or ""),
+            ringtone_type=str(payload.get("ringtone_type") or "youtube"),
         )
         return json_resp_fn(200, {"ok": True, "devid": devid, **preview_res})
 
