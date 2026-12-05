@@ -61,14 +61,16 @@
     dndLbl.appendChild(dndCb);
     dndLbl.appendChild(document.createTextNode("略過勿擾"));
 
-    const row1 = el("div", "alarm-nag-row");
-    row1.appendChild(el("span", "alarm-nag-lbl", "間隔"));
-    row1.appendChild(intInp);
-    row1.appendChild(el("span", "alarm-nag-unit", "秒"));
-    row1.appendChild(el("span", "alarm-nag-lbl", "上限"));
-    row1.appendChild(maxInp);
-    row1.appendChild(el("span", "alarm-nag-unit", "次"));
-    optsWrap.appendChild(row1);
+    const rowInterval = el("div", "alarm-nag-row");
+    rowInterval.appendChild(el("span", "alarm-nag-lbl", "間隔"));
+    rowInterval.appendChild(intInp);
+    rowInterval.appendChild(el("span", "alarm-nag-unit", "秒"));
+    const rowMax = el("div", "alarm-nag-row");
+    rowMax.appendChild(el("span", "alarm-nag-lbl", "上限"));
+    rowMax.appendChild(maxInp);
+    rowMax.appendChild(el("span", "alarm-nag-unit", "次"));
+    optsWrap.appendChild(rowInterval);
+    optsWrap.appendChild(rowMax);
     optsWrap.appendChild(dndLbl);
 
     const syncVisibility = () => setVisible(optsWrap, modeSel.value === "nag");

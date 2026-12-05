@@ -594,7 +594,7 @@ globalThis.fetch = (u, opts = {}) => rf(String(u).startsWith("http") ? u : baseU
   const row0 = findAll(nodes["box-alarms-panel"], (n) => n.tagName === "TR" && n.classList.contains("alarm-row"))[0];
   const rowPrev = findAll(row0, (n) => n.classList.contains("alarm-yt-preview-btn"))[0];
   assert(!rowPrev.disabled && !rowPrev.classList.contains("hidden"), "row preview toggle btn visible & enabled");
-  assert(rowPrev.getAttribute("aria-pressed") === "false" && rowPrev.textContent.includes("預聽"), "row toggle starts idle");
+  assert(rowPrev.getAttribute("aria-pressed") === "false" && !rowPrev.textContent.trim() && findAll(rowPrev, (c) => c.tagName === "SVG").length === 1 && rowPrev.getAttribute("aria-label") === "預聽鬧鐘鈴聲", "row toggle starts idle icon-only");
 
   // Bottom add row starts default (hidden/disabled), reveals single toggle immediately on switching to youtube
   const addRow = findAll(nodes["box-alarms-panel"], (n) => n.tagName === "TR" && n.classList.contains("alarm-add-row"))[0];
@@ -611,23 +611,23 @@ globalThis.fetch = (u, opts = {}) => rf(String(u).startsWith("http") ? u : baseU
   addUrl.value = "https://youtu.be/9bZkp7q19f0";
   await addPrev.trigger("click");
   assert(nodes["box-controls-status"].textContent.includes("已傳送預聽至小豹"), "add row unsaved preview succeeded: " + nodes["box-controls-status"].textContent);
-  assert(addPrev.getAttribute("aria-pressed") === "true" && addPrev.classList.contains("btn-danger") && addPrev.textContent.includes("停止"), "add toggle switched to stop state");
+  assert(addPrev.getAttribute("aria-pressed") === "true" && addPrev.classList.contains("btn-danger") && !addPrev.textContent.trim() && addPrev.getAttribute("aria-label") === "停止預聽", "add toggle switched to stop state icon-only");
 
   // 2) Switch preview to rowPrev -> automatically resets addPrev to idle while rowPrev becomes active
   await rowPrev.trigger("click");
-  assert(addPrev.getAttribute("aria-pressed") === "false" && !addPrev.classList.contains("btn-danger") && addPrev.textContent.includes("預聽"), "switching row resets previous toggle");
-  assert(rowPrev.getAttribute("aria-pressed") === "true" && rowPrev.classList.contains("btn-danger") && rowPrev.textContent.includes("停止"), "new row toggle becomes active");
+  assert(addPrev.getAttribute("aria-pressed") === "false" && !addPrev.classList.contains("btn-danger") && !addPrev.textContent.trim() && addPrev.getAttribute("aria-label") === "預聽鬧鐘鈴聲", "switching row resets previous toggle");
+  assert(rowPrev.getAttribute("aria-pressed") === "true" && rowPrev.classList.contains("btn-danger") && !rowPrev.textContent.trim() && rowPrev.getAttribute("aria-label") === "停止預聽", "new row toggle becomes active icon-only");
 
   // 3) Click same rowPrev again -> sends pause & resets to idle
   await rowPrev.trigger("click");
   assert(nodes["box-controls-status"].textContent.includes("已送出停止預聽指令"), "same toggle button stops preview");
-  assert(rowPrev.getAttribute("aria-pressed") === "false" && !rowPrev.classList.contains("btn-danger") && rowPrev.textContent.includes("預聽"), "row toggle resets cleanly after stop");
+  assert(rowPrev.getAttribute("aria-pressed") === "false" && !rowPrev.classList.contains("btn-danger") && !rowPrev.textContent.trim() && rowPrev.getAttribute("aria-label") === "預聽鬧鐘鈴聲", "row toggle resets cleanly after stop");
 
   // 4) Re-trigger rowPrev and verify ended event auto-resets toggle back to idle
   await rowPrev.trigger("click");
   assert(rowPrev.getAttribute("aria-pressed") === "true", "row toggle active before ended");
   await rowPrev.trigger("ended");
-  assert(rowPrev.getAttribute("aria-pressed") === "false" && !rowPrev.classList.contains("btn-danger") && rowPrev.textContent.includes("預聽"), "ended event resets toggle back to idle");
+  assert(rowPrev.getAttribute("aria-pressed") === "false" && !rowPrev.classList.contains("btn-danger") && !rowPrev.textContent.trim() && rowPrev.getAttribute("aria-label") === "預聽鬧鐘鈴聲", "ended event resets toggle back to idle");
   console.log("ALARM_PREVIEW_UI_OK");
 })().catch((e) => { console.error(e); process.exit(1); });
 """

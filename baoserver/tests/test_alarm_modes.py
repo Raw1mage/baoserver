@@ -363,6 +363,13 @@ globalThis.fetch = (u, opts = {}) => rf(String(u).startsWith("http") ? u : baseU
   assert(delBtns.length === 1 && delBtns[0].getAttribute("aria-label") === "刪除鬧鐘" && !delBtns[0].textContent.trim() && findAll(delBtns[0], (c) => c.tagName === "SVG").length === 1, "alarm delete button is SVG trash icon only");
   const stCells = findAll(nodes["box-alarms-panel"], (n) => n.classList.contains("alarm-cell-status"));
   assert(stCells.length === 1 && stCells[0].hidden && !stCells[0].textContent.includes("已存"), "no permanent 已存 clutter in action column");
+  const prevBtns = findAll(nodes["box-alarms-panel"], (n) => n.classList.contains("alarm-yt-preview-btn"));
+  assert(prevBtns.length >= 1 && prevBtns.every((b) => !b.textContent.trim() && findAll(b, (c) => c.tagName === "SVG").length === 1 && b.getAttribute("aria-label") === "預聽鬧鐘鈴聲"), "preview buttons render icon-only SVG");
+  const nagOpts = findAll(nodes["box-alarms-panel"], (n) => n.classList.contains("alarm-nag-opts"));
+  assert(nagOpts.length >= 1 && nagOpts[0].children.length === 3, "nag opts has 3 one-item-per-line rows");
+  assert(nagOpts[0].children[0].classList.contains("alarm-nag-row") && nagOpts[0].children[0].textContent.includes("間隔") && !nagOpts[0].children[0].textContent.includes("上限"), "line 1 is 間隔 only");
+  assert(nagOpts[0].children[1].classList.contains("alarm-nag-row") && nagOpts[0].children[1].textContent.includes("上限") && !nagOpts[0].children[1].textContent.includes("間隔"), "line 2 is 上限 only");
+  assert(nagOpts[0].children[2].classList.contains("alarm-nag-dnd") && nagOpts[0].children[2].textContent.includes("略過勿擾"), "line 3 is 略過勿擾 only");
   const banner = findAll(nodes["box-alarms-panel"], (n) => n.id === "alarm-active-nag-banner")[0];
   assert(banner && !banner.hidden && banner.textContent.includes("催促提醒中"), "active nag banner shown");
   const ackBtn = findAll(banner, (n) => n.classList.contains("alarm-nag-ack-btn"))[0];

@@ -98,8 +98,7 @@
     function setPreviewToggleUi(btn, isPlaying) {
       const active = Boolean(isPlaying);
       btn.replaceChildren();
-      btn.appendChild(svgIcon(active ? ["M6 6h12v12H6z"] : ["M8 5v14l11-7z"], 14));
-      btn.appendChild(document.createTextNode(active ? " 停止" : " 預聽"));
+      btn.appendChild(svgIcon(active ? ["M6 6h12v12H6z"] : ["M8 5v14l11-7z"], 16));
       btn.className = active ? "btn btn-sm btn-danger alarm-yt-preview-btn is-playing" : "btn btn-sm alarm-yt-preview-btn";
       btn.setAttribute("aria-pressed", active ? "true" : "false");
       btn.setAttribute("aria-label", active ? "停止預聽" : "預聽鬧鐘鈴聲");

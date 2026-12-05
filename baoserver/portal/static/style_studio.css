@@ -13,7 +13,9 @@
 .alarm-sheet th.col-mode, .alarm-sheet td.col-mode { min-width: 176px; }
 .alarm-sheet th.col-rtype, .alarm-sheet td.col-rtype { min-width: 138px; width: 138px; }
 .alarm-sheet th.col-yt, .alarm-sheet td.col-yt { min-width: 195px; }
-.alarm-sheet th.col-act, .alarm-sheet td.col-act, .topic-sheet th.col-act, .topic-sheet td.col-act { width: 112px; white-space: nowrap; }
+.alarm-sheet th.col-act, .alarm-sheet td.col-act { width: 56px; padding: 6px 4px; text-align: center; white-space: nowrap; }
+.alarm-sheet #alarm-submit-btn { padding: 4px 6px; min-width: 44px; font-size: 0.78rem; }
+.topic-sheet th.col-act, .topic-sheet td.col-act { width: 112px; white-space: nowrap; }
 .alarm-del-btn { min-width: 44px; min-height: 44px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
 .alarm-nag-banner { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 8px; padding: 8px 10px; border: 1px solid #f5c2c7; border-radius: 8px; background: #fff5f5; }
 .alarm-nag-item { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
@@ -50,9 +52,10 @@
 .alarm-cell-check { width: 16px; height: 16px; cursor: pointer; accent-color: var(--primary); }
 .alarm-yt-cell-wrap { display: flex; align-items: center; gap: 4px; min-width: 0; min-height: 44px; }
 .alarm-yt-cell-wrap .alarm-cell-yt { flex: 1 1 auto; min-width: 110px; }
-.alarm-yt-preview-btn { padding: 4px 9px; font-size: 0.78rem; white-space: nowrap; flex: 0 0 auto; }
+.alarm-yt-preview-btn { min-width: 44px; min-height: 44px; padding: 0; display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; }
 .alarm-yt-sub { font-size: 0.75rem; color: var(--muted); padding: 1px 5px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 240px; }
 .alarm-cell-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+.alarm-sheet .alarm-cell-actions { justify-content: center; gap: 0; }
 .alarm-cell-status { font-size: 0.75rem; color: var(--muted); white-space: nowrap; }
 .alarm-cell-status.is-saved { color: var(--ok-text); }
 .alarm-cell-status.is-pending { color: #b54708; font-weight: 600; }

@@ -307,11 +307,12 @@ globalThis.fetch = (u, opts = {}) => rf(String(u).startsWith("http") ? u : baseU
   await addRtype.trigger("change");
   assert(addUrl.maxLength === 200 && addUrl.placeholder.includes("1–200"), "tts placeholder and maxLength=200 configured");
   assert(!addBtn.disabled && !addBtn.classList.contains("hidden"), "preview button revealed on tts");
+  assert(!addBtn.textContent.trim() && findAll(addBtn, (c) => c.tagName === "SVG").length === 1 && addBtn.getAttribute("aria-label") === "預聽鬧鐘鈴聲", "tts preview button starts icon-only");
   addUrl.value = "記得吃早餐！";
   await addBtn.trigger("click");
-  assert(addBtn.getAttribute("aria-pressed") === "true" && addBtn.textContent.includes("停止"), "tts preview enters stop state");
+  assert(addBtn.getAttribute("aria-pressed") === "true" && !addBtn.textContent.trim() && addBtn.getAttribute("aria-label") === "停止預聽", "tts preview enters stop state icon-only");
   await addBtn.trigger("click");
-  assert(addBtn.getAttribute("aria-pressed") === "false" && addBtn.textContent.includes("預聽"), "second click stops preview cleanly");
+  assert(addBtn.getAttribute("aria-pressed") === "false" && !addBtn.textContent.trim() && addBtn.getAttribute("aria-label") === "預聽鬧鐘鈴聲", "second click stops preview cleanly");
   const addForm = findAll(nodes["box-alarms-panel"], (n) => n.id === "alarm-create-form")[0];
   await addForm.trigger("submit");
   assert(nodes["box-controls-status"].textContent.includes("已新增鬧鐘"), "submitting form creates tts alarm");
