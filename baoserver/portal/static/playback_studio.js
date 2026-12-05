@@ -71,7 +71,7 @@
         selectedIndices.clear(); lastAnchorIdx = -1;
         renderStudioPlaylists();
         if (omniCtrl && typeof omniCtrl.reloadTargetPlaylists === "function") {
-          omniCtrl.reloadTargetPlaylists(activePlaylist && activePlaylist.playlist_id);
+          omniCtrl.reloadTargetPlaylists(selectPid || "");
         }
       } catch (err) {
         if (statusEl) setBanner(statusEl, err.message || "載入播放清單失敗", true);

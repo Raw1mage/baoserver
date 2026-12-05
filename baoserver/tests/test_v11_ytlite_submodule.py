@@ -12,8 +12,10 @@ import subprocess
 import threading
 from types import SimpleNamespace
 import unittest
+from unittest import mock
 
 from baoserver.core.config import BaoConfig
+from baoserver.portal import playlist_helpers
 from baoserver.portal.runtime import PortalRuntime
 from baoserver.portal.web_app import PortalRouter
 from baoserver.providers.media.ytlite import YtliteError
@@ -433,6 +435,11 @@ async function run() {
   await newBtn.trigger('click');
   await new Promise((r) => setTimeout(r, 40));
 
+  // Verify compact mode #studio-playlists-root also exposes target playlist selector + __new__ option
+  const compactSel = findAll(nodes['studio-playlists-root'], (n) => n.id === 'studio-target-playlist')[0];
+  assert(Boolean(compactSel), 'compact mode renders #studio-target-playlist');
+  assert(compactSel.children.some((o) => o.value === '__new__'), 'compact target selector includes __new__ option');
+
   // Search via #disc-search-query + #disc-search-btn -> renders public playlists + tracks, expand & 1-click import, then add track
   const qInp = findAll(nodes['studio-discover-root'], (n) => n.id === 'disc-search-query')[0];
   const sForm = findAll(nodes['studio-discover-root'], (n) => n.tagName === 'FORM')[0];
@@ -441,6 +448,18 @@ async function run() {
   await new Promise((r) => setTimeout(r, 40));
   assert(nodes['studio-discover-root'].textContent.includes('兒歌 熱門合輯'), 'rendered public playlists');
   assert(nodes['studio-discover-root'].textContent.includes('兒歌 One p1'), 'rendered search results');
+
+  // Verify in-browser preview button directly on track row (not buried in overflow) + toggle stop without speaker side-effects
+  const prevBtn = findAll(nodes['studio-discover-root'], (n) => n.tagName === 'BUTTON' && n.textContent.includes('網頁試聽'))[0];
+  assert(Boolean(prevBtn), 'rendered ▶ 網頁試聽 button on track row');
+  await prevBtn.trigger('click');
+  const prevAudio = findAll(nodes['studio-discover-root'], (n) => n.tagName === 'AUDIO')[0];
+  assert(Boolean(prevAudio && String(prevAudio.src || '').includes('/api/portal/ytlite/preview/')), 'persistent inline <audio> wired to /api/portal/ytlite/preview/');
+  assert(nodes['studio-discover-root'].textContent.includes('停止'), 'toggle shows ⏹ 停止 while previewing');
+  const stopBtn = findAll(nodes['studio-discover-root'], (n) => n.id === 'cur-preview-stop')[0];
+  assert(Boolean(stopBtn), 'rendered persistent #cur-preview-stop');
+  await stopBtn.trigger('click');
+  assert(!prevAudio.src, 'stopping preview clears audio src cleanly');
 
   const expBtn = findAll(nodes['studio-discover-root'], (n) => n.tagName === 'BUTTON' && n.textContent.includes('展開曲目'))[0];
   assert(Boolean(expBtn), 'rendered expand playlist button');
@@ -456,6 +475,17 @@ async function run() {
   await omniForm.trigger('submit');
   await new Promise((r) => setTimeout(r, 40));
   assert(nodes['studio-playlists-root'].textContent.includes('睡前故事 熱門合輯'), 'omni search renders public playlist card');
+
+  // Verify choosing __new__ without a name refuses silent auto-creation and preserves playlist count
+  const beforePls = await c.apiJson('/api/portal/playlists');
+  compactSel.value = '__new__';
+  await compactSel.trigger('change');
+  const addNewEmpty = findAll(nodes['studio-playlists-root'], (n) => n.tagName === 'BUTTON' && n.textContent.includes('建立並加入'))[0];
+  assert(Boolean(addNewEmpty), 'selecting __new__ shows ＋ 建立並加入 button');
+  await addNewEmpty.trigger('click');
+  const afterPls = await c.apiJson('/api/portal/playlists');
+  assert(afterPls.playlists.length === beforePls.playlists.length, 'must not auto-create playlist when __new__ name is blank');
+  assert(nodes['media-status'].textContent.includes('請先輸入新播放清單名稱'), 'empty __new__ warns user cleanly');
 
   const addBtn = findAll(nodes['studio-discover-root'], (n) => n.tagName === 'BUTTON' && n.textContent.includes('加入「希希歌單」'))[0];
   assert(Boolean(addBtn), 'rendered + 加入「希希歌單」');
@@ -484,6 +514,145 @@ run().catch((e) => { console.error(e); process.exit(1); });
                 if srv is not None:
                     srv.shutdown()
                     srv.server_close()
+                rt.close()
+        finally:
+            shutil.rmtree(td, ignore_errors=True)
+
+    def test_tv7_ytlite_preview_stream_auth_range_and_ssrf_guard(self) -> None:
+        td = _scratch_dir("tv7-preview")
+        try:
+            cfg = BaoConfig()
+            cfg.portal.enabled = True
+            cfg.portal.allow_insecure_http_dev = True
+            cfg.portal.db_path = os.path.join(td, "portal.db")
+            cfg.ytlite.enabled = True
+            calls: list[tuple[str, Any]] = []
+            mock_stream_url = ["https://redirector.googlevideo.com/videoplayback?id=secretToken99"]
+
+            class _StreamCoreClient(_FakeAsyncCoreClient):
+                async def resolve_audio_stream(self, vid: str):
+                    self.calls.append(("resolve_audio_stream", vid))
+                    return {"video_id": vid, "url": mock_stream_url[0], "mime_type": "audio/mp4"}
+
+            bridge = YtliteCoreBridge(client_factory=lambda: _StreamCoreClient(calls))
+            rt = PortalRuntime(cfg, master_key=os.urandom(32), ytlite_bridge=bridge)
+            try:
+                owner = rt.auth.create_user("prev_owner", "OwnerPass!123", role="owner", ytlite_entitled=True)
+                rt.registry.bind_device("dev-prev-1", user_id=owner.user_id)
+                member = rt.auth.create_user("prev_mem", "MemberPass!123", role="member", ytlite_entitled=False)
+                tok_o, _ = rt.sessions.create_session(owner.user_id)
+                tok_m, _ = rt.sessions.create_session(member.user_id)
+                router = PortalRouter(rt)
+
+                self.assertEqual(router.handle("GET", "/api/portal/ytlite/preview/dQw4w9WgXcQ", {}, b"").status, 401)
+                self.assertEqual(
+                    router.handle("GET", "/api/portal/ytlite/preview/dQw4w9WgXcQ", {"Cookie": f"bao_sid={tok_m}"}, b"").status,
+                    403,
+                )
+                self.assertEqual(
+                    router.handle("GET", "/api/portal/ytlite/preview/bad$id", {"Cookie": f"bao_sid={tok_o}"}, b"").status,
+                    400,
+                )
+
+                mock_stream_url[0] = "http://169.254.169.254/latest/meta-data"
+                r_ssrf = router.handle("GET", "/api/portal/ytlite/preview/dQw4w9WgXcQ", {"Cookie": f"bao_sid={tok_o}"}, b"")
+                self.assertEqual(r_ssrf.status, 502)
+
+                mock_stream_url[0] = "https://redirector.googlevideo.com/videoplayback?id=secretToken99"
+                seen_reqs: list[tuple[str, str]] = []
+
+                class _FakeUpstreamResp:
+                    def __init__(self, method: str) -> None:
+                        self.status = 206
+                        self.headers = {
+                            "Content-Type": "audio/mp4",
+                            "Content-Range": "bytes 0-15/1024",
+                            "Content-Length": "16",
+                        }
+                        self._body = b"" if method == "HEAD" else b"0123456789ABCDEF"
+
+                    def read(self, n: int = -1) -> bytes:
+                        return self._body[:n] if n >= 0 else self._body
+
+                    def __enter__(self):
+                        return self
+
+                    def __exit__(self, *_a):
+                        return False
+
+                def _fake_open(req, timeout=10.0):
+                    seen_reqs.append((req.get_method(), req.get_header("Range") or ""))
+                    return _FakeUpstreamResp(req.get_method())
+
+                with mock.patch.object(playlist_helpers._PREVIEW_OPENER, "open", side_effect=_fake_open):
+                    r_ok = router.handle(
+                        "GET",
+                        "/api/portal/ytlite/preview/dQw4w9WgXcQ",
+                        {"Cookie": f"bao_sid={tok_o}", "Range": "bytes=0-15"},
+                        b"",
+                    )
+                    r_head = router.handle(
+                        "HEAD",
+                        "/api/portal/ytlite/preview/dQw4w9WgXcQ",
+                        {"Cookie": f"bao_sid={tok_o}", "Range": "bytes=0-15"},
+                        b"",
+                    )
+                self.assertEqual(r_ok.status, 206)
+                self.assertEqual(r_ok.content_type, "audio/mp4")
+                self.assertEqual(r_ok.body, b"0123456789ABCDEF")
+                self.assertEqual(r_ok.headers.get("Accept-Ranges"), "bytes")
+                self.assertEqual(r_ok.headers.get("Cache-Control"), "no-store")
+                self.assertEqual(r_ok.headers.get("Content-Range"), "bytes 0-15/1024")
+                self.assertNotIn("Content-Length", r_ok.headers)
+                self.assertNotIn("secretToken99", json.dumps(r_ok.headers))
+                self.assertEqual(r_head.status, 206)
+                self.assertEqual(r_head.body, b"")
+                self.assertNotIn("Content-Length", r_head.headers)
+                self.assertEqual(seen_reqs, [("GET", "bytes=0-15"), ("HEAD", "bytes=0-15")])
+                self.assertIsNone(rt.playlists.get_playback_state("dev-prev-1"))
+
+                # Open-ended Range: bytes=0- against >2MiB upstream must clamp upstream Range to bytes=0-2097151,
+                # return len(body) <= 2097152, normalize Content-Range, and emit NO mismatched Content-Length header.
+                big_total = 3 * 1024 * 1024
+                big_payload = b"X" * big_total
+                seen_big_reqs: list[tuple[str, str]] = []
+
+                class _BigUpstreamResp:
+                    def __init__(self) -> None:
+                        self.status = 206
+                        self.headers = {
+                            "Content-Type": "audio/mp4",
+                            "Content-Range": f"bytes 0-{big_total - 1}/{big_total}",
+                            "Content-Length": str(big_total),
+                        }
+
+                    def read(self, n: int = -1) -> bytes:
+                        return big_payload[:n] if n >= 0 else big_payload
+
+                    def __enter__(self):
+                        return self
+
+                    def __exit__(self, *_a):
+                        return False
+
+                def _fake_big_open(req, timeout=10.0):
+                    seen_big_reqs.append((req.get_method(), req.get_header("Range") or ""))
+                    return _BigUpstreamResp()
+
+                with mock.patch.object(playlist_helpers._PREVIEW_OPENER, "open", side_effect=_fake_big_open):
+                    r_open = router.handle(
+                        "GET",
+                        "/api/portal/ytlite/preview/dQw4w9WgXcQ",
+                        {"Cookie": f"bao_sid={tok_o}", "Range": "bytes=0-"},
+                        b"",
+                    )
+                self.assertEqual(seen_big_reqs, [("GET", "bytes=0-2097151")])
+                self.assertEqual(r_open.status, 206)
+                self.assertLessEqual(len(r_open.body), 2097152)
+                self.assertEqual(len(r_open.body), 2097152)
+                self.assertEqual(r_open.headers.get("Content-Range"), f"bytes 0-2097151/{big_total}")
+                self.assertNotIn("Content-Length", r_open.headers)
+            finally:
                 rt.close()
         finally:
             shutil.rmtree(td, ignore_errors=True)

@@ -213,8 +213,8 @@ def _handle_playlist_routes(
             raise PortalValidationError(exc.code, exc.message) from exc
         return json_resp_fn(200, res)
 
-    if (m := _MEDIA_PREVIEW_RX.match(path)) and method == "GET":
-        return _handle_preview_stream(router, ctx, m.group(1), headers)
+    if (m := _MEDIA_PREVIEW_RX.match(path)) and method in ("GET", "HEAD"):
+        return _handle_preview_stream(router, ctx, m.group(1), headers, method=method)
 
     return None
 

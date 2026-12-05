@@ -7,6 +7,7 @@ import urllib.parse
 
 from baoserver.portal.db import PortalError, PortalForbiddenError, PortalNotFoundError, PortalValidationError
 from baoserver.portal.media_prefs import CHANNEL_ID_RX
+from baoserver.portal.playlist_helpers import _handle_preview_stream
 from baoserver.portal.sessions import SessionContext
 from baoserver.portal.views_pages import render_ytlite_body_html
 from baoserver.providers.media.ytlite import YtliteError
@@ -14,6 +15,8 @@ from baoserver.providers.media.ytlite import YtliteError
 _YTLITE_QUEUE_CLEAR_RX = re.compile(r"^/api/portal/admin/ytlite/queues/([^/]+)/clear$")
 _YTLITE_CHANNEL_RX = re.compile(r"^/api/portal/ytlite/channel/([^/]+)$")
 _YTLITE_PLAYLIST_RX = re.compile(r"^/api/portal/ytlite/playlist/([^/]+)$")
+_YTLITE_PREVIEW_RX = re.compile(r"^/api/portal/ytlite/preview/([^/]+?)(?:\.m4a)?$")
+_PREVIEW_VID_RX = re.compile(r"^[A-Za-z0-9_-]{6,32}$")
 
 
 def require_owner(ctx: SessionContext) -> None:
@@ -75,6 +78,12 @@ def _handle_discovery_api(
     json_resp_fn: Callable[[int, dict[str, Any]], Any],
 ) -> Any | None:
     require_ytlite_entitled(ctx)
+    if (m := _YTLITE_PREVIEW_RX.match(path)) and method in ("GET", "HEAD"):
+        vid = urllib.parse.unquote(m.group(1)).strip()
+        if not _PREVIEW_VID_RX.fullmatch(vid):
+            raise PortalValidationError("PORTAL_INVALID_INPUT", "video_id 格式不正確，無法串流試聽")
+        return _handle_preview_stream(router, ctx, vid, headers, method=method)
+
     bridge = _require_bridge(router)
     limiter = getattr(router, "media_resolve_limiter", None)
 

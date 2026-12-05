@@ -9,6 +9,7 @@ import secrets
 import shutil
 import subprocess
 import threading
+from types import SimpleNamespace
 import unittest
 
 from baoserver.core.config import BaoConfig
@@ -393,4 +394,60 @@ main().catch((e) => { console.error(e); process.exit(1); });
                 srv.server_close()
             if th is not None:
                 th.join(timeout=2)
+            shutil.rmtree(td, ignore_errors=True)
+
+    def test_ytlite_preview_route_range_and_auth(self) -> None:
+        td = _scratch_dir("ytlite-preview-route")
+        try:
+            class _PreviewClient(_MockClient):
+                def __init__(self) -> None:
+                    self.stream_calls: list[tuple[str, str, str | None]] = []
+
+                def open_audio_stream(self, video_id: str, method: str = "GET", range_header: str | None = None):
+                    self.stream_calls.append((video_id, method, range_header))
+
+                    class _Resp:
+                        def read(self, n: int = -1) -> bytes:
+                            return b"FAKE-AUDIO-CHUNK"[:n] if n >= 0 else b"FAKE-AUDIO-CHUNK"
+
+                    return SimpleNamespace(
+                        status=206,
+                        content_type="audio/mp4",
+                        content_range="bytes 0-15/1024",
+                        resp=_Resp(),
+                        close=lambda: None,
+                    )
+
+            cfg = BaoConfig()
+            cfg.portal.enabled = True
+            cfg.portal.db_path = os.path.join(td, "portal.db")
+            cfg.portal.allow_insecure_http_dev = True
+            cfg.ytlite.enabled = True
+            client = _PreviewClient()
+            rt = PortalRuntime(cfg, master_key=secrets.token_bytes(32), ytlite_client=client)
+            try:
+                user = rt.auth.create_user("prev_u", "StrongPass!123", role="owner", ytlite_entitled=True)
+                rt.registry.bind_device("dev-p1", user_id=user.user_id)
+                tok, _ = rt.sessions.create_session(user.user_id)
+                router = PortalRouter(rt)
+                self.assertEqual(router.handle("GET", "/api/portal/ytlite/preview/dQw4w9WgXcQ", {}, b"").status, 401)
+                self.assertEqual(
+                    router.handle("GET", "/api/portal/ytlite/preview/bad!", {"Cookie": f"bao_sid={tok}"}, b"").status,
+                    400,
+                )
+                r = router.handle(
+                    "GET",
+                    "/api/portal/ytlite/preview/dQw4w9WgXcQ",
+                    {"Cookie": f"bao_sid={tok}", "Range": "bytes=0-15"},
+                    b"",
+                )
+                self.assertEqual(r.status, 206)
+                self.assertEqual(r.content_type, "audio/mp4")
+                self.assertEqual(r.body, b"FAKE-AUDIO-CHUNK")
+                self.assertEqual(r.headers.get("Cache-Control"), "no-store")
+                self.assertEqual(client.stream_calls, [("dQw4w9WgXcQ", "GET", "bytes=0-15")])
+                self.assertIsNone(rt.playlists.get_playback_state("dev-p1"))
+            finally:
+                rt.close()
+        finally:
             shutil.rmtree(td, ignore_errors=True)
