@@ -1,0 +1,309 @@
+/* Pro Playback Studio: multi-playlists, tracklist reorder/multi-select batch bar, Discovery & History (A63). */
+(function () {
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  }
+
+  function fmtDur(sec) {
+    const n = Math.max(0, Number(sec) || 0);
+    if (!n) return "-";
+    const m = Math.floor(n / 60), s = n % 60;
+    return `${m}:${String(s).padStart(2, "0")}`;
+  }
+
+  globalThis.initPlaybackStudio = function initPlaybackStudio(ctx) {
+    const { statusEl, apiJson, setBanner, confirmModal, withButtonBusy, getActiveDevid } = ctx;
+    const runBusy = typeof withButtonBusy === "function" ? withButtonBusy : async (_b, _l, fn) => fn();
+    const plRoot = document.getElementById("studio-playlists-root");
+    const discRoot = document.getElementById("studio-discover-root");
+    const histRoot = document.getElementById("studio-history-root");
+
+    let playlists = [], activePlaylist = null, discoveryTracks = [];
+    const selectedIndices = new Set();
+    let lastAnchorIdx = -1, selectModeActive = false;
+
+    const previewInBrowser = (tr, list = null, idx = 0) => {
+      if (globalThis.BaoStickyPlayer && typeof globalThis.BaoStickyPlayer.playBrowserTrack === "function") {
+        globalThis.BaoStickyPlayer.playBrowserTrack(tr, list, idx);
+      }
+    };
+
+    async function speakerPlay(payload) {
+      const devid = getActiveDevid();
+      if (!devid) { setBanner(statusEl, "請先配對並選擇要投放的音箱。", true); return; }
+      try {
+        const res = await apiJson(`/api/portal/devices/${encodeURIComponent(devid)}/playback/play`, { method: "POST", body: JSON.stringify(payload) });
+        setBanner(statusEl, `已投放「${(res.track && res.track.title) || ""}」至音箱。`);
+      } catch (err) {
+        setBanner(statusEl, err.message || "投放音箱失敗", true);
+      }
+    }
+
+    async function setTrackAsAlarm(tr) {
+      const devid = getActiveDevid();
+      if (!devid) { setBanner(statusEl, "請先選擇要設定鬧鐘的音箱。", true); return; }
+      try {
+        const res = await apiJson(`/api/portal/devices/${encodeURIComponent(devid)}/playback/set-alarm`, {
+          method: "POST", body: JSON.stringify({ video_id: tr.video_id, title: tr.title, time_hhmm: "07:30", label: String(tr.title || "").slice(0, 32) }),
+        });
+        setBanner(statusEl, `已將「${tr.title}」設為音箱鬧鐘鈴聲（${(res.alarm && res.alarm.time_hhmm) || "07:30"}）。`);
+      } catch (err) {
+        setBanner(statusEl, err.message || "設定鬧鐘鈴聲失敗", true);
+      }
+    }
+
+    async function reloadPlaylists(selectPid = "") {
+      if (!plRoot) return;
+      try {
+        const res = await apiJson("/api/portal/playlists");
+        playlists = Array.isArray(res.playlists) ? res.playlists : [];
+        const targetPid = selectPid || (activePlaylist && activePlaylist.playlist_id) || (playlists[0] && playlists[0].playlist_id) || "";
+        if (targetPid && playlists.some((p) => p.playlist_id === targetPid)) {
+          const det = await apiJson(`/api/portal/playlists/${encodeURIComponent(targetPid)}`);
+          activePlaylist = det.playlist || null;
+        } else {
+          activePlaylist = null;
+        }
+        selectedIndices.clear(); lastAnchorIdx = -1;
+        renderStudioPlaylists();
+      } catch (err) {
+        if (statusEl) setBanner(statusEl, err.message || "載入播放清單失敗", true);
+      }
+    }
+
+    function renderStudioPlaylists() {
+      if (!plRoot) return;
+      plRoot.replaceChildren();
+      const head = el("div", "card-head");
+      head.appendChild(el("h2", null, "我的播放清單"));
+      const selBtn = Object.assign(el("button", selectModeActive ? "btn btn-sm btn-primary" : "btn btn-sm", selectModeActive ? "完成多選" : "多選操作"), { id: "select-mode-btn", type: "button" });
+      selBtn.addEventListener("click", () => { selectModeActive = !selectModeActive; if (!selectModeActive) selectedIndices.clear(); renderStudioPlaylists(); });
+      head.appendChild(selBtn);
+      plRoot.appendChild(head);
+
+      const createForm = el("form", "media-inline-bar section-gap-sm");
+      const nameInp = Object.assign(el("input"), { id: "pl-create-name", type: "text", placeholder: "新播放清單名稱（例：晨間財經）", required: true });
+      const aliasInp = Object.assign(el("input", "media-alias-inp"), { id: "pl-create-alias", type: "text", placeholder: "語音別名（選填）" });
+      const addBtn = Object.assign(el("button", "btn btn-sm btn-primary", "+ 建立清單"), { type: "submit" });
+      for (const n of [nameInp, aliasInp, addBtn]) createForm.appendChild(n);
+      createForm.addEventListener("submit", (ev) => {
+        ev.preventDefault();
+        return runBusy(addBtn, "建立中…", async () => {
+          const res = await apiJson("/api/portal/playlists", { method: "POST", body: JSON.stringify({ name: nameInp.value.trim(), alias: aliasInp.value.trim() }) });
+          nameInp.value = ""; aliasInp.value = "";
+          await reloadPlaylists(res.playlist && res.playlist.playlist_id);
+        });
+      });
+      plRoot.appendChild(createForm);
+
+      const impForm = el("form", "media-inline-bar section-gap-sm");
+      const impInp = Object.assign(el("input"), { id: "pl-import-source", type: "text", placeholder: "匯入 YouTube 清單網址 / Mix RD... / 影片網址 / M3U", required: true });
+      const impBtn = Object.assign(el("button", "btn btn-sm", "匯入曲目"), { id: "pl-import-btn", type: "submit" });
+      impForm.appendChild(impInp); impForm.appendChild(impBtn);
+      impForm.addEventListener("submit", (ev) => {
+        ev.preventDefault();
+        return runBusy(impBtn, "匯入中…", async () => {
+          try {
+            const url = activePlaylist ? `/api/portal/playlists/${encodeURIComponent(activePlaylist.playlist_id)}/import` : "/api/portal/media/import";
+            const body = activePlaylist ? { source: impInp.value.trim() } : { source: impInp.value.trim(), create_playlist_name: "匯入清單" };
+            const res = await apiJson(url, { method: "POST", body: JSON.stringify(body) });
+            impInp.value = "";
+            setBanner(statusEl, `已匯入 ${res.added_count ?? (res.tracks || []).length} 首曲目。`);
+            await reloadPlaylists((res.playlist && res.playlist.playlist_id) || (activePlaylist && activePlaylist.playlist_id));
+          } catch (err) {
+            setBanner(statusEl, err.message || "匯入失敗", true);
+          }
+        });
+      });
+      plRoot.appendChild(impForm);
+
+      const split = el("div", "studio-split section-gap-sm");
+      const left = el("div", "playlist-list-panel");
+      if (!playlists.length) left.appendChild(el("p", "muted", "尚無播放清單。"));
+      for (const pl of playlists) {
+        const isAct = activePlaylist && activePlaylist.playlist_id === pl.playlist_id;
+        const btn = Object.assign(el("button", isAct ? "playlist-card-btn is-active" : "playlist-card-btn"), { type: "button" });
+        btn.appendChild(el("span", null, `${pl.name}${pl.alias ? ` (${pl.alias})` : ""}`));
+        btn.appendChild(el("span", "muted", `${pl.item_count || 0}`));
+        btn.addEventListener("click", () => reloadPlaylists(pl.playlist_id));
+        left.appendChild(btn);
+      }
+
+      const right = el("div");
+      if (!activePlaylist) {
+        right.appendChild(el("p", "muted", "選擇或建立一個播放清單檢視曲目。"));
+      } else {
+        const plTop = el("div", "actions section-gap-sm");
+        const playAllBtn = Object.assign(el("button", "btn btn-sm btn-primary", "▶ 在音箱播放整份清單"), { type: "button" });
+        playAllBtn.addEventListener("click", () => speakerPlay({ playlist_id: activePlaylist.playlist_id, index: 0 }));
+        const delPlBtn = Object.assign(el("button", "btn btn-sm btn-danger", "刪除清單"), { type: "button" });
+        delPlBtn.addEventListener("click", async () => {
+          if (!await confirmModal("刪除播放清單", `確定刪除「${activePlaylist.name}」？`)) return;
+          await apiJson(`/api/portal/playlists/${encodeURIComponent(activePlaylist.playlist_id)}`, { method: "DELETE" });
+          activePlaylist = null;
+          await reloadPlaylists();
+        });
+        plTop.appendChild(playAllBtn); plTop.appendChild(delPlBtn);
+        right.appendChild(plTop);
+
+        const items = Array.isArray(activePlaylist.items) ? activePlaylist.items : [];
+        if (selectedIndices.size > 0) {
+          const bar = el("div", "batch-action-bar");
+          bar.appendChild(el("strong", null, `已選 ${selectedIndices.size} 首`));
+          const chosen = () => Array.from(selectedIndices).sort((a, b) => a - b).map((i) => items[i]).filter(Boolean);
+          const nextBtn = Object.assign(el("button", "btn btn-sm", "下一首插播"), { type: "button" });
+          nextBtn.addEventListener("click", async () => {
+            const devid = getActiveDevid(); if (!devid) return;
+            await apiJson(`/api/portal/devices/${encodeURIComponent(devid)}/playback/queue`, { method: "POST", body: JSON.stringify({ action: "insert_next", tracks: chosen() }) });
+            setBanner(statusEl, "已將所選曲目插入下一首。");
+          });
+          const alarmBtn = Object.assign(el("button", "btn btn-sm", "設為鬧鐘鈴聲"), { type: "button" });
+          alarmBtn.addEventListener("click", () => { const first = chosen()[0]; if (first) return setTrackAsAlarm(first); });
+          const delSelBtn = Object.assign(el("button", "btn btn-sm btn-danger", "從清單移除"), { type: "button" });
+          delSelBtn.addEventListener("click", async () => {
+            for (const it of chosen()) {
+              await apiJson(`/api/portal/playlists/${encodeURIComponent(activePlaylist.playlist_id)}/items/${encodeURIComponent(it.item_id)}`, { method: "DELETE" });
+            }
+            await reloadPlaylists(activePlaylist.playlist_id);
+          });
+          for (const b of [nextBtn, alarmBtn, delSelBtn]) bar.appendChild(b);
+          right.appendChild(bar);
+        }
+
+        const wrap = el("div", "excel-sheet-wrap section-gap-sm");
+        const table = el("table", "excel-sheet");
+        const thead = document.createElement("thead");
+        const htr = document.createElement("tr");
+        for (const h of ["選", "#", "標題", "頻道", "時間", "操作"]) htr.appendChild(el("th", null, h));
+        thead.appendChild(htr);
+        const tbody = document.createElement("tbody");
+        if (!items.length) {
+          const etr = document.createElement("tr");
+          const etd = el("td", "muted", "此清單尚無曲目。");
+          etd.setAttribute("colspan", "6"); etr.appendChild(etd); tbody.appendChild(etr);
+        }
+        items.forEach((it, idx) => {
+          const tr = el("tr", selectedIndices.has(idx) ? "track-row is-selected" : "track-row");
+          const cb = Object.assign(el("input"), { type: "checkbox", checked: selectedIndices.has(idx) });
+          cb.addEventListener("click", (ev) => {
+            if (ev.shiftKey && lastAnchorIdx >= 0) {
+              const lo = Math.min(lastAnchorIdx, idx), hi = Math.max(lastAnchorIdx, idx);
+              for (let k = lo; k <= hi; k += 1) selectedIndices.add(k);
+            } else {
+              if (selectedIndices.has(idx)) selectedIndices.delete(idx);
+              else selectedIndices.add(idx);
+              lastAnchorIdx = idx;
+            }
+            renderStudioPlaylists();
+          });
+          const tdSel = document.createElement("td"); tdSel.appendChild(cb);
+          tr.appendChild(tdSel);
+          tr.appendChild(el("td", null, String(idx + 1)));
+          tr.appendChild(el("td", null, it.title));
+          tr.appendChild(el("td", "muted", it.channel_title || ""));
+          tr.appendChild(el("td", "muted", fmtDur(it.duration_sec)));
+          const tdAct = document.createElement("td");
+          const acts = el("div", "actions");
+          const pSpk = Object.assign(el("button", "btn btn-sm btn-primary", "▶"), { type: "button", title: "音箱播放" });
+          pSpk.addEventListener("click", () => speakerPlay({ playlist_id: activePlaylist.playlist_id, index: idx }));
+          const pBrw = Object.assign(el("button", "btn btn-sm", "🎧"), { type: "button", title: "瀏覽器試聽" });
+          pBrw.addEventListener("click", () => previewInBrowser(it, items, idx));
+          const upBtn = Object.assign(el("button", "btn btn-sm", "▲"), { type: "button", disabled: idx === 0 });
+          upBtn.addEventListener("click", async () => {
+            const ids = items.map((x) => x.item_id);
+            [ids[idx - 1], ids[idx]] = [ids[idx], ids[idx - 1]];
+            await apiJson(`/api/portal/playlists/${encodeURIComponent(activePlaylist.playlist_id)}/items/reorder`, { method: "POST", body: JSON.stringify({ ordered_item_ids: ids }) });
+            await reloadPlaylists(activePlaylist.playlist_id);
+          });
+          const remBtn = Object.assign(el("button", "btn btn-sm btn-danger", "刪"), { type: "button" });
+          remBtn.addEventListener("click", async () => {
+            await apiJson(`/api/portal/playlists/${encodeURIComponent(activePlaylist.playlist_id)}/items/${encodeURIComponent(it.item_id)}`, { method: "DELETE" });
+            await reloadPlaylists(activePlaylist.playlist_id);
+          });
+          for (const b of [pSpk, pBrw, upBtn, remBtn]) acts.appendChild(b);
+          tdAct.appendChild(acts); tr.appendChild(tdAct);
+          tbody.appendChild(tr);
+        });
+        table.appendChild(thead); table.appendChild(tbody); wrap.appendChild(table); right.appendChild(wrap);
+      }
+      split.appendChild(left); split.appendChild(right); plRoot.appendChild(split);
+    }
+
+    function renderDiscovery() {
+      if (!discRoot) return;
+      discRoot.replaceChildren();
+      discRoot.appendChild(el("h2", null, "探索與搜尋"));
+      const form = el("form", "media-inline-bar section-gap-sm");
+      const qInp = Object.assign(el("input"), { id: "disc-search-query", type: "text", placeholder: "搜尋 YouTube 曲目（可全部連播或加入清單）", required: true });
+      const btn = Object.assign(el("button", "btn btn-sm btn-primary", "搜尋"), { id: "disc-search-btn", type: "submit" });
+      const playAll = Object.assign(el("button", "btn btn-sm", "▶ 全部連播（動態佇列）"), { type: "button", disabled: !discoveryTracks.length });
+      playAll.addEventListener("click", () => speakerPlay({ tracks: discoveryTracks, index: 0, playlist_title: `探索：${qInp.value || "搜尋結果"}` }));
+      for (const n of [qInp, btn, playAll]) form.appendChild(n);
+      const list = el("div", "section-gap-sm");
+      form.addEventListener("submit", (ev) => {
+        ev.preventDefault();
+        return runBusy(btn, "搜尋中…", async () => {
+          try {
+            const res = await apiJson("/api/portal/media/search", { method: "POST", body: JSON.stringify({ query: qInp.value.trim(), limit: 10 }) });
+            discoveryTracks = Array.isArray(res.results) ? res.results : [];
+            renderDiscovery();
+          } catch (err) {
+            setBanner(statusEl, err.message || "搜尋曲目失敗", true);
+          }
+        });
+      });
+      discRoot.appendChild(form);
+      for (let i = 0; i < discoveryTracks.length; i += 1) {
+        const tr = discoveryTracks[i];
+        const row = el("div", "queue-row");
+        const head = el("div", "queue-row-head");
+        head.appendChild(el("span", null, `${tr.title} · ${tr.author || ""}`));
+        const acts = el("div", "actions");
+        const pSpk = Object.assign(el("button", "btn btn-sm btn-primary", "▶ 音箱"), { type: "button" });
+        pSpk.addEventListener("click", () => speakerPlay({ tracks: discoveryTracks, index: i, playlist_title: "探索動態佇列" }));
+        const pBrw = Object.assign(el("button", "btn btn-sm", "🎧 試聽"), { type: "button" });
+        pBrw.addEventListener("click", () => previewInBrowser(tr, discoveryTracks, i));
+        const addBtn = Object.assign(el("button", "btn btn-sm", "＋ 加入清單"), { type: "button" });
+        addBtn.addEventListener("click", async () => {
+          if (!activePlaylist) { setBanner(statusEl, "請先建立並選取一個播放清單。", true); return; }
+          await apiJson(`/api/portal/playlists/${encodeURIComponent(activePlaylist.playlist_id)}/items`, { method: "POST", body: JSON.stringify({ items: [tr] }) });
+          await reloadPlaylists(activePlaylist.playlist_id);
+        });
+        for (const b of [pSpk, pBrw, addBtn]) acts.appendChild(b);
+        head.appendChild(acts); row.appendChild(head); list.appendChild(row);
+      }
+      discRoot.appendChild(list);
+    }
+
+    async function loadHistory() {
+      if (!histRoot) return;
+      histRoot.replaceChildren();
+      const head = el("div", "card-head");
+      head.appendChild(el("h2", null, "播放紀錄"));
+      const refBtn = Object.assign(el("button", "btn btn-sm", "重新整理"), { type: "button" });
+      refBtn.addEventListener("click", loadHistory);
+      head.appendChild(refBtn); histRoot.appendChild(head);
+      try {
+        const res = await apiJson("/api/portal/media/history?limit=30");
+        const items = Array.isArray(res.items) ? res.items : [];
+        if (!items.length) { histRoot.appendChild(el("p", "muted", "尚無播放紀錄。")); return; }
+        for (const h of items) {
+          const row = el("div", "queue-row");
+          const top = el("div", "queue-row-head");
+          top.appendChild(el("span", null, `${h.title}（${h.source || "speaker"} · ${h.played_at || ""}）`));
+          const pBrw = Object.assign(el("button", "btn btn-sm", "🎧 試聽"), { type: "button" });
+          pBrw.addEventListener("click", () => previewInBrowser(h));
+          top.appendChild(pBrw); row.appendChild(top); histRoot.appendChild(row);
+        }
+      } catch { histRoot.appendChild(el("p", "muted", "讀取播放紀錄失敗。")); }
+    }
+
+    reloadPlaylists();
+    renderDiscovery();
+    loadHistory();
+    return { reloadPlaylists, onDeviceChange: () => {}, onPrefsLoaded: () => {} };
+  };
+})();

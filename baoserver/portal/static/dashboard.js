@@ -13,15 +13,9 @@
     try {
       const dt = new Date(rawIso);
       if (!Number.isNaN(dt.getTime())) {
-        expLabel = dt.toLocaleTimeString([], {
-          hour: "2-digit",
-          minute: "2-digit",
-          second: "2-digit",
-        });
+        expLabel = dt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
       }
-    } catch (_) {
-      /* keep ISO fallback */
-    }
+    } catch (_) { /* keep ISO fallback */ }
     return expLabel;
   }
 
@@ -53,17 +47,11 @@
   function renderTransferBannerContent(container, prefixText, code, suffixText, statusTarget, setBanner) {
     const codeEl = el("code", "transfer-code-value", code);
     const copyBtn = buildCopyCodeButton(code, statusTarget, setBanner);
-    container.replaceChildren(
-      document.createTextNode(prefixText),
-      codeEl,
-      document.createTextNode(" "),
-      copyBtn,
-      document.createTextNode(suffixText)
-    );
+    container.replaceChildren(document.createTextNode(prefixText), codeEl, document.createTextNode(" "), copyBtn, document.createTextNode(suffixText));
   }
 
   const MQTT_UNREADY_GUIDANCE =
-    "這台音箱尚未連上遠端發聲服務，無法從網頁直接遙控說話；您可以先對著音箱說「小豹小豹，今天幾點」測試基本功能，或前往「聲音與 AI → 遠端遙控音箱」確認連線。";
+    "這台音箱尚未連上遠端發聲服務，無法從網頁直接遙控說話；您可以先對著音箱說「小豹小豹，今天幾點」測試基本功能，或前往「音箱設定 & 遠端遙控」確認連線。";
 
   function setWarnBanner(target, msg) {
     if (!target) return;
@@ -119,10 +107,6 @@
     const pairForm = document.getElementById("pair-form");
     const pairStatus = document.getElementById("pair-status");
     const pairInput = document.getElementById("pair_code");
-    const inviteBtn = document.getElementById("create-invite-btn");
-    const inviteStatus = document.getElementById("invite-status");
-    const inviteCreated = document.getElementById("invite-created-box");
-    const inviteList = document.getElementById("invite-list");
 
     const onboardSelect = document.getElementById("onboarding-device-select");
     const onboardText = document.getElementById("onboarding-speak-text");
@@ -448,30 +432,6 @@
       }
     }
 
-    async function loadInvites() {
-      if (!inviteList) return;
-      try {
-        const data = await apiJson("/api/portal/admin/invites");
-        const items = data.invites || [];
-        inviteList.replaceChildren();
-        if (items.length === 0) {
-          inviteList.appendChild(el("p", "muted", "尚未產生任何邀請碼。"));
-          return;
-        }
-        for (const inv of items) {
-          const row = el("div", "cred-item");
-          row.appendChild(el("div", null, `${inv.invite_id.slice(0, 8)} · 狀態: ${inv.status} · 到期: ${inv.expires_at}`));
-          const subText = inv.used_by_username
-            ? `已由 ${inv.used_by_username} 於 ${inv.used_at} 使用`
-            : `建立於 ${inv.created_at}`;
-          row.appendChild(el("div", "muted", subText));
-          inviteList.appendChild(row);
-        }
-      } catch (err) {
-        setBanner(inviteStatus, err.message || "載入邀請碼清單失敗", true);
-      }
-    }
-
     if (pairForm && pairInput) {
       const pairBtn = typeof pairForm.querySelector === "function" ? pairForm.querySelector('button[type="submit"]') : null;
       pairForm.addEventListener("submit", async (ev) => {
@@ -494,26 +454,6 @@
           }
         });
       });
-    }
-
-    if (inviteBtn) {
-      inviteBtn.addEventListener("click", async () => {
-        setBanner(inviteStatus, "");
-        await runBusy(inviteBtn, "產生中…", async () => {
-          try {
-            const res = await apiJson("/api/portal/admin/invites", { method: "POST", body: {} });
-            const inv = res.invite || {};
-            if (inviteCreated) {
-              inviteCreated.className = "invite-code-box";
-              inviteCreated.textContent = `單次邀請碼：${inv.code || ""}（有效至 ${inv.expires_at || ""}，請複製交給家人）`;
-            }
-            await loadInvites();
-          } catch (err) {
-            setBanner(inviteStatus, err.message || "產生邀請碼失敗", true);
-          }
-        });
-      });
-      loadInvites();
     }
 
     loadDevices();

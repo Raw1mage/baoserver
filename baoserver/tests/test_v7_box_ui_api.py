@@ -224,7 +224,7 @@ class T6PerBoxSettingsAndControlsTest(unittest.TestCase):
         if not node:
             return
         static_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "portal", "static")
-        app_js = os.path.join(static_dir, "app.js")
+        settings_js = os.path.join(static_dir, "settings_ctrl.js")
         driver = """
 const fs = require('fs');
 const src = fs.readFileSync(process.argv[1], 'utf8');
@@ -259,7 +259,6 @@ const nodes = {
   'byok-status': makeNode('byok-status'),
   'byok-list': makeNode('byok-list'),
   'llm_slot_id': makeNode('llm_slot_id', { value: 'none' }),
-  'llm_provider': makeNode('llm_provider', { value: 'auto' }),
   'llm_model': makeNode('llm_model', { value: '' }),
   'llm-model-byok-row': makeNode('llm-model-byok-row', { className: 'hint-row hidden' }),
   'llm-model-byok-hint': makeNode('llm-model-byok-hint'),
@@ -288,23 +287,20 @@ globalThis.document = {
   addEventListener() {},
 };
 globalThis.BaoPortalCommon = {
+  getCsrfToken: () => 'csrf',
   setBanner() {},
   apiJson: async () => ({ slots: [{ slot_id: 'slot-1', provider_kind: 'gemini_ai_studio', label: 'Gem1', default_model: 'gemini-2.5-flash', key_masked: 'AIza...1234' }], settings: { nickname: 'A', llm_slot_id: 'none', tts_provider: 'sherpa_local', tts_slot_id: 'none', zero_ai_controls: { clock: true }, dnd_config: {} } }),
   confirmModal: async () => true,
+  withButtonBusy: async (_b, _l, fn) => fn(),
 };
-const slice = src.slice(0, src.indexOf('  initModularPanels();')) + '\\n  return { syncAllCausalVisibility };\\n}';
-const mod = new Function('globalThis', 'document', slice + '; return initSettingsPage;')(globalThis, globalThis.document);
-// Verify direct causal state transitions without async import
 const api = new Function('document', 'nodes', 'clockCb', `
   const loadedSlots = [{ slot_id: 'slot-1', provider_kind: 'gemini_ai_studio', label: 'Gem1', default_model: 'gemini-2.5-flash' }];
-  ` + src.slice(src.indexOf('function setVisible'), src.indexOf('  function isPresetVoice')).replace(/\\ndocument\\.querySelectorAll\\("[\\s\\S]*?\\}\\);\\n/, '\\n') + `
+  ` + src.slice(src.indexOf('  function setVisible'), src.indexOf('  function isPresetVoice')) + `
   const llmSlotEl = document.getElementById('llm_slot_id');
   const ttsProvEl = document.getElementById('tts_provider');
   const ttsSlotEl = document.getElementById('tts_slot_id');
-  const llmProviderEl = document.getElementById('llm_provider');
   const byokModelRow = document.getElementById('llm-model-byok-row');
   const byokModelHint = document.getElementById('llm-model-byok-hint');
-  const savedCredsByProvider = {};
   const clockCheckbox = clockCb;
   const clock24hWrap = document.getElementById('clock-24h-wrap');
   const llmDisabledNotice = document.getElementById('llm-disabled-notice');
@@ -313,8 +309,7 @@ const api = new Function('document', 'nodes', 'clockCb', `
   const ttsSlotGroup = document.getElementById('tts-slot-group');
   const ttsSlotRequiredNotice = document.getElementById('tts-slot-required-notice');
   const ttsCloudVoiceGroup = document.getElementById('tts-cloud-voice-group');
-  ` + src.slice(src.indexOf('function findSlotById'), src.indexOf('if (clockCheckbox) clockCheckbox.addEventListener')) + `
-  function updateByokModelHint() {}
+  ` + src.slice(src.indexOf('  function findSlotById'), src.indexOf('  if (clockCheckbox)')) + `
   syncAllCausalVisibility();
   if (!llmDependentFields.hidden || llmDisabledNotice.hidden) throw new Error('LLM none must hide dependent fields');
   if (!ttsSlotGroup.hidden || !ttsCloudVoiceGroup.hidden || ttsLocalNotice.hidden) throw new Error('sherpa_local must hide slot & voice');
@@ -334,7 +329,7 @@ const api = new Function('document', 'nodes', 'clockCb', `
 `)(globalThis.document, nodes, clockCb);
 console.log(api);
 """
-        res = subprocess.run([node, "-e", driver, app_js], capture_output=True, text=True, check=False)
+        res = subprocess.run([node, "-e", driver, settings_js], capture_output=True, text=True, check=False)
         self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
         self.assertIn("CAUSAL_JS_OK", res.stdout)
 

@@ -245,7 +245,14 @@ class V6UsersAndMediaPrefsTest(unittest.TestCase):
             os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "portal", "static")
         )
         unsafe_rx = re.compile(r"(innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\()")
-        for fname in ("app.js", "ytlite.js", "users.js", "media_prefs.js", "portal_common.js", "dashboard.js", "credentials.js", "box_controls.js", "settings_dirty.js"):
+        for fname in (
+            "app.js", "curl_parser.js", "settings_ctrl.js", "ytlite.js", "users.js",
+            "media_prefs.js", "media_channels.js", "media_topics.js",
+            "playback_studio.js", "playback_player.js",
+            "portal_common.js", "dashboard.js", "credentials.js",
+            "box_controls.js", "box_alarms.js", "box_timers.js", "box_playback_deck.js",
+            "settings_dirty.js",
+        ):
             p = os.path.join(static_dir, fname)
             self.assertTrue(os.path.isfile(p), fname)
             with open(p, encoding="utf-8") as f:
@@ -513,6 +520,8 @@ function setupDoc(idMap, sessionInfo) {
 
 async function main() {
   const portalCommonSrc = fs.readFileSync(path.join(staticDir, "portal_common.js"), "utf8");
+  const mediaChannelsSrc = fs.readFileSync(path.join(staticDir, "media_channels.js"), "utf8");
+  const mediaTopicsSrc = fs.readFileSync(path.join(staticDir, "media_topics.js"), "utf8");
   const mediaPrefsSrc = fs.readFileSync(path.join(staticDir, "media_prefs.js"), "utf8");
   const usersSrc = fs.readFileSync(path.join(staticDir, "users.js"), "utf8");
   const appSrc = fs.readFileSync(path.join(staticDir, "app.js"), "utf8");
@@ -582,6 +591,8 @@ async function main() {
 
   setupDoc(mediaNodes, memberSession);
   new Function(portalCommonSrc)();
+  new Function(mediaChannelsSrc)();
+  new Function(mediaTopicsSrc)();
   new Function(mediaPrefsSrc)();
 
   globalThis.initMediaPage({

@@ -65,15 +65,20 @@ class PortalOnboardingPairAndMqttUxTest(unittest.TestCase):
                 self.assertNotIn("?v=14", app_txt)
                 self.assertNotIn("?v=15", app_txt)
                 self.assertNotIn("?v=16", app_txt)
-                for mod in ("portal_common.js?v=17", "dashboard.js?v=17", "box_controls.js?v=17", "credentials.js?v=17", "settings_dirty.js?v=17", "media_prefs.js?v=17"):
+                for mod in ("portal_common.js?v=18", "dashboard.js?v=18", "settings_ctrl.js?v=18", "media_channels.js?v=18", "media_topics.js?v=18", "playback_studio.js?v=18", "playback_player.js?v=18", "media_prefs.js?v=18"):
                     self.assertIn(mod, app_txt)
+                r_sctrl = router.handle("GET", "/portal/static/settings_ctrl.js")
+                self.assertEqual(r_sctrl.status, 200)
+                sctrl_txt = r_sctrl.body.decode("utf-8")
+                for mod in ("curl_parser.js?v=18", "credentials.js?v=18", "box_alarms.js?v=18", "box_timers.js?v=18", "box_playback_deck.js?v=18", "box_controls.js?v=18", "settings_dirty.js?v=18"):
+                    self.assertIn(mod, sctrl_txt)
                 r_set = router.handle("GET", "/portal/settings", {"Cookie": f"bao_sid={tok}"})
                 self.assertEqual(r_set.status, 200)
                 set_html = r_set.body.decode("utf-8")
                 self.assertIn('id="box-settings-actions" class="actions hidden" hidden', set_html)
                 self.assertIn('id="box-settings-save-btn"', set_html)
                 self.assertIn('id="box-settings-cancel-btn"', set_html)
-                r_box = router.handle("GET", "/portal/static/box_controls.js")
+                r_box = router.handle("GET", "/portal/static/box_alarms.js")
                 self.assertEqual(r_box.status, 200)
                 box_txt = r_box.body.decode("utf-8")
                 self.assertNotIn('.type = "time"', box_txt)
@@ -109,7 +114,7 @@ class PortalOnboardingPairAndMqttUxTest(unittest.TestCase):
         static_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "portal", "static")
         with open(os.path.join(static_dir, "app.js"), encoding="utf-8") as f:
             app_src = f.read()
-        for helper in ("getCsrfToken", "setBanner", "apiJson", "confirmModal", "withButtonBusy", "activateTabGroup"):
+        for helper in ("getCsrfToken", "setBanner", "apiJson", "confirmModal", "withButtonBusy"):
             self.assertIn(f"function {helper}(", app_src, f"app.js missing wrapper for {helper}")
 
         node = shutil.which("node")
@@ -193,8 +198,11 @@ const [baseUrl, staticDir, authJson] = process.argv.slice(1);
 const auth = JSON.parse(authJson);
 const commonSrc = fs.readFileSync(path.join(staticDir, 'portal_common.js'), 'utf8');
 const dashSrc = fs.readFileSync(path.join(staticDir, 'dashboard.js'), 'utf8');
+const boxAlarmsSrc = fs.readFileSync(path.join(staticDir, 'box_alarms.js'), 'utf8');
+const boxTimersSrc = fs.readFileSync(path.join(staticDir, 'box_timers.js'), 'utf8');
 const boxSrc = fs.readFileSync(path.join(staticDir, 'box_controls.js'), 'utf8');
 const dirtySrc = fs.readFileSync(path.join(staticDir, 'settings_dirty.js'), 'utf8');
+const settingsCtrlSrc = fs.readFileSync(path.join(staticDir, 'settings_ctrl.js'), 'utf8');
 const appSrc = fs.readFileSync(path.join(staticDir, 'app.js'), 'utf8');
 function assert(c, m) { if (!c) throw new Error('ASSERT_FAIL: ' + m); }
 const realFetch = globalThis.fetch;
@@ -312,6 +320,8 @@ async function runBoxControls(devid) {
   bn['device-select'].value = devid;
   mkDoc(bn);
   new Function(commonSrc)();
+  new Function(boxAlarmsSrc)();
+  new Function(boxTimersSrc)();
   new Function(boxSrc)();
   const ctrl = globalThis.initBoxControls({
     apiJson: globalThis.BaoPortalCommon.apiJson,
@@ -481,9 +491,8 @@ async function main() {
     globalThis.URL.createObjectURL = () => 'blob:test-audio';
     globalThis.URL.revokeObjectURL = () => {};
     new Function(commonSrc)();
-    const cleanApp = appSrc.replace(/document\.addEventListener\("DOMContentLoaded"[\s\S]*$/, '');
-    new Function(cleanApp + '; globalThis.__initSettingsPage = initSettingsPage;')();
-    globalThis.__initSettingsPage();
+    new Function(settingsCtrlSrc)();
+    globalThis.initSettingsPage();
     await sn['tts-preview-btn'].trigger('click');
     assert(!sn['tts-preview-status'].textContent.includes('ReferenceError') && !sn['tts-preview-status'].textContent.includes('not defined'), 'no ReferenceError in preview: ' + sn['tts-preview-status'].textContent);
     assert(sn['tts-preview-status'].textContent.includes('試聽就緒：Kore'), 'preview completed with CSRF token cleanly: ' + sn['tts-preview-status'].textContent);
@@ -543,11 +552,9 @@ async function main() {
       if (String(u).endsWith('/settings') && (!o || !o.method || o.method === 'GET')) settingsLoaded = true;
       return r;
     };
-    const cleanApp = appSrc
-      .replace(/document\.addEventListener\("DOMContentLoaded"[\s\S]*$/, '')
-      .replace(/import\([^)]+\)/g, 'Promise.resolve()');
-    new Function(cleanApp + '; globalThis.__initSettingsPage = initSettingsPage;')();
-    globalThis.__initSettingsPage();
+    const cleanCtrl = settingsCtrlSrc.replace(/import\([^)]+\)/g, 'Promise.resolve()');
+    new Function(cleanCtrl)();
+    globalThis.initSettingsPage();
     for (let i = 0; i < 100 && !settingsLoaded; i += 1) {
       await new Promise((r) => setTimeout(r, 15));
     }

@@ -576,6 +576,8 @@ globalThis.fetch = (u, opts = {}) => rf(String(u).startsWith("http") ? u : baseU
 
 (async () => {
   new Function(fs.readFileSync(path.join(staticDir, "portal_common.js"), "utf8"))();
+  new Function(fs.readFileSync(path.join(staticDir, "box_alarms.js"), "utf8"))();
+  new Function(fs.readFileSync(path.join(staticDir, "box_timers.js"), "utf8"))();
   new Function(fs.readFileSync(path.join(staticDir, "box_controls.js"), "utf8"))();
   const bc = globalThis.initBoxControls({
     apiJson: globalThis.BaoPortalCommon.apiJson,

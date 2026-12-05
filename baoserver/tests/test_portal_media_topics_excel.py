@@ -283,6 +283,8 @@ globalThis.fetch = (u, opts = {}) => {
 
 async function main() {
   new Function(fs.readFileSync(path.join(staticDir, "portal_common.js"), "utf8"))();
+  new Function(fs.readFileSync(path.join(staticDir, "media_channels.js"), "utf8"))();
+  new Function(fs.readFileSync(path.join(staticDir, "media_topics.js"), "utf8"))();
   new Function(fs.readFileSync(path.join(staticDir, "media_prefs.js"), "utf8"))();
   globalThis.initMediaPage({
     apiJson: globalThis.BaoPortalCommon.apiJson,

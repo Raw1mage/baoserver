@@ -32,9 +32,9 @@
 ### Wave 5 — A6 1-Level Flat Tree Portal, SSR/REST Split & Playback Studio
 - [x] W5-1: split: baoserver/portal/web_app.py — Break `http_server <-> web_app` cycle; extract SSR into `views_shell.py` (1-Level Flat Sidebar Tree + Brand Logo Home `<a class="brand" href="/portal/">` + Sticky Mini-Player mount) and `views_pages.py` (removing SSR strings from `users_routes.py`, `media_prefs_routes.py`, `ytlite_routes.py`, and duplicate Owner Invites from Dashboard). artifact: baoserver/portal/web_app.py
 - [x] W5-2: split: baoserver/portal/static/style.css — Split into `style_base.css` and `style_studio.css` (`<= 450` LOC each). artifact: baoserver/portal/static/style_base.css
-- [ ] W5-3: split: baoserver/portal/static/app.js — Extract `curl_parser.js` and `settings_ctrl.js`; remove `.js-open-vault` jumps and legacy `#llm_provider`.
-- [ ] W5-4: split: baoserver/portal/static/box_controls.js — Extract `box_alarms.js`, `box_timers.js`, and new `box_playback_deck.js` (`#box-mqtt-remote-card` Now-Playing Deck).
-- [ ] W5-5: split: baoserver/portal/static/media_prefs.js — Extract `media_channels.js`, `media_topics.js`, and add `playlist_routes.py` + `playback_studio.js` + `playback_player.js` (zero `innerHTML`, all `< 800` LOC).
+- [x] W5-3: split: baoserver/portal/static/app.js — Extract `curl_parser.js` and `settings_ctrl.js`; remove `.js-open-vault` jumps and legacy `#llm_provider`. artifact: baoserver/portal/static/app.js
+- [x] W5-4: split: baoserver/portal/static/box_controls.js — Extract `box_alarms.js`, `box_timers.js`, and new `box_playback_deck.js` (`#box-mqtt-remote-card` Now-Playing Deck). artifact: baoserver/portal/static/box_controls.js
+- [x] W5-5: split: baoserver/portal/static/media_prefs.js — Extract `media_channels.js`, `media_topics.js`, and add `playlist_routes.py` + `playback_studio.js` + `playback_player.js` (zero `innerHTML`, all `< 800` LOC). artifact: baoserver/portal/static/media_prefs.js
 
 ### Wave 6 — Smoke Verification, Gate Audit & Before/After Delta Ledger
 - [ ] W6-1: Run runtime smoke instantiation of every facade (`BaoConfig`, `PortalRuntime`, `PortalRouter`, `MqttDownlinkBroker`, `MediaRouterClient`, `CmsaiHookAgent`, `LlmDirectAgent`) and verify `194+/194+` unit tests pass.

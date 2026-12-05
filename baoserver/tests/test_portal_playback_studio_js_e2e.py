@@ -1,0 +1,387 @@
+"""Real JS/DOM E2E tests for Wave 5b Playback Studio, Sticky Mini-Player & Box Remote Deck."""
+from __future__ import annotations
+
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+import re
+import secrets
+import shutil
+import subprocess
+import threading
+import unittest
+
+from baoserver.core.config import BaoConfig
+from baoserver.core.media_models import MediaTrack
+from baoserver.portal.runtime import PortalRuntime
+from baoserver.portal.web_app import PortalRouter
+from baoserver.providers.media.playlist_ingest import PlaylistIngestor
+
+
+def _scratch_dir(name: str) -> str:
+    base = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
+    root = os.path.join(base, "scratch", "baoserver-wave5b-tests", name)
+    os.makedirs(root, mode=0o700, exist_ok=True)
+    return root
+
+
+class _MockClient:
+    enabled = True
+
+    def configure_runtime(self, **kwargs: object) -> None:
+        del kwargs
+
+    def search(self, query: str, limit: int = 10) -> list[MediaTrack]:
+        return [
+            MediaTrack(
+                video_id="dQw4w9WgXcQ",
+                title=f"{query} Hit",
+                author="DemoCh",
+                author_id="UCdemo1234567890123456",
+                length_seconds=190,
+                thumbnail="https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+            )
+        ][:limit]
+
+
+class Wave5bPlaybackStudioJsE2ETest(unittest.TestCase):
+    def test_all_18_static_js_assets_served_syntax_ok_and_zero_xss(self) -> None:
+        td = _scratch_dir("assets-check")
+        try:
+            cfg = BaoConfig()
+            cfg.portal.enabled = True
+            cfg.portal.db_path = os.path.join(td, "portal.db")
+            cfg.portal.allow_insecure_http_dev = True
+            rt = PortalRuntime(cfg, master_key=secrets.token_bytes(32))
+            router = PortalRouter(rt)
+            node = shutil.which("node")
+            xss_rx = re.compile(r"(innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new\s+Function)")
+            expected_js = (
+                "app.js", "curl_parser.js", "settings_ctrl.js", "portal_common.js", "dashboard.js",
+                "credentials.js", "settings_dirty.js", "box_controls.js", "box_alarms.js", "box_timers.js",
+                "box_playback_deck.js", "media_prefs.js", "media_channels.js", "media_topics.js",
+                "playback_studio.js", "playback_player.js", "users.js", "ytlite.js",
+            )
+            static_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "portal", "static")
+            try:
+                for js_name in expected_js:
+                    resp = router.handle("GET", f"/portal/static/{js_name}")
+                    self.assertEqual(resp.status, 200, f"missing static JS {js_name}")
+                    txt = resp.body.decode("utf-8")
+                    self.assertIsNone(xss_rx.search(txt), f"XSS sink found in {js_name}")
+                    if node:
+                        chk = subprocess.run([node, "--check", os.path.join(static_dir, js_name)], capture_output=True, text=True, check=False)
+                        self.assertEqual(chk.returncode, 0, f"syntax error in {js_name}: {chk.stderr}")
+            finally:
+                rt.close()
+        finally:
+            shutil.rmtree(td, ignore_errors=True)
+
+    def test_playback_studio_player_and_box_deck_real_dom_e2e(self) -> None:
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node binary unavailable")
+        td = _scratch_dir("studio-e2e")
+        srv = None
+        th = None
+        try:
+            cfg = BaoConfig()
+            cfg.portal.enabled = True
+            cfg.portal.db_path = os.path.join(td, "portal.db")
+            cfg.portal.allow_insecure_http_dev = True
+            cfg.ytlite.enabled = True
+            rt = PortalRuntime(cfg, master_key=secrets.token_bytes(32), ytlite_client=_MockClient())
+            rt.playlist_ingestor = PlaylistIngestor(
+                playlist_extractor_fn=lambda url, lim: {
+                    "title": "Focus Beats",
+                    "entries": [
+                        {"id": "dQw4w9WgXcQ", "title": "Track One", "uploader": "ChA", "duration": 180},
+                        {"id": "jNQXAC9IVRw", "title": "Track Two", "uploader": "ChB", "duration": 120},
+                    ],
+                }
+            )
+            owner = rt.auth.create_user("studio_owner", "OwnerPass!123", role="owner")
+            devid = "box-studio-01"
+            rt.registry.bind_device(devid, user_id=owner.user_id)
+            tok, ctx = rt.sessions.create_session(owner.user_id)
+            router = PortalRouter(rt)
+
+            class _Bridge(BaseHTTPRequestHandler):
+                def log_message(self, *args):
+                    pass
+
+                def _handle(self, m: str) -> None:
+                    n = int(self.headers.get("Content-Length") or "0")
+                    b = self.rfile.read(n) if n > 0 else b""
+                    r = router.handle(m, self.path, {k: v for k, v in self.headers.items()}, b)
+                    self.send_response(r.status)
+                    self.send_header("Content-Type", r.content_type)
+                    self.send_header("Content-Length", str(len(r.body)))
+                    self.end_headers()
+                    if r.body:
+                        self.wfile.write(r.body)
+
+                def do_GET(self): self._handle("GET")
+                def do_POST(self): self._handle("POST")
+                def do_PATCH(self): self._handle("PATCH")
+                def do_DELETE(self): self._handle("DELETE")
+
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), _Bridge)
+            th = threading.Thread(target=srv.serve_forever, daemon=True)
+            th.start()
+            base_url = f"http://127.0.0.1:{srv.server_address[1]}"
+            static_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "portal", "static")
+            auth_json = json.dumps({"token": tok, "csrf": ctx.csrf_token, "devid": devid})
+
+            driver = r"""
+const fs = require('fs');
+const path = require('path');
+const [baseUrl, staticDir, authRaw] = process.argv.slice(1);
+const auth = JSON.parse(authRaw);
+const assert = (c, m) => { if (!c) throw new Error('ASSERT_FAIL: ' + m); };
+const rf = globalThis.fetch;
+globalThis.fetch = (u, opts = {}) => rf(String(u).startsWith('http') ? u : baseUrl + u, {
+  ...opts,
+  headers: { ...(opts.headers || {}), Cookie: 'bao_sid=' + auth.token },
+});
+
+class MockNode {
+  constructor(tag, id = '') {
+    this.tagName = String(tag).toUpperCase(); this.id = id; this.children = [];
+    this._attrs = {}; this._l = {}; this._text = '';
+    this.value = ''; this.checked = false; this.disabled = false; this.hidden = false; this.src = '';
+    this._cls = new Set();
+    this.classList = {
+      add: (...xs) => xs.forEach((x) => x && this._cls.add(x)),
+      remove: (...xs) => xs.forEach((x) => this._cls.delete(x)),
+      contains: (x) => this._cls.has(x),
+      toggle: (x, f) => (f === undefined ? !this._cls.has(x) : f) ? this._cls.add(x) : this._cls.delete(x),
+    };
+    this.options = [];
+  }
+  get className() { return Array.from(this._cls).join(' '); }
+  set className(v) { this._cls.clear(); String(v || '').split(/\s+/).filter(Boolean).forEach((x) => this._cls.add(x)); }
+  get textContent() { return this.children.length ? this._text + this.children.map((c) => c.textContent).join(' ') : this._text; }
+  set textContent(v) { this._text = String(v ?? ''); }
+  setAttribute(k, v) { this._attrs[k] = String(v); }
+  getAttribute(k) { return Object.prototype.hasOwnProperty.call(this._attrs, k) ? this._attrs[k] : null; }
+  removeAttribute(k) { delete this._attrs[k]; }
+  appendChild(c) { if (c && typeof c === 'object') this.children.push(c); return c; }
+  replaceChildren(...ns) { this.children = []; this._text = ''; ns.forEach((n) => this.appendChild(n)); }
+  addEventListener(t, fn) { (this._l[t] ||= []).push(fn); }
+  focus() {}
+  play() { return Promise.resolve(); }
+  querySelector() { return null; }
+  querySelectorAll() { return []; }
+  async trigger(t, ev = { preventDefault() {} }) { for (const fn of (this._l[t] || [])) await fn(ev); }
+}
+globalThis.Option = function(lbl, val) { const o = new MockNode('option'); o.textContent = lbl; o.value = val; return o; };
+const findAll = (r, pred) => { const out = []; (function w(n) { if (!n || typeof n !== 'object') return; if (pred(n)) out.push(n); (n.children || []).forEach(w); })(r); return out; };
+const nodes = {};
+for (const [id, tag] of [
+  ['media-status', 'div'], ['studio-device-select', 'select'], ['studio-playlists-root', 'div'],
+  ['studio-discover-root', 'div'], ['studio-history-root', 'div'], ['playback-mini-player', 'div'],
+  ['box-playback-deck', 'div'], ['mqtt-remote-status', 'div'], ['box-controls-status', 'div'],
+  ['box-alarms-panel', 'div'], ['box-timers-panel', 'div'], ['mqtt-remote-panel', 'div'],
+]) nodes[id] = new MockNode(tag, id);
+nodes['studio-device-select'].value = auth.devid;
+nodes['playback-mini-player'].classList.add('hidden');
+globalThis.document = {
+  body: new MockNode('body'),
+  activeElement: null,
+  createElement: (t) => new MockNode(t),
+  createTextNode: (t) => { const n = new MockNode('#text'); n.textContent = t; return n; },
+  getElementById: (id) => nodes[id] || Object.values(nodes).map((n) => findAll(n, (x) => x.id === id)[0]).find(Boolean) || null,
+  querySelector: (s) => s === 'meta[name="csrf-token"]' ? { getAttribute: () => auth.csrf } : null,
+  querySelectorAll: () => [],
+};
+
+async function main() {
+  for (const fn of ['portal_common.js', 'playback_player.js', 'playback_studio.js', 'box_playback_deck.js']) {
+    new Function(fs.readFileSync(path.join(staticDir, fn), 'utf8'))();
+  }
+  const common = globalThis.BaoPortalCommon;
+  const player = globalThis.initStickyPlayer({ apiJson: common.apiJson, setBanner: common.setBanner, withButtonBusy: common.withButtonBusy });
+  const studio = globalThis.initPlaybackStudio({
+    statusEl: nodes['media-status'], apiJson: common.apiJson, setBanner: common.setBanner,
+    confirmModal: async () => true, withButtonBusy: common.withButtonBusy, getActiveDevid: () => auth.devid,
+  });
+  await new Promise((r) => setTimeout(r, 40));
+
+  // Create & import playlist in Studio, select row via multi-select, bind alarm
+  nodes['pl-create-name'] = findAll(nodes['studio-playlists-root'], (n) => n.id === 'pl-create-name')[0];
+  const plForm = findAll(nodes['studio-playlists-root'], (n) => n.tagName === 'FORM')[0];
+  nodes['pl-create-name'].value = 'Focus';
+  await plForm.trigger('submit');
+  await new Promise((r) => setTimeout(r, 30));
+
+  const impInp = findAll(nodes['studio-playlists-root'], (n) => n.id === 'pl-import-source')[0];
+  const impForm = findAll(nodes['studio-playlists-root'], (n) => n.tagName === 'FORM')[1];
+  impInp.value = 'https://www.youtube.com/playlist?list=PLdemo123456';
+  await impForm.trigger('submit');
+  await new Promise((r) => setTimeout(r, 40));
+
+  let rows = findAll(nodes['studio-playlists-root'], (n) => n.classList.contains('track-row'));
+  assert(rows.length === 2, 'imported 2 tracks in studio');
+  const cb0 = findAll(rows[0], (n) => n.type === 'checkbox')[0];
+  await cb0.trigger('click', { shiftKey: false });
+  const alarmBatchBtn = findAll(nodes['studio-playlists-root'], (n) => n.tagName === 'BUTTON' && n.textContent.includes('設為鬧鐘鈴聲'))[0];
+  assert(Boolean(alarmBatchBtn), 'batch bar rendered alarm button');
+  await alarmBatchBtn.trigger('click');
+
+  // Sticky Player browser preview + Box Deck sync
+  player.playBrowserTrack({ video_id: 'dQw4w9WgXcQ', title: 'Track One', author: 'ChA' });
+  const audioEl = findAll(nodes['playback-mini-player'], (n) => n.tagName === 'AUDIO')[0];
+  assert(!nodes['playback-mini-player'].classList.contains('hidden'), 'mini player unhidden');
+  assert(audioEl.src.includes('/api/portal/media/preview/dQw4w9WgXcQ.m4a'), 'audio preview url wired');
+
+  let alarmReloaded = false;
+  const deck = globalThis.initBoxPlaybackDeck({
+    deckEl: nodes['box-playback-deck'], statusEl: nodes['mqtt-remote-status'],
+    apiJson: common.apiJson, setBanner: common.setBanner, withButtonBusy: common.withButtonBusy,
+    onAlarmBound: async () => { alarmReloaded = true; },
+  });
+  await deck.loadForDevice(auth.devid);
+  const deckSelect = findAll(nodes['box-playback-deck'], (n) => n.tagName === 'SELECT')[0];
+  assert(deckSelect.children.length >= 2, 'deck playlist picker populated');
+  deckSelect.value = deckSelect.children[1].value;
+  const launchBtn = findAll(nodes['box-playback-deck'], (n) => n.tagName === 'BUTTON' && n.textContent.includes('投放清單'))[0];
+  await launchBtn.trigger('click');
+  assert(nodes['box-playback-deck'].textContent.includes('Track One'), 'deck displays launched track');
+  const deckAlarmBtn = findAll(nodes['box-playback-deck'], (n) => n.tagName === 'BUTTON' && n.textContent.includes('設為鬧鐘鈴聲'))[0];
+  await deckAlarmBtn.trigger('click');
+  assert(alarmReloaded, 'deck triggered alarm refresh callback');
+  console.log('WAVE5B_STUDIO_PLAYER_DECK_OK');
+}
+main().catch((e) => { console.error(e); process.exit(1); });
+"""
+            res = subprocess.run([node, "-e", driver, base_url, static_dir, auth_json], capture_output=True, text=True, check=False)
+            self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+            self.assertIn("WAVE5B_STUDIO_PLAYER_DECK_OK", res.stdout)
+        finally:
+            if srv is not None:
+                srv.shutdown()
+                srv.server_close()
+            if th is not None:
+                th.join(timeout=2)
+            shutil.rmtree(td, ignore_errors=True)
+
+    def test_discovery_search_dynamic_queue_history_and_player_drawer_e2e(self) -> None:
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node binary unavailable")
+        td = _scratch_dir("disc-history-e2e")
+        srv = None
+        th = None
+        try:
+            cfg = BaoConfig()
+            cfg.portal.enabled = True
+            cfg.portal.db_path = os.path.join(td, "portal.db")
+            cfg.portal.allow_insecure_http_dev = True
+            cfg.ytlite.enabled = True
+            rt = PortalRuntime(cfg, master_key=secrets.token_bytes(32), ytlite_client=_MockClient())
+            owner = rt.auth.create_user("disc_owner", "OwnerPass!123", role="owner")
+            devid = "box-disc-01"
+            rt.registry.bind_device(devid, user_id=owner.user_id)
+            rt.playlists.record_history(owner.user_id, video_id="dQw4w9WgXcQ", title="Prior Hit", devid=devid, source="speaker")
+            tok, ctx = rt.sessions.create_session(owner.user_id)
+            router = PortalRouter(rt)
+
+            class _Bridge(BaseHTTPRequestHandler):
+                def log_message(self, *args): pass
+                def _handle(self, m: str) -> None:
+                    n = int(self.headers.get("Content-Length") or "0")
+                    b = self.rfile.read(n) if n > 0 else b""
+                    r = router.handle(m, self.path, {k: v for k, v in self.headers.items()}, b)
+                    self.send_response(r.status); self.send_header("Content-Type", r.content_type)
+                    self.send_header("Content-Length", str(len(r.body))); self.end_headers()
+                    if r.body: self.wfile.write(r.body)
+                def do_GET(self): self._handle("GET")
+                def do_POST(self): self._handle("POST")
+
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), _Bridge)
+            th = threading.Thread(target=srv.serve_forever, daemon=True)
+            th.start()
+            base_url = f"http://127.0.0.1:{srv.server_address[1]}"
+            static_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "portal", "static")
+            auth_json = json.dumps({"token": tok, "csrf": ctx.csrf_token, "devid": devid})
+
+            driver = r"""
+const fs = require('fs');
+const path = require('path');
+const [baseUrl, staticDir, authRaw] = process.argv.slice(1);
+const auth = JSON.parse(authRaw);
+const assert = (c, m) => { if (!c) throw new Error('ASSERT_FAIL: ' + m); };
+const rf = globalThis.fetch;
+globalThis.fetch = (u, opts = {}) => rf(String(u).startsWith('http') ? u : baseUrl + u, {
+  ...opts, headers: { ...(opts.headers || {}), Cookie: 'bao_sid=' + auth.token },
+});
+class MockNode {
+  constructor(tag, id = '') {
+    this.tagName = String(tag).toUpperCase(); this.id = id; this.children = [];
+    this._attrs = {}; this._l = {}; this._text = ''; this.value = ''; this.disabled = false; this.hidden = false;
+    this._cls = new Set();
+    this.classList = {
+      add: (...xs) => xs.forEach((x) => x && this._cls.add(x)),
+      remove: (...xs) => xs.forEach((x) => this._cls.delete(x)),
+      contains: (x) => this._cls.has(x),
+      toggle: (x, f) => (f === undefined ? !this._cls.has(x) : f) ? this._cls.add(x) : this._cls.delete(x),
+    };
+  }
+  get className() { return Array.from(this._cls).join(' '); }
+  set className(v) { this._cls.clear(); String(v || '').split(/\s+/).filter(Boolean).forEach((x) => this._cls.add(x)); }
+  get textContent() { return this.children.length ? this._text + this.children.map((c) => c.textContent).join(' ') : this._text; }
+  set textContent(v) { this._text = String(v ?? ''); }
+  setAttribute(k, v) { this._attrs[k] = String(v); }
+  getAttribute(k) { return Object.prototype.hasOwnProperty.call(this._attrs, k) ? this._attrs[k] : null; }
+  appendChild(c) { if (c && typeof c === 'object') this.children.push(c); return c; }
+  replaceChildren(...ns) { this.children = []; this._text = ''; ns.forEach((n) => this.appendChild(n)); }
+  addEventListener(t, fn) { (this._l[t] ||= []).push(fn); }
+  play() { return Promise.resolve(); }
+  async trigger(t, ev = { preventDefault() {} }) { for (const fn of (this._l[t] || [])) await fn(ev); }
+}
+const findAll = (r, pred) => { const out = []; (function w(n) { if (!n || typeof n !== 'object') return; if (pred(n)) out.push(n); (n.children || []).forEach(w); })(r); return out; };
+const nodes = {
+  'media-status': new MockNode('div', 'media-status'), 'studio-device-select': new MockNode('select', 'studio-device-select'),
+  'studio-playlists-root': new MockNode('div', 'studio-playlists-root'), 'studio-discover-root': new MockNode('div', 'studio-discover-root'),
+  'studio-history-root': new MockNode('div', 'studio-history-root'), 'playback-mini-player': new MockNode('div', 'playback-mini-player'),
+};
+nodes['studio-device-select'].value = auth.devid;
+globalThis.document = {
+  body: new MockNode('body'), createElement: (t) => new MockNode(t),
+  getElementById: (id) => nodes[id] || findAll(nodes['playback-mini-player'], (x) => x.id === id)[0] || null,
+  querySelector: (s) => s === 'meta[name="csrf-token"]' ? { getAttribute: () => auth.csrf } : null,
+  querySelectorAll: () => [],
+};
+async function main() {
+  for (const fn of ['portal_common.js', 'playback_player.js', 'playback_studio.js']) new Function(fs.readFileSync(path.join(staticDir, fn), 'utf8'))();
+  const c = globalThis.BaoPortalCommon;
+  globalThis.initStickyPlayer({ apiJson: c.apiJson, setBanner: c.setBanner, withButtonBusy: c.withButtonBusy });
+  globalThis.initPlaybackStudio({ statusEl: nodes['media-status'], apiJson: c.apiJson, setBanner: c.setBanner, confirmModal: async () => true, withButtonBusy: c.withButtonBusy, getActiveDevid: () => auth.devid });
+  await new Promise((r) => setTimeout(r, 40));
+  assert(nodes['studio-history-root'].textContent.includes('Prior Hit'), 'history loaded Prior Hit');
+  const qInp = findAll(nodes['studio-discover-root'], (n) => n.id === 'disc-search-query')[0];
+  const dForm = findAll(nodes['studio-discover-root'], (n) => n.tagName === 'FORM')[0];
+  qInp.value = 'jazz';
+  await dForm.trigger('submit');
+  assert(nodes['studio-discover-root'].textContent.includes('jazz Hit'), 'discovery rendered search result');
+  const playAllBtn = findAll(nodes['studio-discover-root'], (n) => n.tagName === 'BUTTON' && n.textContent.includes('全部連播'))[0];
+  await playAllBtn.trigger('click');
+  assert(nodes['media-status'].textContent.includes('jazz Hit'), 'dynamic queue played on speaker');
+  const drawerBtn = findAll(nodes['playback-mini-player'], (n) => n.tagName === 'BUTTON' && n.textContent.includes('佇列'))[0];
+  await drawerBtn.trigger('click');
+  assert(!nodes['playback-mini-player'].children.find((x) => x.id === 'speaker-queue-drawer').classList.contains('hidden'), 'drawer toggled open');
+  console.log('WAVE5B_DISCOVERY_DRAWER_OK');
+}
+main().catch((e) => { console.error(e); process.exit(1); });
+"""
+            res = subprocess.run([node, "-e", driver, base_url, static_dir, auth_json], capture_output=True, text=True, check=False)
+            self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+            self.assertIn("WAVE5B_DISCOVERY_DRAWER_OK", res.stdout)
+        finally:
+            if srv is not None:
+                srv.shutdown()
+                srv.server_close()
+            if th is not None:
+                th.join(timeout=2)
+            shutil.rmtree(td, ignore_errors=True)

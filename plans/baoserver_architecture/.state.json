@@ -190,6 +190,41 @@
       "reason": "post-task sync, clean",
       "result": "clean",
       "commit": "0df6d03b2f3e2804301984e5d384ab04cc861c8e"
+    },
+    {
+      "at": "2026-12-05T03:15:10.721Z",
+      "by": "pkcs12",
+      "mode": "sync",
+      "reason": "drift detected: baoserver/portal/box_controls.py, baoserver/portal/playlist_routes.py, baoserver/portal/playlists.py, baoserver/portal/settings_page.py, baoserver/tests/test_alarm_ringtone_and_silent_yt.py, baoserver/tests/test_portal_inplace_transfer.py, baoserver/tests/test_portal_media_channel_search.py, baoserver/tests/test_portal_media_topics_excel.py, baoserver/tests/test_portal_onboarding_mqtt_ux.py, baoserver/tests/test_portal_phase1.py, baoserver/tests/test_portal_phase2.py, baoserver/tests/test_portal_playlist_routes_and_flat_ia.py, baoserver/tests/test_portal_voices_byok_ux.py, baoserver/tests/test_portal_ytlite_control.py, baoserver/tests/test_v6_users_media_prefs.py, baoserver/tests/test_v7_box_ui_api.py, baoserver/tests/test_v7_migration.py",
+      "result": "warned",
+      "drift": [
+        "baoserver/portal/box_controls.py",
+        "baoserver/portal/playlist_routes.py",
+        "baoserver/portal/playlists.py",
+        "baoserver/portal/settings_page.py",
+        "baoserver/tests/test_alarm_ringtone_and_silent_yt.py",
+        "baoserver/tests/test_portal_inplace_transfer.py",
+        "baoserver/tests/test_portal_media_channel_search.py",
+        "baoserver/tests/test_portal_media_topics_excel.py",
+        "baoserver/tests/test_portal_onboarding_mqtt_ux.py",
+        "baoserver/tests/test_portal_phase1.py",
+        "baoserver/tests/test_portal_phase2.py",
+        "baoserver/tests/test_portal_playlist_routes_and_flat_ia.py",
+        "baoserver/tests/test_portal_voices_byok_ux.py",
+        "baoserver/tests/test_portal_ytlite_control.py",
+        "baoserver/tests/test_v6_users_media_prefs.py",
+        "baoserver/tests/test_v7_box_ui_api.py",
+        "baoserver/tests/test_v7_migration.py"
+      ],
+      "commit": "0975ca847d5bebd4757fd44fcd28d525323e9c31"
+    },
+    {
+      "at": "2026-12-05T03:17:50.817Z",
+      "by": "pkcs12",
+      "mode": "sync",
+      "reason": "post-task sync, clean",
+      "result": "clean",
+      "commit": "0975ca847d5bebd4757fd44fcd28d525323e9c31"
     }
   ],
   "tasks_contract": {

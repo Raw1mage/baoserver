@@ -706,7 +706,7 @@ class ClientCurlParserJsTest(unittest.TestCase):
             os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
             "portal",
             "static",
-            "app.js",
+            "curl_parser.js",
         )
         with open(app_js_path, encoding="utf-8") as f:
             src = f.read()
