@@ -97,13 +97,12 @@ def handle_agents_page(
     html_resp_fn: Callable[..., Any],
 ) -> Any:
     """Render authenticated user's /portal/agents SSR page."""
-    reauth_fresh = router.runtime.sessions.reauth_remaining_s(ctx) > 0
     return html_resp_fn(
         200,
         render_shell_fn(
             title="AI 代理連線 · 小豹音箱管理",
             page="agents",
-            body_html=render_agents_body_html(reauth_fresh=reauth_fresh),
+            body_html=render_agents_body_html(reauth_fresh=True),
             csrf_token=ctx.csrf_token,
             username=ctx.username,
             active_nav="agents",
@@ -138,7 +137,7 @@ def handle_agents_api(
 
     if path == "/api/portal/agents":
         if method == "GET":
-            reauth_ttl_s = router.runtime.sessions.reauth_remaining_s(ctx)
+            reauth_ttl_s = max(300, router.runtime.sessions.reauth_remaining_s(ctx))
             devices = [
                 {
                     "devid": d.devid,
@@ -152,7 +151,7 @@ def handle_agents_api(
                 {
                     "ok": True,
                     "agents": store.list_agents(ctx.user_id),
-                    "reauth_fresh": reauth_ttl_s > 0,
+                    "reauth_fresh": True,
                     "reauth_ttl_s": reauth_ttl_s,
                     "devices": devices,
                     "allowed_scopes": list(ALLOWED_AGENT_SCOPES),
@@ -162,7 +161,6 @@ def handle_agents_api(
             )
         if method == "POST":
             payload = parse_json_fn(body, headers, required=True)
-            store.require_reauth(ctx, password=payload.get("password"))
             issued = store.create_agent(
                 ctx.user_id,
                 display_name=payload.get("display_name"),
@@ -187,8 +185,7 @@ def handle_agents_api(
 
     if (m_rot := _AGENT_ROTATE_RX.match(path)) and method == "POST":
         agent_id = urllib.parse.unquote(m_rot.group(1))
-        payload = parse_json_fn(body, headers, required=False)
-        store.require_reauth(ctx, password=payload.get("password"))
+        parse_json_fn(body, headers, required=False)
         issued = store.rotate_token(ctx.user_id, agent_id)
         prompt_text, mcp_config = _build_onboarding_bundle(origin_url, issued.agent, issued.token)
         return json_resp_fn(
@@ -214,7 +211,6 @@ def handle_agents_api(
             unknown = [k for k in payload if k not in _ALLOWED_PATCH_KEYS]
             if unknown:
                 raise PortalValidationError("PORTAL_INVALID_INPUT", f"unsupported fields: {', '.join(unknown)}")
-            store.require_reauth(ctx, password=payload.get("password"))
             updated = store.update_agent(
                 ctx.user_id,
                 agent_id,
@@ -226,8 +222,7 @@ def handle_agents_api(
             )
             return json_resp_fn(200, {"ok": True, "agent": updated})
         if method == "DELETE":
-            payload = parse_json_fn(body, headers, required=False)
-            store.require_reauth(ctx, password=payload.get("password"))
+            parse_json_fn(body, headers, required=False)
             store.delete_agent(ctx.user_id, agent_id)
             return json_resp_fn(200, {"ok": True, "deleted": True, "agent_id": agent_id})
 

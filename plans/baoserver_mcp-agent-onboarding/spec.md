@@ -6,12 +6,12 @@ Enable `baoserver` users to onboard their own external AI Agents in 3 steps (`1-
 
 ## Requirements
 
-### Requirement: Track A 1->2->3 Onboarding Wizard, SQLite v11 & Step-Up Reauth
-`baoserver/portal/migrations.py` (`apply_v11_migration`) SHALL create `portal_agents`, `agent_credentials`, `agent_device_bindings`, and `agent_voice_leases`. Creating, renaming, scope-editing, toggling, rotating, or deleting an agent SHALL require a 5-minute step-up reauth (`require_reauth()`). Tokens (`bao_` + 32B urlsafe) SHALL be stored solely as HMAC-SHA256 hashes (`hmac.compare_digest`) and revealed once in Step 3 (`Cache-Control: no-store`, memory-only closure cleared on `pagehide`/close) with Tab 1 ("直接貼給 AI 助理") and Tab 2 ("進階 JSON 設定"). `/portal/agents` SHALL sit as a 1-level flat sidebar leaf (`AI 代理連線`, `?v=19`), and legacy manual API/`cURL` forms SHALL be tucked under a collapsible "進階手動設定（傳統 API）" section.
+### Requirement: Track A 1->2->3 Onboarding Wizard, SQLite v11 & Cookie+CSRF Issuance
+`baoserver/portal/migrations.py` (`apply_v11_migration`) SHALL create `portal_agents`, `agent_credentials`, `agent_device_bindings`, and `agent_voice_leases`. Authenticated browser users (`SessionContext` + CSRF) SHALL be able to create, rename, scope-edit, toggle, rotate, or delete an agent directly without forced password re-entry (`POST /api/portal/agents/reauth` remains available if explicitly invoked). Tokens (`bao_` + 32B urlsafe) SHALL be stored solely as HMAC-SHA256 hashes (`hmac.compare_digest`) and revealed once in Step 3 (`Cache-Control: no-store`, memory-only closure cleared on `pagehide`/close) with Tab 1 ("直接貼給 AI 助理") and Tab 2 ("進階 JSON 設定"). `/portal/agents` SHALL sit as a 1-level flat sidebar leaf (`AI 代理連線`), and legacy manual API/`cURL` forms SHALL be tucked under a collapsible "進階手動設定（傳統 API）" section.
 
 #### Scenario: User creates a device-locked agent and rotates its token
-- **WHEN** an authenticated user completes Step 1 (`display_name` 1–40 chars + reauth) and Step 2 (selects `devid`, `device_locked=true` default)
-- **THEN** Step 3 reveals `bao_<token>` once in memory, stores only its HMAC-SHA256 hash, and rotating the token atomically invalidates the prior credential.
+- **WHEN** an authenticated user completes Step 1 (`display_name` 1–40 chars) and Step 2 (selects `devid`, `device_locked=true` default) without re-entering a password
+- **THEN** Step 3 immediately reveals `bao_<token>` once in memory, stores only its HMAC-SHA256 hash, and rotating the token atomically invalidates the prior credential.
 
 ### Requirement: Track B Multi-Tenant Streamable HTTP MCP Endpoint (`/portal/mcp`)
 `baoserver/portal/mcp_server.py` SHALL expose `/portal/mcp` (`POST` JSON-RPC, `GET` SSE with `20s` keepalive & `Last-Event-ID` replay, `DELETE` session) using `Mcp-Session-Id`. `mcp_auth.py` SHALL enforce strict Bearer-only auth (rejecting browser cookies and `?token=` query credentials with `401`), while Web UI cookie routes (`http_server.py`) SHALL reject/strip `Authorization` (`401`). Tokenless skill/guide resources (`/portal/mcp/skill/onboarding`, `baoserver://skill/onboarding`) SHALL use `<YOUR_PORTAL_ISSUED_TOKEN>` placeholders. All MCP tools (`mcp_tools.py`) SHALL enforce `user_id`, `allowed_devids`, and `scopes`.

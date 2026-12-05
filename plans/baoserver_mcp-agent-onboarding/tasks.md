@@ -23,3 +23,4 @@
 
 ### Wave 4 — Verification, Security & Architecture Gates (Blocking Before Any Commit)
 - [x] T11 (Verify): Add unit & integration tests covering `TV-1..TV-9` (`baoserver/tests/test_v11_agents_onboarding.py`, `baoserver/tests/test_v11_mcp_server.py`, `baoserver/tests/test_v11_voice_bridge.py`) and run all blocking gates (`unittest` 225/225 OK, `leak_guard` 0 hits, AST `SCC > 1: 0` & `0` new upward imports, `0` non-test files `> 800` LOC, zero JS `innerHTML`, `plan-validate` `verified` PASS). artifact: baoserver/tests/test_v11_voice_bridge.py
+- [x] T12 (A1/UX): Remove forced browser step-up password gate on `/portal/agents` & `/api/portal/agents/*` (cookie+CSRF single-click MCP token issuance, keeping `AgentStore.require_reauth` & `POST /api/portal/agents/reauth` intact). artifact: baoserver/portal/static/agents.js

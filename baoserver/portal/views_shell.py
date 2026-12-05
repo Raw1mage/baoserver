@@ -241,11 +241,11 @@ def render_shell(
         '  <meta name="viewport" content="width=device-width, initial-scale=1">\n'
         f'  <meta name="csrf-token" content="{_esc(csrf_token)}">\n'
         f"  <title>{_esc(title)}</title>\n"
-        '  <link rel="stylesheet" href="/portal/static/style.css?v=20">\n'
+        '  <link rel="stylesheet" href="/portal/static/style.css?v=21">\n'
         "</head>\n"
         f'<body data-page="{_esc(page)}">\n'
         f"{content_html}"
-        '<script type="module" src="/portal/static/app.js?v=20"></script>\n'
+        '<script type="module" src="/portal/static/app.js?v=21"></script>\n'
         "</body>\n</html>\n"
     )
 

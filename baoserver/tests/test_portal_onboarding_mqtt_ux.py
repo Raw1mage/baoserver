@@ -53,8 +53,8 @@ class PortalOnboardingPairAndMqttUxTest(unittest.TestCase):
                 )
 
                 # 2) Cache-buster v=19 across HTML + Excel inline alarm & topic sheet assets in style_studio.css
-                self.assertIn("style.css?v=20", html)
-                self.assertIn("app.js?v=20", html)
+                self.assertIn("style.css?v=21", html)
+                self.assertIn("app.js?v=21", html)
                 self.assertNotIn("?v=14", html)
                 self.assertNotIn("?v=15", html)
                 self.assertNotIn("?v=16", html)
@@ -66,12 +66,12 @@ class PortalOnboardingPairAndMqttUxTest(unittest.TestCase):
                 self.assertNotIn("?v=14", app_txt)
                 self.assertNotIn("?v=15", app_txt)
                 self.assertNotIn("?v=16", app_txt)
-                for mod in ("portal_common.js?v=20", "sidebar_nav.js?v=20", "agents.js?v=20", "dashboard.js?v=20", "settings_ctrl.js?v=20", "media_channels.js?v=20", "media_topics.js?v=20", "playback_studio.js?v=20", "playback_player.js?v=20", "media_prefs.js?v=20"):
+                for mod in ("portal_common.js?v=21", "sidebar_nav.js?v=21", "agents.js?v=21", "dashboard.js?v=21", "settings_ctrl.js?v=21", "media_channels.js?v=21", "media_topics.js?v=21", "playback_studio.js?v=21", "playback_player.js?v=21", "media_prefs.js?v=21"):
                     self.assertIn(mod, app_txt)
                 r_sctrl = router.handle("GET", "/portal/static/settings_ctrl.js")
                 self.assertEqual(r_sctrl.status, 200)
                 sctrl_txt = r_sctrl.body.decode("utf-8")
-                for mod in ("curl_parser.js?v=20", "credentials.js?v=20", "box_alarms.js?v=20", "box_timers.js?v=20", "box_playback_deck.js?v=20", "box_controls.js?v=20", "settings_dirty.js?v=20"):
+                for mod in ("curl_parser.js?v=21", "credentials.js?v=21", "box_alarms.js?v=21", "box_timers.js?v=21", "box_playback_deck.js?v=21", "box_controls.js?v=21", "settings_dirty.js?v=21"):
                     self.assertIn(mod, sctrl_txt)
                 r_set = router.handle("GET", "/portal/settings", {"Cookie": f"bao_sid={tok}"})
                 self.assertEqual(r_set.status, 200)
@@ -93,7 +93,7 @@ class PortalOnboardingPairAndMqttUxTest(unittest.TestCase):
                 r_studio = router.handle("GET", "/portal/static/style_studio.css")
                 self.assertEqual(r_css.status, 200)
                 self.assertEqual(r_studio.status, 200)
-                self.assertIn("style_studio.css?v=20", r_css.body.decode("utf-8"))
+                self.assertIn("style_studio.css?v=21", r_css.body.decode("utf-8"))
                 css_txt = r_studio.body.decode("utf-8")
                 for cls_rule in (".alarm-create-form", ".alarm-sheet-wrap", ".alarm-sheet", ".alarm-cell-input", ".alarm-cell-select", ".alarm-add-row"):
                     self.assertIn(cls_rule, css_txt)

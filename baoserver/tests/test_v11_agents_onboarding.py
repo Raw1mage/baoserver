@@ -237,37 +237,49 @@ class V11AgentsOnboardingTests(unittest.TestCase):
                 self.assertIn('id="agents-wizard-mount"', html)
                 self.assertIn('id="agents-list-mount"', html)
 
-                # Create without reauth returns 403 PORTAL_REAUTH_REQUIRED
-                r_no_reauth = router.handle(
+                # Unauthenticated /api/portal/agents fails closed (401); missing CSRF fails closed (403)
+                r_unauth_api = router.handle(
                     "POST",
                     "/api/portal/agents",
-                    hdr_a,
-                    json.dumps({"display_name": "Claude Code", "devids": [dev_a]}).encode("utf-8"),
+                    {"Content-Type": "application/json"},
+                    json.dumps({"display_name": "Anon", "devids": [dev_a]}).encode("utf-8"),
                 )
-                self.assertEqual(r_no_reauth.status, 403)
-                self.assertEqual(json.loads(r_no_reauth.body)["error"]["code"], "PORTAL_REAUTH_REQUIRED")
+                self.assertEqual(r_unauth_api.status, 401)
+                r_no_csrf = router.handle(
+                    "POST",
+                    "/api/portal/agents",
+                    {"Cookie": f"bao_sid={tok_a}", "Content-Type": "application/json"},
+                    json.dumps({"display_name": "NoCsrf", "devids": [dev_a]}).encode("utf-8"),
+                )
+                self.assertEqual(r_no_csrf.status, 403)
 
-                # Explicit reauth endpoint stamps session cleanly
-                r_reauth = router.handle(
+                # Explicit reauth helper endpoint remains non-blocking & backward-compatible
+                r_reauth_check = router.handle(
                     "POST",
                     "/api/portal/agents/reauth",
                     hdr_a,
                     json.dumps({"password": "AlicePass!123"}).encode("utf-8"),
                 )
-                self.assertEqual(r_reauth.status, 200)
-                self.assertTrue(json.loads(r_reauth.body)["reauth_fresh"])
+                self.assertEqual(r_reauth_check.status, 200)
+                self.assertTrue(json.loads(r_reauth_check.body)["reauth_fresh"])
 
-                # Create succeeds with Cache-Control: no-store & bundle contains token + tokenless guide link
+                # Fresh logged-in user (even without prior /reauth) creates agent without password field
+                tok_fresh, ctx_fresh = rt.sessions.create_session(alice.user_id)
+                hdr_fresh = {"Cookie": f"bao_sid={tok_fresh}", "X-CSRF-Token": ctx_fresh.csrf_token, "Content-Type": "application/json"}
+                self.assertTrue(json.loads(router.handle("GET", "/api/portal/agents", {"Cookie": f"bao_sid={tok_fresh}"}).body)["reauth_fresh"])
+
+                # Create succeeds in 1 click without password, with Cache-Control: no-store & prompt/JSON bundle
                 r_create = router.handle(
                     "POST",
                     "/api/portal/agents",
-                    hdr_a,
+                    hdr_fresh,
                     json.dumps({"display_name": "Claude Code", "devids": [dev_a], "device_locked": True}).encode("utf-8"),
                 )
                 self.assertEqual(r_create.status, 201)
                 self.assertEqual((r_create.headers or {}).get("Cache-Control"), "no-store")
                 created = json.loads(r_create.body)
                 self.assertTrue(created["token"].startswith("bao_"))
+                self.assertIn("mcp_config_json", created)
                 self.assertIn("https://baoserver.example.com/portal/mcp", created["prompt_text"])
                 self.assertIn("https://baoserver.example.com/portal/mcp/skill/onboarding", created["prompt_text"])
                 self.assertEqual(
@@ -277,7 +289,7 @@ class V11AgentsOnboardingTests(unittest.TestCase):
                 agent_id = created["agent"]["agent_id"]
 
                 # GET /api/portal/agents never returns full token or HMAC digest
-                r_list = router.handle("GET", "/api/portal/agents", {"Cookie": f"bao_sid={tok_a}"})
+                r_list = router.handle("GET", "/api/portal/agents", {"Cookie": f"bao_sid={tok_fresh}"})
                 self.assertEqual(r_list.status, 200)
                 list_txt = r_list.body.decode("utf-8")
                 self.assertNotIn(created["token"], list_txt)
@@ -287,7 +299,6 @@ class V11AgentsOnboardingTests(unittest.TestCase):
                 self.assertEqual(list_data["agents"][0]["credential"]["token_prefix"], created["token_prefix"])
 
                 # Tenant isolation: Bob cannot bind Alice's device or rotate/delete Alice's agent
-                rt.agents.require_reauth(ctx_b, password="BobPass!123")
                 r_bob_bind = router.handle(
                     "POST",
                     "/api/portal/agents",
@@ -300,8 +311,8 @@ class V11AgentsOnboardingTests(unittest.TestCase):
                 r_bob_del = router.handle("DELETE", f"/api/portal/agents/{agent_id}", hdr_b, b"{}")
                 self.assertEqual(r_bob_del.status, 404)
 
-                # Rotate succeeds with no-store & revokes old token immediately
-                r_rot = router.handle("POST", f"/api/portal/agents/{agent_id}/rotate", hdr_a, b"{}")
+                # Rotate succeeds without password, with no-store & revokes old token immediately
+                r_rot = router.handle("POST", f"/api/portal/agents/{agent_id}/rotate", hdr_fresh, b"{}")
                 self.assertEqual(r_rot.status, 200)
                 self.assertEqual((r_rot.headers or {}).get("Cache-Control"), "no-store")
                 rot_data = json.loads(r_rot.body)
@@ -309,17 +320,25 @@ class V11AgentsOnboardingTests(unittest.TestCase):
                 self.assertIsNone(rt.agents.verify_token(created["token"]))
                 self.assertIsNotNone(rt.agents.verify_token(rot_data["token"]))
 
-                # Rename + disable + delete cleanly
+                # Rename + scope PUT + delete cleanly without password
                 r_patch = router.handle(
                     "PATCH",
                     f"/api/portal/agents/{agent_id}",
-                    hdr_a,
+                    hdr_fresh,
                     json.dumps({"display_name": "My OpenCode", "scopes": ["read", "control"]}).encode("utf-8"),
                 )
                 self.assertEqual(r_patch.status, 200)
                 self.assertEqual(json.loads(r_patch.body)["agent"]["display_name"], "My OpenCode")
 
-                r_del = router.handle("DELETE", f"/api/portal/agents/{agent_id}", hdr_a, b"{}")
+                r_bind_patch = router.handle(
+                    "PATCH",
+                    f"/api/portal/agents/{agent_id}",
+                    hdr_fresh,
+                    json.dumps({"devids": [dev_a], "device_locked": True}).encode("utf-8"),
+                )
+                self.assertEqual(r_bind_patch.status, 200)
+
+                r_del = router.handle("DELETE", f"/api/portal/agents/{agent_id}", hdr_fresh, b"{}")
                 self.assertEqual(r_del.status, 200)
                 self.assertIsNone(rt.agents.verify_token(rot_data["token"]))
             finally:
@@ -364,7 +383,7 @@ class V11AgentsOnboardingTests(unittest.TestCase):
                 self.assertIn('id="sidebar-pin-btn"', dash_html)
                 self.assertIn('id="portal-sidebar-backdrop"', dash_html)
                 self.assertIn('id="onboarding-details" class="onboarding-details">', dash_html)
-                self.assertIn("?v=20", dash_html)
+                self.assertIn("?v=21", dash_html)
 
                 r_box = router.handle("GET", "/portal/settings", hdr)
                 box_html = r_box.body.decode("utf-8")
@@ -617,10 +636,11 @@ globalThis.initAgentsPage({
   withButtonBusy: globalThis.BaoPortalCommon.withButtonBusy,
 });
 await new Promise((r) => setTimeout(r, 40));
+assert(document.getElementById('agent-reauth-password') === null, 'no password re-entry field rendered');
+assert(!byId['agents-wizard-mount'].textContent.includes('步驟 1 需確認密碼'), 'no step-up password badge rendered');
 document.getElementById('agent-display-name').value = 'Node E2E Agent';
-document.getElementById('agent-reauth-password').value = 'OwnerPass!123';
 await document.getElementById('agent-step1-next-btn').trigger('click');
-assert(document.getElementById('agent-create-submit-btn'), 'advanced to step 2');
+assert(document.getElementById('agent-create-submit-btn'), 'advanced directly to step 2 without password');
 await document.getElementById('agent-create-submit-btn').trigger('click');
 assert(!revealMount.classList.contains('hidden'), 'step 3 reveal shown');
 assert(document.getElementById('agent-reveal-prompt').textContent.includes('bao_'), 'prompt contains bao_ token');

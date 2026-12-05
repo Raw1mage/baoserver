@@ -13,7 +13,7 @@ Currently, external AI integration requires users to manually copy `cURL` comman
 ## Goals / Non-Goals
 
 ### Goals
-- Deliver 1->2->3 MCP Agent Onboarding (`/portal/agents`) with HMAC-SHA256 `bao_` tokens, 5-min step-up reauth, one-time reveal closure, and progressive simplification of legacy `cURL`/manual API UI.
+- Deliver 1->2->3 MCP Agent Onboarding (`/portal/agents`) with HMAC-SHA256 `bao_` tokens, single-step authenticated cookie+CSRF issuance (no forced password re-entry), one-time reveal closure, and progressive simplification of legacy `cURL`/manual API UI.
 - Deliver multi-tenant Streamable HTTP `/portal/mcp` (`Mcp-Session-Id`, SSE push w/ `20s` keepalive & `Last-Event-ID`, blocking `bao_wait_voice_turn(timeout_seconds=55)`), tokenless skill resources, and strict Web-vs-MCP auth isolation.
 - Deliver NAT-friendly Voice Agent Takeover over MCP (`core/voice_bridge.py` + `portal/voice_broker.py`) with deterministic fallback to `llm_direct`/`cmsai_hook` and live Device Deck status.
 - Maintain strict module discipline (`<= 800` LOC, `0` SCC cycles, `0` upward imports, zero `innerHTML`, zero secret leaks).
@@ -24,10 +24,10 @@ Currently, external AI integration requires users to manually copy `cURL` comman
 
 ## Decisions
 
-### DD-1: Track A — SQLite `v11` Schema, HMAC Tokens & 5-Min Step-Up Reauth (`A1`)
+### DD-1: Track A — SQLite `v11` Schema, HMAC Tokens & Cookie+CSRF Single-Step Issuance (`A1`)
 - `apply_v11_migration` in `baoserver/portal/migrations.py` adds `portal_agents`, `agent_credentials`, `agent_device_bindings`, and `agent_voice_leases`.
 - `baoserver/portal/agents.py` (`<= 450` LOC) issues `bao_` + 32B `secrets.token_urlsafe(32)` tokens, persists only `HMAC-SHA256(pepper, token)` + `token_prefix` (for display), and verifies via `hmac.compare_digest`.
-- `require_reauth(session_ctx, password)` enforces a 5-minute re-authentication window (timestamp stored server-side on `sessions`) before create, rename, scope update, enable/disable, token rotate, or delete.
+- Authenticated browser `SessionContext` + CSRF users create, rename, scope-edit, enable/disable, rotate, and revoke agents directly in `/api/portal/agents/*` without a forced password re-entry gate (`POST /api/portal/agents/reauth` and `AgentStore.require_reauth()` remain non-blocking backward-compatible helpers).
 - Deleting an agent, unbinding/transferring a `devid`, or disabling/deleting a user atomically cascades to revoke `agent_credentials` and `agent_voice_leases`.
 
 ### DD-2: Track A — Dual-Entry `/portal/agents` Wizard, Pure Clickable Sidebar & Per-Item Focused Views (`A1`)
@@ -39,7 +39,7 @@ Currently, external AI integration requires users to manually copy `cURL` comman
     - `AI 對話與金鑰連線` (`/portal/settings?section=ai`): Hides `#settings-section-box` (`hidden`); shows ONLY the primary **"使用 MCP 代理連線（推薦）"** entry linking to `/portal/agents`, followed by legacy `#panel-llm` & `#byok-card` (including `cURL` parser) tucked inside a collapsed `<details id="legacy-manual-api-details" class="legacy-details">` ("進階手動設定（傳統 API）") without breaking existing DOM IDs or saved configs.
   - **`/portal/media?section=playlists|discover|play-history|prefs`**: Each Studio sidebar link (`播放清單`, `探索與搜尋`, `播放紀錄`, `頻道與過濾`) navigates to its focused `?section=...` and hides the other 3 sections via `hidden` both at SSR and dynamically on `hashchange`/`load` in `media_prefs.js` + `app.js`.
 - `baoserver/portal/static/agents.js` (`<= 550` LOC, pure DOM, zero `innerHTML`) implements:
-  - **Step 1**: `display_name` (1–40 chars) + step-up password confirmation (internal UUIDs hidden).
+  - **Step 1**: `display_name` (1–40 chars) directly (internal UUIDs hidden; no forced password confirmation input).
   - **Step 2**: Select user-owned `devid`(s) (`device_locked=true` checked by default) + capability scopes (`read`, `control`, `media`, `alarms`, `voice_takeover`).
   - **Step 3**: One-Time Reveal (`Cache-Control: no-store`, memory-only JS closure cleared on `pagehide`/modal close):
     - **Tab 1 ("直接貼給 AI 助理", default)**: Copy-paste natural-language prompt containing MCP URL (`https://<origin>/portal/mcp`), one-time `bao_...` token, bound device(s), capability summary, and tokenless public skill URL (`https://<origin>/portal/mcp/skill/onboarding`).

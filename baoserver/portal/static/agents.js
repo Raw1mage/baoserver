@@ -15,42 +15,6 @@
     return node;
   }
 
-  function promptPasswordModal(title, message) {
-    return new Promise((resolve) => {
-      const backdrop = el("div", "modal-backdrop");
-      const card = el("div", "modal-card");
-      card.setAttribute("role", "dialog");
-      card.setAttribute("aria-modal", "true");
-      card.appendChild(el("h3", null, title));
-      card.appendChild(el("p", "muted", message));
-      const inp = Object.assign(el("input"), { type: "password", autocomplete: "current-password", placeholder: "輸入目前帳號密碼", required: true });
-      const field = el("div", "field section-gap-sm");
-      field.appendChild(inp);
-      card.appendChild(field);
-      const acts = el("div", "actions");
-      const cancelBtn = Object.assign(el("button", "btn btn-sm", "取消"), { type: "button" });
-      const okBtn = Object.assign(el("button", "btn btn-sm btn-primary", "確認驗證"), { type: "button" });
-      acts.appendChild(cancelBtn);
-      acts.appendChild(okBtn);
-      card.appendChild(acts);
-      backdrop.appendChild(card);
-      document.body.appendChild(backdrop);
-
-      const close = (val) => {
-        if (typeof backdrop.remove === "function") backdrop.remove();
-        resolve(val);
-      };
-      cancelBtn.addEventListener("click", () => close(null));
-      okBtn.addEventListener("click", () => {
-        const val = String(inp.value || "");
-        if (val) close(val);
-      });
-      backdrop.addEventListener("click", (ev) => {
-        if (ev && ev.target === backdrop) close(null);
-      });
-    });
-  }
-
   async function copyText(text, btn, idleLabel, statusEl, setBanner) {
     let ok = false;
     if (typeof navigator !== "undefined" && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
@@ -81,7 +45,6 @@
 
     let state = {
       step: 1,
-      reauthFresh: false,
       devices: [],
       allowedScopes: Object.keys(SCOPE_LABELS),
       agents: [],
@@ -105,20 +68,6 @@
 
     if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
       window.addEventListener("pagehide", clearRevealMemory);
-    }
-
-    async function ensureReauthOrPrompt(reasonText) {
-      if (state.reauthFresh) return true;
-      const pw = await promptPasswordModal("身份確認（5 分鐘安全視窗）", reasonText || "請輸入目前帳號密碼以繼續敏感操作。");
-      if (!pw) return false;
-      try {
-        const res = await apiJson("/api/portal/agents/reauth", { method: "POST", body: { password: pw } });
-        state.reauthFresh = Boolean(res.reauth_fresh);
-        return state.reauthFresh;
-      } catch (err) {
-        setBanner(statusEl, err.message || "密碼驗證失敗", true);
-        return false;
-      }
     }
 
     function renderReveal(bundle) {
@@ -193,12 +142,10 @@
       wizardMount.replaceChildren();
       const head = el("div", "card-head");
       head.appendChild(el("h2", null, "新增 AI 代理（1 → 2 → 3）"));
-      const badge = el("span", state.reauthFresh ? "badge badge-ok" : "badge badge-off", state.reauthFresh ? "已通過安全驗證" : "步驟 1 需確認密碼");
-      head.appendChild(badge);
       wizardMount.appendChild(head);
 
       const pills = el("div", "wizard-steps");
-      for (const [num, label] of [[1, "1. 名稱與安全驗證"], [2, "2. 選擇音箱與權限"], [3, "3. 複製一次性連線提示"]]) {
+      for (const [num, label] of [[1, "1. 設定代理名稱"], [2, "2. 選擇音箱與權限"], [3, "3. 複製一次性連線提示"]]) {
         pills.appendChild(el("span", state.step === num ? "wizard-step active" : "wizard-step", label));
       }
       wizardMount.appendChild(pills);
@@ -211,38 +158,18 @@
         nameField.appendChild(nameInp);
         wizardMount.appendChild(nameField);
 
-        let pwInp = null;
-        if (!state.reauthFresh) {
-          const pwField = el("div", "field");
-          pwField.appendChild(el("label", null, "安全確認：請輸入目前登入密碼（5 分鐘內免重覆輸入）"));
-          pwInp = Object.assign(el("input"), { id: "agent-reauth-password", type: "password", autocomplete: "current-password", placeholder: "輸入目前帳號密碼" });
-          pwField.appendChild(pwInp);
-          wizardMount.appendChild(pwField);
-        }
-
         const nextBtn = Object.assign(el("button", "btn btn-primary", "下一步：選擇音箱範圍 →"), { id: "agent-step1-next-btn", type: "button" });
-        nextBtn.addEventListener("click", () => runBusy(nextBtn, "驗證中…", async () => {
+        nextBtn.addEventListener("click", () => {
           setBanner(statusEl, "");
           const cleanName = String(nameInp.value || "").trim();
           if (!cleanName || cleanName.length > 40) { setBanner(statusEl, "請輸入 1 到 40 字的代理名稱。", true); return; }
           state.draftName = cleanName;
-          if (!state.reauthFresh) {
-            const pw = pwInp ? String(pwInp.value || "") : "";
-            if (!pw) { setBanner(statusEl, "請先輸入目前帳號密碼以完成步驟 1 驗證。", true); return; }
-            try {
-              await apiJson("/api/portal/agents/reauth", { method: "POST", body: { password: pw } });
-              state.reauthFresh = true;
-            } catch (err) {
-              setBanner(statusEl, err.message || "密碼驗證失敗", true);
-              return;
-            }
-          }
           if (!state.draftDevs.size && state.devices.length) {
             state.devices.forEach((d) => state.draftDevs.add(d.devid));
           }
           state.step = 2;
           renderWizard();
-        }));
+        });
         wizardMount.appendChild(el("div", "actions")).appendChild(nextBtn);
         return;
       }
@@ -295,7 +222,7 @@
       const acts = el("div", "actions");
       const backBtn = Object.assign(el("button", "btn", "← 上一步"), { type: "button" });
       backBtn.addEventListener("click", () => { state.step = 1; renderWizard(); });
-      const createBtn = Object.assign(el("button", "btn btn-primary", "建立代理並顯示一次性連線提示 →"), { id: "agent-create-submit-btn", type: "button" });
+      const createBtn = Object.assign(el("button", "btn btn-primary", "建立代理並產生設定"), { id: "agent-create-submit-btn", type: "button" });
       createBtn.addEventListener("click", () => runBusy(createBtn, "建立中…", async () => {
         setBanner(statusEl, "");
         if (!state.draftScopes.size) { setBanner(statusEl, "請至少勾選一項功能權限。", true); return; }
@@ -315,11 +242,6 @@
           setBanner(statusEl, `已建立「${res.agent.display_name}」的一次性連線權杖，請立即複製下方的提示詞。`);
           await loadAgents();
         } catch (err) {
-          if (err && err.code === "PORTAL_REAUTH_REQUIRED") {
-            state.reauthFresh = false;
-            state.step = 1;
-            renderWizard();
-          }
           setBanner(statusEl, err.message || "建立 AI 代理失敗", true);
         }
       }));
@@ -373,7 +295,6 @@
       const saveBtn = Object.assign(el("button", "btn btn-sm btn-primary", "儲存權限"), { type: "button" });
       cancelBtn.addEventListener("click", () => { if (typeof backdrop.remove === "function") backdrop.remove(); });
       saveBtn.addEventListener("click", () => runBusy(saveBtn, "儲存中…", async () => {
-        if (!await ensureReauthOrPrompt("修改裝置權限需確認目前帳號密碼。")) return;
         try {
           await apiJson(`/api/portal/agents/${encodeURIComponent(agent.agent_id)}`, {
             method: "PATCH",
@@ -425,23 +346,24 @@
         const actTd = el("td");
         const acts = el("div", "actions");
         const rotBtn = Object.assign(el("button", "btn btn-sm btn-primary", "輪替金鑰"), { type: "button" });
-        rotBtn.addEventListener("click", () => runBusy(rotBtn, "輪替中…", async () => {
-          if (!await ensureReauthOrPrompt("輪替金鑰會使舊權杖立即失效，請輸入密碼確認。")) return;
-          try {
-            const res = await apiJson(`/api/portal/agents/${encodeURIComponent(ag.agent_id)}/rotate`, { method: "POST", body: {} });
-            renderReveal(res);
-            setBanner(statusEl, `已為「${ag.display_name}」產生新權杖，舊權杖已失效。`);
-            await loadAgents();
-          } catch (err) {
-            setBanner(statusEl, err.message || "輪替失敗", true);
-          }
-        }));
+        rotBtn.addEventListener("click", async () => {
+          if (!await confirmModal("輪替 AI 代理金鑰", `確定要為「${ag.display_name}」產生新權杖嗎？舊權杖會立即失效。`)) return;
+          await runBusy(rotBtn, "輪替中…", async () => {
+            try {
+              const res = await apiJson(`/api/portal/agents/${encodeURIComponent(ag.agent_id)}/rotate`, { method: "POST", body: {} });
+              renderReveal(res);
+              setBanner(statusEl, `已為「${ag.display_name}」產生新權杖，舊權杖已失效。`);
+              await loadAgents();
+            } catch (err) {
+              setBanner(statusEl, err.message || "輪替失敗", true);
+            }
+          });
+        });
 
         const renBtn = Object.assign(el("button", "btn btn-sm", "更名"), { type: "button" });
         renBtn.addEventListener("click", async () => {
           const next = typeof window !== "undefined" && typeof window.prompt === "function" ? window.prompt("輸入新的代理名稱（1–40 字）：", ag.display_name) : "";
           if (!next || !next.trim() || next.trim() === ag.display_name) return;
-          if (!await ensureReauthOrPrompt("重新命名代理需確認目前帳號密碼。")) return;
           try {
             await apiJson(`/api/portal/agents/${encodeURIComponent(ag.agent_id)}`, { method: "PATCH", body: { display_name: next.trim() } });
             setBanner(statusEl, "已更新代理名稱。");
@@ -457,7 +379,6 @@
         const togLabel = ag.status === "active" ? "停用" : "啟用";
         const togBtn = Object.assign(el("button", "btn btn-sm", togLabel), { type: "button" });
         togBtn.addEventListener("click", () => runBusy(togBtn, "處理中…", async () => {
-          if (!await ensureReauthOrPrompt(`${togLabel} AI 代理需確認目前帳號密碼。`)) return;
           try {
             await apiJson(`/api/portal/agents/${encodeURIComponent(ag.agent_id)}`, {
               method: "PATCH",
@@ -473,7 +394,6 @@
         const delBtn = Object.assign(el("button", "btn btn-sm btn-danger", "刪除"), { type: "button" });
         delBtn.addEventListener("click", async () => {
           if (!await confirmModal("刪除 AI 代理", `確定要刪除「${ag.display_name}」嗎？此操作會立即撤銷該代理的所有權杖與語音接管。`)) return;
-          if (!await ensureReauthOrPrompt("刪除 AI 代理需確認目前帳號密碼。")) return;
           await runBusy(delBtn, "刪除中…", async () => {
             try {
               await apiJson(`/api/portal/agents/${encodeURIComponent(ag.agent_id)}`, { method: "DELETE", body: {} });
@@ -501,7 +421,6 @@
         const res = await apiJson("/api/portal/agents");
         state.agents = Array.isArray(res.agents) ? res.agents : [];
         state.devices = Array.isArray(res.devices) ? res.devices : [];
-        state.reauthFresh = Boolean(res.reauth_fresh);
         if (Array.isArray(res.allowed_scopes) && res.allowed_scopes.length) {
           state.allowedScopes = res.allowed_scopes;
         }
