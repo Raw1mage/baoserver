@@ -25,6 +25,10 @@ def _ensure_vendor_sys_path() -> None:
         sys.path.insert(0, _VENDOR_YTLITE_DIR)
 
 
+def _fld(obj: Any, key: str, default: Any = None) -> Any:
+    return obj.get(key, default) if isinstance(obj, dict) else getattr(obj, key, default)
+
+
 def _load_ytlite_core() -> Any:
     _ensure_vendor_sys_path()
     try:
@@ -243,6 +247,19 @@ class YtliteCoreBridge:
         self._cache_set(ck, out)
         return dict(out)
 
+    @staticmethod
+    def _playlist_summary_dict(row: Any) -> dict[str, Any]:
+        d = row.to_dict() if hasattr(row, "to_dict") else dict(row)
+        pid = str(d.get("playlist_id") or "").strip()
+        return {
+            "playlist_id": pid,
+            "title": str(d.get("title") or pid),
+            "thumbnail": str(d.get("thumbnail") or ""),
+            "video_count": int(d.get("video_count") or 0),
+            "author": str(d.get("author") or ""),
+            "author_id": str(d.get("author_id") or ""),
+        }
+
     def get_channel_playlists(self, *, user_id: str, channel_id_or_handle: str) -> list[dict[str, Any]]:
         uid = self._require_user_id(user_id)
         target = str(channel_id_or_handle or "").strip()
@@ -253,41 +270,113 @@ class YtliteCoreBridge:
         if hit:
             return list(cached)
         pls = self._run_client_op(lambda c: c.get_channel_playlists(target))
-        out: list[dict[str, Any]] = []
-        for row in pls or []:
-            d = row.to_dict() if hasattr(row, "to_dict") else dict(row)
-            pid = str(d.get("playlist_id") or "").strip()
-            out.append({
-                "playlist_id": pid,
-                "title": str(d.get("title") or pid),
-                "thumbnail": str(d.get("thumbnail") or ""),
-                "video_count": int(d.get("video_count") or 0),
-                "author": str(d.get("author") or ""),
-                "author_id": str(d.get("author_id") or ""),
-            })
+        out = [self._playlist_summary_dict(row) for row in (pls or [])]
         self._cache_set(ck, out)
         return list(out)
 
-    def get_playlist_details(self, *, user_id: str, playlist_id: str) -> dict[str, Any]:
+    def search_playlists(self, *, user_id: str, query: str, page: int = 1, limit: int = 10) -> dict[str, Any]:
+        """Search YouTube public playlists with tenant-isolated cache."""
+        uid = self._require_user_id(user_id)
+        q = str(query or "").strip()
+        if not q:
+            raise YtliteError("invalid_input", "query must not be empty", http_status=400)
+        p = max(1, int(page))
+        lim = max(1, min(30, int(limit)))
+        ck = (uid, "search_pl", q.lower(), p, lim)
+        hit, cached = self._cache_get(ck)
+        if hit:
+            return dict(cached)
+        res = self._run_client_op(lambda c: c.search_playlists(q, page=p, limit=lim))
+        raw_pls = _fld(res, "playlists") or []
+        out = {
+            "query": q,
+            "page": p,
+            "limit": lim,
+            "has_more": bool(_fld(res, "has_more", False)),
+            "playlists": [self._playlist_summary_dict(row) for row in raw_pls],
+            "source": str(_fld(res, "source", "ytlite_core")),
+        }
+        self._cache_set(ck, out)
+        return dict(out)
+
+    def search_catalog(
+        self,
+        *,
+        user_id: str,
+        query: str,
+        page: int = 1,
+        limit: int = 20,
+        playlist_limit: int = 6,
+    ) -> dict[str, Any]:
+        """Combined video + public playlist search with strict per-user_id cache isolation."""
+        uid = self._require_user_id(user_id)
+        q = str(query or "").strip()
+        if not q:
+            raise YtliteError("invalid_input", "query must not be empty", http_status=400)
+        p = max(1, int(page))
+        lim = max(1, min(50, int(limit)))
+        pl_lim = max(0, min(20, int(playlist_limit)))
+        ck = (uid, "search_catalog", q.lower(), p, lim, pl_lim)
+        hit, cached = self._cache_get(ck)
+        if hit:
+            return dict(cached)
+        res = self._run_client_op(lambda c: c.search_catalog(q, page=p, limit=lim, playlist_limit=pl_lim))
+        out = {
+            "query": q,
+            "page": p,
+            "limit": lim,
+            "has_more": bool(_fld(res, "has_more", False)),
+            "tracks": [media_track_from_ytlite(t) for t in (_fld(res, "tracks") or [])],
+            "playlists": [self._playlist_summary_dict(row) for row in (_fld(res, "playlists") or [])],
+            "source": str(_fld(res, "source", "ytlite_core")),
+        }
+        self._cache_set(ck, out)
+        return dict(out)
+
+    def get_playlist_details(
+        self,
+        *,
+        user_id: str,
+        playlist_id: str,
+        page: int = 1,
+        max_tracks: int | None = None,
+    ) -> dict[str, Any]:
         uid = self._require_user_id(user_id)
         pid = str(playlist_id or "").strip()
         if not pid:
             raise YtliteError("invalid_input", "playlist_id is required", http_status=400)
-        ck = (uid, "playlist", pid)
+        p = max(1, int(page))
+        cap = None if max_tracks is None else max(1, min(200, int(max_tracks)))
+        ck = (uid, "playlist", pid, p, cap)
         hit, cached = self._cache_get(ck)
         if hit:
             return dict(cached)
-        det = self._run_client_op(lambda c: c.get_playlist_details(pid))
-        raw_tracks = getattr(det, "tracks", None) if not isinstance(det, dict) else det.get("tracks", [])
-        out_pid = str(getattr(det, "playlist_id", pid) if not isinstance(det, dict) else det.get("playlist_id", pid))
+
+        def _invoke(c: Any) -> Any:
+            sig = inspect.signature(c.get_playlist_details)
+            kw: dict[str, Any] = {}
+            if "page" in sig.parameters:
+                kw["page"] = p
+            if "max_tracks" in sig.parameters:
+                kw["max_tracks"] = cap
+            return c.get_playlist_details(pid, **kw)
+
+        det = self._run_client_op(_invoke)
+        raw_tracks = _fld(det, "tracks") or []
+        tracks = [media_track_from_ytlite(t) for t in raw_tracks]
+        if cap is not None:
+            tracks = tracks[:cap]
+        out_pid = str(_fld(det, "playlist_id", pid))
         out = {
             "kind": "playlist",
             "source_id": out_pid,
             "playlist_id": out_pid,
-            "title": str(getattr(det, "title", pid) if not isinstance(det, dict) else det.get("title", pid)),
-            "author": str(getattr(det, "author", "") if not isinstance(det, dict) else det.get("author", "")),
-            "tracks": [media_track_from_ytlite(t) for t in (raw_tracks or [])],
-            "source": str(getattr(det, "source", "ytlite_core") if not isinstance(det, dict) else det.get("source", "ytlite_core")),
+            "title": str(_fld(det, "title", pid)),
+            "author": str(_fld(det, "author", "")),
+            "video_count": max(len(tracks), int(_fld(det, "video_count", 0) or 0)),
+            "page": p,
+            "tracks": tracks,
+            "source": str(_fld(det, "source", "ytlite_core")),
         }
         self._cache_set(ck, out)
         return dict(out)

@@ -1,0 +1,67 @@
+[
+  {
+    "StepNumber": 0,
+    "ModuleRef": "A3",
+    "StepType": "initial",
+    "StepAction": "WORKBENCH_IDLE: Render unified My Playlists omni-input and current playlists",
+    "LinkInputType": ["convergence_or"],
+    "LinkInputNumber": [1, 2, 3, 4],
+    "LinkOutputNumber": [1, 2, 3, 4],
+    "LinkOutputType": "divergence_or",
+    "Condition": [
+      "omni_submit AND is_youtube_url",
+      "omni_submit AND NOT is_youtube_url",
+      "public_playlist_expand_clicked",
+      "create_from_selection_or_import"
+    ],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 1,
+    "ModuleRef": "A2",
+    "StepType": "normal",
+    "StepAction": "RESOLVE_URL: Call /api/portal/ytlite/resolve and display native title + selectable tracks",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [0],
+    "LinkOutputNumber": [0],
+    "LinkOutputType": "track",
+    "Condition": ["url_resolved_or_error"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 2,
+    "ModuleRef": "A1",
+    "StepType": "normal",
+    "StepAction": "CATALOG_SEARCH: Call /api/portal/ytlite/search?include_playlists=1 via search_catalog()",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [0],
+    "LinkOutputNumber": [0],
+    "LinkOutputType": "track",
+    "Condition": ["catalog_results_rendered"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 3,
+    "ModuleRef": "A2",
+    "StepType": "normal",
+    "StepAction": "EXPAND_PLAYLIST: Fetch /api/portal/ytlite/playlist/{pid} inline for selective track pick",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [0],
+    "LinkOutputNumber": [0],
+    "LinkOutputType": "track",
+    "Condition": ["playlist_tracks_rendered"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 4,
+    "ModuleRef": "A2",
+    "StepType": "normal",
+    "StepAction": "CREATE_OR_IMPORT: Persist playlist (defaulting to source title) and enqueue background ingest",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [0],
+    "LinkOutputNumber": [0],
+    "LinkOutputType": "track",
+    "Condition": ["playlist_saved_and_reloaded"],
+    "SubGrafcet": []
+  }
+]

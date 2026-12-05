@@ -1,0 +1,37 @@
+[
+  {
+    "id": "TV-1",
+    "name": "Bridge Catalog Search & Per-User Cache Isolation",
+    "module": "baoserver/providers/media/ytlite_bridge.py",
+    "input": { "user_id": "u1", "query": "lofi", "include_playlists": true },
+    "expected": { "tracks_len_gt": 0, "playlists_len_gt": 0, "cache_key_scoped_to_user": true }
+  },
+  {
+    "id": "TV-2",
+    "name": "Portal /api/portal/ytlite/search?include_playlists=1",
+    "module": "baoserver/portal/ytlite_routes.py",
+    "input": { "get": "/api/portal/ytlite/search?q=jazz&include_playlists=1" },
+    "expected": { "status": 200, "has_keys": ["tracks", "playlists"] }
+  },
+  {
+    "id": "TV-3",
+    "name": "POST /api/portal/media/import Uses Native YouTube Playlist Title",
+    "module": "baoserver/portal/playlist_routes.py",
+    "input": { "post": "/api/portal/media/import", "body": { "source": "https://www.youtube.com/playlist?list=PLxyz" }, "resolved_title": "Morning Jazz Mix" },
+    "expected": { "status": 200, "playlist_name": "Morning Jazz Mix", "not_hardcoded_import_name": true }
+  },
+  {
+    "id": "TV-4",
+    "name": "Unified My Playlists Omni-Input & Public Playlist Expand (0 innerHTML)",
+    "module": "baoserver/portal/static/{playback_studio.js,ytlite_curation.js}",
+    "input": { "selectors": ["#studio-playlists-root", "#pl-create-name", "#pl-import-source", "#disc-search-query", "#disc-search-btn"] },
+    "expected": { "innerHTML_matches": 0, "inline_style_matches": 0, "all_compat_selectors_present": true }
+  },
+  {
+    "id": "TV-5",
+    "name": "Mobile Viewport & LOC Ceilings Gate",
+    "module": "baoserver/portal/static/{playback_studio.js,ytlite_curation.js}",
+    "input": { "viewports": ["390x844", "375x667"] },
+    "expected": { "overflowX": 0, "headerH_le": 64, "touch_target_min_px": 44 }
+  }
+]

@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-09/schema",
+  "title": "baoserver Unified Playlist Curation Data Contracts",
+  "definitions": {
+    "ChannelPlaylistSummary": {
+      "type": "object",
+      "required": ["playlist_id", "title", "video_count", "author"],
+      "properties": {
+        "playlist_id": { "type": "string", "minLength": 2 },
+        "title": { "type": "string" },
+        "thumbnail": { "type": "string" },
+        "video_count": { "type": "integer", "minimum": 0 },
+        "author": { "type": "string" },
+        "author_id": { "type": "string" }
+      }
+    },
+    "CatalogSearchResponse": {
+      "type": "object",
+      "required": ["ok", "query", "page", "has_more", "tracks", "playlists", "source"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "query": { "type": "string" },
+        "page": { "type": "integer", "minimum": 1 },
+        "has_more": { "type": "boolean" },
+        "tracks": { "type": "array", "items": { "type": "object" } },
+        "playlists": { "type": "array", "items": { "$ref": "#/definitions/ChannelPlaylistSummary" } },
+        "source": { "type": "string" }
+      }
+    },
+    "MediaImportRequest": {
+      "type": "object",
+      "required": ["source"],
+      "properties": {
+        "source": { "type": "string", "minLength": 1 },
+        "playlist_id": { "type": "string" },
+        "create_playlist_name": { "type": "string", "description": "Optional; defaults to resolved YouTube source title when omitted" },
+        "selected_video_ids": { "type": "array", "items": { "type": "string" } },
+        "max_items": { "type": "integer", "minimum": 1, "maximum": 200 }
+      }
+    }
+  }
+}

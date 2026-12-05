@@ -1,0 +1,122 @@
+{
+  "diagram_title": "baoserver 復用 ytlite_core 一站式歌單搜尋與建單 (IDEF0)",
+  "node_reference": "A0",
+  "activities": [
+    {
+      "id": "A1",
+      "title": "橋接ytlite公開歌單與目錄搜尋",
+      "description": "Wrap ytlite_core search_playlists, search_catalog, and paginated get_playlist_details in ytlite_bridge.py with per-user_id cache isolation.",
+      "decomposition": null,
+      "modules": [
+        {"path": "baoserver/providers/media/ytlite_bridge.py", "responsibility": "Wrap search_playlists & search_catalog with per-user_id cache isolation (<= 450 LOC)"}
+      ]
+    },
+    {
+      "id": "A2",
+      "title": "統一探索與原標題匯入API",
+      "description": "Expose include_playlists=1 on /api/portal/ytlite/search, paginated /playlist/{pid}, and source-title-defaulting /api/portal/media/import.",
+      "decomposition": {
+        "diagram_title": "A2 統一探索與原標題匯入 API",
+        "node_reference": "A2",
+        "activities": [
+          {
+            "id": "A21",
+            "title": "回傳影片與公開歌單搜尋結果",
+            "description": "Extend /api/portal/ytlite/search?include_playlists=1 and /api/portal/ytlite/playlist/{pid}?page=&max_tracks=.",
+            "decomposition": null,
+            "modules": [
+              {"path": "baoserver/portal/ytlite_routes.py", "responsibility": "Catalog search (tracks + playlists) and paginated playlist expansion (<= 350 LOC)"}
+            ]
+          },
+          {
+            "id": "A22",
+            "title": "以來源原標題建單並觸發快取",
+            "description": "Default create_playlist_name to resolved YouTube playlist title and enqueue background faststart audio ingest.",
+            "decomposition": null,
+            "modules": [
+              {"path": "baoserver/portal/playlist_routes.py", "responsibility": "Source-title playlist import & batch track creation (<= 500 LOC)"},
+              {"path": "baoserver/portal/playlists.py", "responsibility": "Persist playlist metadata and deduplicated items (<= 650 LOC)"}
+            ]
+          }
+        ],
+        "arrows": [
+          {"id": "AR2_1", "source": "EXTERNAL", "target": "A21:input", "type": "input", "label": "關鍵字與歌單查詢"},
+          {"id": "AR2_2", "source": "EXTERNAL", "target": "A21:input", "type": "input", "label": "影片與歌單目錄資料"},
+          {"id": "AR2_3", "source": "EXTERNAL", "target": "A21:control", "type": "control", "label": "權限與速率限制"},
+          {"id": "AR2_4", "source": "EXTERNAL", "target": "A21:mechanism", "type": "mechanism", "label": "ytlite_routes"},
+          {"id": "AR2_5", "source": "A21:output", "target": "EXTERNAL", "type": "output", "label": "整合搜尋JSON回應"},
+          {"id": "AR2_6", "source": "EXTERNAL", "target": "A22:input", "type": "input", "label": "網址匯入與建單請求"},
+          {"id": "AR2_7", "source": "EXTERNAL", "target": "A22:control", "type": "control", "label": "租戶隔離與標題預設"},
+          {"id": "AR2_8", "source": "EXTERNAL", "target": "A22:mechanism", "type": "mechanism", "label": "playlist_routes"},
+          {"id": "AR2_9", "source": "A22:output", "target": "EXTERNAL", "type": "output", "label": "已持久化歌單資料"}
+        ]
+      }
+    },
+    {
+      "id": "A3",
+      "title": "統合我的播放清單萬能工作台",
+      "description": "Embed unified omni-input (URL auto-detect vs keyword search) inside #studio-playlists-root with expandable public playlists and multi-select creation.",
+      "decomposition": {
+        "diagram_title": "A3 統合我的播放清單萬能工作台",
+        "node_reference": "A3",
+        "activities": [
+          {
+            "id": "A31",
+            "title": "自動判斷網址或關鍵字搜尋",
+            "description": "Detect YouTube/YTM URLs to resolve native title/tracks or run catalog search returning tracks + public playlists.",
+            "decomposition": null,
+            "modules": [
+              {"path": "baoserver/portal/static/ytlite_curation.js", "responsibility": "Reusable omni-search, expandable public playlists & multi-select picker (<= 450 LOC)"}
+            ]
+          },
+          {
+            "id": "A32",
+            "title": "勾選挑片或展開歌單建單",
+            "description": "Allow selecting multiple tracks to create/append a playlist or expanding public playlists for selective/full import.",
+            "decomposition": null,
+            "modules": [
+              {"path": "baoserver/portal/static/playback_studio.js", "responsibility": "Host unified My Playlists workbench & preserve #discover parity (<= 500 LOC)"}
+            ]
+          }
+        ],
+        "arrows": [
+          {"id": "AR3_1", "source": "EXTERNAL", "target": "A31:input", "type": "input", "label": "使用者輸入文字或網址"},
+          {"id": "AR3_2", "source": "EXTERNAL", "target": "A31:control", "type": "control", "label": "零innerHTML規範"},
+          {"id": "AR3_3", "source": "EXTERNAL", "target": "A31:mechanism", "type": "mechanism", "label": "ytlite_curation"},
+          {"id": "AR3_4", "source": "A31:output", "target": "A32:input", "type": "input", "label": "影片與可展開公開清單"},
+          {"id": "AR3_5", "source": "EXTERNAL", "target": "A32:control", "type": "control", "label": "FrontendRunbook"},
+          {"id": "AR3_6", "source": "EXTERNAL", "target": "A32:mechanism", "type": "mechanism", "label": "playback_studio"},
+          {"id": "AR3_7", "source": "A32:output", "target": "EXTERNAL", "type": "output", "label": "新建與更新歌單操作"}
+        ]
+      }
+    },
+    {
+      "id": "A4",
+      "title": "驗證相容性與品質門檻",
+      "description": "Verify E2E selectors (#pl-create-name, #pl-import-source, #disc-search-query), zero innerHTML, mobile viewport <= 64px header, and LOC ceilings.",
+      "decomposition": null,
+      "modules": [
+        {"path": "baoserver/tests/test_portal_playback_studio_js_e2e.py", "responsibility": "Verify unified My Playlists omni-search, public playlist expand, and E2E DOM parity"},
+        {"path": "baoserver/tests/test_v11_ytlite_submodule.py", "responsibility": "Verify catalog search, playlist search bridge, and source-title import"}
+      ]
+    }
+  ],
+  "arrows": [
+    {"id": "AR1", "source": "EXTERNAL", "target": "A1:input", "type": "input", "label": "ytlite_core目錄能力"},
+    {"id": "AR2", "source": "EXTERNAL", "target": "A1:control", "type": "control", "label": "租戶快取與非同步橋接"},
+    {"id": "AR3", "source": "EXTERNAL", "target": "A1:mechanism", "type": "mechanism", "label": "YtliteCoreBridge"},
+    {"id": "AR4", "source": "A1:output", "target": "A2:input", "type": "input", "label": "影片與歌單目錄資料"},
+    {"id": "AR5", "source": "EXTERNAL", "target": "A2:input", "type": "input", "label": "關鍵字與網址請求"},
+    {"id": "AR6", "source": "EXTERNAL", "target": "A2:control", "type": "control", "label": "權限速率與原標題規則"},
+    {"id": "AR7", "source": "EXTERNAL", "target": "A2:mechanism", "type": "mechanism", "label": "Portal媒體路由"},
+    {"id": "AR8", "source": "A2:output", "target": "A3:input", "type": "input", "label": "整合探索與歌單回應"},
+    {"id": "AR9", "source": "EXTERNAL", "target": "A3:input", "type": "input", "label": "使用者搜尋貼上與勾選"},
+    {"id": "AR10", "source": "EXTERNAL", "target": "A3:control", "type": "control", "label": "FrontendRunbook"},
+    {"id": "AR11", "source": "EXTERNAL", "target": "A3:mechanism", "type": "mechanism", "label": "純DOM工作台元件"},
+    {"id": "AR12", "source": "A3:output", "target": "A2:input", "type": "input", "label": "挑片建單與匯入請求"},
+    {"id": "AR13", "source": "A3:output", "target": "A4:input", "type": "input", "label": "工作台UI與DOM結構"},
+    {"id": "AR14", "source": "EXTERNAL", "target": "A4:control", "type": "control", "label": "LOC與零innerHTML門檻"},
+    {"id": "AR15", "source": "EXTERNAL", "target": "A4:mechanism", "type": "mechanism", "label": "測試與靜態檢查器"},
+    {"id": "AR16", "source": "A4:output", "target": "EXTERNAL", "type": "output", "label": "驗收通過報告"}
+  ]
+}

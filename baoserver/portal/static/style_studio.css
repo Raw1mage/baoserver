@@ -81,3 +81,24 @@ tr.alarm-row.is-pending td.col-yt { background: #fffcf0; }
 .mini-player-meta { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1 1 200px; }
 .mini-player-title { font-weight: 600; font-size: 0.9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mini-player-audio { max-width: 320px; width: 100%; height: 32px; }
+
+/* Unified Omni-Search, Expandable Public Playlists & Progressive Action Overflow */
+.omni-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.omni-bar input { flex: 1 1 240px; min-width: 0; min-height: 44px; padding: 8px 16px; border: 1px solid var(--border); border-radius: 999px; font: inherit; font-size: 0.95rem; background: #fff; color: var(--text); }
+.omni-bar button { min-height: 44px; border-radius: 999px; flex: 0 0 auto; }
+.omni-section-title { font-size: 0.84rem; font-weight: 700; color: var(--muted); margin: 12px 0 6px; }
+.omni-pl-card { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; background: #fff; margin-bottom: 8px; }
+.omni-pl-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.omni-pl-sub { margin-top: 8px; padding-top: 8px; border-top: 1px solid #eef2f6; }
+.omni-batch-name { flex: 1 1 180px; min-width: 0; min-height: 40px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; font: inherit; font-size: 0.9rem; background: #fff; color: var(--text); }
+.preview-track-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 0; border-bottom: 1px solid #eef2f6; flex-wrap: wrap; }
+.preview-track-meta { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 210px; font-size: 0.9rem; word-break: break-word; }
+.preview-batch-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.action-overflow { position: relative; display: inline-block; }
+.action-overflow > summary { list-style: none; min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--border); border-radius: 8px; background: var(--card); color: var(--text); cursor: pointer; }
+.action-overflow > summary::-webkit-details-marker { display: none; }
+.action-overflow-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 30; min-width: 152px; background: var(--card); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow); padding: 4px; display: flex; flex-direction: column; gap: 2px; }
+.action-overflow-menu .btn { width: 100%; justify-content: flex-start; min-height: 44px; border: 0; background: transparent; }
+.action-overflow-menu .btn:hover { background: #f3f6fc; }
+.studio-secondary-tools > summary { cursor: pointer; color: var(--muted); font-size: 0.86rem; font-weight: 600; min-height: 44px; display: inline-flex; align-items: center; }
+

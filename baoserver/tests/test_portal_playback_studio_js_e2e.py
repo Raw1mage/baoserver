@@ -60,7 +60,7 @@ class Wave5bPlaybackStudioJsE2ETest(unittest.TestCase):
                 "app.js", "agents.js", "sidebar_nav.js", "curl_parser.js", "settings_ctrl.js", "portal_common.js", "dashboard.js",
                 "credentials.js", "settings_dirty.js", "box_controls.js", "box_alarms.js", "box_timers.js",
                 "box_playback_deck.js", "media_prefs.js", "media_channels.js", "media_topics.js",
-                "playback_studio.js", "playback_player.js", "users.js", "ytlite.js",
+                "playback_studio.js", "playback_player.js", "users.js", "ytlite.js", "ytlite_curation.js",
             )
             static_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "portal", "static")
             try:
@@ -211,16 +211,22 @@ async function main() {
 
   // Create & import playlist in Studio, select row via multi-select, bind alarm
   nodes['pl-create-name'] = findAll(nodes['studio-playlists-root'], (n) => n.id === 'pl-create-name')[0];
-  const plForm = findAll(nodes['studio-playlists-root'], (n) => n.tagName === 'FORM')[0];
+  const plForm = findAll(nodes['studio-playlists-root'], (n) => n.id === 'pl-create-form')[0] || findAll(nodes['studio-playlists-root'], (n) => n.tagName === 'FORM')[0];
   nodes['pl-create-name'].value = 'Focus';
   await plForm.trigger('submit');
   await new Promise((r) => setTimeout(r, 30));
 
   const impInp = findAll(nodes['studio-playlists-root'], (n) => n.id === 'pl-import-source')[0];
-  const impForm = findAll(nodes['studio-playlists-root'], (n) => n.tagName === 'FORM')[1];
+  const impForm = findAll(nodes['studio-playlists-root'], (n) => n.id === 'pl-import-form')[0] || findAll(nodes['studio-playlists-root'], (n) => n.tagName === 'FORM')[1];
   impInp.value = 'https://www.youtube.com/playlist?list=PLdemo123456';
   await impForm.trigger('submit');
   await new Promise((r) => setTimeout(r, 40));
+
+  // Verify importing without an active playlist uses native title 'Focus Beats' (no hardcoded 匯入清單)
+  const nativeImpRes = await common.apiJson('/api/portal/media/import', {
+    method: 'POST', body: JSON.stringify({ source: 'https://www.youtube.com/playlist?list=PLdemo123456' }),
+  });
+  assert(nativeImpRes.playlist && nativeImpRes.playlist.name === 'Focus Beats', 'omitted create_playlist_name uses native title');
 
   let rows = findAll(nodes['studio-playlists-root'], (n) => n.classList.contains('track-row'));
   assert(rows.length === 2, 'imported 2 tracks in studio');

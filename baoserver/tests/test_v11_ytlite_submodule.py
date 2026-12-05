@@ -70,16 +70,43 @@ class _FakeAsyncCoreClient:
         self.calls.append(("channel_pls", target))
         return [{"playlist_id": "PLdemoChan01", "title": "Kids Mix", "video_count": 5, "author": "Demo Channel"}]
 
-    async def get_playlist_details(self, pid: str):
-        self.calls.append(("playlist", pid))
+    async def search_playlists(self, query: str, *, page: int = 1, limit: int = 10):
+        self.calls.append(("search_playlists", query, page, limit))
+        pls = [
+            {
+                "playlist_id": "PLpub01DemoList",
+                "title": f"{query} 熱門合輯",
+                "thumbnail": "",
+                "video_count": 12,
+                "author": "KidsOfficial",
+                "author_id": "UCkids",
+            },
+        ]
+        return SimpleNamespace(query=query, page=page, limit=limit, has_more=False, playlists=pls[:limit], source="mock")
+
+    async def search_catalog(self, query: str, *, page: int = 1, limit: int = 20, playlist_limit: int = 6):
+        self.calls.append(("search_catalog", query, page, limit, playlist_limit))
+        vids = await self.search_videos(query, page=page, limit=limit)
+        pls = [] if playlist_limit == 0 else (await self.search_playlists(query, page=page, limit=playlist_limit)).playlists
+        return SimpleNamespace(
+            query=query, page=page, limit=limit, has_more=vids.has_more,
+            tracks=vids.tracks, playlists=pls, source="mock",
+        )
+
+    async def get_playlist_details(self, pid: str, *, page: int = 1, max_tracks: int | None = None):
+        self.calls.append(("playlist", pid, page, max_tracks))
+        all_tracks = [
+            {"video_id": "dQw4w9WgXcQ", "title": "Song Alpha", "author": "ChA", "length_seconds": 95},
+            {"video_id": "9bZkp7q19f0", "title": "Song Beta", "author": "ChB", "length_seconds": 130},
+        ]
+        if max_tracks is not None:
+            all_tracks = all_tracks[:max_tracks]
         return {
             "playlist_id": pid,
             "title": "Kids Favorites",
             "author": "Demo Channel",
-            "tracks": [
-                {"video_id": "dQw4w9WgXcQ", "title": "Song Alpha", "author": "ChA", "length_seconds": 95},
-                {"video_id": "9bZkp7q19f0", "title": "Song Beta", "author": "ChB", "length_seconds": 130},
-            ],
+            "video_count": 2,
+            "tracks": all_tracks,
             "source": "mock",
         }
 
@@ -91,6 +118,10 @@ class V11YtliteSubmoduleTests(unittest.TestCase):
 
         def _handler(request: httpx.Request) -> httpx.Response:
             u = str(request.url)
+            if "/api/v1/search" in u and "type=playlist" in u:
+                return httpx.Response(200, json=[
+                    {"type": "playlist", "playlistId": "PLpubReal123", "title": "兒歌精選歌單", "author": "Kids", "authorId": "UCkids", "videoCount": 15}
+                ])
             if "/api/v1/search" in u:
                 return httpx.Response(200, json=[
                     {"type": "video", "videoId": "dQw4w9WgXcQ", "title": "兒歌精選", "author": "Kids", "authorId": "UCkids", "lengthSeconds": 123}
@@ -100,7 +131,11 @@ class V11YtliteSubmoduleTests(unittest.TestCase):
                     "playlistId": "PLtest123",
                     "title": "童話歌單",
                     "author": "Kids",
-                    "videos": [{"videoId": "9bZkp7q19f0", "title": "小星星", "author": "Kids", "lengthSeconds": 88}],
+                    "videoCount": 2,
+                    "videos": [
+                        {"videoId": "9bZkp7q19f0", "title": "小星星", "author": "Kids", "lengthSeconds": 88},
+                        {"videoId": "dQw4w9WgXcQ", "title": "晚安曲", "author": "Kids", "lengthSeconds": 99},
+                    ],
                 })
             return httpx.Response(404, json={"error": "not mocked"})
 
@@ -114,10 +149,14 @@ class V11YtliteSubmoduleTests(unittest.TestCase):
             self.assertEqual(parsed["kind"], "playlist")
             self.assertEqual(parsed["playlist_id"], "PLtest123")
 
-            sr = bridge.search_videos(user_id="u1", query="兒歌", page=1)
-            self.assertEqual(len(sr["tracks"]), 1)
-            self.assertEqual(sr["tracks"][0].video_id, "dQw4w9WgXcQ")
-            self.assertEqual(sr["tracks"][0].length_seconds, 123)
+            cat = bridge.search_catalog(user_id="u1", query="兒歌", page=1, playlist_limit=4)
+            self.assertEqual(len(cat["tracks"]), 1)
+            self.assertEqual(cat["tracks"][0].video_id, "dQw4w9WgXcQ")
+            self.assertEqual(cat["playlists"][0]["playlist_id"], "PLpubReal123")
+
+            bounded = bridge.get_playlist_details(user_id="u1", playlist_id="PLtest123", page=1, max_tracks=1)
+            self.assertEqual(len(bounded["tracks"]), 1)
+            self.assertEqual(bounded["video_count"], 2)
 
             res = bridge.resolve_url(user_id="u1", url="https://www.youtube.com/playlist?list=PLtest123")
             self.assertEqual(res["kind"], "playlist")
@@ -155,6 +194,17 @@ class V11YtliteSubmoduleTests(unittest.TestCase):
             self.assertEqual(len(r2["tracks"]), 2)
             self.assertEqual(len(r3["tracks"]), 2)
             self.assertEqual(len(calls), 2, "user_a repeat hits cache; user_b must miss and fetch isolated")
+
+            c_a = bridge.search_catalog(user_id="user_a", query="睡前故事", page=1, playlist_limit=3)
+            c_a2 = bridge.search_catalog(user_id="user_a", query="睡前故事", page=1, playlist_limit=3)
+            c_b = bridge.search_catalog(user_id="user_b", query="睡前故事", page=1, playlist_limit=3)
+            self.assertEqual(c_a["playlists"][0]["playlist_id"], "PLpub01DemoList")
+            self.assertEqual(c_a2["playlists"][0]["playlist_id"], "PLpub01DemoList")
+            self.assertEqual(c_b["playlists"][0]["playlist_id"], "PLpub01DemoList")
+            p_lim1 = bridge.get_playlist_details(user_id="user_a", playlist_id="PLdemo", page=1, max_tracks=1)
+            p_lim2 = bridge.get_playlist_details(user_id="user_a", playlist_id="PLdemo", page=1, max_tracks=2)
+            self.assertEqual(len(p_lim1["tracks"]), 1)
+            self.assertEqual(len(p_lim2["tracks"]), 2)
         finally:
             bridge.close()
 
@@ -202,11 +252,30 @@ class V11YtliteSubmoduleTests(unittest.TestCase):
                 if not _HAS_HTTPX:
                     bridge.parse_youtube_url = lambda u: {"kind": "playlist", "playlist_id": "PLtest123", "raw": u}  # type: ignore[method-assign]
 
-                r_s2 = router.handle("GET", f"/api/portal/ytlite/search?q=%E5%85%92%E6%AD%8C&page=1&playlist_id={pid}", {"Cookie": f"bao_sid={raw_m}"})
+                r_s2 = router.handle("GET", f"/api/portal/ytlite/search?q=%E5%85%92%E6%AD%8C&page=1&include_playlists=1&playlist_id={pid}", {"Cookie": f"bao_sid={raw_m}"})
                 self.assertEqual(r_s2.status, 200)
                 s2_json = json.loads(r_s2.body)
                 self.assertTrue(s2_json["has_more"])
                 self.assertTrue(all(isinstance(t["length_seconds"], int) and not t["already_in_playlist"] for t in s2_json["tracks"]))
+                self.assertEqual(s2_json["playlists"][0]["playlist_id"], "PLpub01DemoList")
+
+                r_pl_lim = router.handle("GET", "/api/portal/ytlite/playlist/PLpub01DemoList?page=1&max_tracks=1", {"Cookie": f"bao_sid={raw_m}"})
+                self.assertEqual(r_pl_lim.status, 200)
+                pl_lim_json = json.loads(r_pl_lim.body)
+                self.assertEqual(len(pl_lim_json["tracks"]), 1)
+                self.assertEqual(pl_lim_json["video_count"], 2)
+
+                # TV-4: /api/portal/media/import omitting create_playlist_name defaults to native resolved title
+                if _HAS_HTTPX:
+                    r_imp_native = router.handle(
+                        "POST", "/api/portal/media/import",
+                        {"Cookie": f"bao_sid={raw_m}", "X-CSRF-Token": ctx_m.csrf_token, "Content-Type": "application/json"},
+                        json.dumps({"source": "https://www.youtube.com/playlist?list=PLpub01DemoList"}).encode("utf-8"),
+                    )
+                    self.assertEqual(r_imp_native.status, 200)
+                    imp_native_json = json.loads(r_imp_native.body)
+                    self.assertEqual(imp_native_json["playlist"]["name"], "Kids Favorites")
+                    self.assertEqual(imp_native_json["added_count"], 2)
 
                 # Batch add 2 tracks -> already_in_playlist flips true
                 r_add = router.handle(
@@ -262,7 +331,7 @@ class V11YtliteSubmoduleTests(unittest.TestCase):
     def test_tv5_tv6_curation_js_dual_mount_e2e_and_deploy_docs(self) -> None:
         # TV-6: verify submodule SHA + deploy/lxc/README.md packaging guide
         sub_sha = subprocess.check_output(["git", "-C", "vendor/ytlite", "rev-parse", "HEAD"], text=True).strip()
-        self.assertEqual(sub_sha, "8406829ee85170edade755c497b0aba700e30667")
+        self.assertEqual(sub_sha, "249e9c3edc912fa7242488c0f00170c98eb446bd")
         readme = pathlib.Path("deploy/lxc/README.md").read_text(encoding="utf-8")
         for token in ("vendor/ytlite/ytlite_core", "git archive", "httpx>=0.25", "yt-dlp>=2026.11.23", "deno", "ffmpeg"):
             self.assertIn(token, readme)
@@ -343,7 +412,8 @@ const nodes = {
 globalThis.document = {
   body: new El('body'),
   createElement: (t) => new El(t),
-  getElementById: (id) => nodes[id] || findAll(nodes['studio-discover-root'], (x) => x.id === id)[0] || findAll(nodes['ytlite-curation-root'], (x) => x.id === id)[0] || null,
+  createElementNS: (_ns, t) => new El(t),
+  getElementById: (id) => nodes[id] || findAll(nodes['studio-playlists-root'], (x) => x.id === id)[0] || findAll(nodes['studio-discover-root'], (x) => x.id === id)[0] || findAll(nodes['ytlite-curation-root'], (x) => x.id === id)[0] || null,
   querySelector: (s) => s === 'meta[name="csrf-token"]' ? { getAttribute: () => auth.csrf } : null,
   querySelectorAll: () => [],
 };
@@ -363,13 +433,29 @@ async function run() {
   await newBtn.trigger('click');
   await new Promise((r) => setTimeout(r, 40));
 
-  // Search via #disc-search-query + #disc-search-btn and click + 加入「希希歌單」
+  // Search via #disc-search-query + #disc-search-btn -> renders public playlists + tracks, expand & 1-click import, then add track
   const qInp = findAll(nodes['studio-discover-root'], (n) => n.id === 'disc-search-query')[0];
   const sForm = findAll(nodes['studio-discover-root'], (n) => n.tagName === 'FORM')[0];
   qInp.value = '兒歌';
   await sForm.trigger('submit');
   await new Promise((r) => setTimeout(r, 40));
+  assert(nodes['studio-discover-root'].textContent.includes('兒歌 熱門合輯'), 'rendered public playlists');
   assert(nodes['studio-discover-root'].textContent.includes('兒歌 One p1'), 'rendered search results');
+
+  const expBtn = findAll(nodes['studio-discover-root'], (n) => n.tagName === 'BUTTON' && n.textContent.includes('展開曲目'))[0];
+  assert(Boolean(expBtn), 'rendered expand playlist button');
+  await expBtn.trigger('click');
+  await new Promise((r) => setTimeout(r, 40));
+  assert(nodes['studio-discover-root'].textContent.includes('Song Alpha'), 'rendered expanded playlist tracks');
+
+  // Omni-search mounted at top of #studio-playlists-root also resolves keyword + public playlists
+  const omniInp = findAll(nodes['studio-playlists-root'], (n) => n.id === 'studio-omni-query')[0];
+  const omniForm = findAll(nodes['studio-playlists-root'], (n) => n.tagName === 'FORM')[0];
+  assert(Boolean(omniInp && omniForm), 'omni input mounted inside #studio-playlists-root');
+  omniInp.value = '睡前故事';
+  await omniForm.trigger('submit');
+  await new Promise((r) => setTimeout(r, 40));
+  assert(nodes['studio-playlists-root'].textContent.includes('睡前故事 熱門合輯'), 'omni search renders public playlist card');
 
   const addBtn = findAll(nodes['studio-discover-root'], (n) => n.tagName === 'BUTTON' && n.textContent.includes('加入「希希歌單」'))[0];
   assert(Boolean(addBtn), 'rendered + 加入「希希歌單」');

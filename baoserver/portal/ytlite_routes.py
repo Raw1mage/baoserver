@@ -82,22 +82,34 @@ def _handle_discovery_api(
         q = str((qparams.get("q") or [""])[0] or "").strip()
         if not q or len(q) > 120:
             raise PortalValidationError("PORTAL_INVALID_INPUT", "搜尋關鍵字需介於 1 到 120 字元之間")
+        include_pls = str((qparams.get("include_playlists") or [""])[0] or "").strip().lower() in ("1", "true", "yes")
         try:
             page = max(1, int((qparams.get("page") or ["1"])[0]))
             limit = max(1, min(30, int((qparams.get("limit") or ["20"])[0])))
+            pl_limit = max(0, min(12, int((qparams.get("playlist_limit") or ["6"])[0])))
         except ValueError as exc:
-            raise PortalValidationError("PORTAL_INVALID_INPUT", "page and limit must be integers") from exc
+            raise PortalValidationError("PORTAL_INVALID_INPUT", "page, limit, and playlist_limit must be integers") from exc
         if limiter is not None:
             limiter.consume(f"ytlite-disc:{ctx.user_id}")
         target_pid = str((qparams.get("playlist_id") or [""])[0] or "").strip()
         existing = _playlist_video_ids(router, ctx.user_id, target_pid)
         try:
-            res = bridge.search_videos(user_id=ctx.user_id, query=q, page=page, limit=limit)
+            if include_pls:
+                res = bridge.search_catalog(
+                    user_id=ctx.user_id, query=q, page=page, limit=limit, playlist_limit=pl_limit,
+                )
+            else:
+                res = bridge.search_videos(user_id=ctx.user_id, query=q, page=page, limit=limit)
         except YtliteError as exc:
             raise _translate_ytlite_err(exc) from exc
         return json_resp_fn(200, {
-            "ok": True, "query": res["query"], "page": res["page"], "has_more": bool(res["has_more"]),
-            "tracks": _annotate_tracks(res["tracks"], existing), "source": res.get("source", "ytlite_core"),
+            "ok": True,
+            "query": res["query"],
+            "page": res["page"],
+            "has_more": bool(res["has_more"]),
+            "tracks": _annotate_tracks(res["tracks"], existing),
+            "playlists": list(res.get("playlists") or []) if include_pls else [],
+            "source": res.get("source", "ytlite_core"),
         })
 
     if path == "/api/portal/ytlite/resolve" and method == "POST":
@@ -142,14 +154,28 @@ def _handle_discovery_api(
             limiter.consume(f"ytlite-disc:{ctx.user_id}")
         pid = urllib.parse.unquote(m_pl.group(1)).strip()
         target_pid = str((qparams.get("target_playlist_id") or qparams.get("playlist_id") or [""])[0] or "").strip()
+        try:
+            page = max(1, int((qparams.get("page") or ["1"])[0]))
+            raw_cap = (qparams.get("max_tracks") or [None])[0]
+            max_tracks = max(1, min(200, int(raw_cap))) if raw_cap not in (None, "") else None
+        except ValueError as exc:
+            raise PortalValidationError("PORTAL_INVALID_INPUT", "page and max_tracks must be integers") from exc
         existing = _playlist_video_ids(router, ctx.user_id, target_pid)
         try:
-            det = bridge.get_playlist_details(user_id=ctx.user_id, playlist_id=pid)
+            det = bridge.get_playlist_details(
+                user_id=ctx.user_id, playlist_id=pid, page=page, max_tracks=max_tracks,
+            )
         except YtliteError as exc:
             raise _translate_ytlite_err(exc) from exc
+        tracks = _annotate_tracks(det.get("tracks") or [], existing)
         return json_resp_fn(200, {
-            "ok": True, "playlist_id": det["playlist_id"], "title": det["title"],
-            "author": det.get("author", ""), "tracks": _annotate_tracks(det.get("tracks") or [], existing),
+            "ok": True,
+            "playlist_id": det["playlist_id"],
+            "title": det["title"],
+            "author": det.get("author", ""),
+            "video_count": int(det.get("video_count") or len(tracks)),
+            "page": int(det.get("page") or page),
+            "tracks": tracks,
         })
 
     raise PortalNotFoundError("PORTAL_NOT_FOUND", "ytlite discovery endpoint not found")

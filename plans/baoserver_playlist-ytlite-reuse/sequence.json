@@ -1,0 +1,22 @@
+[
+  {
+    "id": "SEQ-1",
+    "title": "Unified Omni-Input Keyword Catalog Search & Public Playlist Expand",
+    "steps": [
+      { "from": "playback_studio.js", "to": "ytlite_routes.py", "action": "GET /api/portal/ytlite/search?q=lofi&include_playlists=1" },
+      { "from": "ytlite_routes.py", "to": "ytlite_bridge.py", "action": "search_catalog(user_id, query, page, limit)" },
+      { "from": "ytlite_bridge.py", "to": "ytlite_core", "action": "client.search_catalog() -> tracks + public playlists" },
+      { "from": "playback_studio.js", "to": "ytlite_routes.py", "action": "On public playlist click: GET /api/portal/ytlite/playlist/{pid}?page=1&max_tracks=50" }
+    ]
+  },
+  {
+    "id": "SEQ-2",
+    "title": "Paste YouTube Playlist URL -> Native Title Resolve & 1-Click Create/Import",
+    "steps": [
+      { "from": "playback_studio.js", "to": "ytlite_routes.py", "action": "Detect URL and POST /api/portal/ytlite/resolve {url}" },
+      { "from": "ytlite_routes.py", "to": "ytlite_bridge.py", "action": "resolve_url() -> get_playlist_details() returning native title + tracks" },
+      { "from": "playback_studio.js", "to": "playlist_routes.py", "action": "POST /api/portal/media/import {source} (defaults to native title)" },
+      { "from": "playlist_routes.py", "to": "media_ingest.py", "action": "Persist playlist + enqueue faststart background ingest" }
+    ]
+  }
+]

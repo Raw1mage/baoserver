@@ -1,5 +1,7 @@
-/* Pure-DOM dual-mount YouTube search, URL/channel browse & 1-click playlist curation shell (A4). */
+/* Pure-DOM dual-mount YouTube unified omni-search, public playlist expand/import & curation (A4). */
 (function () {
+  const NS_SVG = "http://www.w3.org/2000/svg";
+
   function el(tag, className, text) {
     const node = document.createElement(tag);
     if (className) node.className = className;
@@ -7,38 +9,75 @@
     return node;
   }
 
+  function svgIcon(d) {
+    if (typeof document.createElementNS !== "function") return el("span", null, "⋯");
+    const svg = document.createElementNS(NS_SVG, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("width", "18");
+    svg.setAttribute("height", "18");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "2");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    svg.setAttribute("aria-hidden", "true");
+    const p = document.createElementNS(NS_SVG, "path");
+    p.setAttribute("d", d);
+    svg.appendChild(p);
+    return svg;
+  }
+
   function fmtDur(sec) {
     const n = Math.max(0, Number(sec || 0) | 0);
-    const m = Math.floor(n / 60);
-    const s = String(n % 60).padStart(2, "0");
-    return `${m}:${s}`;
+    return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, "0")}`;
+  }
+
+  function looksLikeSource(raw) {
+    const s = String(raw || "").trim();
+    if (!s) return false;
+    if (/^https?:\/\//i.test(s) || /^www\./i.test(s) || /youtu\.be\//i.test(s) || /youtube\.com\//i.test(s)) return true;
+    return /^(UC[A-Za-z0-9_-]{22}|(?:PL|RD|UU|LL|OL)[A-Za-z0-9_-]{8,}|@[A-Za-z0-9_.-]{2,}|[A-Za-z0-9_-]{11})$/.test(s);
+  }
+
+  let _overflowHooked = false;
+  function ensureOverflowCloser() {
+    if (_overflowHooked || typeof document === "undefined" || typeof document.addEventListener !== "function") return;
+    _overflowHooked = true;
+    document.addEventListener("click", (ev) => {
+      if (typeof document.querySelectorAll !== "function") return;
+      document.querySelectorAll("details.action-overflow[open]").forEach((d) => {
+        if (!ev.target || (typeof d.contains === "function" && !d.contains(ev.target))) d.open = false;
+      });
+    });
+    document.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape" && typeof document.querySelectorAll === "function") {
+        document.querySelectorAll("details.action-overflow[open]").forEach((d) => { d.open = false; });
+      }
+    });
   }
 
   globalThis.initYtliteCuration = function initYtliteCuration(ctx) {
     const { rootEl, statusEl, apiJson, setBanner, withButtonBusy, getActiveDevid, onPlaylistMutated, onSpeakerPlay, onSetAlarm } = ctx;
     if (!rootEl) return null;
+    ensureOverflowCloser();
+
+    const compact = Boolean(ctx.compact);
+    const searchInputId = ctx.searchInputId || "disc-search-query";
+    const searchBtnId = ctx.searchBtnId || "disc-search-btn";
     const runBusy = typeof withButtonBusy === "function" ? withButtonBusy : async (_b, _l, fn) => fn();
     const banner = (msg, err = false) => (statusEl && typeof setBanner === "function" ? setBanner(statusEl, msg, err) : undefined);
 
-    let activeTab = "search";
-    let playlists = [];
-    let targetPid = "";
-    let existingIds = new Set();
-    let tracks = [];
-    let channelPlaylists = [];
-    let searchQuery = "";
-    let searchPage = 1;
-    let hasMore = false;
-    let selectedVids = new Set();
+    let playlists = [], targetPid = "", existingIds = new Set();
+    let tracks = [], publicPlaylists = [], resolvedMeta = null;
+    let searchQuery = "", searchPage = 1, hasMore = false, lastMode = "";
+    let batchNameDraft = "";
+    const selectedVids = new Set();
+    const plSelected = new Map();
+    const plCache = new Map();
+    let expandedPlId = "";
 
-    function getTargetPlaylist() {
-      return playlists.find((p) => p.playlist_id === targetPid) || null;
-    }
-
-    function getTargetName() {
-      const p = getTargetPlaylist();
-      return (p && p.name) || "播放清單";
-    }
+    const getTargetPlaylist = () => playlists.find((p) => p.playlist_id === targetPid) || null;
+    const getTargetName = () => (getTargetPlaylist() && getTargetPlaylist().name) || "播放清單";
 
     async function refreshTargetIds(pid) {
       if (!pid) { existingIds = new Set(); return; }
@@ -58,52 +97,67 @@
       try {
         const res = await apiJson("/api/portal/playlists");
         playlists = Array.isArray(res && res.playlists) ? res.playlists : [];
-        const picked = preferId && playlists.some((p) => p.playlist_id === preferId)
+        targetPid = preferId && playlists.some((p) => p.playlist_id === preferId)
           ? preferId
           : (targetPid && playlists.some((p) => p.playlist_id === targetPid) ? targetPid : (playlists[0] ? playlists[0].playlist_id : ""));
-        targetPid = picked;
         await refreshTargetIds(targetPid);
         render();
       } catch { /* non-fatal initial load */ }
     }
 
     async function addTracksToTarget(list) {
-      if (!targetPid) {
-        banner("請先建立或選擇目標播放清單。", true);
-        return;
-      }
+      if (!targetPid) { banner("請先建立或選擇目標播放清單。", true); return; }
       if (!list.length) return;
       const res = await apiJson(`/api/portal/playlists/${encodeURIComponent(targetPid)}/items`, {
-        method: "POST",
-        body: JSON.stringify({ items: list }),
+        method: "POST", body: JSON.stringify({ items: list }),
       });
       for (const t of list) {
         if (t && t.video_id) existingIds.add(String(t.video_id));
-        selectedVids.delete(String(t.video_id || ""));
+        selectedVids.delete(String((t && t.video_id) || ""));
       }
-      if (Array.isArray(res && res.existing_video_ids)) {
-        existingIds = new Set(res.existing_video_ids);
-      }
+      if (Array.isArray(res && res.existing_video_ids)) existingIds = new Set(res.existing_video_ids);
       banner(`已加入「${getTargetName()}」（新增 ${Number((res && res.added_count) || list.length)} 首）。`);
       render();
       if (typeof onPlaylistMutated === "function") await onPlaylistMutated(targetPid);
     }
 
-    function previewTrack(tr, idx) {
+    async function createPlaylistWithTracks(name, list, sourceUrl = "") {
+      if (!list.length) return;
+      const cleanName = String(name || "").trim() || String((list[0] && list[0].title) || "精選歌單");
+      const res = await apiJson("/api/portal/playlists", {
+        method: "POST", body: JSON.stringify({ name: cleanName, source_url: sourceUrl, items: list }),
+      });
+      const createdPid = res && res.playlist ? res.playlist.playlist_id : "";
+      for (const t of list) selectedVids.delete(String((t && t.video_id) || ""));
+      banner(`已建立播放清單「${(res && res.playlist && res.playlist.name) || cleanName}」（共 ${list.length} 首）。`);
+      await loadPlaylists(createdPid);
+      if (typeof onPlaylistMutated === "function") await onPlaylistMutated(createdPid);
+    }
+
+    async function importFullPlaylist(sourceUrl, fallbackTitle) {
+      const res = await apiJson("/api/portal/media/import", {
+        method: "POST", body: JSON.stringify({ source: sourceUrl }),
+      });
+      const createdPid = (res && res.playlist && res.playlist.playlist_id) || "";
+      const finalName = (res && res.playlist && res.playlist.name) || res.title || fallbackTitle || "匯入清單";
+      const cnt = Number((res && res.added_count) ?? ((res && res.tracks && res.tracks.length) || 0));
+      banner(`已匯入清單「${finalName}」（共 ${cnt} 首）。`);
+      await loadPlaylists(createdPid);
+      if (typeof onPlaylistMutated === "function") await onPlaylistMutated(createdPid);
+    }
+
+    function previewTrack(tr, idx, list = tracks) {
       if (globalThis.BaoStickyPlayer && typeof globalThis.BaoStickyPlayer.playBrowserTrack === "function") {
-        globalThis.BaoStickyPlayer.playBrowserTrack(tr, tracks, idx);
+        globalThis.BaoStickyPlayer.playBrowserTrack(tr, list, idx);
       }
     }
 
-    async function playOnSpeaker(tr, idx) {
-      if (typeof onSpeakerPlay === "function") {
-        return onSpeakerPlay({ tracks, index: idx, playlist_title: "探索動態佇列" });
-      }
+    async function playOnSpeaker(tr, idx, list = tracks, title = "探索動態佇列") {
+      if (typeof onSpeakerPlay === "function") return onSpeakerPlay({ tracks: list, index: idx, playlist_title: title });
       const devid = typeof getActiveDevid === "function" ? getActiveDevid() : "";
       if (!devid) { banner("請先選擇要投放的音箱。", true); return; }
       const res = await apiJson(`/api/portal/devices/${encodeURIComponent(devid)}/playback/play`, {
-        method: "POST",
-        body: JSON.stringify({ tracks, index: idx, playlist_title: "探索動態佇列" }),
+        method: "POST", body: JSON.stringify({ tracks: list, index: idx, playlist_title: title }),
       });
       banner(`已投放至音箱：${(res && res.track && res.track.title) || tr.title}`);
     }
@@ -122,53 +176,101 @@
     async function doSearch(page) {
       const q = searchQuery.trim();
       if (!q) return;
-      const qs = new URLSearchParams({ q, page: String(page), limit: "20" });
+      const qs = new URLSearchParams({ q, page: String(page), limit: "20", include_playlists: "1" });
       if (targetPid) qs.set("playlist_id", targetPid);
       const res = await apiJson(`/api/portal/ytlite/search?${qs.toString()}`);
       const next = Array.isArray(res && res.tracks) ? res.tracks : [];
       tracks = page > 1 ? tracks.concat(next) : next;
+      if (page === 1) {
+        publicPlaylists = Array.isArray(res && res.playlists) ? res.playlists : [];
+        resolvedMeta = null;
+        expandedPlId = "";
+        batchNameDraft = q;
+      }
+      lastMode = "search";
       searchPage = Number((res && res.page) || page);
       hasMore = Boolean(res && res.has_more);
-      channelPlaylists = [];
       for (const tr of next) if (tr.already_in_playlist && tr.video_id) existingIds.add(tr.video_id);
       render();
     }
 
     async function doResolve(url) {
+      const clean = url.trim();
+      if (!clean) return;
       const res = await apiJson("/api/portal/ytlite/resolve", {
-        method: "POST",
-        body: JSON.stringify({ url: url.trim(), playlist_id: targetPid }),
+        method: "POST", body: JSON.stringify({ url: clean, playlist_id: targetPid }),
       });
+      lastMode = "resolve";
+      resolvedMeta = { kind: res.kind, source_id: res.source_id, title: res.title || res.source_id || clean, url: clean };
       tracks = Array.isArray(res && res.tracks) ? res.tracks : [];
-      channelPlaylists = Array.isArray(res && res.playlists) ? res.playlists : [];
+      publicPlaylists = Array.isArray(res && res.playlists) ? res.playlists : [];
+      expandedPlId = "";
       hasMore = false;
+      batchNameDraft = resolvedMeta.title;
+      selectedVids.clear();
       for (const tr of tracks) if (tr.already_in_playlist && tr.video_id) existingIds.add(tr.video_id);
       render();
     }
 
-    async function doChannel(cid) {
-      const qs = targetPid ? `?playlist_id=${encodeURIComponent(targetPid)}` : "";
-      const res = await apiJson(`/api/portal/ytlite/channel/${encodeURIComponent(cid.trim())}${qs}`);
-      tracks = Array.isArray(res && res.tracks) ? res.tracks : [];
-      channelPlaylists = Array.isArray(res && res.playlists) ? res.playlists : [];
-      hasMore = false;
-      for (const tr of tracks) if (tr.already_in_playlist && tr.video_id) existingIds.add(tr.video_id);
+    async function runOmni(rawInput) {
+      const q = String(rawInput || "").trim();
+      searchQuery = q;
+      if (!q) return;
+      if (looksLikeSource(q)) await doResolve(q);
+      else await doSearch(1);
+    }
+
+    async function toggleExpandPlaylist(pl) {
+      const pid = pl.playlist_id;
+      if (expandedPlId === pid) { expandedPlId = ""; render(); return; }
+      expandedPlId = pid;
+      if (!plCache.has(pid)) {
+        const qs = new URLSearchParams({ max_tracks: "30" });
+        if (targetPid) qs.set("target_playlist_id", targetPid);
+        const det = await apiJson(`/api/portal/ytlite/playlist/${encodeURIComponent(pid)}?${qs.toString()}`);
+        plCache.set(pid, det);
+      }
       render();
     }
 
-    async function doPlaylistLoad(pid) {
-      const qs = targetPid ? `?target_playlist_id=${encodeURIComponent(targetPid)}` : "";
-      const res = await apiJson(`/api/portal/ytlite/playlist/${encodeURIComponent(pid)}${qs}`);
-      tracks = Array.isArray(res && res.tracks) ? res.tracks : [];
-      hasMore = false;
-      for (const tr of tracks) if (tr.already_in_playlist && tr.video_id) existingIds.add(tr.video_id);
-      render();
+    function buildTrackRow(tr, idx, list, selSet) {
+      const inTarget = Boolean(tr.already_in_playlist || existingIds.has(tr.video_id));
+      const row = el("div", "preview-track-row");
+      const meta = el("div", "preview-track-meta");
+      const cb = Object.assign(el("input"), { type: "checkbox", checked: selSet.has(tr.video_id) });
+      cb.setAttribute("aria-label", `選取 ${tr.title}`);
+      cb.addEventListener("change", () => {
+        if (cb.checked) selSet.add(tr.video_id); else selSet.delete(tr.video_id);
+        render();
+      });
+      meta.appendChild(cb);
+      meta.appendChild(el("span", null, `${tr.title} · ${tr.author || "YouTube"}（${fmtDur(tr.length_seconds)}）`));
+      if (inTarget) meta.appendChild(el("span", "badge badge-ok", "已加入 ✓"));
+
+      const acts = el("div", "actions");
+      const addBtn = Object.assign(el("button", "btn btn-sm btn-primary", compact && !targetPid ? "＋ 建單" : `＋ 加入「${getTargetName()}」`), { type: "button" });
+      addBtn.addEventListener("click", () => runBusy(addBtn, "加入中…", () => (targetPid ? addTracksToTarget([tr]) : createPlaylistWithTracks(tr.title, [tr]))));
+
+      const det = el("details", "action-overflow");
+      const sum = Object.assign(el("summary", null), { title: "更多操作" });
+      sum.setAttribute("aria-label", "更多操作");
+      sum.appendChild(svgIcon("M12 12h.01M19 12h.01M5 12h.01"));
+      const menu = el("div", "action-overflow-menu");
+      const b1 = Object.assign(el("button", "btn btn-sm", "🎧 試聽"), { type: "button" });
+      b1.addEventListener("click", () => { det.open = false; previewTrack(tr, idx, list); });
+      const b2 = Object.assign(el("button", "btn btn-sm", "▶ 音箱播放"), { type: "button" });
+      b2.addEventListener("click", () => { det.open = false; playOnSpeaker(tr, idx, list); });
+      const b3 = Object.assign(el("button", "btn btn-sm", "⏰ 設為鬧鐘"), { type: "button" });
+      b3.addEventListener("click", () => { det.open = false; bindAlarm(tr); });
+      for (const b of [b1, b2, b3]) menu.appendChild(b);
+      det.appendChild(sum); det.appendChild(menu);
+
+      acts.appendChild(addBtn); acts.appendChild(det);
+      row.appendChild(meta); row.appendChild(acts);
+      return row;
     }
 
-    function render() {
-      rootEl.replaceChildren();
-      rootEl.appendChild(el("h2", null, "探索與搜尋（YouTube 選曲加入歌單）"));
-
+    function renderTargetBar() {
       const bar = el("div", "preview-batch-bar section-gap-sm");
       bar.appendChild(el("strong", null, "目標歌單："));
       const sel = Object.assign(document.createElement("select"), { id: "cur-target-playlist" });
@@ -176,11 +278,7 @@
       if (!playlists.length) sel.appendChild(new Option("尚未建立播放清單", ""));
       for (const p of playlists) sel.appendChild(new Option(`${p.name}（${p.item_count || 0}）`, p.playlist_id));
       if (targetPid) sel.value = targetPid;
-      sel.addEventListener("change", async () => {
-        targetPid = sel.value;
-        await refreshTargetIds(targetPid);
-        render();
-      });
+      sel.addEventListener("change", async () => { targetPid = sel.value; await refreshTargetIds(targetPid); render(); });
       const newInp = Object.assign(el("input"), { id: "cur-new-pl-name", type: "text", placeholder: "新歌單名稱（例：希希歌單）" });
       const newBtn = Object.assign(el("button", "btn btn-sm", "＋ 快速建單"), { id: "cur-new-pl-btn", type: "button" });
       newBtn.addEventListener("click", () => runBusy(newBtn, "建立中…", async () => {
@@ -194,103 +292,121 @@
       }));
       for (const n of [sel, newInp, newBtn]) bar.appendChild(n);
       rootEl.appendChild(bar);
+    }
 
-      const tabs = el("div", "reveal-tabs");
-      for (const [key, label] of [["search", "關鍵字搜尋"], ["url", "貼上網址／清單"], ["channel", "頻道瀏覽"]]) {
-        const b = Object.assign(el("button", activeTab === key ? "reveal-tab-btn active" : "reveal-tab-btn", label), { type: "button" });
-        b.addEventListener("click", () => { activeTab = key; render(); });
-        tabs.appendChild(b);
-      }
-      rootEl.appendChild(tabs);
+    function renderPlaylistCards() {
+      if (!publicPlaylists.length) return;
+      rootEl.appendChild(el("div", "omni-section-title", "公開播放清單"));
+      for (const pl of publicPlaylists) {
+        const card = el("div", "omni-pl-card");
+        const head = el("div", "omni-pl-head");
+        const info = el("div", "preview-track-meta");
+        info.appendChild(el("strong", null, pl.title || pl.playlist_id));
+        info.appendChild(el("span", "muted", `${pl.author || "YouTube"} · ${pl.video_count || 0} 首`));
+        const acts = el("div", "actions");
+        const isExp = expandedPlId === pl.playlist_id;
+        const expBtn = Object.assign(el("button", "btn btn-sm", isExp ? "收合曲目" : "展開曲目"), { type: "button" });
+        expBtn.addEventListener("click", () => runBusy(expBtn, "讀取中…", async () => {
+          try { await toggleExpandPlaylist(pl); } catch (err) { banner(err.message || "讀取清單失敗", true); }
+        }));
+        const impBtn = Object.assign(el("button", "btn btn-sm btn-primary", "一鍵匯入"), { type: "button" });
+        impBtn.addEventListener("click", () => runBusy(impBtn, "匯入中…", async () => {
+          try { await importFullPlaylist(`https://www.youtube.com/playlist?list=${pl.playlist_id}`, pl.title); }
+          catch (err) { banner(err.message || "匯入失敗", true); }
+        }));
+        acts.appendChild(expBtn); acts.appendChild(impBtn);
+        head.appendChild(info); head.appendChild(acts); card.appendChild(head);
 
-      if (activeTab === "search") {
-        const form = el("form", "media-inline-bar section-gap-sm");
-        const qInp = Object.assign(el("input"), { id: "disc-search-query", type: "text", value: searchQuery, placeholder: "搜尋 YouTube 曲目（可一鍵加入歌單）", required: true });
-        const sBtn = Object.assign(el("button", "btn btn-sm btn-primary", "搜尋"), { id: "disc-search-btn", type: "submit" });
-        const playAll = Object.assign(el("button", "btn btn-sm", "▶ 全部連播（動態佇列）"), { type: "button", disabled: !tracks.length });
-        playAll.addEventListener("click", () => tracks.length && playOnSpeaker(tracks[0], 0));
-        form.addEventListener("submit", (ev) => {
-          ev.preventDefault();
-          searchQuery = qInp.value || "";
-          return runBusy(sBtn, "搜尋中…", async () => {
-            try { await doSearch(1); } catch (err) { banner(err.message || "搜尋失敗", true); }
-          });
-        });
-        for (const n of [qInp, sBtn, playAll]) form.appendChild(n);
-        rootEl.appendChild(form);
-      } else if (activeTab === "url") {
-        const form = el("form", "media-inline-bar section-gap-sm");
-        const uInp = Object.assign(el("input"), { id: "cur-resolve-url", type: "text", placeholder: "貼上 YouTube 影片、播放清單 (list=...) 或頻道網址", required: true });
-        const uBtn = Object.assign(el("button", "btn btn-sm btn-primary", "解析載入"), { id: "cur-resolve-btn", type: "submit" });
-        form.addEventListener("submit", (ev) => {
-          ev.preventDefault();
-          return runBusy(uBtn, "解析中…", async () => {
-            try { await doResolve(uInp.value || ""); } catch (err) { banner(err.message || "解析失敗", true); }
-          });
-        });
-        form.appendChild(uInp); form.appendChild(uBtn); rootEl.appendChild(form);
-      } else {
-        const form = el("form", "media-inline-bar section-gap-sm");
-        const cInp = Object.assign(el("input"), { id: "cur-channel-id", type: "text", placeholder: "輸入頻道 @Handle 或 UC... ID", required: true });
-        const cBtn = Object.assign(el("button", "btn btn-sm btn-primary", "瀏覽頻道"), { id: "cur-channel-btn", type: "submit" });
-        form.addEventListener("submit", (ev) => {
-          ev.preventDefault();
-          return runBusy(cBtn, "載入中…", async () => {
-            try { await doChannel(cInp.value || ""); } catch (err) { banner(err.message || "載入頻道失敗", true); }
-          });
-        });
-        form.appendChild(cInp); form.appendChild(cBtn); rootEl.appendChild(form);
-      }
-
-      if (channelPlaylists.length) {
-        const chBar = el("div", "pill-row section-gap-sm");
-        for (const cp of channelPlaylists) {
-          const cb = Object.assign(el("button", "btn btn-sm", `📂 ${cp.title}`), { type: "button" });
-          cb.addEventListener("click", () => doPlaylistLoad(cp.playlist_id));
-          chBar.appendChild(cb);
+        if (isExp && plCache.has(pl.playlist_id)) {
+          const det = plCache.get(pl.playlist_id);
+          const subTracks = Array.isArray(det && det.tracks) ? det.tracks : [];
+          let selSet = plSelected.get(pl.playlist_id);
+          if (!selSet) { selSet = new Set(); plSelected.set(pl.playlist_id, selSet); }
+          const sub = el("div", "omni-pl-sub");
+          if (selSet.size > 0) {
+            const sb = el("div", "batch-action-bar");
+            sb.appendChild(el("strong", null, `已選 ${selSet.size} 首`));
+            const mkBtn = Object.assign(el("button", "btn btn-sm btn-primary", `以所選建立「${pl.title || pl.playlist_id}」`), { type: "button" });
+            mkBtn.addEventListener("click", () => runBusy(mkBtn, "建立中…", () => createPlaylistWithTracks(pl.title, subTracks.filter((t) => selSet.has(t.video_id)), `https://www.youtube.com/playlist?list=${pl.playlist_id}`)));
+            sb.appendChild(mkBtn);
+            sub.appendChild(sb);
+          }
+          subTracks.forEach((tr, i) => sub.appendChild(buildTrackRow(tr, i, subTracks, selSet)));
+          card.appendChild(sub);
         }
-        rootEl.appendChild(chBar);
+        rootEl.appendChild(card);
       }
+    }
+
+    function render() {
+      rootEl.replaceChildren();
+      if (!compact) rootEl.appendChild(el("h2", null, "探索與搜尋（YouTube 選曲加入歌單）"));
+      if (!compact) renderTargetBar();
+
+      const form = el("form", "omni-bar section-gap-sm");
+      const qInp = Object.assign(el("input"), {
+        id: searchInputId, type: "search", value: searchQuery, required: true,
+        placeholder: "搜尋 YouTube 歌單／歌曲，或貼上影片、清單、頻道網址",
+      });
+      qInp.setAttribute("aria-label", "搜尋 YouTube 歌單、歌曲或貼上網址");
+      const sBtn = Object.assign(el("button", "btn btn-primary", "搜尋"), { id: searchBtnId, type: "submit" });
+      form.addEventListener("submit", (ev) => {
+        ev.preventDefault();
+        return runBusy(sBtn, "載入中…", async () => {
+          try { await runOmni(qInp.value || ""); } catch (err) { banner(err.message || "搜尋或解析失敗", true); }
+        });
+      });
+      form.appendChild(qInp); form.appendChild(sBtn);
+      if (tracks.length) {
+        const playAll = Object.assign(el("button", "btn btn-sm", "▶ 全部連播"), { type: "button" });
+        playAll.addEventListener("click", () => playOnSpeaker(tracks[0], 0, tracks));
+        form.appendChild(playAll);
+      }
+      rootEl.appendChild(form);
+
+      if (resolvedMeta) {
+        const rc = el("div", "omni-pl-card");
+        const rh = el("div", "omni-pl-head");
+        const rm = el("div", "preview-track-meta");
+        rm.appendChild(el("strong", null, resolvedMeta.title));
+        rm.appendChild(el("span", "muted", `${tracks.length} 首`));
+        const ra = el("div", "actions");
+        const impAll = Object.assign(el("button", "btn btn-sm btn-primary", `一鍵匯入「${resolvedMeta.title}」`), { type: "button" });
+        impAll.addEventListener("click", () => runBusy(impAll, "匯入中…", async () => {
+          try { await importFullPlaylist(resolvedMeta.url, resolvedMeta.title); }
+          catch (err) { banner(err.message || "匯入失敗", true); }
+        }));
+        ra.appendChild(impAll); rh.appendChild(rm); rh.appendChild(ra); rc.appendChild(rh);
+        rootEl.appendChild(rc);
+      }
+
+      renderPlaylistCards();
 
       if (selectedVids.size > 0) {
         const bBar = el("div", "batch-action-bar section-gap-sm");
         bBar.appendChild(el("strong", null, `已選 ${selectedVids.size} 首`));
-        const batchBtn = Object.assign(el("button", "btn btn-sm btn-primary", `批次加入「${getTargetName()}」`), { type: "button" });
-        batchBtn.addEventListener("click", () => runBusy(batchBtn, "加入中…", () => addTracksToTarget(tracks.filter((t) => selectedVids.has(t.video_id)))));
-        bBar.appendChild(batchBtn);
+        const nameInp = Object.assign(el("input", "omni-batch-name"), { type: "text", value: batchNameDraft, placeholder: "新播放清單名稱" });
+        nameInp.setAttribute("aria-label", "以所選曲目建立的新清單名稱");
+        nameInp.addEventListener("input", () => { batchNameDraft = nameInp.value; });
+        const mkBtn = Object.assign(el("button", "btn btn-sm btn-primary", "以所選建立新清單"), { type: "button" });
+        mkBtn.addEventListener("click", () => runBusy(mkBtn, "建立中…", () => createPlaylistWithTracks(nameInp.value, tracks.filter((t) => selectedVids.has(t.video_id)), resolvedMeta ? resolvedMeta.url : "")));
+        bBar.appendChild(nameInp); bBar.appendChild(mkBtn);
+        if (targetPid) {
+          const addSel = Object.assign(el("button", "btn btn-sm", `＋ 加入「${getTargetName()}」`), { type: "button" });
+          addSel.addEventListener("click", () => runBusy(addSel, "加入中…", () => addTracksToTarget(tracks.filter((t) => selectedVids.has(t.video_id)))));
+          bBar.appendChild(addSel);
+        }
         rootEl.appendChild(bBar);
       }
 
-      const list = el("div", "section-gap-sm");
-      tracks.forEach((tr, idx) => {
-        const inTarget = Boolean(tr.already_in_playlist || existingIds.has(tr.video_id));
-        const row = el("div", "preview-track-row");
-        const meta = el("div", "preview-track-meta");
-        const cb = Object.assign(el("input"), { type: "checkbox", checked: selectedVids.has(tr.video_id) });
-        cb.addEventListener("change", () => {
-          if (cb.checked) selectedVids.add(tr.video_id);
-          else selectedVids.delete(tr.video_id);
-          render();
-        });
-        meta.appendChild(cb);
-        meta.appendChild(el("span", null, `${tr.title} · ${tr.author || "YouTube"}（${fmtDur(tr.length_seconds)}）`));
-        if (inTarget) meta.appendChild(el("span", "badge badge-ok", "已加入 ✓"));
+      if (tracks.length) {
+        if (publicPlaylists.length) rootEl.appendChild(el("div", "omni-section-title", "相關影片"));
+        const list = el("div", "section-gap-sm");
+        tracks.forEach((tr, idx) => list.appendChild(buildTrackRow(tr, idx, tracks, selectedVids)));
+        rootEl.appendChild(list);
+      }
 
-        const acts = el("div", "actions");
-        const addBtn = Object.assign(el("button", "btn btn-sm btn-primary", `＋ 加入「${getTargetName()}」`), { type: "button" });
-        addBtn.addEventListener("click", () => runBusy(addBtn, "加入中…", () => addTracksToTarget([tr])));
-        const brwBtn = Object.assign(el("button", "btn btn-sm", "🎧 試聽"), { type: "button" });
-        brwBtn.addEventListener("click", () => previewTrack(tr, idx));
-        const spkBtn = Object.assign(el("button", "btn btn-sm", "投放"), { type: "button" });
-        spkBtn.addEventListener("click", () => playOnSpeaker(tr, idx));
-        const almBtn = Object.assign(el("button", "btn btn-sm", "設為鬧鐘"), { type: "button" });
-        almBtn.addEventListener("click", () => bindAlarm(tr));
-        for (const b of [addBtn, brwBtn, spkBtn, almBtn]) acts.appendChild(b);
-        row.appendChild(meta); row.appendChild(acts); list.appendChild(row);
-      });
-      rootEl.appendChild(list);
-
-      if (activeTab === "search" && hasMore) {
+      if (lastMode === "search" && hasMore) {
         const moreBtn = Object.assign(el("button", "btn btn-sm section-gap-sm", "載入更多"), { type: "button" });
         moreBtn.addEventListener("click", () => runBusy(moreBtn, "載入中…", () => doSearch(searchPage + 1)));
         rootEl.appendChild(moreBtn);

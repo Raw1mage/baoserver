@@ -21,9 +21,10 @@
     const discRoot = document.getElementById("studio-discover-root");
     const histRoot = document.getElementById("studio-history-root");
 
-    let playlists = [], activePlaylist = null, discoveryTracks = [];
+    let playlists = [], activePlaylist = null, discoveryTracks = [], omniCtrl = null;
     const selectedIndices = new Set();
     let lastAnchorIdx = -1, selectModeActive = false;
+    let omniHost = null, plBody = null;
 
     const previewInBrowser = (tr, list = null, idx = 0) => {
       if (globalThis.BaoStickyPlayer && typeof globalThis.BaoStickyPlayer.playBrowserTrack === "function") {
@@ -69,22 +70,49 @@
         }
         selectedIndices.clear(); lastAnchorIdx = -1;
         renderStudioPlaylists();
+        if (omniCtrl && typeof omniCtrl.reloadTargetPlaylists === "function") {
+          omniCtrl.reloadTargetPlaylists(activePlaylist && activePlaylist.playlist_id);
+        }
       } catch (err) {
         if (statusEl) setBanner(statusEl, err.message || "載入播放清單失敗", true);
       }
     }
 
-    function renderStudioPlaylists() {
-      if (!plRoot) return;
+    function ensureStudioContainers() {
+      if (!plRoot || (omniHost && plBody)) return;
       plRoot.replaceChildren();
-      const head = el("div", "card-head");
-      head.appendChild(el("h2", null, "我的播放清單"));
+      const top = el("div", "card-head");
+      top.appendChild(el("h2", null, "我的播放清單"));
       const selBtn = Object.assign(el("button", selectModeActive ? "btn btn-sm btn-primary" : "btn btn-sm", selectModeActive ? "完成多選" : "多選操作"), { id: "select-mode-btn", type: "button" });
       selBtn.addEventListener("click", () => { selectModeActive = !selectModeActive; if (!selectModeActive) selectedIndices.clear(); renderStudioPlaylists(); });
-      head.appendChild(selBtn);
-      plRoot.appendChild(head);
+      top.appendChild(selBtn);
+      omniHost = Object.assign(el("div", "studio-omni-host"), { id: "studio-omni-mount" });
+      plBody = Object.assign(el("div"), { id: "studio-playlists-body" });
+      plRoot.appendChild(top);
+      plRoot.appendChild(omniHost);
+      plRoot.appendChild(plBody);
+      if (typeof globalThis.initYtliteCuration === "function") {
+        omniCtrl = globalThis.initYtliteCuration({
+          rootEl: omniHost, compact: true, searchInputId: "studio-omni-query", searchBtnId: "studio-omni-btn",
+          statusEl, apiJson, setBanner, withButtonBusy, getActiveDevid,
+          onPlaylistMutated: (pid) => reloadPlaylists(pid), onSpeakerPlay: speakerPlay, onSetAlarm: setTrackAsAlarm,
+        });
+      }
+    }
 
-      const createForm = el("form", "media-inline-bar section-gap-sm");
+    function renderStudioPlaylists() {
+      if (!plRoot) return;
+      ensureStudioContainers();
+      plBody.replaceChildren();
+      const selBtn = document.getElementById("select-mode-btn");
+      if (selBtn) {
+        selBtn.className = selectModeActive ? "btn btn-sm btn-primary" : "btn btn-sm";
+        selBtn.textContent = selectModeActive ? "完成多選" : "多選操作";
+      }
+
+      const secTools = el("details", "studio-secondary-tools section-gap-sm");
+      secTools.appendChild(el("summary", null, "手動建空白清單或匯入 M3U／多行網址"));
+      const createForm = Object.assign(el("form", "media-inline-bar section-gap-sm"), { id: "pl-create-form" });
       const nameInp = Object.assign(el("input"), { id: "pl-create-name", type: "text", placeholder: "新播放清單名稱（例：晨間財經）", required: true });
       const aliasInp = Object.assign(el("input", "media-alias-inp"), { id: "pl-create-alias", type: "text", placeholder: "語音別名（選填）" });
       const addBtn = Object.assign(el("button", "btn btn-sm btn-primary", "+ 建立清單"), { type: "submit" });
@@ -97,9 +125,9 @@
           await reloadPlaylists(res.playlist && res.playlist.playlist_id);
         });
       });
-      plRoot.appendChild(createForm);
+      secTools.appendChild(createForm);
 
-      const impForm = el("form", "media-inline-bar section-gap-sm");
+      const impForm = Object.assign(el("form", "media-inline-bar section-gap-sm"), { id: "pl-import-form" });
       const impInp = Object.assign(el("input"), { id: "pl-import-source", type: "text", placeholder: "匯入 YouTube 清單網址 / Mix RD... / 影片網址 / M3U", required: true });
       const impBtn = Object.assign(el("button", "btn btn-sm", "匯入曲目"), { id: "pl-import-btn", type: "submit" });
       impForm.appendChild(impInp); impForm.appendChild(impBtn);
@@ -108,8 +136,7 @@
         return runBusy(impBtn, "匯入中…", async () => {
           try {
             const url = activePlaylist ? `/api/portal/playlists/${encodeURIComponent(activePlaylist.playlist_id)}/import` : "/api/portal/media/import";
-            const body = activePlaylist ? { source: impInp.value.trim() } : { source: impInp.value.trim(), create_playlist_name: "匯入清單" };
-            const res = await apiJson(url, { method: "POST", body: JSON.stringify(body) });
+            const res = await apiJson(url, { method: "POST", body: JSON.stringify({ source: impInp.value.trim() }) });
             impInp.value = "";
             setBanner(statusEl, `已匯入 ${res.added_count ?? (res.tracks || []).length} 首曲目。`);
             await reloadPlaylists((res.playlist && res.playlist.playlist_id) || (activePlaylist && activePlaylist.playlist_id));
@@ -118,7 +145,8 @@
           }
         });
       });
-      plRoot.appendChild(impForm);
+      secTools.appendChild(impForm);
+      plBody.appendChild(secTools);
 
       const split = el("div", "studio-split section-gap-sm");
       const left = el("div", "playlist-list-panel");
@@ -253,7 +281,7 @@
         });
         table.appendChild(thead); table.appendChild(tbody); wrap.appendChild(table); right.appendChild(wrap);
       }
-      split.appendChild(left); split.appendChild(right); plRoot.appendChild(split);
+      split.appendChild(left); split.appendChild(right); plBody.appendChild(split);
     }
 
     let discoveryCtrl = null;

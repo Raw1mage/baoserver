@@ -187,7 +187,7 @@ class PlaylistIngestor:
             if not isinstance(item, dict):
                 counts["skipped_invalid"] += 1
                 continue
-            raw_id = str(item.get("videoId") or item.get("id") or item.get("url") or "").strip()
+            raw_id = str(item.get("videoId") or item.get("video_id") or item.get("id") or item.get("url") or "").strip()
             vid = extract_video_id(raw_id) or (raw_id if _YT_ID_RX.fullmatch(raw_id) else None)
             if not vid:
                 counts["skipped_invalid"] += 1
@@ -207,7 +207,7 @@ class PlaylistIngestor:
                 video_id=vid,
                 title=str(item.get("title") or vid).strip() or vid,
                 author=str(item.get("author") or item.get("channel") or item.get("uploader") or "").strip(),
-                author_id=str(item.get("authorId") or item.get("channel_id") or "").strip(),
+                author_id=str(item.get("authorId") or item.get("author_id") or item.get("channel_id") or "").strip(),
                 length_seconds=_parse_duration_s(item),
                 thumbnail=normalize_youtube_thumbnail(vid, str(item.get("thumbnail") or "")),
                 live_now=False,
@@ -291,6 +291,10 @@ class PlaylistIngestor:
             vid = extract_video_id(clean) or clean
             if self._video_metadata_fn is not None:
                 raw_item = self._video_metadata_fn(vid)
+            elif self._ytlite_bridge is not None:
+                meta = self._ytlite_bridge.get_video_metadata(user_id=user_id, video_id=vid)
+                first = (meta.get("tracks") or [{}])[0]
+                raw_item = first.to_dict() if hasattr(first, "to_dict") else dict(first)
             elif self._ytdlp_module is not None:
                 raw_item = self._extract_info(f"https://www.youtube.com/watch?v={urllib.parse.quote(vid, safe='')}", {"skip_download": True})
             else:

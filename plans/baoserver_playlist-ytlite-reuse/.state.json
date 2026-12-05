@@ -1,0 +1,103 @@
+{
+  "version": 1,
+  "slug": "baoserver/playlist-ytlite-reuse",
+  "state": "verified",
+  "profile": [
+    "software"
+  ],
+  "created_at": "2026-12-05T18:27:00+08:00",
+  "updated_at": "2026-12-05T18:27:00+08:00",
+  "module_contract": {
+    "version": "1",
+    "leaf_target_lines": 800
+  },
+  "history": [
+    {
+      "at": "2026-12-05T18:27:00+08:00",
+      "from": null,
+      "to": "proposed",
+      "mode": "new",
+      "note": "Initial proposal for unified My Playlists curation reusing ytlite_core search_playlists and search_catalog."
+    },
+    {
+      "from": "proposed",
+      "to": "designed",
+      "at": "2026-12-05T10:28:14.711Z",
+      "by": "pkcs12",
+      "mode": "promote",
+      "reason": "IDEF0/GRAFCET validated & rendered; architecture DD-1..DD-3 authored"
+    },
+    {
+      "from": "designed",
+      "to": "planned",
+      "at": "2026-12-05T10:28:14.909Z",
+      "by": "pkcs12",
+      "mode": "promote",
+      "reason": "Tasks, test-vectors, handoff, errors, observability, and sequence authored"
+    },
+    {
+      "at": "2026-12-05T10:28:15.051Z",
+      "by": "pkcs12",
+      "mode": "sync",
+      "reason": "drift detected: baoserver/portal/mqtt_routes.py, baoserver/portal/mqtt_store.py, baoserver/portal/settings_page.py, baoserver/portal/static/app.js, baoserver/portal/static/box_controls.js, baoserver/portal/static/playback_player.js, baoserver/portal/static/portal_common.js, baoserver/portal/static/settings_ctrl.js, baoserver/portal/views_shell.py, baoserver/tests/test_alarm_ringtone_and_silent_yt.py, baoserver/tests/test_portal_media_channel_search.py, baoserver/tests/test_portal_media_topics_excel.py, baoserver/tests/test_portal_onboarding_mqtt_ux.py, baoserver/tests/test_portal_ytlite_control.py, baoserver/tests/test_v11_agents_onboarding.py, baoserver/tests/test_v7_box_ui_api.py",
+      "result": "warned",
+      "drift": [
+        "baoserver/portal/mqtt_routes.py",
+        "baoserver/portal/mqtt_store.py",
+        "baoserver/portal/settings_page.py",
+        "baoserver/portal/static/app.js",
+        "baoserver/portal/static/box_controls.js",
+        "baoserver/portal/static/playback_player.js",
+        "baoserver/portal/static/portal_common.js",
+        "baoserver/portal/static/settings_ctrl.js",
+        "baoserver/portal/views_shell.py",
+        "baoserver/tests/test_alarm_ringtone_and_silent_yt.py",
+        "baoserver/tests/test_portal_media_channel_search.py",
+        "baoserver/tests/test_portal_media_topics_excel.py",
+        "baoserver/tests/test_portal_onboarding_mqtt_ux.py",
+        "baoserver/tests/test_portal_ytlite_control.py",
+        "baoserver/tests/test_v11_agents_onboarding.py",
+        "baoserver/tests/test_v7_box_ui_api.py"
+      ],
+      "commit": "9296bb757f5b2367b87a7fceb77fd8da202bce64"
+    },
+    {
+      "from": "planned",
+      "to": "implementing",
+      "at": "2026-12-05T10:31:55.663Z",
+      "by": "pkcs12",
+      "mode": "promote",
+      "reason": "Start implementing T1..T4 for IMP-playlist-ytlite-reuse"
+    },
+    {
+      "at": "2026-12-05T10:39:12.545Z",
+      "by": "pkcs12",
+      "mode": "sync",
+      "reason": "drift detected: baoserver/portal/static/app.js, baoserver/portal/static/box_alarms.js, baoserver/portal/static/settings_ctrl.js, baoserver/portal/views_shell.py, baoserver/tests/test_alarm_ringtone_and_silent_yt.py, baoserver/tests/test_portal_media_channel_search.py, baoserver/tests/test_portal_media_topics_excel.py, baoserver/tests/test_portal_onboarding_mqtt_ux.py, baoserver/tests/test_portal_ytlite_control.py, baoserver/tests/test_v11_agents_onboarding.py, baoserver/tests/test_v7_box_ui_api.py",
+      "result": "warned",
+      "drift": [
+        "baoserver/portal/static/app.js",
+        "baoserver/portal/static/box_alarms.js",
+        "baoserver/portal/static/settings_ctrl.js",
+        "baoserver/portal/views_shell.py",
+        "baoserver/tests/test_alarm_ringtone_and_silent_yt.py",
+        "baoserver/tests/test_portal_media_channel_search.py",
+        "baoserver/tests/test_portal_media_topics_excel.py",
+        "baoserver/tests/test_portal_onboarding_mqtt_ux.py",
+        "baoserver/tests/test_portal_ytlite_control.py",
+        "baoserver/tests/test_v11_agents_onboarding.py",
+        "baoserver/tests/test_v7_box_ui_api.py"
+      ],
+      "commit": "2243b1e739f945beb411f215f1c0fd1e2e31a262"
+    },
+    {
+      "from": "implementing",
+      "to": "verified",
+      "at": "2026-12-05T10:39:12.743Z",
+      "by": "pkcs12",
+      "mode": "promote",
+      "reason": "Implemented and verified T1-T4 for IMP-playlist-ytlite-reuse"
+    }
+  ],
+  "schema_version": 1
+}

@@ -1,0 +1,44 @@
+<svg width="928.0" height="549.6" viewBox="-74.0 -150.0 928.0 549.6" xmlns="http://www.w3.org/2000/svg">
+<defs>
+<marker id="arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="black" /></marker>
+<marker id="call_arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 M 0 2 L 6 5 L 0 8" fill="none" stroke="black" stroke-width="1" /></marker>
+</defs>
+<rect x="-74.0" y="-150.0" width="928.0" height="549.6" fill="white" />
+<rect x="130.0" y="209.8" width="200.0" height="100.0" stroke="black" fill="white" stroke-width="1.5" data-id="A21" />
+<text x="230.0" y="239.2" text-anchor="middle" font-size="16" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A21" >A21</text>
+<text x="230.0" y="272.0" text-anchor="middle" font-size="18" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A21" >回傳影片與公</text>
+<text x="230.0" y="294.5" text-anchor="middle" font-size="18" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A21" >開歌單搜尋結果</text>
+<rect x="450.0" y="209.8" width="200.0" height="100.0" stroke="black" fill="white" stroke-width="1.5" data-id="A22" />
+<text x="550.0" y="239.2" text-anchor="middle" font-size="16" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A22" >A22</text>
+<text x="550.0" y="272.0" text-anchor="middle" font-size="18" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A22" >以來源原標題</text>
+<text x="550.0" y="294.5" text-anchor="middle" font-size="18" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A22" >建單並觸發快取</text>
+<rect x="80.0" y="60.0" width="620.0" height="329.6" stroke="black" fill="none" stroke-width="2" />
+<rect x="259.0" y="-140.0" width="262.0" height="110.0" stroke="black" fill="white" stroke-width="1.5" data-id="A2" />
+<text x="390.0" y="-105.6" text-anchor="middle" font-size="16" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A2" >A2</text>
+<text x="390.0" y="-72.8" text-anchor="middle" font-size="18" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A2" >A2 統一探索與</text>
+<text x="390.0" y="-50.3" text-anchor="middle" font-size="18" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A2" >原標題匯入 API</text>
+<line x1="259.0" y1="-140.0" x2="80.0" y2="60.0" stroke="red" stroke-dasharray="5,5" stroke-width="1.0" opacity="0.6" />
+<line x1="521.0" y1="-140.0" x2="700.0" y2="60.0" stroke="red" stroke-dasharray="5,5" stroke-width="1.0" opacity="0.6" />
+<path d="M 30.0 259.8 L 130.0 259.8" stroke="black" stroke-width="1.2" data-arrow-id="AR2_1" data-waypoints="30.0,259.8 130.0,259.8" marker-end="url(#arrow)" fill="none" />
+<path d="M 230.0 174.0 L 230.0 209.8" stroke="black" stroke-width="1.2" data-arrow-id="AR2_3" data-waypoints="230.0,174.0 230.0,209.8" marker-end="url(#arrow)" fill="none" />
+<path d="M 230.0 345.6 L 230.0 309.8" stroke="black" stroke-width="1.2" data-arrow-id="AR2_4" data-waypoints="230.0,345.6 230.0,309.8" marker-end="url(#arrow)" fill="none" />
+<path d="M 330.0 259.8 L 360.0 259.8 Q 370.0 259.8 370.0 249.8 L 370.0 150.0 Q 370.0 140.0 380.0 140.0 L 750.0 140.0" stroke="black" stroke-width="1.2" data-arrow-id="AR2_5" data-waypoints="330.0,259.8 370.0,259.8 370.0,140.0 750.0,140.0" marker-end="url(#arrow)" fill="none" />
+<path d="M 30.0 100.0 L 400.0 100.0 Q 410.0 100.0 410.0 110.0 L 410.0 249.8 Q 410.0 259.8 420.0 259.8 L 450.0 259.8" stroke="black" stroke-width="1.2" data-arrow-id="AR2_6" data-waypoints="30.0,100.0 410.0,100.0 410.0,259.8 450.0,259.8" marker-end="url(#arrow)" fill="none" />
+<path d="M 550.0 174.0 L 550.0 209.8" stroke="black" stroke-width="1.2" data-arrow-id="AR2_7" data-waypoints="550.0,174.0 550.0,209.8" marker-end="url(#arrow)" fill="none" />
+<path d="M 550.0 345.6 L 550.0 309.8" stroke="black" stroke-width="1.2" data-arrow-id="AR2_8" data-waypoints="550.0,345.6 550.0,309.8" marker-end="url(#arrow)" fill="none" />
+<path d="M 650.0 259.8 L 750.0 259.8" stroke="black" stroke-width="1.2" data-arrow-id="AR2_9" data-waypoints="650.0,259.8 750.0,259.8" marker-end="url(#arrow)" fill="none" />
+<text x="230.0" y="162.9" font-size="18" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR2_3">權限與速率限制</text>
+<text x="230.0" y="369.6" font-size="18" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR2_4">ytlite_routes</text>
+<text x="550.0" y="162.9" font-size="18" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR2_7">租戶隔離與標題預設</text>
+<text x="550.0" y="369.6" font-size="18" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR2_8">playlist_routes</text>
+<text x="26.0" y="227.4" font-size="18" text-anchor="end" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR2_1">關鍵字與</text>
+<text x="26.0" y="251.4" font-size="18" text-anchor="end" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR2_1">歌單查詢 /</text>
+<text x="26.0" y="275.4" font-size="18" text-anchor="end" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR2_1">影片與歌</text>
+<text x="26.0" y="299.4" font-size="18" text-anchor="end" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR2_1">單目錄資料</text>
+<text x="754.0" y="131.6" font-size="18" text-anchor="start" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR2_5">整合搜尋</text>
+<text x="754.0" y="155.6" font-size="18" text-anchor="start" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR2_5">JSON回應</text>
+<text x="26.0" y="91.6" font-size="18" text-anchor="end" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR2_6">網址匯入</text>
+<text x="26.0" y="115.6" font-size="18" text-anchor="end" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR2_6">與建單請求</text>
+<text x="754.0" y="251.4" font-size="18" text-anchor="start" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR2_9">已持久化</text>
+<text x="754.0" y="275.4" font-size="18" text-anchor="start" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR2_9">歌單資料</text>
+</svg>
