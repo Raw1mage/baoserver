@@ -1,11 +1,20 @@
-"""Portal database v7 migration helper (split cleanly from db.py to keep LOC modular)."""
+"""Portal database idempotent schema migrations v7..v10 & runner (acyclic; zero db module imports)."""
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import json
-from typing import TYPE_CHECKING
+import os
+from typing import Any, Callable
 
-if TYPE_CHECKING:
-    from baoserver.portal.db import PortalDatabase
+from baoserver.portal.db_schema import (
+    MIGRATION_V1_STATEMENTS,
+    apply_v2_migration,
+    apply_v3_migration,
+    apply_v4_migration,
+    apply_v5_migration,
+    apply_v6_migration,
+    table_columns,
+)
 
 _DEFAULT_ZERO_AI_CONTROLS_JSON = (
     '{"volume":true,"clock":true,"bluetooth":true,"playback":true,"sleep_timer":true,"alarms_timers":true}'
@@ -14,30 +23,11 @@ _DEFAULT_DND_CONFIG_JSON = '{"enabled":false,"start_hhmm":"23:00","end_hhmm":"07
 _V7_CREDENTIAL_KINDS = frozenset({"cmsgw_relay", "gcp_vertex", "gemini_ai_studio", "openai", "openai_compat"})
 
 
-def table_columns(db: PortalDatabase, table_name: str) -> set[str]:
-    """Return existing column names for a SQLite table."""
-    rows = db.fetchall(f"PRAGMA table_info({table_name})")
-    return {str(r["name"]) for r in rows if r.get("name")}
+def _default_utc_now_iso() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def apply_v8_migration(db: PortalDatabase) -> None:
-    """Apply idempotent v8 mqtt_devices.last_subscribed_at schema and backfill connected devices."""
-    m_cols = table_columns(db, "mqtt_devices")
-    if m_cols and "last_subscribed_at" not in m_cols:
-        db.execute("ALTER TABLE mqtt_devices ADD COLUMN last_subscribed_at TEXT NULL")
-    if table_columns(db, "mqtt_devices"):
-        db.execute(
-            """
-            UPDATE mqtt_devices
-            SET last_subscribed_at = last_connected_at
-            WHERE last_connected_at IS NOT NULL
-              AND TRIM(last_connected_at) != ''
-              AND last_subscribed_at IS NULL
-            """
-        )
-
-
-def apply_v7_migration(db: PortalDatabase, *, utc_now_iso_fn) -> None:
+def apply_v7_migration(db: Any, *, utc_now_iso_fn: Callable[[], str]) -> None:
     """Apply idempotent v7 multi-tenant vault, device_settings, alarm/timer, and mqtt_devices schema."""
     db.execute(
         """
@@ -60,7 +50,6 @@ def apply_v7_migration(db: PortalDatabase, *, utc_now_iso_fn) -> None:
     )
     db.execute("CREATE INDEX IF NOT EXISTS idx_user_creds_user ON user_credentials(user_id)")
 
-    # Losslessly copy existing v2..v6 provider_credentials rows into user_credentials.
     legacy_cols = table_columns(db, "provider_credentials")
     if legacy_cols and {"id", "user_id", "provider_id", "nonce_b64", "ciphertext_b64"}.issubset(legacy_cols):
         rows = db.fetchall(
@@ -83,18 +72,14 @@ def apply_v7_migration(db: PortalDatabase, *, utc_now_iso_fn) -> None:
         }
         now_fallback = utc_now_iso_fn()
         for row in rows:
-            slot_id = str(row["id"])
-            uid = str(row["user_id"])
+            slot_id, uid = str(row["id"]), str(row["user_id"])
             pkind = str(row["provider_id"] or "").strip().lower()
             if pkind not in _V7_CREDENTIAL_KINDS:
                 continue
-            already = db.fetchone("SELECT slot_id FROM user_credentials WHERE slot_id = ?", (slot_id,))
-            if already is not None:
+            if db.fetchone("SELECT slot_id FROM user_credentials WHERE slot_id = ?", (slot_id,)) is not None:
                 continue
             base_label = str(row.get("label") or "").strip() or pkind
-            cand_label = base_label
-            if (uid, cand_label) in used_labels:
-                cand_label = f"{base_label}-{slot_id[:8]}"
+            cand_label = f"{base_label}-{slot_id[:8]}" if (uid, base_label) in used_labels else base_label
             suffix = 2
             while (uid, cand_label) in used_labels:
                 cand_label = f"{base_label}-{slot_id[:6]}-{suffix}"
@@ -109,96 +94,63 @@ def apply_v7_migration(db: PortalDatabase, *, utc_now_iso_fn) -> None:
                     slot_id, user_id, provider_kind, label, account_mode,
                     base_url, default_model, key_masked, nonce_b64, ciphertext_b64,
                     created_at, updated_at
-                )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
-                    slot_id,
-                    uid,
-                    pkind,
-                    cand_label,
-                    acc_mode,
-                    str(row.get("base_url") or ""),
-                    str(row.get("default_model") or ""),
-                    str(row.get("key_masked") or ""),
-                    str(row["nonce_b64"]),
-                    str(row["ciphertext_b64"]),
-                    created_at,
-                    updated_at,
+                    slot_id, uid, pkind, cand_label, acc_mode,
+                    str(row.get("base_url") or ""), str(row.get("default_model") or ""),
+                    str(row.get("key_masked") or ""), str(row["nonce_b64"]), str(row["ciphertext_b64"]),
+                    created_at, updated_at,
                 ),
             )
 
     ds_cols = table_columns(db, "device_settings")
     if ds_cols:
-        if "llm_slot_id" not in ds_cols:
-            db.execute(
-                "ALTER TABLE device_settings ADD COLUMN llm_slot_id TEXT NULL REFERENCES user_credentials(slot_id) ON DELETE SET NULL"
-            )
-        if "tts_slot_id" not in ds_cols:
-            db.execute(
-                "ALTER TABLE device_settings ADD COLUMN tts_slot_id TEXT NULL REFERENCES user_credentials(slot_id) ON DELETE SET NULL"
-            )
-        if "max_history_turns" not in ds_cols:
-            db.execute("ALTER TABLE device_settings ADD COLUMN max_history_turns INTEGER NOT NULL DEFAULT 10")
-        if "locale" not in ds_cols:
-            db.execute("ALTER TABLE device_settings ADD COLUMN locale TEXT NOT NULL DEFAULT 'zh-TW'")
-        if "clock_24h" not in ds_cols:
-            db.execute("ALTER TABLE device_settings ADD COLUMN clock_24h INTEGER NOT NULL DEFAULT 1")
-        if "zero_ai_controls_json" not in ds_cols:
-            db.execute(
-                f"ALTER TABLE device_settings ADD COLUMN zero_ai_controls_json TEXT NOT NULL DEFAULT '{_DEFAULT_ZERO_AI_CONTROLS_JSON}'"
-            )
-        if "dnd_config_json" not in ds_cols:
-            db.execute(
-                f"ALTER TABLE device_settings ADD COLUMN dnd_config_json TEXT NOT NULL DEFAULT '{_DEFAULT_DND_CONFIG_JSON}'"
-            )
+        alters = (
+            ("llm_slot_id", "TEXT NULL REFERENCES user_credentials(slot_id) ON DELETE SET NULL"),
+            ("tts_slot_id", "TEXT NULL REFERENCES user_credentials(slot_id) ON DELETE SET NULL"),
+            ("max_history_turns", "INTEGER NOT NULL DEFAULT 10"),
+            ("locale", "TEXT NOT NULL DEFAULT 'zh-TW'"),
+            ("clock_24h", "INTEGER NOT NULL DEFAULT 1"),
+            ("zero_ai_controls_json", f"TEXT NOT NULL DEFAULT '{_DEFAULT_ZERO_AI_CONTROLS_JSON}'"),
+            ("dnd_config_json", f"TEXT NOT NULL DEFAULT '{_DEFAULT_DND_CONFIG_JSON}'"),
+        )
+        for col, spec in alters:
+            if col not in ds_cols:
+                db.execute(f"ALTER TABLE device_settings ADD COLUMN {col} {spec}")
 
-        # Link existing BYOK LLM boxes cleanly to matching migrated user_credentials slot when present.
         db.execute(
             """
             UPDATE device_settings
             SET llm_slot_id = (
-                SELECT uc.slot_id
-                FROM devices d
+                SELECT uc.slot_id FROM devices d
                 JOIN user_credentials uc ON uc.user_id = d.owner_user_id AND uc.provider_kind = device_settings.llm_provider
-                WHERE d.devid = device_settings.devid
-                ORDER BY uc.updated_at DESC
-                LIMIT 1
+                WHERE d.devid = device_settings.devid ORDER BY uc.updated_at DESC LIMIT 1
             )
-            WHERE llm_slot_id IS NULL
-              AND llm_provider IN ('gemini_ai_studio', 'openai', 'openai_compat')
+            WHERE llm_slot_id IS NULL AND llm_provider IN ('gemini_ai_studio', 'openai', 'openai_compat')
             """
         )
-        # Preserve existing gemini_ai_studio TTS selection when user has a migrated slot; otherwise default sherpa_local.
         db.execute(
             """
             UPDATE device_settings
             SET tts_slot_id = (
-                    SELECT uc.slot_id
-                    FROM devices d
+                    SELECT uc.slot_id FROM devices d
                     JOIN user_credentials uc ON uc.user_id = d.owner_user_id AND uc.provider_kind = 'gemini_ai_studio'
-                    WHERE d.devid = device_settings.devid
-                    ORDER BY uc.updated_at DESC
-                    LIMIT 1
+                    WHERE d.devid = device_settings.devid ORDER BY uc.updated_at DESC LIMIT 1
                 ),
                 tts_provider = CASE
                     WHEN EXISTS (
-                        SELECT 1
-                        FROM devices d
+                        SELECT 1 FROM devices d
                         JOIN user_credentials uc ON uc.user_id = d.owner_user_id AND uc.provider_kind = 'gemini_ai_studio'
                         WHERE d.devid = device_settings.devid
-                    ) THEN 'slot'
-                    ELSE 'sherpa_local'
+                    ) THEN 'slot' ELSE 'sherpa_local'
                 END
             WHERE tts_provider = 'gemini_ai_studio' AND tts_slot_id IS NULL
             """
         )
         db.execute(
-            """
-            UPDATE device_settings
-            SET tts_provider = 'sherpa_local'
-            WHERE tts_slot_id IS NULL AND tts_provider IN ('auto', 'vertex_gemini', 'vertex_cmsgw', '')
-            """
+            "UPDATE device_settings SET tts_provider = 'sherpa_local' "
+            "WHERE tts_slot_id IS NULL AND tts_provider IN ('auto', 'vertex_gemini', 'vertex_cmsgw', '')"
         )
 
     db.execute(
@@ -218,7 +170,6 @@ def apply_v7_migration(db: PortalDatabase, *, utc_now_iso_fn) -> None:
         """
     )
     db.execute("CREATE INDEX IF NOT EXISTS idx_box_alarms_owner_dev ON box_alarms(user_id, devid)")
-
     db.execute(
         """
         CREATE TABLE IF NOT EXISTS box_timers (
@@ -234,7 +185,6 @@ def apply_v7_migration(db: PortalDatabase, *, utc_now_iso_fn) -> None:
         """
     )
     db.execute("CREATE INDEX IF NOT EXISTS idx_box_timers_owner_dev ON box_timers(user_id, devid, status)")
-
     db.execute(
         """
         CREATE TABLE IF NOT EXISTS mqtt_devices (
@@ -253,17 +203,27 @@ def apply_v7_migration(db: PortalDatabase, *, utc_now_iso_fn) -> None:
     )
 
 
-def apply_v9_migration(db: PortalDatabase) -> None:
+def apply_v8_migration(db: Any) -> None:
+    """Apply idempotent v8 mqtt_devices.last_subscribed_at schema and backfill connected devices."""
+    m_cols = table_columns(db, "mqtt_devices")
+    if m_cols and "last_subscribed_at" not in m_cols:
+        db.execute("ALTER TABLE mqtt_devices ADD COLUMN last_subscribed_at TEXT NULL")
+    if table_columns(db, "mqtt_devices"):
+        db.execute(
+            """
+            UPDATE mqtt_devices SET last_subscribed_at = last_connected_at
+            WHERE last_connected_at IS NOT NULL AND TRIM(last_connected_at) != '' AND last_subscribed_at IS NULL
+            """
+        )
+
+
+def apply_v9_migration(db: Any) -> None:
     """Apply idempotent v9 box_alarms ringtone columns and default silent YouTube start."""
     a_cols = table_columns(db, "box_alarms")
     if a_cols:
-        if "ringtone_type" not in a_cols:
-            db.execute("ALTER TABLE box_alarms ADD COLUMN ringtone_type TEXT NOT NULL DEFAULT 'default'")
-        if "ringtone_source" not in a_cols:
-            db.execute("ALTER TABLE box_alarms ADD COLUMN ringtone_source TEXT NOT NULL DEFAULT ''")
-        if "ringtone_title" not in a_cols:
-            db.execute("ALTER TABLE box_alarms ADD COLUMN ringtone_title TEXT NOT NULL DEFAULT ''")
-
+        for col, default in (("ringtone_type", "'default'"), ("ringtone_source", "''"), ("ringtone_title", "''")):
+            if col not in a_cols:
+                db.execute(f"ALTER TABLE box_alarms ADD COLUMN {col} TEXT NOT NULL DEFAULT {default}")
     y_cols = table_columns(db, "ytlite_settings")
     if y_cols and "overrides_json" in y_cols:
         row = db.fetchone("SELECT overrides_json FROM ytlite_settings WHERE settings_key = 'default'")
@@ -278,3 +238,128 @@ def apply_v9_migration(db: PortalDatabase) -> None:
                     "UPDATE ytlite_settings SET overrides_json = ? WHERE settings_key = 'default'",
                     (json.dumps(parsed, ensure_ascii=False),),
                 )
+
+
+def apply_v10_migration(db: Any) -> None:
+    """Apply idempotent v10 Playback Studio schema (`media_playlists`, items, playback state, play history)."""
+    db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS media_playlists (
+            playlist_id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+            name TEXT NOT NULL,
+            alias TEXT NOT NULL DEFAULT '',
+            description TEXT NOT NULL DEFAULT '',
+            source_url TEXT NOT NULL DEFAULT '',
+            pinned INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            UNIQUE(user_id, name)
+        )
+        """
+    )
+    db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_media_playlists_user ON media_playlists(user_id, pinned DESC, updated_at DESC)"
+    )
+    db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS media_playlist_items (
+            item_id TEXT PRIMARY KEY,
+            playlist_id TEXT NOT NULL REFERENCES media_playlists(playlist_id) ON DELETE CASCADE,
+            position INTEGER NOT NULL,
+            video_id TEXT NOT NULL,
+            title TEXT NOT NULL,
+            channel_title TEXT NOT NULL DEFAULT '',
+            duration_sec INTEGER NOT NULL DEFAULT 0,
+            thumb_url TEXT NOT NULL DEFAULT '',
+            added_at TEXT NOT NULL,
+            UNIQUE(playlist_id, position)
+        )
+        """
+    )
+    db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_playlist_items_pos ON media_playlist_items(playlist_id, position ASC)"
+    )
+    db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS device_playback_state (
+            devid TEXT PRIMARY KEY REFERENCES devices(devid) ON DELETE CASCADE,
+            user_id TEXT NULL REFERENCES users(user_id) ON DELETE SET NULL,
+            playlist_id TEXT NULL REFERENCES media_playlists(playlist_id) ON DELETE SET NULL,
+            current_index INTEGER NOT NULL DEFAULT 0,
+            play_mode TEXT NOT NULL DEFAULT 'sequential' CHECK(play_mode IN ('sequential','repeat_all','repeat_one','shuffle')),
+            play_state TEXT NOT NULL DEFAULT 'stopped' CHECK(play_state IN ('playing','paused','stopped')),
+            shuffle_order_json TEXT NOT NULL DEFAULT '[]',
+            implicit_queue_json TEXT NOT NULL DEFAULT '[]',
+            current_video_id TEXT NOT NULL DEFAULT '',
+            current_title TEXT NOT NULL DEFAULT '',
+            updated_at TEXT NOT NULL
+        )
+        """
+    )
+    db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS media_play_history (
+            history_id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+            devid TEXT NOT NULL DEFAULT '',
+            video_id TEXT NOT NULL,
+            title TEXT NOT NULL,
+            channel_title TEXT NOT NULL DEFAULT '',
+            duration_sec INTEGER NOT NULL DEFAULT 0,
+            source TEXT NOT NULL DEFAULT 'speaker' CHECK(source IN ('speaker','browser','voice','alarm')),
+            played_at TEXT NOT NULL
+        )
+        """
+    )
+    db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_play_history_user ON media_play_history(user_id, played_at DESC)"
+    )
+
+
+def _apply_v1_migration(db: Any) -> None:
+    for stmt in MIGRATION_V1_STATEMENTS:
+        db.execute(stmt)
+
+
+def run_migrations(db: Any, *, utc_now_iso_fn: Callable[[], str] | None = None) -> int:
+    """Apply idempotent schema migrations v1..v10 and restrict DB file mode to 0640."""
+    now_fn = utc_now_iso_fn or _default_utc_now_iso
+    steps: tuple[tuple[int, Callable[[Any], None]], ...] = (
+        (1, _apply_v1_migration),
+        (2, apply_v2_migration),
+        (3, apply_v3_migration),
+        (4, apply_v4_migration),
+        (5, apply_v5_migration),
+        (6, apply_v6_migration),
+        (7, lambda d: apply_v7_migration(d, utc_now_iso_fn=now_fn)),
+        (8, apply_v8_migration),
+        (9, apply_v9_migration),
+        (10, apply_v10_migration),
+    )
+    with db.transaction():
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)"
+        )
+        cur_ver = int(db.scalar("SELECT COALESCE(MAX(version), 0) FROM schema_migrations", default=0) or 0)
+        for ver, step_fn in steps:
+            if cur_ver < ver:
+                step_fn(db)
+                db.execute("INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)", (ver, now_fn()))
+                cur_ver = ver
+    if not db.is_memory and os.path.isfile(db.db_path):
+        try:
+            os.chmod(db.db_path, 0o640)
+        except OSError:
+            pass
+    return cur_ver
+
+
+__all__ = [
+    "apply_v10_migration",
+    "apply_v7_migration",
+    "apply_v8_migration",
+    "apply_v9_migration",
+    "run_migrations",
+    "table_columns",
+]

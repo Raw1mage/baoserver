@@ -8,6 +8,8 @@ import urllib.parse
 from baoserver.portal.db import PortalError, PortalNotFoundError, PortalValidationError
 from baoserver.portal.media_prefs import CHANNEL_ID_RX, validate_uc_channel_id
 from baoserver.portal.sessions import SessionContext
+from baoserver.portal.views_pages import device_select_html, render_media_body_html
+from baoserver.portal.views_shell import _esc
 from baoserver.providers.media.ytlite import YtliteError
 
 _CH_ITEM_RX = re.compile(r"^/api/portal/media/channels/([^/]+)$")
@@ -16,106 +18,37 @@ _TOPIC_ITEM_RX = re.compile(r"^/api/portal/media/topics/([^/]+)$")
 _BLOCK_ITEM_RX = re.compile(r"^/api/portal/media/blocks/([^/]+)$")
 
 
-def _render_media_body_html(ctx: SessionContext) -> str:
-    warn_html = ""
-    if not ctx.ytlite_entitled and (ctx.role or "").strip().lower() != "owner":
-        warn_html = (
-            '<div class="status-banner err">'
-            "您的帳號目前尚未開啟 YouTube 語音播放權限，您仍可先編輯喜好清單；若需啟用請聯繫家庭管理員開啟「可使用 YouTube 播放」。"
-            "</div>"
-        )
-    return (
-        '<main class="container">'
-        f"{warn_html}"
-        '<div id="media-status" class="status-banner hidden"></div>'
-        '<div class="media-page-head">'
-        '<h1>YouTube 與媒體喜好</h1>'
-        '<p class="muted">設定常聽頻道、個人喜好主題與略過規則，語音點播時會優先套用。</p>'
-        '</div>'
-        '<section class="card card-compact">'
-        '<div class="device-grid-head">'
-        '<h2>常聽 YouTube 頻道</h2>'
-        '<div class="actions">'
-        '<span class="muted media-head-hint">貼上網址／@名稱，或點右側搜尋</span>'
-        '<button type="button" id="mc-open-search-btn" class="btn btn-sm btn-primary">搜尋 YouTube 頻道</button>'
-        '</div>'
-        '</div>'
-        '<form id="media-channel-form" class="media-inline-bar section-gap-sm">'
-        '<input id="mc-input" type="text" placeholder="頻道網址或 @名稱（例：@taiwanbar）" aria-label="YouTube 頻道網址或名稱" required>'
-        '<input id="mc-alias" class="media-alias-inp" type="text" placeholder="呼叫別名（可選，例：台灣吧）" aria-label="呼叫別名">'
-        '<label class="media-inline-check"><input id="mc-pinned" type="checkbox"> 最愛</label>'
-        '<button type="button" id="mc-preview-btn" class="btn btn-sm">檢查頻道</button>'
-        '<button type="submit" id="mc-add-btn" class="btn btn-sm btn-primary">加入常聽頻道</button>'
-        '</form>'
-        '<div id="mc-inline-status" class="status-banner hidden section-gap-sm" role="status" aria-live="polite"></div>'
-        '<div id="media-channels-list" class="section-gap-sm"></div>'
-        '<div id="media-preview-box" class="section-gap-sm hidden"></div>'
-        '</section>'
-        '<section class="card card-compact">'
-        '<div class="device-grid-head">'
-        '<h2>個人喜好主題</h2>'
-        '<span class="muted alarm-sheet-hint">直接在儲存格修改並離開或按 Enter 即自動儲存；最長秒數 0 代表不限</span>'
-        '</div>'
-        '<form id="media-topic-form" class="alarm-create-form"></form>'
-        '<div id="media-topics-list" class="alarm-sheet-wrap excel-sheet-wrap section-gap-sm">'
-        '<table class="alarm-sheet excel-sheet topic-sheet">'
-        '<thead><tr>'
-        '<th class="col-pin">常用</th>'
-        '<th class="col-tname">主題名稱</th>'
-        '<th class="col-tquery">搜尋關鍵字</th>'
-        '<th class="col-tdur">最短(秒)</th>'
-        '<th class="col-tdur">最長(秒)</th>'
-        '<th class="col-skip">略過直播</th>'
-        '<th class="col-act">操作</th>'
-        '</tr></thead>'
-        '<tbody id="media-topics-tbody"></tbody>'
-        '<tfoot><tr class="alarm-add-row">'
-        '<td class="col-pin"><input id="mt-pinned" form="media-topic-form" class="alarm-cell-check" type="checkbox" aria-label="設為常用主題"></td>'
-        '<td class="col-tname"><input id="mt-name" form="media-topic-form" class="alarm-cell-input" type="text" maxlength="60" placeholder="主題名稱（例：財經新聞）" aria-label="新增主題名稱" required></td>'
-        '<td class="col-tquery"><input id="mt-query" form="media-topic-form" class="alarm-cell-input" type="text" maxlength="120" placeholder="搜尋關鍵字（例：台股 盤後）" aria-label="新增搜尋關鍵字" required></td>'
-        '<td class="col-tdur"><input id="mt-min-dur" form="media-topic-form" class="alarm-cell-input alarm-cell-num" type="number" min="0" max="86400" value="0" aria-label="最短秒數"></td>'
-        '<td class="col-tdur"><input id="mt-max-dur" form="media-topic-form" class="alarm-cell-input alarm-cell-num" type="number" min="0" max="86400" value="0" aria-label="最長秒數"></td>'
-        '<td class="col-skip"><input id="mt-skip-live" form="media-topic-form" class="alarm-cell-check" type="checkbox" checked aria-label="略過直播影片"></td>'
-        '<td class="col-act"><div class="alarm-cell-actions"><button id="mt-add-btn" form="media-topic-form" type="submit" class="btn btn-primary btn-sm">+ 新增</button></div></td>'
-        '</tr></tfoot>'
-        '</table>'
-        '</div>'
-        '</section>'
-        '<section class="card card-compact">'
-        '<div class="device-grid-head"><h2>不想聽到的關鍵字或頻道</h2></div>'
-        '<form id="media-block-form" class="media-inline-bar section-gap-sm">'
-        '<select id="mb-type" aria-label="過濾方式"><option value="keyword">關鍵字（標題或頻道名）</option><option value="channel">頻道識別碼（UC…）</option></select>'
-        '<input id="mb-pattern" type="text" placeholder="略過關鍵字或頻道 UC… ID" aria-label="想略過的關鍵字或頻道" required>'
-        '<input id="mb-label" class="media-alias-inp" type="text" placeholder="備註（可選）" aria-label="備註">'
-        '<button type="submit" class="btn btn-sm btn-primary">新增過濾規則</button>'
-        '</form>'
-        '<div id="media-blocks-list" class="section-gap-sm"></div>'
-        '</section>'
-        '</main>'
-    )
-
-
 def handle_media_page(
     router: Any,
     ctx: SessionContext,
     *,
     render_shell_fn: Callable[..., str],
     html_resp_fn: Callable[..., Any],
+    query_params: dict[str, list[str]] | None = None,
 ) -> Any:
     """Render authenticated user's /portal/media SSR page."""
-    del router
+    devices = [d.to_dict() for d in router.runtime.telemetry.list_devices_dashboard(user_id=ctx.user_id)]
+    requested_devid = ((query_params or {}).get("devid") or [""])[0].strip()
+    selected = requested_devid if any(d["devid"] == requested_devid for d in devices) else (
+        devices[0]["devid"] if devices else ""
+    )
+    select_html = device_select_html(
+        select_id="studio-device-select",
+        devices=devices,
+        selected_devid=selected,
+    )
     return html_resp_fn(
         200,
         render_shell_fn(
-            title="YouTube 與媒體 · 小豹音箱管理",
+            title="Playback Studio · 小豹音箱管理",
             page="media",
-            body_html=_render_media_body_html(ctx),
+            body_html=render_media_body_html(ctx, select_html=select_html),
             csrf_token=ctx.csrf_token,
             username=ctx.username,
             active_nav="media",
             role=ctx.role,
             ytlite_entitled=ctx.ytlite_entitled,
-        )
+        ),
     )
 
 

@@ -28,7 +28,8 @@ from baoserver.portal.crypto import ByokCrypto, _validate_base_url
 from baoserver.portal.db import PortalDatabase, PortalQuotaError, PortalValidationError, run_migrations
 from baoserver.portal.runtime import PortalRuntime, pcm16_to_audio_response
 from baoserver.portal.settings import GEMINI_TTS_VOICES
-from baoserver.portal.web_app import PortalRouter, serve_portal
+from baoserver.portal.http_server import serve_portal
+from baoserver.portal.web_app import PortalRouter
 from baoserver.providers.tts import ToneTtsProvider, VertexGeminiTtsProvider
 
 
@@ -207,7 +208,7 @@ class SchemaV3AndSsrfTest(unittest.TestCase):
             cfg.portal.db_path = db_path
             rt = PortalRuntime(cfg, master_key=master_key)
             try:
-                self.assertEqual(run_migrations(rt.db), 9)
+                self.assertEqual(run_migrations(rt.db), 10)
                 cols = {r["name"] for r in rt.db.fetchall("PRAGMA table_info(provider_credentials)")}
                 self.assertIn("label", cols)
                 self.assertIn("default_model", cols)

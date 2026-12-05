@@ -7,6 +7,7 @@ import urllib.parse
 
 from baoserver.portal.db import PortalForbiddenError, PortalValidationError
 from baoserver.portal.sessions import SessionContext
+from baoserver.portal.views_pages import render_users_body_html
 
 _USER_PATCH_RX = re.compile(r"^/api/portal/admin/users/([^/]+)$")
 _ALLOWED_PATCH_KEYS = frozenset({"ytlite_entitled", "disabled"})
@@ -17,29 +18,6 @@ def require_owner(ctx: SessionContext) -> None:
     """Enforce owner-only RBAC before touching any user governance data."""
     if (ctx.role or "").strip().lower() != "owner":
         raise PortalForbiddenError("PORTAL_OWNER_REQUIRED", "owner role required for user governance")
-
-
-def _render_users_body_html() -> str:
-    return (
-        '<main class="container">'
-        '<div id="users-status" class="status-banner hidden"></div>'
-        '<section class="card">'
-        '<div class="card-head">'
-        '<div><h1>家庭成員與權限</h1>'
-        '<p class="muted">產生邀請碼讓家人加入，設定每位成員是否可使用 YouTube 語音播放，或停用不再使用的帳號。</p></div>'
-        '<div class="actions">'
-        '<button type="button" id="users-refresh-btn" class="btn btn-sm">重新整理</button>'
-        '<button type="button" id="users-create-invite-btn" class="btn btn-primary btn-sm">產生新邀請碼</button>'
-        '</div></div>'
-        '<div id="users-new-invite-box" class="callout hidden"></div>'
-        '<div id="users-list" class="section-gap-sm"></div>'
-        '</section>'
-        '<section class="card">'
-        '<h2>歷史邀請碼紀錄</h2>'
-        '<div id="users-invites-list" class="section-gap-sm"></div>'
-        '</section>'
-        '</main>'
-    )
 
 
 def handle_users_page(
@@ -57,7 +35,7 @@ def handle_users_page(
         render_shell_fn(
             title="家庭成員 · 小豹音箱管理",
             page="users",
-            body_html=_render_users_body_html(),
+            body_html=render_users_body_html(),
             csrf_token=ctx.csrf_token,
             username=ctx.username,
             active_nav="users",

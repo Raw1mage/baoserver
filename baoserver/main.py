@@ -170,6 +170,8 @@ def _wire_portal_and_mqtt(cfg: BaoConfig, log: JsonlLog, tracker: HealthTracker,
     ports.configure_services(
         agent=agent, portal=portal_runtime, mqtt_store=portal_runtime.mqtt_store,
         extract_device_id_fn=extract_device_id, is_pairing_utterance_fn=is_pairing_utterance,
+        hydrate_queue_fn=portal_runtime.hydrate_device_queue,
+        sync_playback_status_fn=portal_runtime.sync_playback_status,
         agent_error_factory=AgentError, agent_error_types=(AgentError,),
         quota_error_types=(PortalQuotaError,), rate_limit_error_types=(PortalRateLimitError,),
     )
@@ -177,6 +179,8 @@ def _wire_portal_and_mqtt(cfg: BaoConfig, log: JsonlLog, tracker: HealthTracker,
     if hasattr(agent, "set_ytlite_runtime"):
         agent.set_ytlite_runtime(
             policy_fn=portal_runtime.resolve_llm_ytlite_policy,
+            playlist_provider_fn=portal_runtime.playlists.get_tracks_for_voice,
+            play_mode_fn=portal_runtime.set_device_play_mode,
             search_telemetry_fn=portal_runtime.ytlite_coordinator.record_search,
             denial_telemetry_fn=portal_runtime.ytlite_coordinator.record_denial,
             log_fn=log.write,

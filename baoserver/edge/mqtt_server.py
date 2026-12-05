@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
+import select
 import socket
 import ssl
 import struct
@@ -12,7 +13,8 @@ from typing import Any, Callable
 
 from baoserver.edge.mqtt_codec import (
     build_connack, build_pingresp, build_puback, build_publish, build_suback,
-    parse_connect_packet, parse_publish_packet, parse_subscribe_packet, read_mqtt_packet, topic_matches,
+    parse_connect_packet, parse_publish_packet, parse_subscribe_packet, read_mqtt_packet,
+    topic_matches, try_pop_mqtt_packet,
 )
 from baoserver.edge.mqtt_push import MqttBrokerError, build_push_protocol_envelope
 from baoserver.edge.ports import SERVICES, MqttStorePort
@@ -129,11 +131,51 @@ class MqttDownlinkBroker:
 
         threading.Thread(target=_run, name=f"baoserver-mqtt-ready-{devid[:12]}", daemon=True).start()
 
+    def _safe_sendall(self, sock: socket.socket, data: bytes) -> None:
+        view, total = memoryview(data), len(data)
+        sent, deadline = 0, time.monotonic() + 5.0
+        while sent < total:
+            try:
+                n = sock.send(view[sent:])
+                if n <= 0:
+                    raise ConnectionError("MQTT socket closed during write")
+                sent += n
+            except (ssl.SSLWantWriteError, ssl.SSLWantReadError, BlockingIOError):
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("MQTT socket write timed out")
+                time.sleep(0.002)
+
+    def _drain_incoming(self, sess: _MqttClientSession, rx_buf: bytearray) -> bool:
+        """Read available non-blocking bytes under `sess.write_lock` so SSL_read never races SSL_write."""
+        conn = sess.sock
+        eof = False
+        with sess.write_lock:
+            prev_to = conn.gettimeout()
+            conn.settimeout(0.0)
+            try:
+                while True:
+                    try:
+                        chunk = conn.recv(4096)
+                    except (ssl.SSLWantReadError, ssl.SSLWantWriteError, BlockingIOError):
+                        break
+                    if not chunk:
+                        eof = True
+                        break
+                    rx_buf.extend(chunk)
+                    if getattr(conn, "pending", lambda: 0)() == 0:
+                        break
+            finally:
+                try:
+                    conn.settimeout(prev_to)
+                except OSError:
+                    pass
+        return not eof
+
     def _handle_packet(self, sess: _MqttClientSession, devid: str, ptype: int, flags: int, body: bytes) -> bool:
         sess.last_seen_at = time.monotonic()
         if ptype == 12:
             with sess.write_lock:
-                sess.sock.sendall(build_pingresp())
+                self._safe_sendall(sess.sock, build_pingresp())
             self._safe_cb(self._session_state_fn, devid, True, False)
             return True
         if ptype == 8:
@@ -147,19 +189,19 @@ class MqttDownlinkBroker:
             topics = [t for t, _ in items]
             self._safe_cb(self._on_subscribe_fn, devid, topics)
             with sess.write_lock:
-                sess.sock.sendall(build_suback(pid, granted))
+                self._safe_sendall(sess.sock, build_suback(pid, granted))
             self._emit({"kind": "mqtt.client.subscribed", "devid": devid, "topics": topics})
             self._notify_device_ready(devid)
             return True
         if ptype == 10 and len(body) >= 2:
             with sess.write_lock:
-                sess.sock.sendall(struct.pack("!BBH", 0xB0, 0x02, struct.unpack("!H", body[:2])[0]))
+                self._safe_sendall(sess.sock, struct.pack("!BBH", 0xB0, 0x02, struct.unpack("!H", body[:2])[0]))
             return True
         if ptype == 3:
             _topic, pid, _payload = parse_publish_packet(flags, body)
             if ((flags >> 1) & 0x03) == 1 and pid is not None:
                 with sess.write_lock:
-                    sess.sock.sendall(build_puback(pid))
+                    self._safe_sendall(sess.sock, build_puback(pid))
             self._safe_cb(self._session_state_fn, devid, True, False)
             return True
         if ptype == 4:
@@ -188,7 +230,8 @@ class MqttDownlinkBroker:
                 self._emit({"kind": "mqtt.auth_failed", "peer": str(peer), "client_id": info["client_id"][:80]})
                 return
             devid = auth_devid
-            conn.settimeout(float(max(15, int(info["keepalive"] or self.keepalive_s))) * 1.5 + 5.0)
+            keepalive_deadline_s = float(max(15, int(info["keepalive"] or self.keepalive_s))) * 1.5 + 5.0
+            conn.settimeout(5.0)
             now_m, eff_topic = time.monotonic(), default_topic or f"/{self.product_key}/{devid}/data"
             initial_subs = [eff_topic] if (previously_subscribed and eff_topic) else []
             sess = _MqttClientSession(
@@ -203,18 +246,34 @@ class MqttDownlinkBroker:
                     stale.sock.close()
                 except OSError:
                     pass
-            conn.sendall(build_connack(0x00))
+            with sess.write_lock:
+                self._safe_sendall(conn, build_connack(0x00))
             self._safe_cb(self._session_state_fn, devid, True, True)
             self._emit({"kind": "mqtt.client.connected", "devid": devid, "peer": str(peer)})
             if initial_subs:
                 self._emit({"kind": "mqtt.client.subscription_restored", "devid": devid, "topic": eff_topic, "reason": "reconnect_cache"})
                 self._notify_device_ready(devid)
+            rx_buf = bytearray()
             while not self._stop_ev.is_set():
-                ptype, flags, body = read_mqtt_packet(conn)
-                if not self._handle_packet(sess, devid, ptype, flags, body):
+                if (pkt := try_pop_mqtt_packet(rx_buf)) is not None:
+                    if not self._handle_packet(sess, devid, pkt[0], pkt[1], pkt[2]):
+                        break
+                    continue
+                with sess.write_lock:
+                    has_pending = getattr(conn, "pending", lambda: 0)() > 0
+                if not has_pending:
+                    readable, _, _ = select.select([conn], [], [], 0.05)
+                    if not readable:
+                        if time.monotonic() - sess.last_seen_at > keepalive_deadline_s:
+                            break
+                        continue
+                if not self._drain_incoming(sess, rx_buf):
                     break
-        except Exception:
+        except (EOFError, ConnectionError, OSError):
             pass
+        except Exception as exc:
+            if devid:
+                self._emit({"kind": "mqtt.client.error", "devid": devid, "error": f"{type(exc).__name__}: {exc}"})
         finally:
             if devid and sess is not None:
                 with self._lock:
@@ -265,7 +324,7 @@ class MqttDownlinkBroker:
             sess.puback_events[pkt_id] = ack_ev
         try:
             with sess.write_lock:
-                sess.sock.sendall(frame)
+                self._safe_sendall(sess.sock, frame)
             acked = ack_ev.wait(wait_puback_s) if ack_ev is not None else False
         except OSError as exc:
             raise MqttBrokerError("MQTT_DEVICE_OFFLINE", f"MQTT socket write failed: {exc}", http_status=409) from exc

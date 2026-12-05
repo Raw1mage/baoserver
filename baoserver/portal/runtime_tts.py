@@ -1,0 +1,165 @@
+"""WAV/Opus TTS preview synthesizer & BYOK Gemini TTS slot executor (A53)."""
+from __future__ import annotations
+
+import io
+import re
+from typing import Any
+import wave
+
+from baoserver.codec.kratos_opus import SAMPLE_RATE
+from baoserver.portal.crypto import redact_secret
+from baoserver.portal.db import PortalError, PortalValidationError
+from baoserver.portal.settings import VOICE_RX, normalize_tts_provider
+from baoserver.providers.tts import TtsProviderError, VertexGeminiTtsProvider, build_tts_provider
+from baoserver.providers.vertex_transport import resolve_vertex_location
+
+_PREVIEW_CONTROL_CHARS_RX = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+DEFAULT_TTS_PREVIEW_TEXT = "你好，我是小豹，這是目前選擇的語音音色試聽。"
+
+
+def pcm16_to_audio_response(audio_bytes: bytes, *, sample_rate: int = SAMPLE_RATE) -> tuple[bytes, str]:
+    """Return playable (audio_bytes, content_type), wrapping raw s16le mono PCM in a RIFF WAV header."""
+    if not audio_bytes:
+        raise PortalError("TTS_PREVIEW_EMPTY", "empty TTS audio output", http_status=502)
+    if len(audio_bytes) >= 12 and audio_bytes[:4] == b"RIFF" and audio_bytes[8:12] == b"WAVE":
+        return audio_bytes, "audio/wav"
+    if audio_bytes[:3] == b"ID3" or (len(audio_bytes) >= 2 and audio_bytes[0] == 0xFF and (audio_bytes[1] & 0xE0) == 0xE0):
+        return audio_bytes, "audio/mpeg"
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(int(sample_rate or SAMPLE_RATE))
+        wf.writeframes(audio_bytes)
+    return buf.getvalue(), "audio/wav"
+
+
+def get_byok_gemini_tts_provider(rt: Any) -> VertexGeminiTtsProvider:
+    if rt.tts_provider is not None and isinstance(rt.tts_provider, VertexGeminiTtsProvider):
+        return rt.tts_provider
+    with rt._lock:
+        if rt._byok_gemini_tts is None:
+            rt._byok_gemini_tts = VertexGeminiTtsProvider(
+                transport="vertex_sa",
+                model=rt.cfg.tts.model,
+                voice=rt.cfg.tts.voice,
+                timeout_s=min(10.0, float(rt.cfg.tts.timeout_s or 8.0)),
+                cache_enabled=rt.cfg.tts.cache_enabled,
+                cache_max_entries=rt.cfg.tts.cache_max_entries,
+                cache_max_chars=rt.cfg.tts.cache_max_chars,
+                http_post=rt._tts_http_post,
+            )
+        return rt._byok_gemini_tts
+
+
+def get_host_tts_provider(rt: Any) -> Any:
+    if rt.tts_provider is not None:
+        return rt.tts_provider
+    with rt._lock:
+        if rt._fallback_host_tts is None:
+            prov = build_tts_provider(rt.cfg)
+            if isinstance(prov, VertexGeminiTtsProvider) and rt._tts_http_post is not None:
+                prov._http_post = rt._tts_http_post
+            rt._fallback_host_tts = prov
+        return rt._fallback_host_tts
+
+
+def synthesize_byok_gemini_tts(rt: Any, chunk_text: str, params: dict[str, Any]) -> tuple[bytes, dict[str, Any]]:
+    """Synthesize a single h2tts chunk through user vault TTS slot (AI Studio / cmsgw / Vertex SA)."""
+    target = params.get("_tts_target")
+    if target is not None and getattr(target, "mode", "") in ("slot_cmsgw_relay", "slot_gcp_vertex"):
+        tts_loc = resolve_vertex_location(rt.cfg.tts.model, target.gcp_location or "us-central1", default_location="us-central1")
+        if target.mode == "slot_gcp_vertex":
+            prov = VertexGeminiTtsProvider(
+                transport="vertex_sa", project=target.gcp_project or "vertex", location=tts_loc,
+                model=rt.cfg.tts.model, voice=rt.cfg.tts.voice, timeout_s=min(10.0, float(rt.cfg.tts.timeout_s or 8.0)),
+                gcp_sa_file="", gcp_sa_json=target.sa_json, strict_project_pin=False, http_post=rt._tts_http_post,
+            )
+        else:
+            prov = VertexGeminiTtsProvider(
+                transport="cmsgw_relay", project=target.gcp_project or "", location=tts_loc,
+                model=rt.cfg.tts.model, voice=rt.cfg.tts.voice, timeout_s=min(10.0, float(rt.cfg.tts.timeout_s or 8.0)),
+                cmsgw_base_url=target.base_url, cmsgw_client_id=target.client_id, cmsgw_auth_mode=target.auth_mode,
+                cmsgw_ed25519_key_file="", cmsgw_ed25519_key_pem=target.ed25519_private_key_pem,
+                cmsgw_token_file="", cmsgw_bearer_token=target.bearer_token,
+                cmsgw_account_mode=target.account_mode, cmsgw_pinned_account_id=target.pinned_account_id,
+                strict_project_pin=False, http_post=rt._tts_http_post,
+            )
+        return prov.synthesize_tts(chunk_text, params)
+    return get_byok_gemini_tts_provider(rt).synthesize_tts(chunk_text, params)
+
+
+def synthesize_tts_preview(
+    rt: Any,
+    *,
+    user_id: str,
+    host_quota_entitled: bool,
+    devid: str = "",
+    voice: str = "",
+    speed: Any = None,
+    tts_provider: str = "",
+    tts_slot_id: str = "",
+    text: str = "",
+) -> tuple[bytes, str, dict[str, Any]]:
+    """Validate inputs, enforce A5 quota isolation, and synthesize playable preview audio."""
+    clean_devid = (devid or "").strip()
+    policy = rt.settings.get_settings_for_user(user_id=user_id, devid=clean_devid) if clean_devid else None
+
+    raw_text = _PREVIEW_CONTROL_CHARS_RX.sub("", str(text or "")).strip() or DEFAULT_TTS_PREVIEW_TEXT
+    if len(raw_text) > 80:
+        raise PortalValidationError("PORTAL_INVALID_INPUT", "preview text must be <= 80 characters")
+
+    eff_voice = (voice or "").strip() or (policy.tts_voice if policy else rt.cfg.tts.voice) or "Kore"
+    if not VOICE_RX.match(eff_voice):
+        raise PortalValidationError("PORTAL_INVALID_INPUT", "voice must match [A-Za-z0-9_-]{1,64}")
+
+    if speed is None or speed == "":
+        eff_speed = policy.tts_speed if policy and policy.tts_speed is not None else (rt.cfg.tts.speed or 1.0)
+    elif isinstance(speed, bool):
+        raise PortalValidationError("PORTAL_INVALID_INPUT", "speed must be a number")
+    else:
+        try:
+            eff_speed = float(speed)
+        except (TypeError, ValueError) as exc:
+            raise PortalValidationError("PORTAL_INVALID_INPUT", "speed must be a number") from exc
+        if not (0.5 <= eff_speed <= 2.0):
+            raise PortalValidationError("PORTAL_INVALID_INPUT", "speed must be within 0.5..2.0")
+
+    req_prov_raw = (tts_provider or "").strip()
+    eff_req_prov = normalize_tts_provider(req_prov_raw if req_prov_raw else (policy.tts_provider if policy else "sherpa_local"), strict=True)
+    eff_slot_id = (tts_slot_id or "").strip() or (policy.tts_slot_id if policy else "none")
+    target = (
+        rt.quota.resolve_tts_target(clean_devid, requested_provider=eff_req_prov, tts_slot_id=eff_slot_id)
+        if clean_devid
+        else rt.quota.resolve_tts_target_for_user(
+            user_id=user_id, host_quota_entitled=host_quota_entitled, requested_provider=eff_req_prov, tts_slot_id=eff_slot_id
+        )
+    )
+
+    try:
+        if target.mode == "byok_gemini_ai_studio":
+            prov = get_byok_gemini_tts_provider(rt)
+            res = prov.synthesize_pcm(raw_text, voice=eff_voice, speed=eff_speed, byok_api_key=target.api_key, byok_base_url=target.base_url)
+        elif target.mode in ("slot_cmsgw_relay", "slot_gcp_vertex"):
+            audio_bytes, meta = synthesize_byok_gemini_tts(rt, raw_text, {"_voice": eff_voice, "_speed": eff_speed, "_tts_target": target})
+            wav_bytes, ctype = pcm16_to_audio_response(audio_bytes, sample_rate=SAMPLE_RATE)
+            return wav_bytes, ctype, {"mode": target.mode, "voice": eff_voice, "provider_id": target.provider_id, "engine": meta.get("tts_engine", "vertex_gemini")}
+        else:
+            prov = get_host_tts_provider(rt)
+            res = prov.synthesize_pcm(raw_text, voice=eff_voice, speed=eff_speed)
+    except TtsProviderError as exc:
+        safe_msg = redact_secret(exc.message, target.api_key)
+        raise PortalError(f"TTS_PREVIEW_{exc.code.upper()}", f"語音試聽合成失敗：{safe_msg}", http_status=502) from exc
+
+    audio_bytes, ctype = pcm16_to_audio_response(res.pcm_s16le_16k, sample_rate=getattr(prov, "sample_rate", SAMPLE_RATE))
+    return audio_bytes, ctype, {"mode": target.mode, "voice": eff_voice, "provider_id": target.provider_id, "engine": res.engine}
+
+
+__all__ = [
+    "DEFAULT_TTS_PREVIEW_TEXT",
+    "get_byok_gemini_tts_provider",
+    "get_host_tts_provider",
+    "pcm16_to_audio_response",
+    "synthesize_byok_gemini_tts",
+    "synthesize_tts_preview",
+]

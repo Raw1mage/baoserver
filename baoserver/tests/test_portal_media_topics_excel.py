@@ -59,7 +59,7 @@ class PortalMediaTopicsExcelTest(unittest.TestCase):
                     pinned=True,
                 )
 
-                # SSR page: compact forms, zero grid-2 bloat, 7-col topic table, shared CSS + v=17 assets
+                # SSR page: compact forms, zero grid-2 bloat, 7-col topic table, shared CSS + v=18 assets
                 r_page = router.handle("GET", "/portal/media", headers={"Cookie": f"bao_sid={tok1}"})
                 self.assertEqual(r_page.status, 200)
                 html = r_page.body.decode("utf-8")
@@ -68,14 +68,16 @@ class PortalMediaTopicsExcelTest(unittest.TestCase):
                 self.assertIn("topic-sheet", html)
                 self.assertIn('id="media-topics-tbody"', html)
                 self.assertIn('id="mt-add-btn"', html)
-                self.assertIn("style.css?v=17", html)
+                self.assertIn("style.css?v=18", html)
                 self.assertNotIn("grid-2", html)
 
-                r_css = router.handle("GET", "/portal/static/style.css")
+                r_css = router.handle("GET", "/portal/static/style_base.css")
+                r_studio = router.handle("GET", "/portal/static/style_studio.css")
                 self.assertEqual(r_css.status, 200)
-                css_txt = r_css.body.decode("utf-8")
+                self.assertEqual(r_studio.status, 200)
+                combined_css = r_css.body.decode("utf-8") + r_studio.body.decode("utf-8")
                 for cls in (".excel-sheet", ".topic-sheet", ".media-inline-bar", ".card-compact"):
-                    self.assertIn(cls, css_txt)
+                    self.assertIn(cls, combined_css)
 
                 # CSRF required on PATCH
                 r_nocsrf = router.handle(

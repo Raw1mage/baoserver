@@ -25,13 +25,13 @@
 - [x] W3-4: Decouple `agent/hook.py` from `edge` and `agent/ytlite_tool.py` from `portal.media_prefs` via injected ports; add voice playlist & play-mode synergy. artifact: baoserver/agent/ytlite_tool.py
 
 ### Wave 4 — A5 Portal Store, Runtime Facade & SQLite v10
-- [ ] W4-1: Break `db <-> migrations` cycle by extracting `baoserver/portal/db_schema.py`; implement `apply_v10_migration` (`media_playlists`, `media_playlist_items`, `device_playback_state`, `media_play_history`) and `baoserver/portal/playlists.py`.
-- [ ] W4-2: split: baoserver/portal/runtime.py — Extract `runtime_byok.py`, `runtime_routing.py`, `runtime_tts.py`, keeping `runtime.py` `<= 380` LOC facade.
-- [ ] W4-3: Extract `baoserver/portal/auth_hash.py` from `auth.py` (`794` LOC) and wire 1-click playlist track -> `box_alarms` ringtone in `box_controls.py`.
+- [x] W4-1: Break `db <-> migrations` cycle by extracting `baoserver/portal/db_schema.py`; implement `apply_v10_migration` (`media_playlists`, `media_playlist_items`, `device_playback_state`, `media_play_history`) and `baoserver/portal/playlists.py`. artifact: baoserver/portal/playlists.py
+- [x] W4-2: split: baoserver/portal/runtime.py — Extract `runtime_byok.py`, `runtime_routing.py`, `runtime_tts.py`, keeping `runtime.py` `<= 380` LOC facade. artifact: baoserver/portal/runtime.py
+- [x] W4-3: Extract `baoserver/portal/auth_hash.py` from `auth.py` (`794` LOC) and wire 1-click playlist track -> `box_alarms` ringtone in `box_controls.py`. artifact: baoserver/portal/auth_hash.py
 
 ### Wave 5 — A6 1-Level Flat Tree Portal, SSR/REST Split & Playback Studio
-- [ ] W5-1: split: baoserver/portal/web_app.py — Break `http_server <-> web_app` cycle; extract SSR into `views_shell.py` (1-Level Flat Sidebar Tree + Brand Logo Home `<a class="brand" href="/portal/">` + Sticky Mini-Player mount) and `views_pages.py` (removing SSR strings from `users_routes.py`, `media_prefs_routes.py`, `ytlite_routes.py`, and duplicate Owner Invites from Dashboard).
-- [ ] W5-2: split: baoserver/portal/static/style.css — Split into `style_base.css` and `style_studio.css` (`<= 450` LOC each).
+- [x] W5-1: split: baoserver/portal/web_app.py — Break `http_server <-> web_app` cycle; extract SSR into `views_shell.py` (1-Level Flat Sidebar Tree + Brand Logo Home `<a class="brand" href="/portal/">` + Sticky Mini-Player mount) and `views_pages.py` (removing SSR strings from `users_routes.py`, `media_prefs_routes.py`, `ytlite_routes.py`, and duplicate Owner Invites from Dashboard). artifact: baoserver/portal/web_app.py
+- [x] W5-2: split: baoserver/portal/static/style.css — Split into `style_base.css` and `style_studio.css` (`<= 450` LOC each). artifact: baoserver/portal/static/style_base.css
 - [ ] W5-3: split: baoserver/portal/static/app.js — Extract `curl_parser.js` and `settings_ctrl.js`; remove `.js-open-vault` jumps and legacy `#llm_provider`.
 - [ ] W5-4: split: baoserver/portal/static/box_controls.js — Extract `box_alarms.js`, `box_timers.js`, and new `box_playback_deck.js` (`#box-mqtt-remote-card` Now-Playing Deck).
 - [ ] W5-5: split: baoserver/portal/static/media_prefs.js — Extract `media_channels.js`, `media_topics.js`, and add `playlist_routes.py` + `playback_studio.js` + `playback_player.js` (zero `innerHTML`, all `< 800` LOC).

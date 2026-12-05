@@ -162,6 +162,34 @@
         "baoserver/providers/stt/__init__.py"
       ],
       "commit": "bd9f6f65c381acea5b3a30fb7f0486c975ea26e4"
+    },
+    {
+      "at": "2026-12-05T02:48:30.811Z",
+      "by": "pkcs12",
+      "mode": "sync",
+      "reason": "drift detected: baoserver/agent/llm_prompts.py, baoserver/tests/test_voice_playlist_synergy.py",
+      "result": "warned",
+      "drift": [
+        "baoserver/agent/llm_prompts.py",
+        "baoserver/tests/test_voice_playlist_synergy.py"
+      ],
+      "commit": "0df6d03b2f3e2804301984e5d384ab04cc861c8e"
+    },
+    {
+      "at": "2026-12-05T03:04:55.369Z",
+      "by": "pkcs12",
+      "mode": "sync",
+      "reason": "post-task sync, clean",
+      "result": "clean",
+      "commit": "0df6d03b2f3e2804301984e5d384ab04cc861c8e"
+    },
+    {
+      "at": "2026-12-05T03:05:03.874Z",
+      "by": "pkcs12",
+      "mode": "sync",
+      "reason": "post-task sync, clean",
+      "result": "clean",
+      "commit": "0df6d03b2f3e2804301984e5d384ab04cc861c8e"
     }
   ],
   "tasks_contract": {

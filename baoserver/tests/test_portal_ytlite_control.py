@@ -219,10 +219,10 @@ class PortalYtliteControlTest(unittest.TestCase):
 
             db = PortalDatabase(db_path)
             try:
-                self.assertEqual(run_migrations(db), 9)
-                self.assertEqual(run_migrations(db), 9)
+                self.assertEqual(run_migrations(db), 10)
+                self.assertEqual(run_migrations(db), 10)
                 vers = [r["version"] for r in db.fetchall("SELECT version FROM schema_migrations ORDER BY version")]
-                self.assertEqual(vers, [1, 2, 3, 4, 5, 6, 7, 8, 9])
+                self.assertEqual(vers, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
                 tables = {r["name"] for r in db.fetchall("SELECT name FROM sqlite_master WHERE type = 'table'")}
                 self.assertIn("ytlite_settings", tables)
                 self.assertIn("ytlite_audit_log", tables)
@@ -265,14 +265,15 @@ class PortalYtliteControlTest(unittest.TestCase):
                 c_owner, csrf_owner = _login(router, "owner1", "strong-owner-password")
                 c_mem, csrf_mem = _login(router, "rawmember", "strong-member-password")
 
-                # TV-1: owner sees /portal/ytlite tucked inside collapsed admin footer (not primary nav); member denied 403 PORTAL_OWNER_REQUIRED
+                # TV-1: owner sees /portal/ytlite in flat sidebar tree; member denied 403 PORTAL_OWNER_REQUIRED
                 r_dash_owner = router.handle("GET", "/portal/", headers={"Cookie": c_owner})
                 owner_dash_html = r_dash_owner.body.decode("utf-8")
                 self.assertIn("/portal/ytlite", owner_dash_html)
-                self.assertIn("進階系統維護（僅管理員）", owner_dash_html)
+                self.assertIn("媒體服務維護", owner_dash_html)
                 self.assertNotIn(">ytlite 媒體<", owner_dash_html)
                 r_dash_mem = router.handle("GET", "/portal/", headers={"Cookie": c_mem})
                 self.assertNotIn("/portal/ytlite", r_dash_mem.body.decode("utf-8"))
+                self.assertNotIn("媒體服務維護", r_dash_mem.body.decode("utf-8"))
 
                 for method, path in (
                     ("GET", "/portal/ytlite"),

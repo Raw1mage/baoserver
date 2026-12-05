@@ -72,6 +72,34 @@ def read_mqtt_packet(sock: socket.socket) -> tuple[int, int, bytes]:
     return ptype, flags, (_recv_exact(sock, rem_len) if rem_len > 0 else b"")
 
 
+def try_pop_mqtt_packet(buf: bytearray) -> tuple[int, int, bytes] | None:
+    """Non-blocking frame decoder: pop one complete MQTT packet from `buf`, or return None."""
+    if len(buf) < 2:
+        return None
+    first = buf[0]
+    ptype, flags = (first >> 4) & 0x0F, first & 0x0F
+    multiplier, rem_len, idx = 1, 0, 1
+    while True:
+        if idx >= len(buf):
+            return None
+        b = buf[idx]
+        idx += 1
+        rem_len += (b & 0x7F) * multiplier
+        if (b & 0x80) == 0:
+            break
+        multiplier *= 128
+        if idx >= 5:
+            raise ValueError("malformed MQTT remaining length")
+    if rem_len > 262144:
+        raise ValueError("MQTT packet exceeds 256 KiB cap")
+    total_len = idx + rem_len
+    if len(buf) < total_len:
+        return None
+    body = bytes(buf[idx:total_len])
+    del buf[:total_len]
+    return ptype, flags, body
+
+
 def _read_utf8(buf: bytes, offset: int) -> tuple[str, int]:
     if offset + 2 > len(buf):
         raise ValueError("truncated MQTT UTF-8 length")

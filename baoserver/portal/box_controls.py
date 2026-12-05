@@ -342,6 +342,51 @@ class BoxControlsStore:
         self._emit({"kind": "portal.box.alarm_deleted", "user_id": user_id, "devid": devid, "alarm_id": clean_aid})
         return True
 
+    def set_alarm_ringtone_from_track(
+        self,
+        user_id: str,
+        devid: str,
+        alarm_id_or_payload: str | dict[str, Any] = "",
+        *,
+        alarm_id: str = "",
+        video_id: str = "",
+        title: str = "",
+        time_hhmm: str = "",
+        repeat_mask: str = "",
+        label: str = "",
+        enabled: bool = True,
+    ) -> dict[str, Any]:
+        """Bind a YouTube playlist track as ringtone on an existing or newly created box alarm."""
+        payload = dict(alarm_id_or_payload) if isinstance(alarm_id_or_payload, dict) else {}
+        eff_aid = str(alarm_id or payload.get("alarm_id") or (alarm_id_or_payload if isinstance(alarm_id_or_payload, str) else "")).strip()
+        eff_src = str(video_id or payload.get("video_id") or payload.get("ringtone_source") or "").strip()
+        eff_title = str(title or payload.get("title") or payload.get("ringtone_title") or "").strip()
+        eff_hhmm = str(time_hhmm or payload.get("time_hhmm") or "").strip()
+        eff_rep = str(repeat_mask or payload.get("repeat_mask") or "")
+        eff_lbl = str(label or payload.get("label") or "")
+        eff_en = bool(payload["enabled"]) if "enabled" in payload else enabled
+        clean_vid = parse_youtube_alarm_video_id(eff_src)
+        if eff_aid:
+            return self.update_alarm(
+                user_id=user_id,
+                devid=devid,
+                alarm_id=eff_aid,
+                ringtone_type="youtube",
+                ringtone_source=clean_vid,
+                ringtone_title=eff_title,
+            )
+        return self.create_alarm(
+            user_id=user_id,
+            devid=devid,
+            time_hhmm=eff_hhmm,
+            repeat_mask=eff_rep,
+            label=eff_lbl,
+            enabled=eff_en,
+            ringtone_type="youtube",
+            ringtone_source=clean_vid,
+            ringtone_title=eff_title,
+        )
+
     def list_timers(self, *, user_id: str, devid: str) -> list[dict[str, Any]]:
         self.db.assert_device_owner(devid, user_id)
         now_s = utc_now_iso(self._now())

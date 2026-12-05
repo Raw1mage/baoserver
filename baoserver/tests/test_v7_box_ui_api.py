@@ -179,22 +179,22 @@ class T6PerBoxSettingsAndControlsTest(unittest.TestCase):
                 self.assertEqual(r_page.status, 200)
                 html_txt = r_page.body.decode("utf-8")
 
-                # 1. Main view switcher + 4 causal per-box category tabs
+                # 1. Flattened 1-level settings sections (zero 2nd/3rd-level nested switcher/tabs)
+                for forbidden in ('id="portal-main-views"', 'id="portal-settings-tabs"', 'class="js-open-vault"', 'id="llm_provider"'):
+                    self.assertNotIn(forbidden, html_txt)
                 for needle in (
-                    'id="portal-main-views"', 'id="view-box-settings"', 'id="view-vault"', 'id="portal-settings-tabs"',
                     'id="panel-zero-ai"', 'id="panel-llm"', 'id="panel-tts"', 'id="panel-mqtt"',
                     'id="clock-24h-wrap"', 'id="llm-disabled-notice"', 'id="llm-dependent-fields" class="hidden"',
                     'id="tts-local-notice"', 'id="tts-slot-group" class="field hidden"',
                     'id="tts-cloud-voice-group" class="field hidden"', 'id="mqtt-offline-notice"',
                     'id="mqtt-remote-panel" class="section-gap-sm hidden"', 'id="box-mqtt-remote-card"',
-                    'id="box-alarms-timers-card"', '⏰ 鬧鐘與勿擾', 'form="settings-form"',
+                    'id="box-playback-deck"', 'id="box-alarms-timers-card"', '⏰ 鬧鐘與勿擾', 'form="settings-form"',
                     '<form id="settings-form" class="settings-save-bar" novalidate>',
                 ):
                     self.assertIn(needle, html_txt)
 
-                # Hoisted remote control card sits directly between #routing-card and #box-tabs-card;
-                # alarms & timers + DND live cleanly inside #panel-mqtt
-                pos = [html_txt.index(tok) for tok in ('id="routing-card"', 'id="box-mqtt-remote-card"', 'id="box-tabs-card"', 'id="panel-mqtt"', 'id="box-alarms-timers-card"', 'id="dnd_enabled"')]
+                # Hoisted remote control & playback deck sit before sections; alarms/timers + DND live cleanly in #panel-mqtt
+                pos = [html_txt.index(tok) for tok in ('id="routing-card"', 'id="box-mqtt-remote-card"', 'id="box-playback-deck"', 'id="panel-mqtt"', 'id="box-alarms-timers-card"', 'id="dnd_enabled"', 'id="byok-card"')]
                 self.assertEqual(pos, sorted(pos))
 
                 # 2. Verify zero nested <form> tags in SSR settings page HTML
@@ -362,21 +362,24 @@ console.log(api);
                     txt = resp.body.decode("utf-8")
                     self.assertIn("不用 API 金鑰也可直接使用音量、報時、藍牙、音樂控制、鬧鐘與免費本機語音", txt)
                     self.assertNotIn("請綁定您的自備 API 金鑰（BYOK）", txt)
-                    self.assertIn("?v=17", txt)
+                    self.assertIn("?v=18", txt)
 
-                # 2) Nav redesign & admin maintenance warning banner
+                # 2) 1-Level Flat Sidebar Tree & Brand Logo Home link + admin maintenance nav leaf
                 r_dash = router.handle("GET", "/portal/", {"Cookie": f"bao_sid={tok_owner}"})
                 self.assertEqual(r_dash.status, 200)
                 dash_html = r_dash.body.decode("utf-8")
-                for nav_label in ("首頁", "聲音與 AI", "YouTube 與媒體", "對話紀錄", "家庭成員"):
+                self.assertIn('<a class="brand active" href="/portal/">小豹音箱管理</a>', dash_html)
+                self.assertNotIn(">首頁<", dash_html)
+                self.assertNotIn("邀請家人一起使用（管理員專屬）", dash_html)
+                for nav_label in ("音箱設定 &amp; 遠端遙控", "播放清單", "對話紀錄", "家庭成員", "媒體服務維護"):
                     self.assertIn(nav_label, dash_html)
-                self.assertIn("進階系統維護（僅管理員）", dash_html)
                 self.assertNotIn(">ytlite 媒體<", dash_html)
                 self.assertIn('id="onboarding-card"', dash_html)
                 self.assertIn('id="onboarding-test-speak-btn"', dash_html)
 
                 r_mem_dash = router.handle("GET", "/portal/", {"Cookie": f"bao_sid={tok_mem}"})
-                self.assertNotIn("進階系統維護（僅管理員）", r_mem_dash.body.decode("utf-8"))
+                self.assertNotIn("媒體服務維護", r_mem_dash.body.decode("utf-8"))
+                self.assertNotIn("/portal/ytlite", r_mem_dash.body.decode("utf-8"))
 
                 r_yt = router.handle("GET", "/portal/ytlite", {"Cookie": f"bao_sid={tok_owner}"})
                 self.assertEqual(r_yt.status, 200)
@@ -447,9 +450,11 @@ console.log(api);
             finally:
                 rt.close()
 
-        # 5) CSS 320px responsive overflow guards + real static dashboard.js & keyboard tabs JS verification
+        # 5) CSS 320px responsive overflow guards (in style_base.css + style.css @import)
         static_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "portal", "static")
         with open(os.path.join(static_dir, "style.css"), encoding="utf-8") as f:
+            self.assertIn("style_base.css", f.read())
+        with open(os.path.join(static_dir, "style_base.css"), encoding="utf-8") as f:
             css_txt = f.read()
         for guard in ("overflow-x: clip", "min(300px, 100%)", "min(280px, 100%)", "min(260px, 100%)", "min-width: 0"):
             self.assertIn(guard, css_txt)

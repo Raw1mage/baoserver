@@ -52,12 +52,13 @@ class PortalOnboardingPairAndMqttUxTest(unittest.TestCase):
                     html.index("</details>"),
                 )
 
-                # 2) Cache-buster v=17 across HTML and app.js + Excel inline alarm & topic sheet assets
-                self.assertIn("style.css?v=17", html)
-                self.assertIn("app.js?v=17", html)
+                # 2) Cache-buster v=18 across HTML + Excel inline alarm & topic sheet assets in style_studio.css
+                self.assertIn("style.css?v=18", html)
+                self.assertIn("app.js?v=18", html)
                 self.assertNotIn("?v=14", html)
                 self.assertNotIn("?v=15", html)
                 self.assertNotIn("?v=16", html)
+                self.assertNotIn("?v=17", html)
                 r_app = router.handle("GET", "/portal/static/app.js")
                 self.assertEqual(r_app.status, 200)
                 app_txt = r_app.body.decode("utf-8")
@@ -83,8 +84,11 @@ class PortalOnboardingPairAndMqttUxTest(unittest.TestCase):
                 self.assertIn("alarm-hour", box_txt)
                 self.assertIn("alarm-min", box_txt)
                 r_css = router.handle("GET", "/portal/static/style.css")
+                r_studio = router.handle("GET", "/portal/static/style_studio.css")
                 self.assertEqual(r_css.status, 200)
-                css_txt = r_css.body.decode("utf-8")
+                self.assertEqual(r_studio.status, 200)
+                self.assertIn("style_studio.css?v=18", r_css.body.decode("utf-8"))
+                css_txt = r_studio.body.decode("utf-8")
                 for cls_rule in (".alarm-create-form", ".alarm-sheet-wrap", ".alarm-sheet", ".alarm-cell-input", ".alarm-cell-select", ".alarm-add-row"):
                     self.assertIn(cls_rule, css_txt)
             finally:

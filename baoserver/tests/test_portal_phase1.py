@@ -22,7 +22,7 @@ from baoserver.portal.auth import AuthService, SlidingWindowRateLimiter, hash_pa
 from baoserver.portal.db import PortalDatabase, PortalValidationError, run_migrations
 from baoserver.portal.runtime import PortalRuntime
 from baoserver.portal.settings import extract_device_id
-from baoserver.portal.web_app import serve_portal
+from baoserver.portal.http_server import serve_portal
 
 
 def _scratch_root() -> str:
@@ -158,7 +158,7 @@ tls_key_file = "{key_path}"
             try:
                 self.assertEqual(db.scalar("PRAGMA journal_mode"), "wal")
                 self.assertEqual(db.scalar("PRAGMA foreign_keys"), 1)
-                self.assertEqual(run_migrations(db), 9)
+                self.assertEqual(run_migrations(db), 10)
                 tables = {
                     r["name"]
                     for r in db.fetchall("SELECT name FROM sqlite_master WHERE type = 'table'")

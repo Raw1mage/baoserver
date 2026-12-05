@@ -36,7 +36,8 @@ from baoserver.portal.devices import DeviceRegistry
 from baoserver.portal.pairing import PairingService, SPOKEN_ALREADY_OWNED, is_pairing_utterance
 from baoserver.portal.quota import QuotaGuard
 from baoserver.portal.runtime import PortalRuntime
-from baoserver.portal.web_app import PortalRouter, serve_portal
+from baoserver.portal.http_server import serve_portal
+from baoserver.portal.web_app import PortalRouter
 
 
 @contextmanager
@@ -126,8 +127,8 @@ class PortalSchemaV2AndInviteTest(unittest.TestCase):
 
             db = PortalDatabase(db_path)
             try:
-                self.assertEqual(run_migrations(db), 9)
-                self.assertEqual(run_migrations(db), 9)
+                self.assertEqual(run_migrations(db), 10)
+                self.assertEqual(run_migrations(db), 10)
                 # Verify existing owner survived upgrade and Phase 2+ columns/tables exist
                 owner = db.fetchone("SELECT user_id, host_quota_entitled FROM users WHERE user_id = 'u1'")
                 self.assertIsNotNone(owner)
