@@ -23,9 +23,10 @@ from baoserver.core.conversation import ConversationManager
 from baoserver.core.turns import TurnStore
 from baoserver.edge import h2tts, nlu
 from baoserver.edge.http1 import Request
+from baoserver.codec.kratos_opus import encode_kratos_opus
 from baoserver.portal.auth import SlidingWindowRateLimiter
 from baoserver.portal.crypto import ByokCrypto, _validate_base_url
-from baoserver.portal.db import PortalDatabase, PortalQuotaError, PortalValidationError, run_migrations
+from baoserver.portal.db import PortalDatabase, PortalError, PortalQuotaError, PortalValidationError, run_migrations
 from baoserver.portal.runtime import PortalRuntime, pcm16_to_audio_response
 from baoserver.portal.settings import GEMINI_TTS_VOICES
 from baoserver.portal.http_server import serve_portal
@@ -412,10 +413,58 @@ class VoicesPreviewAndRoutingHttpTest(unittest.TestCase):
                 )
                 self.assertEqual(r_limit.status, 429)
 
-                # Verify pcm16_to_audio_response detects MP3 passthrough accurately
+                # Verify pcm16_to_audio_response detects MP3 passthrough accurately and rejects Kratos Opus frames
                 mp3_bytes, mp3_ct = pcm16_to_audio_response(b"ID3\x03\x00\x00\x00fake-mp3")
                 self.assertEqual(mp3_ct, "audio/mpeg")
                 self.assertTrue(mp3_bytes.startswith(b"ID3"))
+                kratos_blob, _ = encode_kratos_opus(b"\x10\x00" * 320, 16000, 1)
+                with self.assertRaises(PortalError) as k_err:
+                    pcm16_to_audio_response(kratos_blob)
+                self.assertEqual(k_err.exception.code, "TTS_PREVIEW_INVALID_PCM")
+
+                # Verify slot_cmsgw_relay + unsaved tts_slot_id in /api/portal/tts/preview yields valid PCM16 WAV (NOT Kratos Opus white noise)
+                r_put_cms = router.handle(
+                    "POST",
+                    "/api/portal/credentials/slots",
+                    {"Cookie": ck_own, "X-CSRF-Token": csrf_own, "Content-Type": "application/json"},
+                    json.dumps(
+                        {
+                            "provider_kind": "cmsgw_relay",
+                            "label": "CMS Gateway TTS",
+                            "base_url": "https://cmsgw.example.internal",
+                            "client_id": "cli-tts",
+                            "auth_mode": "bearer",
+                            "account_mode": "gemini_cli_pool",
+                            "bearer_token": "tok-cmsgw-preview-secret",
+                        }
+                    ).encode("utf-8"),
+                )
+                self.assertEqual(r_put_cms.status, 201, r_put_cms.body.decode("utf-8", "replace"))
+                cms_slot_id = json.loads(r_put_cms.body)["slot"]["slot_id"]
+                r_cms_prev = router.handle(
+                    "POST",
+                    "/api/portal/tts/preview",
+                    {"Cookie": ck_own, "X-CSRF-Token": csrf_own, "Content-Type": "application/json"},
+                    json.dumps(
+                        {
+                            "devid": "dev-owner-1",
+                            "voice": "Aoede",
+                            "tts_provider": "slot",
+                            "tts_slot_id": cms_slot_id,
+                            "text": "測試中繼音訊",
+                        }
+                    ).encode("utf-8"),
+                )
+                self.assertEqual(r_cms_prev.status, 200, r_cms_prev.body.decode("utf-8", "replace"))
+                self.assertEqual(r_cms_prev.content_type, "audio/wav")
+                self.assertTrue(r_cms_prev.body.startswith(b"RIFF"))
+                with wave.open(io.BytesIO(r_cms_prev.body), "rb") as wf:
+                    self.assertEqual((wf.getnchannels(), wf.getsampwidth(), wf.getframerate()), (1, 2, 16000))
+                    frames = wf.readframes(wf.getnframes())
+                    self.assertGreaterEqual(len(frames), 640)
+                    samples = struct.unpack(f"<{len(frames) // 2}h", frames)
+                    zcr = sum(1 for i in range(1, len(samples)) if (samples[i] < 0) != (samples[i - 1] < 0)) / len(samples)
+                    self.assertLess(zcr, 0.25, f"expected clean harmonic audio, got static noise zcr={zcr:.3f}")
 
                 # 5. Legacy tts_provider normalization + custom voice + PATCH returns updated routing
                 r_patch = router.handle(

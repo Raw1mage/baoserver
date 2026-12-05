@@ -204,13 +204,13 @@ function initSettingsPage() {
   async function initModularPanels() {
     try {
       await Promise.all([
-        import("/portal/static/curl_parser.js?v=24"),
-        import("/portal/static/credentials.js?v=24"),
-        import("/portal/static/box_alarms.js?v=24"),
-        import("/portal/static/box_timers.js?v=24"),
-        import("/portal/static/box_playback_deck.js?v=24"),
-        import("/portal/static/box_controls.js?v=24"),
-        import("/portal/static/settings_dirty.js?v=24"),
+        import("/portal/static/curl_parser.js?v=25"),
+        import("/portal/static/credentials.js?v=25"),
+        import("/portal/static/box_alarms.js?v=25"),
+        import("/portal/static/box_timers.js?v=25"),
+        import("/portal/static/box_playback_deck.js?v=25"),
+        import("/portal/static/box_controls.js?v=25"),
+        import("/portal/static/settings_dirty.js?v=25"),
       ]);
     } catch (err) {
       const msg = `載入設定模組失敗：${(err && err.message) || String(err || "未知錯誤")}`;
@@ -289,9 +289,17 @@ function initSettingsPage() {
             const errPayload = await resp.json().catch(() => ({}));
             throw new Error((errPayload.error && errPayload.error.message) || `試聽失敗 (HTTP ${resp.status})`);
           }
-          const blob = await resp.blob();
+          const rawCt = (resp.headers && resp.headers.get("Content-Type")) || "audio/wav";
+          const mime = rawCt.split(";")[0].trim() || "audio/wav";
+          const blob = typeof resp.arrayBuffer === "function"
+            ? new Blob([await resp.arrayBuffer()], { type: mime })
+            : await resp.blob();
+          if (typeof previewAudio.pause === "function") previewAudio.pause();
           if (lastPreviewObjectUrl) URL.revokeObjectURL(lastPreviewObjectUrl);
           lastPreviewObjectUrl = URL.createObjectURL(blob);
+          previewAudio.onerror = () => {
+            if (previewStatus) { previewStatus.className = "status-banner err"; previewStatus.textContent = "瀏覽器無法解碼此試聽音訊格式，請檢查語音服務設定。"; }
+          };
           previewAudio.src = lastPreviewObjectUrl;
           previewAudio.className = "preview-audio";
           previewAudio.play().catch(() => {});

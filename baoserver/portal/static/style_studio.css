@@ -75,8 +75,10 @@ tr.alarm-row.is-pending td.col-yt { background: #fffcf0; }
 .track-row.is-selected td { background: #e8f0fe; }
 .track-row.is-playing td { background: #e7f6ec; font-weight: 600; }
 .batch-action-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; border: 1px solid #bfd4ff; border-radius: 8px; background: #edf2ff; margin-bottom: 10px; }
-.deck-card { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; background: #f8fbff; }
-.deck-controls { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
+.deck-card { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; background: #f8fbff; min-width: 0; max-width: 100%; }
+.deck-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; min-width: 0; }
+.deck-controls select { flex: 1 1 180px; min-width: 0; max-width: 100%; min-height: 44px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; font: inherit; background: #fff; color: var(--text); }
+.deck-controls .btn, .transport-row .btn { min-height: 44px; }
 .mini-player { position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; background: var(--card); border-top: 1px solid var(--border); box-shadow: 0 -4px 16px rgba(15, 23, 42, 0.08); padding: 8px 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .mini-player-meta { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1 1 200px; }
 .mini-player-title { font-weight: 600; font-size: 0.9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

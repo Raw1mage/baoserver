@@ -309,7 +309,10 @@ class PortalRouter:
             payload = _parse_json_body(body, headers, required=False)
             audio_bytes, ctype, _meta = self.runtime.synthesize_tts_preview(
                 user_id=ctx.user_id, host_quota_entitled=False, devid=str(payload.get("devid") or ""),
-                voice=str(payload.get("voice") or ""), speed=payload.get("speed"), tts_provider=str(payload.get("tts_provider") or ""), text=str(payload.get("text") or ""),
+                voice=str(payload.get("voice") or ""), speed=payload.get("speed"),
+                tts_provider=str(payload.get("tts_provider") or ""),
+                tts_slot_id=str(payload.get("tts_slot_id") or ""),
+                text=str(payload.get("text") or ""),
             )
             return PortalHttpResponse(status=200, body=audio_bytes, content_type=ctype, headers={"Cache-Control": "no-store"})
 

@@ -117,9 +117,12 @@
     function syncPlayToggleUi(isPaused) {
       if (!playToggleBtn) return;
       const paused = Boolean(isPaused);
-      playToggleBtn.textContent = paused ? "▶ 繼續" : "⏸ 暫停";
+      playToggleBtn.replaceChildren();
+      playToggleBtn.appendChild(svgIcon(paused ? ["M6 4l14 8-14 8V4z"] : ["M7 4h4v16H7z", "M13 4h4v16h-4z"], 15));
+      playToggleBtn.appendChild(document.createTextNode(paused ? " 繼續" : " 暫停"));
       playToggleBtn.setAttribute("data-mqtt-cmd", paused ? "play" : "pause");
       playToggleBtn.setAttribute("aria-pressed", paused ? "false" : "true");
+      playToggleBtn.setAttribute("aria-label", paused ? "繼續播放" : "暫停播放");
     }
 
     function clearVolTimer() {
@@ -226,11 +229,13 @@
       prevBtn.setAttribute("aria-label", "上一首");
       prevBtn.setAttribute("data-mqtt-cmd", "prev");
       prevBtn.appendChild(svgIcon(["M19 20L9 12l10-8v16z", "M5 19V5"], 16));
-      prevBtn.addEventListener("click", () => sendMqttControl("prev"));
+      prevBtn.addEventListener("click", async () => {
+        const res = await sendMqttControl("prev");
+        if (res && deckCtrl && currentDevid) await deckCtrl.loadForDevice(currentDevid);
+      });
 
-      playToggleBtn = Object.assign(el("button", "btn btn-sm btn-primary", "⏸ 暫停"), { type: "button", id: "mqtt-play-toggle-btn" });
-      playToggleBtn.setAttribute("data-mqtt-cmd", "pause");
-      playToggleBtn.setAttribute("aria-pressed", "true");
+      playToggleBtn = Object.assign(el("button", "btn btn-sm btn-primary"), { type: "button", id: "mqtt-play-toggle-btn" });
+      syncPlayToggleUi(false);
       playToggleBtn.addEventListener("click", async () => {
         const paused = Boolean(devicePlayMap.get(currentDevid));
         const cmd = paused ? "play" : "pause";
@@ -239,6 +244,7 @@
           const nextPaused = cmd === "pause";
           devicePlayMap.set(currentDevid, nextPaused);
           syncPlayToggleUi(nextPaused);
+          if (deckCtrl) await deckCtrl.loadForDevice(currentDevid);
         }
       });
 
@@ -246,7 +252,10 @@
       nextBtn.setAttribute("aria-label", "下一首");
       nextBtn.setAttribute("data-mqtt-cmd", "next");
       nextBtn.appendChild(svgIcon(["M5 4l10 8-10 8V4z", "M19 5v14"], 16));
-      nextBtn.addEventListener("click", () => sendMqttControl("next"));
+      nextBtn.addEventListener("click", async () => {
+        const res = await sendMqttControl("next");
+        if (res && deckCtrl && currentDevid) await deckCtrl.loadForDevice(currentDevid);
+      });
 
       micToggleBtn = Object.assign(el("button", "btn btn-sm"), { type: "button", id: "mqtt-mic-toggle-btn" });
       syncMicToggleUi(false);
@@ -375,7 +384,23 @@
       ? globalThis.initBoxTimers({ timersPanel, statusEl, apiJson, setBanner, onReload: loadForDevice })
       : null;
     const deckCtrl = typeof globalThis.initBoxPlaybackDeck === "function" && deckEl
-      ? globalThis.initBoxPlaybackDeck({ deckEl, statusEl: mqttStatusEl || statusEl, apiJson, setBanner, withButtonBusy: runBusy, onAlarmBound: loadForDevice })
+      ? globalThis.initBoxPlaybackDeck({
+          deckEl,
+          statusEl: mqttStatusEl || statusEl,
+          apiJson,
+          setBanner,
+          withButtonBusy: runBusy,
+          unifiedTransport: true,
+          onStateChange: (snap) => {
+            if (!snap || !currentDevid) return;
+            if (snap.play_state === "playing" || snap.play_state === "paused") {
+              const paused = snap.play_state === "paused";
+              devicePlayMap.set(currentDevid, paused);
+              syncPlayToggleUi(paused);
+            }
+          },
+          onAlarmBound: loadForDevice,
+        })
       : null;
 
     if (mqttRefreshBtn) {

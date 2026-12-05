@@ -16,8 +16,9 @@
   }
 
   globalThis.initBoxPlaybackDeck = function initBoxPlaybackDeck(ctx) {
-    const { deckEl, statusEl, apiJson, setBanner, withButtonBusy, onAlarmBound } = ctx;
+    const { deckEl, statusEl, apiJson, setBanner, withButtonBusy, onAlarmBound, onStateChange } = ctx;
     if (!deckEl) return null;
+    const unifiedTransport = Boolean(ctx.unifiedTransport);
     const runBusy = typeof withButtonBusy === "function" ? withButtonBusy : async (_b, _l, fn) => fn();
 
     let currentDevid = "";
@@ -36,16 +37,18 @@
     header.appendChild(stateBadge);
     card.appendChild(header);
 
-    const subEl = el("div", "muted", "選擇下方播放清單一鍵投放，或使用遙控按鈕切換曲目。");
+    const subEl = el("div", "muted", unifiedTransport ? "選擇下方播放清單一鍵投放。" : "選擇下方播放清單一鍵投放，或使用遙控按鈕切換曲目。");
     card.appendChild(subEl);
 
     const ctrlRow = el("div", "deck-controls");
-    const prevBtn = Object.assign(el("button", "btn btn-sm", "⏮ 上一首"), { type: "button" });
-    const toggleBtn = Object.assign(el("button", "btn btn-sm btn-primary", "▶ 播放 / 暫停"), { type: "button" });
-    const nextBtn = Object.assign(el("button", "btn btn-sm", "⏭ 下一首"), { type: "button" });
+    const prevBtn = unifiedTransport ? null : Object.assign(el("button", "btn btn-sm", "⏮ 上一首"), { type: "button" });
+    const toggleBtn = unifiedTransport ? null : Object.assign(el("button", "btn btn-sm btn-primary", "▶ 播放 / 暫停"), { type: "button" });
+    const nextBtn = unifiedTransport ? null : Object.assign(el("button", "btn btn-sm", "⏭ 下一首"), { type: "button" });
     const modeBtn = Object.assign(el("button", "btn btn-sm", "模式：順序播放"), { type: "button" });
     const alarmBtn = Object.assign(el("button", "btn btn-sm", "⏰ 設為鬧鐘鈴聲"), { type: "button" });
-    for (const btn of [prevBtn, toggleBtn, nextBtn, modeBtn, alarmBtn]) ctrlRow.appendChild(btn);
+    for (const btn of [prevBtn, toggleBtn, nextBtn, modeBtn, alarmBtn]) {
+      if (btn) ctrlRow.appendChild(btn);
+    }
     card.appendChild(ctrlRow);
 
     const launchRow = el("div", "deck-controls");
@@ -81,7 +84,8 @@
       voiceBadge.textContent = vb ? `MCP 語音代理接管中（${vn}）` : "";
       voiceBadge.className = vb ? "badge badge-agent" : "badge badge-agent hidden";
       voiceBadge.hidden = !vb;
-      toggleBtn.textContent = st === "playing" ? "⏸ 暫停" : "▶ 繼續";
+      if (toggleBtn) toggleBtn.textContent = st === "playing" ? "⏸ 暫停" : "▶ 繼續";
+      if (typeof onStateChange === "function") onStateChange(currentSnap);
       modeBtn.textContent = `模式：${MODE_LABELS[mode] || mode}`;
       alarmBtn.disabled = !cur;
 
@@ -117,12 +121,14 @@
       }
     }
 
-    prevBtn.addEventListener("click", () => runAction("prev", {}));
-    nextBtn.addEventListener("click", () => runAction("next", {}));
-    toggleBtn.addEventListener("click", () => {
-      const st = (currentSnap && currentSnap.play_state) || "stopped";
-      return runAction(st === "playing" ? "pause" : "resume", {});
-    });
+    if (prevBtn) prevBtn.addEventListener("click", () => runAction("prev", {}));
+    if (nextBtn) nextBtn.addEventListener("click", () => runAction("next", {}));
+    if (toggleBtn) {
+      toggleBtn.addEventListener("click", () => {
+        const st = (currentSnap && currentSnap.play_state) || "stopped";
+        return runAction(st === "playing" ? "pause" : "resume", {});
+      });
+    }
     modeBtn.addEventListener("click", () => {
       const curMode = (currentSnap && currentSnap.play_mode) || "sequential";
       const nextMode = MODE_ORDER[(MODE_ORDER.indexOf(curMode) + 1) % MODE_ORDER.length];

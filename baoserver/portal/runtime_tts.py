@@ -6,7 +6,7 @@ import re
 from typing import Any
 import wave
 
-from baoserver.codec.kratos_opus import SAMPLE_RATE
+from baoserver.codec.kratos_opus import KRATOS_HEADER, SAMPLE_RATE, parse_kratos_frames
 from baoserver.portal.crypto import redact_secret
 from baoserver.portal.db import PortalError, PortalValidationError
 from baoserver.portal.settings import VOICE_RX, normalize_tts_provider
@@ -25,6 +25,18 @@ def pcm16_to_audio_response(audio_bytes: bytes, *, sample_rate: int = SAMPLE_RAT
         return audio_bytes, "audio/wav"
     if audio_bytes[:3] == b"ID3" or (len(audio_bytes) >= 2 and audio_bytes[0] == 0xFF and (audio_bytes[1] & 0xE0) == 0xE0):
         return audio_bytes, "audio/mpeg"
+    if audio_bytes[:4] == b"OggS":
+        return audio_bytes, "audio/ogg"
+    if audio_bytes[:4] == KRATOS_HEADER:
+        try:
+            if parse_kratos_frames(audio_bytes):
+                raise PortalError("TTS_PREVIEW_INVALID_PCM", "Kratos Opus frames cannot be wrapped as WAV PCM", http_status=502)
+        except PortalError:
+            raise
+        except Exception:
+            pass
+    if len(audio_bytes) % 2 != 0:
+        raise PortalError("TTS_PREVIEW_INVALID_PCM", "PCM16 preview audio has odd byte length", http_status=502)
     buf = io.BytesIO()
     with wave.open(buf, "wb") as wf:
         wf.setnchannels(1)
@@ -64,28 +76,31 @@ def get_host_tts_provider(rt: Any) -> Any:
         return rt._fallback_host_tts
 
 
+def _build_slot_gemini_tts_provider(rt: Any, target: Any) -> VertexGeminiTtsProvider:
+    tts_loc = resolve_vertex_location(rt.cfg.tts.model, target.gcp_location or "us-central1", default_location="us-central1")
+    timeout_s = min(10.0, float(rt.cfg.tts.timeout_s or 8.0))
+    if target.mode == "slot_gcp_vertex":
+        return VertexGeminiTtsProvider(
+            transport="vertex_sa", project=target.gcp_project or "vertex", location=tts_loc,
+            model=rt.cfg.tts.model, voice=rt.cfg.tts.voice, timeout_s=timeout_s,
+            gcp_sa_file="", gcp_sa_json=target.sa_json, strict_project_pin=False, http_post=rt._tts_http_post,
+        )
+    return VertexGeminiTtsProvider(
+        transport="cmsgw_relay", project=target.gcp_project or "", location=tts_loc,
+        model=rt.cfg.tts.model, voice=rt.cfg.tts.voice, timeout_s=timeout_s,
+        cmsgw_base_url=target.base_url, cmsgw_client_id=target.client_id, cmsgw_auth_mode=target.auth_mode,
+        cmsgw_ed25519_key_file="", cmsgw_ed25519_key_pem=target.ed25519_private_key_pem,
+        cmsgw_token_file="", cmsgw_bearer_token=target.bearer_token,
+        cmsgw_account_mode=target.account_mode, cmsgw_pinned_account_id=target.pinned_account_id,
+        strict_project_pin=False, http_post=rt._tts_http_post,
+    )
+
+
 def synthesize_byok_gemini_tts(rt: Any, chunk_text: str, params: dict[str, Any]) -> tuple[bytes, dict[str, Any]]:
     """Synthesize a single h2tts chunk through user vault TTS slot (AI Studio / cmsgw / Vertex SA)."""
     target = params.get("_tts_target")
     if target is not None and getattr(target, "mode", "") in ("slot_cmsgw_relay", "slot_gcp_vertex"):
-        tts_loc = resolve_vertex_location(rt.cfg.tts.model, target.gcp_location or "us-central1", default_location="us-central1")
-        if target.mode == "slot_gcp_vertex":
-            prov = VertexGeminiTtsProvider(
-                transport="vertex_sa", project=target.gcp_project or "vertex", location=tts_loc,
-                model=rt.cfg.tts.model, voice=rt.cfg.tts.voice, timeout_s=min(10.0, float(rt.cfg.tts.timeout_s or 8.0)),
-                gcp_sa_file="", gcp_sa_json=target.sa_json, strict_project_pin=False, http_post=rt._tts_http_post,
-            )
-        else:
-            prov = VertexGeminiTtsProvider(
-                transport="cmsgw_relay", project=target.gcp_project or "", location=tts_loc,
-                model=rt.cfg.tts.model, voice=rt.cfg.tts.voice, timeout_s=min(10.0, float(rt.cfg.tts.timeout_s or 8.0)),
-                cmsgw_base_url=target.base_url, cmsgw_client_id=target.client_id, cmsgw_auth_mode=target.auth_mode,
-                cmsgw_ed25519_key_file="", cmsgw_ed25519_key_pem=target.ed25519_private_key_pem,
-                cmsgw_token_file="", cmsgw_bearer_token=target.bearer_token,
-                cmsgw_account_mode=target.account_mode, cmsgw_pinned_account_id=target.pinned_account_id,
-                strict_project_pin=False, http_post=rt._tts_http_post,
-            )
-        return prov.synthesize_tts(chunk_text, params)
+        return _build_slot_gemini_tts_provider(rt, target).synthesize_tts(chunk_text, params)
     return get_byok_gemini_tts_provider(rt).synthesize_tts(chunk_text, params)
 
 
@@ -140,19 +155,25 @@ def synthesize_tts_preview(
         if target.mode == "byok_gemini_ai_studio":
             prov = get_byok_gemini_tts_provider(rt)
             res = prov.synthesize_pcm(raw_text, voice=eff_voice, speed=eff_speed, byok_api_key=target.api_key, byok_base_url=target.base_url)
+            pcm_bytes, engine_name = res.pcm_s16le_16k, res.engine
         elif target.mode in ("slot_cmsgw_relay", "slot_gcp_vertex"):
-            audio_bytes, meta = synthesize_byok_gemini_tts(rt, raw_text, {"_voice": eff_voice, "_speed": eff_speed, "_tts_target": target})
-            wav_bytes, ctype = pcm16_to_audio_response(audio_bytes, sample_rate=SAMPLE_RATE)
-            return wav_bytes, ctype, {"mode": target.mode, "voice": eff_voice, "provider_id": target.provider_id, "engine": meta.get("tts_engine", "vertex_gemini")}
+            prov = _build_slot_gemini_tts_provider(rt, target)
+            res = prov.synthesize_pcm(raw_text, voice=eff_voice, speed=eff_speed)
+            pcm_bytes, engine_name = res.pcm_s16le_16k, res.engine
         else:
             prov = get_host_tts_provider(rt)
-            res = prov.synthesize_pcm(raw_text, voice=eff_voice, speed=eff_speed)
+            if hasattr(prov, "synthesize_pcm"):
+                res = prov.synthesize_pcm(raw_text, voice=eff_voice, speed=eff_speed)
+                pcm_bytes, engine_name = res.pcm_s16le_16k, res.engine
+            else:
+                pcm_bytes = prov.synthesize(raw_text, {"_voice": eff_voice, "_speed": eff_speed, "_probe": True})
+                engine_name = getattr(prov, "name", "host")
     except TtsProviderError as exc:
         safe_msg = redact_secret(exc.message, target.api_key)
         raise PortalError(f"TTS_PREVIEW_{exc.code.upper()}", f"語音試聽合成失敗：{safe_msg}", http_status=502) from exc
 
-    audio_bytes, ctype = pcm16_to_audio_response(res.pcm_s16le_16k, sample_rate=getattr(prov, "sample_rate", SAMPLE_RATE))
-    return audio_bytes, ctype, {"mode": target.mode, "voice": eff_voice, "provider_id": target.provider_id, "engine": res.engine}
+    audio_bytes, ctype = pcm16_to_audio_response(pcm_bytes, sample_rate=getattr(prov, "sample_rate", SAMPLE_RATE))
+    return audio_bytes, ctype, {"mode": target.mode, "voice": eff_voice, "provider_id": target.provider_id, "engine": engine_name}
 
 
 __all__ = [
