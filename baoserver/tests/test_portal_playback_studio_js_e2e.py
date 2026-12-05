@@ -190,6 +190,7 @@ globalThis.document = {
   body: new MockNode('body'),
   activeElement: null,
   createElement: (t) => new MockNode(t),
+  createElementNS: (_ns, t) => new MockNode(t),
   createTextNode: (t) => { const n = new MockNode('#text'); n.textContent = t; return n; },
   getElementById: (id) => nodes[id] || Object.values(nodes).map((n) => findAll(n, (x) => x.id === id)[0]).find(Boolean) || null,
   querySelector: (s) => s === 'meta[name="csrf-token"]' ? { getAttribute: () => auth.csrf } : null,
@@ -349,6 +350,8 @@ const nodes = {
 nodes['studio-device-select'].value = auth.devid;
 globalThis.document = {
   body: new MockNode('body'), createElement: (t) => new MockNode(t),
+  createElementNS: (_ns, t) => new MockNode(t),
+  createTextNode: (t) => { const n = new MockNode('#text'); n.textContent = t; return n; },
   getElementById: (id) => nodes[id] || findAll(nodes['playback-mini-player'], (x) => x.id === id)[0] || null,
   querySelector: (s) => s === 'meta[name="csrf-token"]' ? { getAttribute: () => auth.csrf } : null,
   querySelectorAll: () => [],

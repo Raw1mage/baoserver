@@ -30,12 +30,13 @@ function isRawBodyPayload(body) {
 async function withButtonBusy(btn, busyText, fn) {
   if (!btn) return fn();
   if (btn.disabled) return undefined;
-  const origText = btn.textContent;
+  const hasBusyText = busyText !== undefined && busyText !== null;
+  const origText = hasBusyText ? btn.textContent : "";
   btn.disabled = true;
   if (typeof btn.setAttribute === "function") {
     btn.setAttribute("aria-busy", "true");
   }
-  if (busyText !== undefined && busyText !== null) {
+  if (hasBusyText) {
     btn.textContent = String(busyText);
   }
   try {
@@ -47,7 +48,9 @@ async function withButtonBusy(btn, busyText, fn) {
     } else if (typeof btn.setAttribute === "function") {
       btn.setAttribute("aria-busy", "false");
     }
-    btn.textContent = origText;
+    if (hasBusyText) {
+      btn.textContent = origText;
+    }
   }
 }
 

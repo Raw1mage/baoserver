@@ -83,7 +83,7 @@ def render_settings_body_html(*, select_html: str, esc_fn: Callable[[Any], str],
         '<button type="button" id="mqtt-refresh-btn" class="btn btn-sm">重新檢查連線</button></div>'
         '<div id="mqtt-remote-status" class="status-banner hidden"></div>'
         '<div id="mqtt-offline-notice" class="causal-notice">'
-        "<span>音箱目前尚未連上遠端遙控通道，待音箱上線後即可在這裡遙控音量、播放或請它說話。下方的設定仍可先編輯並儲存。</span>"
+        "<span>音箱目前離線，上線後即可遙控音量、播放與廣播。下方設定仍可編輯並儲存。</span>"
         "</div>"
         '<div id="mqtt-remote-panel" class="section-gap-sm hidden"></div>'
         '<div id="box-playback-deck" class="section-gap-sm"></div>'

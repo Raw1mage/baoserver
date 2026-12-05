@@ -53,8 +53,8 @@ class PortalOnboardingPairAndMqttUxTest(unittest.TestCase):
                 )
 
                 # 2) Cache-buster v=19 across HTML + Excel inline alarm & topic sheet assets in style_studio.css
-                self.assertIn("style.css?v=21", html)
-                self.assertIn("app.js?v=21", html)
+                self.assertIn("style.css?v=22", html)
+                self.assertIn("app.js?v=22", html)
                 self.assertNotIn("?v=14", html)
                 self.assertNotIn("?v=15", html)
                 self.assertNotIn("?v=16", html)
@@ -66,12 +66,12 @@ class PortalOnboardingPairAndMqttUxTest(unittest.TestCase):
                 self.assertNotIn("?v=14", app_txt)
                 self.assertNotIn("?v=15", app_txt)
                 self.assertNotIn("?v=16", app_txt)
-                for mod in ("portal_common.js?v=21", "sidebar_nav.js?v=21", "agents.js?v=21", "dashboard.js?v=21", "settings_ctrl.js?v=21", "media_channels.js?v=21", "media_topics.js?v=21", "playback_studio.js?v=21", "playback_player.js?v=21", "media_prefs.js?v=21"):
+                for mod in ("portal_common.js?v=22", "sidebar_nav.js?v=22", "agents.js?v=22", "dashboard.js?v=22", "settings_ctrl.js?v=22", "media_channels.js?v=22", "media_topics.js?v=22", "playback_studio.js?v=22", "playback_player.js?v=22", "media_prefs.js?v=22"):
                     self.assertIn(mod, app_txt)
                 r_sctrl = router.handle("GET", "/portal/static/settings_ctrl.js")
                 self.assertEqual(r_sctrl.status, 200)
                 sctrl_txt = r_sctrl.body.decode("utf-8")
-                for mod in ("curl_parser.js?v=21", "credentials.js?v=21", "box_alarms.js?v=21", "box_timers.js?v=21", "box_playback_deck.js?v=21", "box_controls.js?v=21", "settings_dirty.js?v=21"):
+                for mod in ("curl_parser.js?v=22", "credentials.js?v=22", "box_alarms.js?v=22", "box_timers.js?v=22", "box_playback_deck.js?v=22", "box_controls.js?v=22", "settings_dirty.js?v=22"):
                     self.assertIn(mod, sctrl_txt)
                 r_set = router.handle("GET", "/portal/settings", {"Cookie": f"bao_sid={tok}"})
                 self.assertEqual(r_set.status, 200)
@@ -93,7 +93,7 @@ class PortalOnboardingPairAndMqttUxTest(unittest.TestCase):
                 r_studio = router.handle("GET", "/portal/static/style_studio.css")
                 self.assertEqual(r_css.status, 200)
                 self.assertEqual(r_studio.status, 200)
-                self.assertIn("style_studio.css?v=21", r_css.body.decode("utf-8"))
+                self.assertIn("style_studio.css?v=22", r_css.body.decode("utf-8"))
                 css_txt = r_studio.body.decode("utf-8")
                 for cls_rule in (".alarm-create-form", ".alarm-sheet-wrap", ".alarm-sheet", ".alarm-cell-input", ".alarm-cell-select", ".alarm-add-row"):
                     self.assertIn(cls_rule, css_txt)
@@ -256,6 +256,7 @@ function walkNodes(root, out = []) {
 function mkDoc(nodes) {
   globalThis.document = {
     createElement: (t) => new MockEl(t),
+    createElementNS: (_ns, t) => new MockEl(t),
     createTextNode: (t) => { const n = new MockEl('#text'); n.textContent = t; return n; },
     getElementById: (id) => {
       if (nodes[id]) return nodes[id];
@@ -599,6 +600,45 @@ async function main() {
     await sn['settings-form'].trigger('submit');
     assert(sn['settings-status'].textContent.includes('設定已儲存'), 'save status shown: ' + sn['settings-status'].textContent);
     assert(sn['box-settings-actions'].hidden === true && !sn['settings-form'].classList.contains('is-dirty'), 'save resets baseline and hides Save + Cancel bar');
+  } else if (mode === 'instant_volume' || mode === 'instant_volume_err') {
+    const res = await runBoxControls(process.argv[5]);
+    const allBtns = walkNodes(res.bn['mqtt-remote-panel']).filter((n) => n.tagName === 'BUTTON');
+    assert(!allBtns.some((b) => b.textContent.includes('設定音量')), 'no redundant 設定音量 button');
+    assert(allBtns.filter((b) => b.id === 'mqtt-mic-toggle-btn').length === 1, 'single merged mic toggle button');
+    const slider = document.getElementById('mqtt-vol-slider');
+    const volLbl = document.getElementById('mqtt-vol-lbl');
+    const downBtn = document.getElementById('mqtt-vol-down-btn');
+    const upBtn = document.getElementById('mqtt-vol-up-btn');
+    const micBtn = document.getElementById('mqtt-mic-toggle-btn');
+    assert(slider && downBtn && upBtn && micBtn && volLbl, 'volume arrows, slider, readout & mic toggle exist');
+    if (mode === 'instant_volume') {
+      assert(slider.value === '5' && volLbl.textContent === '50%', 'initial volume is 5 (50%): ' + volLbl.textContent);
+      slider.value = '8';
+      await slider.trigger('input');
+      assert(volLbl.textContent === '80%', 'input updates readout immediately');
+      await slider.trigger('change');
+      assert(slider.value === '8' && volLbl.textContent === '80%', 'change commits 80% without extra button');
+      await upBtn.trigger('click');
+      assert(slider.value === '9' && volLbl.textContent === '90%', 'right arrow moves slider +1 immediately');
+      await downBtn.trigger('click');
+      assert(slider.value === '8' && volLbl.textContent === '80%', 'left arrow moves slider -1 immediately');
+      assert(micBtn.getAttribute('aria-pressed') === 'false', 'mic starts unmuted');
+      await micBtn.trigger('click');
+      assert(micBtn.getAttribute('aria-pressed') === 'true' && micBtn.classList.contains('btn-danger'), 'mic switches to muted state');
+      await res.ctrl.loadForDevice(process.argv[5]);
+      assert(document.getElementById('mqtt-vol-slider').value === '8', 'persisted volume synced on reload');
+      assert(document.getElementById('mqtt-mic-toggle-btn').getAttribute('aria-pressed') === 'true', 'persisted mic state synced on reload');
+      await micBtn.trigger('click');
+      assert(micBtn.getAttribute('aria-pressed') === 'false', 'single button toggles back to unmuted');
+    } else {
+      const startVol = slider.value;
+      const startMuted = micBtn.getAttribute('aria-pressed');
+      slider.value = startVol === '9' ? '3' : '9';
+      await slider.trigger('change');
+      assert(slider.value === startVol && res.statusEl.classList.contains('err'), 'error restores slider and shows error banner');
+      await micBtn.trigger('click');
+      assert(micBtn.getAttribute('aria-pressed') === startMuted && res.statusEl.classList.contains('err'), 'error restores mic toggle state');
+    }
   }
   console.log('ONBOARDING_MQTT_E2E_OK:' + mode);
 }
@@ -664,15 +704,43 @@ main().catch((e) => { console.error(e); process.exit(1); });
                 self.assertIn("ONBOARDING_MQTT_E2E_OK:mqtt_refresh_unsub", r5b.stdout)
 
                 class _ReadyBroker:
+                    def __init__(self):
+                        self.pushes = []
                     def is_listening(self): return True
                     def is_device_online(self, did): return did == devid
                     def is_device_subscribed(self, did): return did == devid
-                    def publish_push_protocol(self, did, *, domain="", intent="", data=None): return {"message_id": "mid-ready-1"}
+                    def publish_push_protocol(self, did, *, domain="", intent="", data=None):
+                        self.pushes.append((did, domain, intent, data))
+                        return {"message_id": f"mid-ready-{len(self.pushes)}"}
 
-                rt.set_mqtt_broker(_ReadyBroker())
+                ready_broker = _ReadyBroker()
+                rt.set_mqtt_broker(ready_broker)
                 r6 = subprocess.run([node, "-e", driver, base_url, static_dir, auth_arg, "mqtt_refresh_ready", devid], capture_output=True, text=True, check=False)
                 self.assertEqual(r6.returncode, 0, r6.stderr + r6.stdout)
                 self.assertIn("ONBOARDING_MQTT_E2E_OK:mqtt_refresh_ready", r6.stdout)
+
+                # Instant volume slider + arrows (no 設定音量 button) + single mic mute/unmute toggle + state sync
+                ready_broker.pushes.clear()
+                r6v = subprocess.run([node, "-e", driver, base_url, static_dir, auth_arg, "instant_volume", devid], capture_output=True, text=True, check=False)
+                self.assertEqual(r6v.returncode, 0, r6v.stderr + r6v.stdout)
+                self.assertIn("ONBOARDING_MQTT_E2E_OK:instant_volume", r6v.stdout)
+                actions_sent = [(p[2], p[3].get("action"), (p[3].get("value") or {}).get("volume") or (p[3].get("value") or {}).get("volumn_delta")) for p in ready_broker.pushes]
+                self.assertEqual(
+                    actions_sent,
+                    [
+                        ("pushAction", "0", None),  # pause from runBoxControls
+                        ("pushAction", "2", "8"),   # slider change -> vol_set=8
+                        ("pushAction", "14", "1"),  # right arrow +1 -> vol_up delta=1
+                        ("pushAction", "15", "1"),  # left arrow -1 -> vol_down delta=1
+                        ("pushAction", "7", None),  # mic mute
+                        ("pushAction", "6", None),  # mic unmute
+                    ],
+                )
+                rt.set_mqtt_broker(_UnsubscribedBroker())
+                r6e = subprocess.run([node, "-e", driver, base_url, static_dir, auth_arg, "instant_volume_err", devid], capture_output=True, text=True, check=False)
+                self.assertEqual(r6e.returncode, 0, r6e.stderr + r6e.stdout)
+                self.assertIn("ONBOARDING_MQTT_E2E_OK:instant_volume_err", r6e.stdout)
+                rt.set_mqtt_broker(ready_broker)
 
                 # 6) /portal/settings voice preview button calls getCsrfToken() without ReferenceError & plays audio
                 class _StubTtsProv:

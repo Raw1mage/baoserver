@@ -566,6 +566,8 @@ for (const [id, tag] of [["box-controls-status", "div"], ["box-alarms-panel", "d
 globalThis.document = {
   body: new MockEl("body"), activeElement: null,
   createElement: (t) => new MockEl(t),
+  createElementNS: (_ns, t) => new MockEl(t),
+  createTextNode: (t) => { const n = new MockEl("#text"); n.textContent = t; return n; },
   getElementById: (id) => nodes[id] || findAll(nodes["box-alarms-panel"], (n) => n.id === id)[0] || null,
   querySelector: (s) => s === 'meta[name="csrf-token"]' ? { getAttribute: () => auth.csrf } : null,
   querySelectorAll: () => [],

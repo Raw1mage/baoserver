@@ -56,8 +56,11 @@ def get_device_mqtt_status(runtime: Any, *, user_id: str, devid: str) -> dict[st
         getattr(runtime.cfg.mqtt_broker, "tls_cert_file", "") or getattr(runtime.cfg.tls, "cert_file", "")
     ).strip()
     san_info = check_tls_san(cert_file, st["endpoint_host"]) if cert_file else {"ok": False, "configured": False}
+    ctrl_state = runtime.mqtt_store.get_control_state(devid)
     return {
         **st,
+        "mic_muted": bool(ctrl_state.get("mic_muted", False)),
+        "volume": ctrl_state.get("volume"),
         "broker_enabled": bool(getattr(runtime.cfg.mqtt_broker, "enabled", False) or broker is not None),
         "broker_listening": bool(broker.is_listening()) if broker is not None else False,
         "tls_san": san_info,
@@ -160,7 +163,12 @@ def send_device_mqtt_control(
         res = broker.publish_push_protocol(devid, domain=dom, intent=intent, data=data)
     except MqttBrokerError as exc:
         raise PortalError(exc.code, exc.message, http_status=exc.http_status) from exc
-    return {"command": cmd, **res}
+    raw_vol = body.get("volume")
+    parsed_vol = int(raw_vol) if raw_vol is not None and str(raw_vol).strip().lstrip("-").isdigit() else None
+    raw_delta = body.get("delta", 1)
+    parsed_delta = int(raw_delta) if raw_delta is not None and str(raw_delta).strip().isdigit() else 1
+    ctrl_state = runtime.mqtt_store.record_control_state(devid, cmd, volume=parsed_vol, delta=parsed_delta)
+    return {"command": cmd, **res, "mic_muted": ctrl_state["mic_muted"], "volume": ctrl_state["volume"]}
 
 
 def try_push_alarm(

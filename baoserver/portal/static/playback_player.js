@@ -38,7 +38,21 @@
     const modeBtn = Object.assign(el("button", "btn btn-sm", "順序"), { type: "button" });
     const castBtn = Object.assign(el("button", "btn btn-sm btn-primary", "🔊 投放到音箱"), { type: "button" });
     const drawerBtn = Object.assign(el("button", "btn btn-sm", "佇列 (0)"), { type: "button" });
-    const hideBtn = Object.assign(el("button", "btn btn-sm", "✕"), { type: "button", title: "收起" });
+    const hideBtn = Object.assign(el("button", "btn btn-sm btn-icon"), { type: "button", title: "收起播放器" });
+    hideBtn.setAttribute("aria-label", "收起播放器");
+    const closeSvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    closeSvg.setAttribute("viewBox", "0 0 24 24");
+    closeSvg.setAttribute("width", "16");
+    closeSvg.setAttribute("height", "16");
+    closeSvg.setAttribute("fill", "none");
+    closeSvg.setAttribute("stroke", "currentColor");
+    closeSvg.setAttribute("stroke-width", "2.2");
+    closeSvg.setAttribute("stroke-linecap", "round");
+    closeSvg.setAttribute("aria-hidden", "true");
+    const closePath = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    closePath.setAttribute("d", "M18 6L6 18M6 6l12 12");
+    closeSvg.appendChild(closePath);
+    hideBtn.appendChild(closeSvg);
     for (const b of [prevBtn, nextBtn, modeBtn, castBtn, drawerBtn, hideBtn]) ctrlWrap.appendChild(b);
 
     const drawer = el("div", "card card-compact hidden");

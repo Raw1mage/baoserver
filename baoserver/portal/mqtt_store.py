@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import re
 import secrets
+import threading
 from typing import Any, Callable
 import uuid
 
@@ -81,6 +82,43 @@ class MqttDeviceStore:
         self.endpoint_host = (endpoint_host or "").strip() or f"{self.product_key}.iot-as-mqtt.cn-shanghai.aliyuncs.com"
         self._now_fn = now_fn or utc_now
         self._log_fn = log_fn
+        self._state_lock = threading.Lock()
+        self._control_state: dict[str, dict[str, Any]] = {}
+
+    def record_control_state(
+        self,
+        devid: str,
+        command: str,
+        *,
+        volume: int | None = None,
+        delta: int | None = None,
+    ) -> dict[str, Any]:
+        """Update in-memory remote state telemetry after a successful MQTT control push."""
+        clean_dev = (devid or "").strip()
+        cmd = (command or "").strip().lower()
+        with self._state_lock:
+            st = dict(self._control_state.get(clean_dev) or {"mic_muted": False, "volume": None})
+            if cmd == "mic_mute":
+                st["mic_muted"] = True
+            elif cmd == "mic_unmute":
+                st["mic_muted"] = False
+            elif cmd == "vol_set" and volume is not None:
+                st["volume"] = max(0, min(10, int(volume)))
+            elif cmd == "vol_up":
+                step = max(1, int(delta or 1))
+                if st.get("volume") is not None:
+                    st["volume"] = min(10, int(st["volume"]) + step)
+            elif cmd == "vol_down":
+                step = max(1, int(delta or 1))
+                if st.get("volume") is not None:
+                    st["volume"] = max(0, int(st["volume"]) - step)
+            self._control_state[clean_dev] = st
+            return dict(st)
+
+    def get_control_state(self, devid: str) -> dict[str, Any]:
+        clean_dev = (devid or "").strip()
+        with self._state_lock:
+            return dict(self._control_state.get(clean_dev) or {"mic_muted": False, "volume": None})
 
     def _now_iso(self) -> str:
         dt = self._now_fn()
