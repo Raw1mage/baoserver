@@ -239,6 +239,14 @@ def respond_packets(pk, backend=None, min_bytes=MIN_AUDIO_BYTES, min_rms=MIN_OPU
         gate_desc = "byte_count_fallback (N>=%d, non_opus)" % min_bytes
     if ptc == "200":
         ip, text, rkind = None, "", "wakeup_ack"
+        portal = getattr(nlu, "PORTAL", None)
+        sched = getattr(portal, "alarm_scheduler", None) if portal is not None else None
+        if sched is not None:
+            try:
+                devid = extract_device_id(hdr=hdr, default_id=nlu.DEVICE_ID)
+                sched.ack_active_nags_for_device(devid, reason="wake_ptc_200")
+            except Exception:
+                pass
     elif non_silent:
         chunks = [p.get("audio") or b"" for p in pk]
         if backend and hasattr(backend, "recognize_with_meta"):

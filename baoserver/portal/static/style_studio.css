@@ -11,9 +11,17 @@
 .alarm-sheet th.col-time, .alarm-sheet td.col-time { width: 118px; white-space: nowrap; }
 .alarm-sheet th.col-rep, .alarm-sheet td.col-rep { width: 108px; }
 .alarm-sheet th.col-lbl, .alarm-sheet td.col-lbl { min-width: 100px; }
+.alarm-sheet th.col-mode, .alarm-sheet td.col-mode { min-width: 176px; }
 .alarm-sheet th.col-rtype, .alarm-sheet td.col-rtype { min-width: 138px; width: 138px; }
 .alarm-sheet th.col-yt, .alarm-sheet td.col-yt { min-width: 195px; }
 .alarm-sheet th.col-act, .alarm-sheet td.col-act, .topic-sheet th.col-act, .topic-sheet td.col-act { width: 130px; white-space: nowrap; }
+.alarm-nag-banner { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 8px; padding: 8px 10px; border: 1px solid #f5c2c7; border-radius: 8px; background: #fff5f5; }
+.alarm-nag-item { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.alarm-nag-text { font-weight: 600; font-size: 0.88rem; color: var(--danger); }
+.alarm-nag-ack-btn { min-height: 44px; }
+.alarm-nag-opts { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; font-size: 0.78rem; color: var(--muted); }
+.alarm-nag-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; white-space: nowrap; }
+.alarm-nag-dnd { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; font-size: 0.78rem; color: var(--text); }
 .topic-sheet th.col-tname, .topic-sheet td.col-tname { min-width: 130px; width: 22%; }
 .topic-sheet th.col-tquery, .topic-sheet td.col-tquery { min-width: 170px; }
 .topic-sheet th.col-tdur, .topic-sheet td.col-tdur { width: 82px; }
@@ -34,6 +42,7 @@
 .alarm-cell-time { display: inline-flex; align-items: center; gap: 2px; }
 .alarm-cell-colon { font-weight: 700; color: var(--muted); }
 .alarm-cell-input, .alarm-cell-select { width: 100%; min-width: 0; border: 1px solid transparent; border-radius: 5px; background: transparent; padding: 4px 5px; font: inherit; color: var(--text); outline: none; }
+.alarm-cell-input.alarm-nag-num { width: 52px; flex: 0 0 52px; text-align: center; padding: 2px 4px; font-size: 0.8rem; font-variant-numeric: tabular-nums; border: 1px solid #cbd5e1; background: #fff; }
 .alarm-cell-hour, .alarm-cell-min { width: auto; font-variant-numeric: tabular-nums; font-weight: 600; }
 .alarm-cell-input:hover, .alarm-cell-select:hover { border-color: #d0d7e2; background: #fff; }
 .alarm-cell-input:focus, .alarm-cell-select:focus { border-color: var(--primary); background: #fff; }

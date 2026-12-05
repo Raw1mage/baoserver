@@ -21,6 +21,7 @@ _ALLOWED_STATIC: dict[str, str] = {
     "curl_parser.js": "application/javascript; charset=utf-8",
     "settings_ctrl.js": "application/javascript; charset=utf-8",
     "box_controls.js": "application/javascript; charset=utf-8",
+    "box_alarms_nag_ui.js": "application/javascript; charset=utf-8",
     "box_alarms.js": "application/javascript; charset=utf-8",
     "box_timers.js": "application/javascript; charset=utf-8",
     "box_playback_deck.js": "application/javascript; charset=utf-8",
@@ -241,11 +242,11 @@ def render_shell(
         '  <meta name="viewport" content="width=device-width, initial-scale=1">\n'
         f'  <meta name="csrf-token" content="{_esc(csrf_token)}">\n'
         f"  <title>{_esc(title)}</title>\n"
-        '  <link rel="stylesheet" href="/portal/static/style.css?v=28">\n'
+        '  <link rel="stylesheet" href="/portal/static/style.css?v=29">\n'
         "</head>\n"
         f'<body data-page="{_esc(page)}">\n'
         f"{content_html}"
-        '<script type="module" src="/portal/static/app.js?v=28"></script>\n'
+        '<script type="module" src="/portal/static/app.js?v=29"></script>\n'
         "</body>\n</html>\n"
     )
 

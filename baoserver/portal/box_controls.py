@@ -22,6 +22,7 @@ _YT_VIDEO_ID_RX = re.compile(r"^[A-Za-z0-9_-]{11}$")
 _SAFE_ALARM_ID_RX = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _YT_WATCH_HOSTS = frozenset({"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"})
 VALID_RINGTONE_TYPES = frozenset({"default", "youtube", "tts"})
+VALID_ALARM_MODES = frozenset({"announce", "nag"})
 
 
 def clean_tts_alarm_text(raw_input: Any) -> str:
@@ -90,6 +91,39 @@ def _clean_label(raw: Any) -> str:
     return _CONTROL_CHARS_RX.sub("", str(raw or "")).strip()[:64]
 
 
+def _clean_alarm_mode(raw: Any, *, default: str = "announce") -> str:
+    if raw is None or str(raw).strip() == "":
+        return default
+    val = str(raw).strip().lower()
+    if val not in VALID_ALARM_MODES:
+        raise PortalValidationError("PORTAL_INVALID_INPUT", "alarm_mode must be 'announce' or 'nag'")
+    return val
+
+
+def _clean_nag_int(raw: Any, *, field: str, lo: int, hi: int, default: int) -> int:
+    if raw is None or raw == "":
+        return default
+    if isinstance(raw, bool):
+        raise PortalValidationError("PORTAL_INVALID_INPUT", f"{field} must be an integer")
+    try:
+        val = int(raw)
+    except (TypeError, ValueError) as exc:
+        raise PortalValidationError("PORTAL_INVALID_INPUT", f"{field} must be an integer") from exc
+    if not (lo <= val <= hi):
+        raise PortalValidationError("PORTAL_INVALID_INPUT", f"{field} must be between {lo} and {hi}")
+    return val
+
+
+def _clean_override_dnd(raw: Any, *, default: bool = False) -> bool:
+    if raw is None:
+        return default
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, int) and raw in (0, 1):
+        return bool(raw)
+    raise PortalValidationError("PORTAL_INVALID_INPUT", "override_dnd must be a boolean")
+
+
 def _serialize_alarm(row: dict[str, Any]) -> dict[str, Any]:
     rtype = str(row.get("ringtone_type") or "default").strip().lower()
     if rtype not in VALID_RINGTONE_TYPES:
@@ -114,6 +148,10 @@ def _serialize_alarm(row: dict[str, Any]) -> dict[str, Any]:
         "ringtone_source": rsrc if rtype in ("youtube", "tts") else "",
         "ringtone_title": rtitle if rtype in ("youtube", "tts") else "",
         "ringtone_video_id": vid,
+        "alarm_mode": "nag" if str(row.get("alarm_mode") or "announce").strip().lower() == "nag" else "announce",
+        "nag_interval_s": int(row["nag_interval_s"]) if row.get("nag_interval_s") is not None else 60,
+        "nag_max_attempts": int(row["nag_max_attempts"]) if row.get("nag_max_attempts") is not None else 10,
+        "override_dnd": bool(int(row.get("override_dnd", 0) or 0)),
         "synced_at": row.get("synced_at"),
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
@@ -225,6 +263,11 @@ class BoxControlsStore:
         row = self.db.fetchone("SELECT * FROM box_alarms WHERE alarm_id = ?", (clean_aid,))
         return _serialize_alarm(row) if row is not None else None
 
+    def list_all_enabled_nag_alarms(self) -> list[dict[str, Any]]:
+        """List all enabled nag-mode alarms across devices for server-side scheduling."""
+        rows = self.db.fetchall("SELECT * FROM box_alarms WHERE enabled = 1 AND alarm_mode = 'nag' ORDER BY time_hhmm ASC, created_at ASC")
+        return [_serialize_alarm(r) for r in rows]
+
     def list_alarms_for_device(self, devid: str) -> list[dict[str, Any]]:
         """List enabled alarms for the device's current active owner (for BizSpeaker/alarm_list)."""
         dev = self.db.fetchone("SELECT owner_user_id FROM devices WHERE devid = ?", (devid,))
@@ -262,6 +305,10 @@ class BoxControlsStore:
         ringtone_type: str = "default",
         ringtone_source: str = "",
         ringtone_title: str = "",
+        alarm_mode: str = "announce",
+        nag_interval_s: int | None = None,
+        nag_max_attempts: int | None = None,
+        override_dnd: bool = False,
     ) -> dict[str, Any]:
         self.db.assert_device_owner(devid, user_id)
         hhmm = _clean_time_hhmm(time_hhmm)
@@ -269,6 +316,10 @@ class BoxControlsStore:
         lbl = _clean_label(label)
         if not isinstance(enabled, bool):
             raise PortalValidationError("PORTAL_INVALID_INPUT", "enabled must be a boolean")
+        mode = _clean_alarm_mode(alarm_mode)
+        n_int = _clean_nag_int(nag_interval_s, field="nag_interval_s", lo=15, hi=300, default=60)
+        n_max = _clean_nag_int(nag_max_attempts, field="nag_max_attempts", lo=1, hi=30, default=10)
+        ov_dnd = _clean_override_dnd(override_dnd, default=False)
         rtype, rsrc, rtitle = self._prepare_ringtone(
             ringtone_type=ringtone_type,
             ringtone_source=ringtone_source,
@@ -282,15 +333,19 @@ class BoxControlsStore:
                 INSERT INTO box_alarms (
                     alarm_id, user_id, devid, time_hhmm, repeat_mask, label,
                     enabled, ringtone_type, ringtone_source, ringtone_title,
+                    alarm_mode, nag_interval_s, nag_max_attempts, override_dnd,
                     synced_at, created_at, updated_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
                 """,
-                (alarm_id, user_id, devid, hhmm, rep, lbl, 1 if enabled else 0, rtype, rsrc, rtitle, now_s, now_s),
+                (
+                    alarm_id, user_id, devid, hhmm, rep, lbl, 1 if enabled else 0, rtype, rsrc, rtitle,
+                    mode, n_int, n_max, 1 if ov_dnd else 0, now_s, now_s,
+                ),
             )
             row = self.db.fetchone("SELECT * FROM box_alarms WHERE alarm_id = ?", (alarm_id,))
         assert row is not None
-        self._emit({"kind": "portal.box.alarm_created", "user_id": user_id, "devid": devid, "alarm_id": alarm_id, "ringtone_type": rtype})
+        self._emit({"kind": "portal.box.alarm_created", "user_id": user_id, "devid": devid, "alarm_id": alarm_id, "ringtone_type": rtype, "alarm_mode": mode})
         out = self._enrich_alarm(_serialize_alarm(row))
         self._enqueue_alarm_ingest(out)
         return out
@@ -308,6 +363,10 @@ class BoxControlsStore:
         ringtone_type: str | None = None,
         ringtone_source: str | None = None,
         ringtone_title: str | None = None,
+        alarm_mode: str | None = None,
+        nag_interval_s: int | None = None,
+        nag_max_attempts: int | None = None,
+        override_dnd: bool | None = None,
     ) -> dict[str, Any]:
         self.db.assert_device_owner(devid, user_id)
         clean_aid = (alarm_id or "").strip()
@@ -324,6 +383,13 @@ class BoxControlsStore:
             if enabled is not None and not isinstance(enabled, bool):
                 raise PortalValidationError("PORTAL_INVALID_INPUT", "enabled must be a boolean")
             new_en = int(row["enabled"]) if enabled is None else (1 if enabled else 0)
+            new_mode = str(row.get("alarm_mode") or "announce") if alarm_mode is None else _clean_alarm_mode(alarm_mode)
+            cur_int = int(row["nag_interval_s"]) if row.get("nag_interval_s") is not None else 60
+            cur_max = int(row["nag_max_attempts"]) if row.get("nag_max_attempts") is not None else 10
+            new_int = cur_int if nag_interval_s is None else _clean_nag_int(nag_interval_s, field="nag_interval_s", lo=15, hi=300, default=cur_int)
+            new_max = cur_max if nag_max_attempts is None else _clean_nag_int(nag_max_attempts, field="nag_max_attempts", lo=1, hi=30, default=cur_max)
+            cur_ov = bool(int(row.get("override_dnd", 0) or 0))
+            new_ov = 1 if (cur_ov if override_dnd is None else _clean_override_dnd(override_dnd, default=cur_ov)) else 0
             eff_rtype = (row.get("ringtone_type") or "default") if ringtone_type is None else _clean_ringtone_type(ringtone_type)
             eff_rsrc_in = (row.get("ringtone_source") or "") if ringtone_source is None else ringtone_source
             if ringtone_title is not None:
@@ -343,11 +409,25 @@ class BoxControlsStore:
                 UPDATE box_alarms
                 SET time_hhmm = ?, repeat_mask = ?, label = ?, enabled = ?,
                     ringtone_type = ?, ringtone_source = ?, ringtone_title = ?,
+                    alarm_mode = ?, nag_interval_s = ?, nag_max_attempts = ?, override_dnd = ?,
                     updated_at = ?
                 WHERE alarm_id = ? AND user_id = ? AND devid = ?
                 """,
-                (new_time, new_rep, new_lbl, new_en, new_rtype, new_rsrc, new_rtitle, now_s, clean_aid, user_id, devid),
+                (
+                    new_time, new_rep, new_lbl, new_en, new_rtype, new_rsrc, new_rtitle,
+                    new_mode, new_int, new_max, new_ov, now_s, clean_aid, user_id, devid,
+                ),
             )
+            if new_en == 0 or new_mode != "nag":
+                self.db.execute(
+                    "UPDATE alarm_nag_state SET status = 'acked', ack_reason = 'alarm_updated', acked_at = ?, next_nag_at = NULL, updated_at = ? WHERE alarm_id = ? AND status = 'nagging'",
+                    (now_s, now_s, clean_aid),
+                )
+            elif new_time != row["time_hhmm"]:
+                self.db.execute(
+                    "UPDATE alarm_nag_state SET last_fired_minute = '', updated_at = ? WHERE alarm_id = ?",
+                    (now_s, clean_aid),
+                )
             updated = self.db.fetchone("SELECT * FROM box_alarms WHERE alarm_id = ?", (clean_aid,))
         assert updated is not None
         out = self._enrich_alarm(_serialize_alarm(updated))

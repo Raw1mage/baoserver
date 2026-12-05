@@ -179,6 +179,7 @@ def try_push_alarm(
     op: str,
     alarm: dict[str, Any],
     prev_ringtone_type: str | None = None,
+    prev_alarm_mode: str | None = None,
 ) -> dict[str, Any]:
     """Best-effort immediate MQTT push on box_alarms CRUD (never breaks SQLite save when offline)."""
     broker = getattr(runtime, "mqtt_broker", None)
@@ -195,6 +196,7 @@ def try_push_alarm(
             op,
             alarm,
             prev_ringtone_type=prev_ringtone_type,
+            prev_alarm_mode=prev_alarm_mode,
             public_base_url=pub_base,
         )
         res: dict[str, Any] = {}

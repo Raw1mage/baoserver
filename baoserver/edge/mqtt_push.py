@@ -7,7 +7,11 @@ import time
 from typing import Any, Callable
 import uuid
 
-from baoserver.edge.h2tts import YT_PREVIEW_SENTINEL_PREFIX, register_pending_yt_preview
+from baoserver.edge.h2tts import (
+    YT_PREVIEW_SENTINEL_PREFIX,
+    register_pending_tts_broadcast,
+    register_pending_yt_preview,
+)
 from baoserver.edge.ports import alarm_uuid_to_int_id
 
 _TAIPEI_TZ = timezone(timedelta(hours=8))
@@ -150,18 +154,27 @@ def build_alarm_push(op: str, alarm: dict[str, Any], *, now_dt: datetime | None 
 
 def build_alarm_push_sequence(
     op: str, alarm: dict[str, Any], *, prev_ringtone_type: str | None = None,
+    prev_alarm_mode: str | None = None,
     public_base_url: str = "http://192.168.50.12", now_dt: datetime | None = None,
 ) -> list[tuple[str, str, dict[str, Any]]]:
-    """Return ordered BizSchedule packets handling setBigMaster duplicate-entry and delete quirks."""
+    """Return ordered BizSchedule packets handling setBigMaster duplicate-entry, delete, and nag mode guards."""
     clean_op = (op or "").strip().lower()
+    new_mode = str(alarm.get("alarm_mode") or "announce").strip().lower() or "announce"
+    prev_mode = str(prev_alarm_mode or new_mode or "announce").strip().lower() or "announce"
     new_rtype = str(alarm.get("ringtone_type") or "default").strip().lower()
     prev_rtype = str(prev_ringtone_type or new_rtype or "default").strip().lower()
     involves_bigmaster = (new_rtype in ("youtube", "tts")) or (prev_rtype in ("youtube", "tts"))
+    cleanup_pair = [build_alarm_push("cancel_big_master", alarm, now_dt=now_dt), build_alarm_push("delete_alarm", alarm, now_dt=now_dt)]
+
+    if new_mode == "nag":
+        return cleanup_pair if prev_mode == "announce" else []
     if clean_op == "delete_alarm" or not bool(alarm.get("enabled", True)):
-        return [build_alarm_push("cancel_big_master", alarm, now_dt=now_dt), build_alarm_push("delete_alarm", alarm, now_dt=now_dt)] if involves_bigmaster else [build_alarm_push("delete_alarm", alarm, now_dt=now_dt)]
+        if prev_mode == "nag":
+            return []
+        return cleanup_pair if involves_bigmaster else [build_alarm_push("delete_alarm", alarm, now_dt=now_dt)]
     active = build_bigmaster_alarm_push(alarm, public_base_url=public_base_url, now_dt=now_dt) if new_rtype in ("youtube", "tts") else build_alarm_push("set_alarm" if involves_bigmaster else clean_op, alarm, now_dt=now_dt)
     if involves_bigmaster:
-        return [build_alarm_push("cancel_big_master", alarm, now_dt=now_dt), build_alarm_push("delete_alarm", alarm, now_dt=now_dt), active]
+        return [*cleanup_pair, active]
     return [active]
 
 
@@ -177,7 +190,7 @@ def build_dnd_push(dnd_config: dict[str, Any]) -> tuple[str, str, dict[str, Any]
 
 def push_audio_to_speaker(
     broker: Any, devid: str, audio_url: str, *, title: str = "", has_next: bool = False,
-    ttl_s: float = 30.0, register_sentinel_fn: Callable[..., Any] | None = None,
+    open_mic: bool = False, ttl_s: float = 30.0, register_sentinel_fn: Callable[..., Any] | None = None,
 ) -> dict[str, Any]:
     """Push any direct audio URL to a live speaker via action=13 + /text-asr/v1 sentinel."""
     clean_url = (audio_url or "").strip()
@@ -187,7 +200,26 @@ def push_audio_to_speaker(
         raise MqttBrokerError("MQTT_DEVICE_OFFLINE", "MQTT broker is not running", http_status=503)
     sentinel = f"{YT_PREVIEW_SENTINEL_PREFIX}{secrets.token_urlsafe(12)}"
     reg_fn = register_sentinel_fn or register_pending_yt_preview
-    reg_fn(sentinel, clean_url, title=str(title or "").strip(), ttl_s=ttl_s, has_next=bool(has_next))
+    reg_kw: dict[str, Any] = {"title": str(title or "").strip(), "ttl_s": ttl_s, "has_next": bool(has_next)}
+    if open_mic:
+        reg_kw["open_mic"] = True
+    reg_fn(sentinel, clean_url, **reg_kw)
     dom, intent, data = build_inverse_control_push("tts_broadcast", text=sentinel)
     push_res = broker.publish_push_protocol(devid, domain=dom, intent=intent, data=data)
-    return {"pushed": True, "sentinel": sentinel, "audio_url": clean_url, "has_next": bool(has_next), **push_res}
+    return {"pushed": True, "sentinel": sentinel, "audio_url": clean_url, "has_next": bool(has_next), "open_mic": bool(open_mic), **push_res}
+
+
+def push_tts_to_speaker(
+    broker: Any, devid: str, text: str, *, open_mic: bool = False, ttl_s: float = 60.0,
+) -> dict[str, Any]:
+    """Push a direct TTS broadcast (`action=13` -> `/text-asr/v1` speak) with optional QuerySession open-mic."""
+    if broker is None:
+        raise MqttBrokerError("MQTT_DEVICE_OFFLINE", "MQTT broker is not running", http_status=503)
+    clean_t = str(text or "").strip()
+    if open_mic:
+        clean_t = clean_t.replace("确认", "確認")
+    dom, intent, data = build_inverse_control_push("tts_broadcast", text=clean_t)
+    spoken = str((data.get("value") or {}).get("text") or clean_t)
+    register_pending_tts_broadcast(spoken, ttl_s=ttl_s, open_mic=bool(open_mic))
+    push_res = broker.publish_push_protocol(devid, domain=dom, intent=intent, data=data)
+    return {"pushed": True, "text": spoken, "open_mic": bool(open_mic), **push_res}

@@ -396,67 +396,87 @@ def text2audio(req):
     return _chunk_ok_response(req, audio, meta, sn=sn, req_idx=req_idx, total=total)
 
 
-_PENDING_TTS_BROADCASTS: deque[tuple[str, float]] = deque(maxlen=64)
+_PENDING_TTS_BROADCASTS: deque[tuple[str, bool, float]] = deque(maxlen=64)
 _PENDING_TTS_LOCK = threading.Lock()
 YT_PREVIEW_SENTINEL_PREFIX = "__bao_yt_preview__:"
-_PENDING_YT_PREVIEWS: deque[tuple[str, str, str, bool, float]] = deque(maxlen=64)
+_PENDING_YT_PREVIEWS: deque[tuple[str, str, str, bool, bool, float]] = deque(maxlen=64)
 _PENDING_PREVIEW_LOCK = threading.Lock()
 
 
-def register_pending_yt_preview(text_sentinel: str, audio_url: str, *, title: str = "", ttl_s: float = 30.0, has_next: bool = False) -> None:
+def register_pending_yt_preview(
+    text_sentinel: str,
+    audio_url: str,
+    *,
+    title: str = "",
+    ttl_s: float = 30.0,
+    has_next: bool = False,
+    open_mic: bool = False,
+) -> None:
     """Register an ephemeral sentinel so action=13 /text-asr/v1 serves direct audio without TTS/LLM."""
     clean_sentinel, clean_url = (text_sentinel or "").strip(), (audio_url or "").strip()
     if not clean_sentinel.startswith(YT_PREVIEW_SENTINEL_PREFIX) or not clean_url:
         return
     exp = time.monotonic() + max(5.0, float(ttl_s))
     with _PENDING_PREVIEW_LOCK:
-        _PENDING_YT_PREVIEWS.append((clean_sentinel, clean_url, str(title or "").strip(), bool(has_next), exp))
+        _PENDING_YT_PREVIEWS.append((clean_sentinel, clean_url, str(title or "").strip(), bool(has_next), bool(open_mic), exp))
 
 
-def _consume_pending_yt_preview(text: str) -> tuple[str, str, bool] | None:
+def _pop_pending_yt_preview(text: str) -> tuple[str, str, bool, bool] | None:
     if not (clean := (text or "").strip()):
         return None
     now = time.monotonic()
     with _PENDING_PREVIEW_LOCK:
-        kept: list[tuple[str, str, str, bool, float]] = []
-        matched: tuple[str, str, bool] | None = None
-        for item_sentinel, audio_url, title, has_next, exp in _PENDING_YT_PREVIEWS:
+        kept: list[tuple[str, str, str, bool, bool, float]] = []
+        matched: tuple[str, str, bool, bool] | None = None
+        for item_sentinel, audio_url, title, has_next, open_mic, exp in _PENDING_YT_PREVIEWS:
             if exp <= now:
                 continue
             if matched is None and item_sentinel == clean:
-                matched = (audio_url, title, has_next)
+                matched = (audio_url, title, has_next, open_mic)
                 continue
-            kept.append((item_sentinel, audio_url, title, has_next, exp))
+            kept.append((item_sentinel, audio_url, title, has_next, open_mic, exp))
         _PENDING_YT_PREVIEWS.clear()
         _PENDING_YT_PREVIEWS.extend(kept)
         return matched
 
 
-def register_pending_tts_broadcast(text: str, *, ttl_s: float = 60.0) -> None:
+def _consume_pending_yt_preview(text: str) -> tuple[str, str, bool] | None:
+    hit = _pop_pending_yt_preview(text)
+    return (hit[0], hit[1], hit[2]) if hit is not None else None
+
+
+def register_pending_tts_broadcast(text: str, *, ttl_s: float = 60.0, open_mic: bool = False) -> None:
     """Record a recent Portal tts_broadcast text so action=13 /text-asr/v1 speaks it verbatim."""
     if clean := (text or "").strip():
+        if open_mic:
+            clean = clean.replace("确认", "確認")
         exp = time.monotonic() + max(5.0, float(ttl_s))
         with _PENDING_TTS_LOCK:
-            _PENDING_TTS_BROADCASTS.append((clean, exp))
+            _PENDING_TTS_BROADCASTS.append((clean, bool(open_mic), exp))
 
 
-def _consume_pending_tts_broadcast(text: str) -> bool:
+def _pop_pending_tts_broadcast(text: str) -> tuple[bool, bool]:
     if not (clean := (text or "").strip()):
-        return False
+        return False, False
     now = time.monotonic()
     with _PENDING_TTS_LOCK:
-        kept: list[tuple[str, float]] = []
+        kept: list[tuple[str, bool, float]] = []
         matched = False
-        for item_text, exp in _PENDING_TTS_BROADCASTS:
+        open_mic = False
+        for item_text, item_open_mic, exp in _PENDING_TTS_BROADCASTS:
             if exp <= now:
                 continue
             if not matched and item_text == clean:
-                matched = True
+                matched, open_mic = True, bool(item_open_mic)
                 continue
-            kept.append((item_text, exp))
+            kept.append((item_text, item_open_mic, exp))
         _PENDING_TTS_BROADCASTS.clear()
         _PENDING_TTS_BROADCASTS.extend(kept)
-        return matched
+        return matched, open_mic
+
+
+def _consume_pending_tts_broadcast(text: str) -> bool:
+    return _pop_pending_tts_broadcast(text)[0]
 
 
 @route("tts", "POST", r"/text-asr/v1")
@@ -468,20 +488,29 @@ def text_asr(req):
     sid, text = str(body.get("sid", "")), body.get("text") or ""
     clean_text = str(text).strip()
     req.note.update(json_keys=sorted(body), text_len=len(text))
-    if (preview_hit := _consume_pending_yt_preview(clean_text)) is not None:
-        audio_url, preview_title, has_next = preview_hit
+    open_mic = False
+    if (preview_hit := _pop_pending_yt_preview(clean_text)) is not None:
+        audio_url, preview_title, has_next, open_mic = preview_hit
         reply = {"kind": "play", "audio_url": audio_url, "text": "", "domain": "music", "intent": "play_audio", "title": preview_title, "has_next": bool(has_next)}
         req.note["reply_kind"] = "yt_preview"
     elif clean_text.startswith(YT_PREVIEW_SENTINEL_PREFIX):
         reply = {"kind": "none", "domain": "music", "intent": "noop"}
         req.note["reply_kind"] = "yt_preview_expired"
-    elif _consume_pending_tts_broadcast(text):
-        reply = {"kind": "speak", "domain": "chat", "intent": "chat", "text": clean_text}
+    elif (tts_hit := _pop_pending_tts_broadcast(text))[0]:
+        open_mic = bool(tts_hit[1])
+        spoken = clean_text.replace("确认", "確認") if open_mic else clean_text
+        reply = {"kind": "speak", "domain": "chat", "intent": "chat", "text": spoken}
         req.note["reply_kind"] = "tts_broadcast"
     else:
         reply = nlu.HOOK.handle(make_utterance(sid, "text_query", text))
         req.note["reply_kind"] = reply.get("kind")
     ip = nlu.build_intent_protocol(reply, sid, text)
+    if open_mic:
+        ip["is_middle_result"] = 1
+        ip["is_timeout"] = 1
+        if isinstance(ip.get("answer"), dict) and ip["answer"].get("text"):
+            ip["answer"]["text"] = str(ip["answer"]["text"]).replace("确认", "確認")
+        req.note["open_mic"] = True
     return json_resp({
         "asr_param": {"sid": sid, "err_no": 0, "status": 3, "end_flag": 1, "cpid": 0, "single_round_sn": "", "single_round_end_flag": 1},
         "asr_content": {"nbest": [text], "resource": json.dumps(ip, ensure_ascii=False), "backend": ""},

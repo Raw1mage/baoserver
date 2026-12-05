@@ -83,6 +83,13 @@
       return (code.startsWith("YT_") || code.startsWith("TTS_") || code.startsWith("QUOTA_") || code === "PORTAL_INVALID_INPUT" || (err && err.status === 502 && msg))
         ? (msg || fallback) : mapMqttErr(err, fallback);
     };
+    const nagUi = () => globalThis.BaoAlarmNagUi || null;
+    const mkModeCell = (opts) => {
+      const u = nagUi();
+      if (u && typeof u.buildModeCell === "function") return u.buildModeCell(opts);
+      const td = el("td", "col-mode");
+      return { td, readValues: () => ({}), applyValues: () => {} };
+    };
 
     function setPreviewToggleUi(btn, isPlaying) {
       const active = Boolean(isPlaying);
@@ -202,6 +209,7 @@
       tr.setAttribute("data-alarm-id", String(al.alarm_id || ""));
       const parts = String(al.time_hhmm || "07:30").split(":");
       const normType = (v) => (v === "youtube" || v === "tts" ? v : "default");
+      const normNag = (src) => (nagUi() ? nagUi().normalizeNagFields(src) : {});
       const saved = {
         enabled: Boolean(al.enabled), hh: pad2(parts[0] || "07"), mm: pad2(parts[1] || "30"),
         repeat_mask: String(al.repeat_mask || ""), label: String(al.label || ""),
@@ -209,6 +217,7 @@
         ringtone_source: String(al.ringtone_source || al.ringtone_video_id || ""),
         ringtone_title: String(al.ringtone_title || ""),
         cached_offline: Boolean(al.cached_offline),
+        ...normNag(al),
       };
 
       const tdEn = el("td", "col-en"), cbEn = mkCtrl("input", "alarm-cell-check", `啟用 ${saved.hh}:${saved.mm} 鬧鐘`, "", "", { type: "checkbox", checked: saved.enabled });
@@ -218,6 +227,7 @@
       tdRep.appendChild(repSel);
       const tdLbl = el("td", "col-lbl"), lblInp = mkCtrl("input", "alarm-cell-input alarm-cell-label", "備註", "", "", { type: "text", placeholder: "（無）", maxLength: 64, value: saved.label });
       tdLbl.appendChild(lblInp);
+      const modeCell = mkModeCell({ initial: saved, onCommit: (vals) => patchRow(vals, () => modeCell.applyValues(saved)) });
       const tdRtype = el("td", "col-rtype"), rtypeSel = buildRingtoneSelect("", "", "鬧鈴型態", saved.ringtone_type);
       tdRtype.appendChild(rtypeSel);
       const tdYt = el("td", "col-yt"), ytInp = mkCtrl("input", "alarm-cell-input alarm-cell-yt", "鈴聲或定時廣播內容", "", "", { type: "text" });
@@ -238,7 +248,7 @@
       const tdAct = el("td", "col-act"), actWrap = el("div", "alarm-cell-actions");
       const delBtn = Object.assign(el("button", "btn btn-danger btn-sm alarm-del-btn", "刪除"), { type: "button" });
       actWrap.appendChild(cellStatus); actWrap.appendChild(delBtn); tdAct.appendChild(actWrap);
-      for (const td of [tdEn, tdTime, tdRep, tdLbl, tdRtype, tdYt, tdAct]) tr.appendChild(td);
+      for (const td of [tdEn, tdTime, tdRep, tdLbl, modeCell.td, tdRtype, tdYt, tdAct]) tr.appendChild(td);
 
       const syncYtSub = (text, isHint) => {
         ytSub.textContent = text || ""; setVisible(ytSub, Boolean(text));
@@ -271,7 +281,9 @@
               ringtone_source: String(updated.ringtone_source || updated.ringtone_video_id || ""),
               ringtone_title: String(updated.ringtone_title || ""),
               cached_offline: Boolean(updated.cached_offline),
+              ...normNag(updated),
             });
+            if (curReq === reqSeq) modeCell.applyValues(saved);
             const srcSent = Object.prototype.hasOwnProperty.call(fields, "ringtone_source");
             if (document.activeElement !== ytInp || (srcSent && ytInp.value.trim() === String(fields.ringtone_source || "").trim())) {
               applyRingtoneUi(saved.ringtone_type, saved.ringtone_source, saved.ringtone_title, saved.cached_offline);
@@ -372,11 +384,12 @@
     function buildAlarmScaffold() {
       alarmsPanel.replaceChildren();
       alarmsPanel.appendChild(el("h3", null, "本機鬧鐘"));
-      alarmsPanel.appendChild(el("p", "muted alarm-sheet-hint", "直接在表格內修改時間、重複、備註、鬧鈴型態或鈴聲／定時廣播內容即可原地儲存。"));
+      alarmsPanel.appendChild(el("p", "muted alarm-sheet-hint", "直接在表格內修改時間、重複、備註、模式或鬧鈴內容即可原地儲存。"));
+      const nagBanner = Object.assign(el("div", "alarm-nag-banner hidden"), { id: "alarm-active-nag-banner", hidden: true });
       const form = Object.assign(el("form", "alarm-create-form"), { id: "alarm-create-form" });
       const wrap = Object.assign(el("div", "alarm-sheet-wrap section-gap-sm"), { id: "box-alarms-list" });
       const table = el("table", "alarm-sheet"), thead = document.createElement("thead"), hdrRow = document.createElement("tr");
-      for (const [cls, txt] of [["col-en", "啟用"], ["col-time", "時間"], ["col-rep", "重複"], ["col-lbl", "備註"], ["col-rtype", "鬧鈴型態"], ["col-yt", "鈴聲 / 廣播內容"], ["col-act", "操作"]]) {
+      for (const [cls, txt] of [["col-en", "啟用"], ["col-time", "時間"], ["col-rep", "重複"], ["col-lbl", "備註"], ["col-mode", "模式"], ["col-rtype", "鬧鈴型態"], ["col-yt", "鈴聲 / 廣播內容"], ["col-act", "操作"]]) {
         hdrRow.appendChild(el("th", cls, txt));
       }
       thead.appendChild(hdrRow);
@@ -388,6 +401,7 @@
       tdAddRep.appendChild(repSel);
       const tdAddLbl = el("td", "col-lbl"), lblInp = mkCtrl("input", "alarm-cell-input alarm-cell-label", "新增備註", "alarm-label", "alarm-create-form", { type: "text", placeholder: "備註（選填）", maxLength: 64 });
       tdAddLbl.appendChild(lblInp);
+      const addModeCell = mkModeCell({ initial: {}, formId: "alarm-create-form", modeId: "alarm-mode", intId: "alarm-nag-interval", maxId: "alarm-nag-max", dndId: "alarm-override-dnd" });
       const tdAddRtype = el("td", "col-rtype"), ringtoneSel = buildRingtoneSelect("alarm-ringtone-type", "alarm-create-form", "新增鬧鈴型態", "default");
       tdAddRtype.appendChild(ringtoneSel);
       const tdAddYt = el("td", "col-yt"), ytUrlInp = mkCtrl("input", "alarm-cell-input alarm-cell-yt", "新增鈴聲或定時廣播內容", "alarm-yt-url", "alarm-create-form", { type: "text", placeholder: "原廠預設", disabled: true });
@@ -396,9 +410,9 @@
       const tdAddAct = el("td", "col-act"), addActs = el("div", "alarm-cell-actions");
       const addBtn = Object.assign(el("button", "btn btn-sm btn-primary", "+ 新增"), { id: "alarm-submit-btn", type: "submit" });
       addBtn.setAttribute("form", "alarm-create-form"); addActs.appendChild(addBtn); tdAddAct.appendChild(addActs);
-      for (const td of [tdAddEn, tdAddTime, tdAddRep, tdAddLbl, tdAddRtype, tdAddYt, tdAddAct]) addRow.appendChild(td);
+      for (const td of [tdAddEn, tdAddTime, tdAddRep, tdAddLbl, addModeCell.td, tdAddRtype, tdAddYt, tdAddAct]) addRow.appendChild(td);
       tfoot.appendChild(addRow); table.appendChild(thead); table.appendChild(tbody); table.appendChild(tfoot);
-      wrap.appendChild(table); alarmsPanel.appendChild(form); alarmsPanel.appendChild(wrap);
+      wrap.appendChild(table); alarmsPanel.appendChild(nagBanner); alarmsPanel.appendChild(form); alarmsPanel.appendChild(wrap);
 
       const syncAddRingtone = (focusUrl) => {
         const rt = ringtoneSel.value, isCustom = rt === "youtube" || rt === "tts", isTts = rt === "tts";
@@ -425,9 +439,9 @@
           await runBusy(addBtn, "新增中…", async () => {
             try {
               const res = await apiJson(`/api/portal/devices/${encodeURIComponent(currentDevid)}/alarms`, {
-                method: "POST", body: JSON.stringify({ time_hhmm: timeHhmm, repeat_mask: repSel.value, label: lblInp.value, enabled: true, ringtone_type: rtype, ringtone_source: rtype !== "default" ? ytSource : "", ringtone_title: "" }),
+                method: "POST", body: JSON.stringify({ time_hhmm: timeHhmm, repeat_mask: repSel.value, label: lblInp.value, enabled: true, ringtone_type: rtype, ringtone_source: rtype !== "default" ? ytSource : "", ringtone_title: "", ...addModeCell.readValues() }),
               });
-              lblInp.value = ""; repSel.value = ""; ringtoneSel.value = "default"; syncAddRingtone(false);
+              lblInp.value = ""; repSel.value = ""; ringtoneSel.value = "default"; addModeCell.applyValues({}); syncAddRingtone(false);
               setBanner(statusEl, `已新增鬧鐘（${timeHhmm}）` + formatPushNote(res));
               if (typeof onReload === "function") await onReload(currentDevid);
             } catch (err) { setBanner(statusEl, err.message || "新增鬧鐘失敗", true); }
@@ -443,7 +457,11 @@
         if (next !== currentDevid) clearActivePreviewLocal({ onlyBodyRow: false });
         currentDevid = next;
       },
-      renderAlarms(alarms) {
+      renderAlarms(alarms, activeNags = []) {
+        const u = nagUi();
+        if (u && typeof u.renderActiveNagBanner === "function") {
+          u.renderActiveNagBanner({ container: document.getElementById("alarm-active-nag-banner"), devid: currentDevid, activeNags, statusEl, apiJson, setBanner, runBusy, onAcked: onReload });
+        }
         const tbody = document.getElementById("box-alarms-tbody");
         if (!tbody) return;
         clearActivePreviewLocal({ onlyBodyRow: true });
@@ -451,7 +469,7 @@
         const items = Array.isArray(alarms) ? alarms : [];
         if (!items.length) {
           const emptyTr = el("tr", "alarm-empty-row"), emptyTd = el("td", "muted", "尚未設定鬧鐘，請直接在下方最後一列輸入後按「+ 新增」。");
-          emptyTd.colSpan = 7; emptyTd.setAttribute("colspan", "7"); emptyTr.appendChild(emptyTd); tbody.appendChild(emptyTr);
+          emptyTd.colSpan = 8; emptyTd.setAttribute("colspan", "8"); emptyTr.appendChild(emptyTd); tbody.appendChild(emptyTr);
           return;
         }
         for (const al of items) tbody.appendChild(buildAlarmSheetRow(al));

@@ -9,6 +9,7 @@ from typing import Any, Callable
 from baoserver.core.config import BaoConfig
 from baoserver.core.media_queue import MediaQueueManager
 from baoserver.portal.agents import AgentStore
+from baoserver.portal.alarm_scheduler import AlarmNagScheduler
 from baoserver.portal.alarm_tts_cache import AlarmTtsCache
 from baoserver.portal.auth import AuthService
 from baoserver.portal.box_controls import BoxControlsStore, parse_youtube_alarm_video_id
@@ -188,6 +189,8 @@ class PortalRuntime:
         self.box_controls.configure_shared_cache(store=self.shared_media_store, ingest_worker=self.media_ingest, tts_cache=self.alarm_tts_cache)
         self.mcp_server = McpServer(self)
         self.voice_broker = VoiceBridgeBroker(self.db, mcp_server=self.mcp_server, log_fn=log_fn)
+        self.alarm_scheduler = AlarmNagScheduler(self, log_fn=log_fn)
+        self.alarm_scheduler.start()
 
     def collect_pinned_video_ids(self) -> set[str]:
         """Collect distinct video IDs referenced by media playlists or YouTube box alarms."""
@@ -403,6 +406,11 @@ class PortalRuntime:
         if getattr(self, "media_ingest", None) is not None:
             try:
                 self.media_ingest.shutdown(wait=False)
+            except Exception:
+                pass
+        if getattr(self, "alarm_scheduler", None) is not None:
+            try:
+                self.alarm_scheduler.close()
             except Exception:
                 pass
         if getattr(self, "alarm_tts_cache", None) is not None:

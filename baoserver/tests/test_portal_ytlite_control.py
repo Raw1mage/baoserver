@@ -219,10 +219,10 @@ class PortalYtliteControlTest(unittest.TestCase):
 
             db = PortalDatabase(db_path)
             try:
-                self.assertEqual(run_migrations(db), 11)
-                self.assertEqual(run_migrations(db), 11)
+                self.assertEqual(run_migrations(db), 12)
+                self.assertEqual(run_migrations(db), 12)
                 vers = [r["version"] for r in db.fetchall("SELECT version FROM schema_migrations ORDER BY version")]
-                self.assertEqual(vers, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+                self.assertEqual(vers, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
                 tables = {r["name"] for r in db.fetchall("SELECT name FROM sqlite_master WHERE type = 'table'")}
                 self.assertIn("ytlite_settings", tables)
                 self.assertIn("ytlite_audit_log", tables)
@@ -605,7 +605,7 @@ class PortalYtliteControlTest(unittest.TestCase):
                     self.assertNotIn(unsafe, txt)
                 r_app = router.handle("GET", "/portal/static/app.js")
                 self.assertEqual(r_app.status, 200)
-                self.assertIn("ytlite.js?v=28", r_app.body.decode("utf-8"))
+                self.assertIn("ytlite.js?v=29", r_app.body.decode("utf-8"))
             finally:
                 rt.close()
 

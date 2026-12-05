@@ -68,7 +68,7 @@ class PortalMediaTopicsExcelTest(unittest.TestCase):
                 self.assertIn("topic-sheet", html)
                 self.assertIn('id="media-topics-tbody"', html)
                 self.assertIn('id="mt-add-btn"', html)
-                self.assertIn("style.css?v=28", html)
+                self.assertIn("style.css?v=29", html)
                 self.assertNotIn("grid-2", html)
 
                 r_css = router.handle("GET", "/portal/static/style_base.css")

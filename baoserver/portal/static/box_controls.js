@@ -453,7 +453,7 @@
           apiJson(`/api/portal/devices/${encodeURIComponent(currentDevid)}/mqtt/status`).catch(() => null),
         ]);
         if (mRes && mRes.mqtt) renderMqttStatus(mRes.mqtt);
-        if (alarmsCtrl) alarmsCtrl.renderAlarms(aRes.alarms || []);
+        if (alarmsCtrl) alarmsCtrl.renderAlarms(aRes.alarms || [], aRes.active_nags || []);
         if (timersCtrl) timersCtrl.renderTimers(tRes.timers || []);
         if (deckCtrl) await deckCtrl.loadForDevice(currentDevid);
       } catch (err) {

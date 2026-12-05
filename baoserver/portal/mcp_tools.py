@@ -269,13 +269,13 @@ def _handle_manage_alarms(runtime: Any, agent_ctx: AgentAuthContext, args: Mappi
         aid = str(args.get("alarm_id") or "").strip()
         prev = store.get_alarm(user_id=uid, devid=devid, alarm_id=aid)
         item = store.update_alarm(user_id=uid, devid=devid, alarm_id=aid, time_hhmm=args.get("time_hhmm"), repeat_mask=args.get("repeat_mask"), label=args.get("label"), enabled=args.get("enabled"))
-        push = try_push_alarm(runtime, user_id=uid, devid=devid, op="modify_alarm" if item.get("enabled", True) else "delete_alarm", alarm=item, prev_ringtone_type=str(prev.get("ringtone_type") or "default"))
+        push = try_push_alarm(runtime, user_id=uid, devid=devid, op="modify_alarm" if item.get("enabled", True) else "delete_alarm", alarm=item, prev_ringtone_type=str(prev.get("ringtone_type") or "default"), prev_alarm_mode=str(prev.get("alarm_mode") or "announce"))
         return {"devid": devid, "alarm": item, "mqtt_push": push}
     if act == "delete":
         aid = str(args.get("alarm_id") or "").strip()
         prev = store.get_alarm(user_id=uid, devid=devid, alarm_id=aid)
         store.delete_alarm(user_id=uid, devid=devid, alarm_id=aid)
-        push = try_push_alarm(runtime, user_id=uid, devid=devid, op="delete_alarm", alarm=prev, prev_ringtone_type=str(prev.get("ringtone_type") or "default"))
+        push = try_push_alarm(runtime, user_id=uid, devid=devid, op="delete_alarm", alarm=prev, prev_ringtone_type=str(prev.get("ringtone_type") or "default"), prev_alarm_mode=str(prev.get("alarm_mode") or "announce"))
         return {"devid": devid, "deleted": True, "alarm_id": aid, "mqtt_push": push}
     if act == "sync":
         if not _is_broker_push_ready(getattr(runtime, "mqtt_broker", None), devid):

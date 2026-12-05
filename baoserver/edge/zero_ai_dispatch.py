@@ -14,6 +14,16 @@ from baoserver.edge.ports import parse_utc_iso
 _TAIPEI_TZ = ZoneInfo("Asia/Taipei")
 _WEEKDAY_ZH = ("星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日")
 _TIME_STRIP_PUNCT_RX = re.compile(r"[\s,，.。!！?？、~～]+")
+_ALARM_ACK_PHRASES = frozenset({
+    "知道了", "我知道了", "收到", "好", "好的", "好了", "好啦",
+    "停", "停止", "停止提醒", "閉嘴", "闭嘴", "我起來了", "我起来了",
+})
+
+
+def is_alarm_ack_utterance(text: str) -> bool:
+    """Return True when cleaned ASR text matches a crisp Zero-AI alarm nag acknowledgement."""
+    cleaned = _TIME_STRIP_PUNCT_RX.sub("", (text or "").strip())
+    return bool(cleaned and cleaned in _ALARM_ACK_PHRASES)
 _TIME_QUERY_RX = re.compile(
     r"^(?:请问|請問|帮我查一下|幫我查一下|告訴我|告诉我|查一下)?\s*"
     r"(?:现在|現在|目前)?(?:台灣|臺灣)?(?:的)?(?:时间|時間|[几幾][点點][钟鐘]?(?:[了啦呢呀嗎吗])?|"

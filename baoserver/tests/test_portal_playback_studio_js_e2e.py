@@ -59,7 +59,7 @@ class Wave5bPlaybackStudioJsE2ETest(unittest.TestCase):
             xss_rx = re.compile(r"(innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new\s+Function)")
             expected_js = (
                 "app.js", "agents.js", "sidebar_nav.js", "curl_parser.js", "settings_ctrl.js", "portal_common.js", "dashboard.js",
-                "credentials.js", "settings_dirty.js", "box_controls.js", "box_alarms.js", "box_timers.js",
+                "credentials.js", "settings_dirty.js", "box_controls.js", "box_alarms_nag_ui.js", "box_alarms.js", "box_timers.js",
                 "box_playback_deck.js", "media_prefs.js", "media_channels.js", "media_topics.js",
                 "playback_studio.js", "playback_player.js", "users.js", "ytlite.js", "ytlite_curation.js",
             )

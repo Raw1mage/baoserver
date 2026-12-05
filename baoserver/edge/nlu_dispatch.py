@@ -23,7 +23,7 @@ from baoserver.edge.ports import (
     make_agent_error,
     make_utterance,
 )
-from baoserver.edge.zero_ai_dispatch import try_zero_ai_turn
+from baoserver.edge.zero_ai_dispatch import is_alarm_ack_utterance, try_zero_ai_turn
 
 _FALLBACK_TURN_STORE = TurnStore()
 
@@ -206,12 +206,23 @@ def dispatch_turn_with_state(
         if (empty_nav := handle_empty_text_transport(state, sid=sid, device_id=eff_device_id, intent_raw=intent_raw)) is not None:
             return empty_nav
 
+    t_turn_start = time.monotonic()
+    sched = getattr(state.PORTAL, "alarm_scheduler", None) if state.PORTAL is not None else None
+    if clean_text.strip() and sched is not None and sched.has_active_nags(eff_device_id):
+        if is_alarm_ack_utterance(clean_text):
+            sched.ack_active_nags_for_device(eff_device_id, reason="asr_ack")
+            policy = state.PORTAL.before_turn(device_id=eff_device_id, sid=sid)
+            ack_reply = TurnReply(speak_text="好的，已停止提醒。", commands=[], session="end_session", domain=FREEFORM_DOMAIN, intent=FREEFORM_INTENT)
+            mapped = state.MAPPER.map_with_meta(ack_reply, sid=sid, transcript=clean_text)
+            _record_portal_turn(state.PORTAL, policy, mapped, turn_id=None, sid=sid, clean_text=clean_text, t_start=t_turn_start, stt_ms=stt_ms, cmds=ack_reply.commands)
+            return mapped.intent_protocol, _mapped_meta(mapped, turn_id=None, turn_status="alarm_nag_ack", adapter="zero_ai_rules")
+        sched.ack_active_nags_for_device(eff_device_id, reason="asr_speech")
+
     if (nav_action := _match_queue_nav(clean_text)) is not None:
         if (nav_reply := queue_nav_reply(state, eff_device_id, nav_action)) is not None:
             mapped = state.MAPPER.map_with_meta(nav_reply, sid=sid, transcript=clean_text)
             return mapped.intent_protocol, _mapped_meta(mapped, turn_id=None, turn_status="media_queue", adapter="media_queue")
 
-    t_turn_start = time.monotonic()
     if state.PORTAL is not None and is_pairing_utterance(clean_text):
         return _dispatch_pairing(state, sid=sid, clean_text=clean_text, eff_device_id=eff_device_id)
 

@@ -10,6 +10,7 @@ from baoserver.portal.sessions import SessionContext
 
 _ALARMS_RX = re.compile(r"^/api/portal/devices/([^/]+)/alarms$")
 _ALARM_PREVIEW_RX = re.compile(r"^/api/portal/devices/([^/]+)/alarms/preview-ringtone$")
+_ALARM_ACK_RX = re.compile(r"^/api/portal/devices/([^/]+)/alarms/([^/]+)/ack$")
 _ALARM_ITEM_RX = re.compile(r"^/api/portal/devices/([^/]+)/alarms/([^/]+)$")
 _TIMERS_RX = re.compile(r"^/api/portal/devices/([^/]+)/timers$")
 _TIMER_ITEM_RX = re.compile(r"^/api/portal/devices/([^/]+)/timers/([^/]+)$")
@@ -34,7 +35,9 @@ def handle_box_controls_api(
         devid = urllib.parse.unquote(m_al.group(1))
         if method == "GET":
             items = store.list_alarms(user_id=ctx.user_id, devid=devid)
-            return json_resp_fn(200, {"ok": True, "devid": devid, "alarms": items})
+            sched = getattr(router.runtime, "alarm_scheduler", None)
+            active_nags = sched.list_active_nags(devid=devid, user_id=ctx.user_id) if sched is not None else []
+            return json_resp_fn(200, {"ok": True, "devid": devid, "alarms": items, "active_nags": active_nags})
         if method == "POST":
             payload = parse_json_fn(body, headers, required=True)
             item = store.create_alarm(
@@ -47,6 +50,10 @@ def handle_box_controls_api(
                 ringtone_type=str(payload.get("ringtone_type") or "default"),
                 ringtone_source=str(payload.get("ringtone_source") or ""),
                 ringtone_title=str(payload.get("ringtone_title") or ""),
+                alarm_mode=str(payload.get("alarm_mode") or "announce"),
+                nag_interval_s=payload.get("nag_interval_s"),
+                nag_max_attempts=payload.get("nag_max_attempts"),
+                override_dnd=payload.get("override_dnd", False) if "override_dnd" in payload else False,
             )
             push_res = (
                 try_push_alarm(router.runtime, user_id=ctx.user_id, devid=devid, op="set_alarm", alarm=item)
@@ -72,6 +79,19 @@ def handle_box_controls_api(
         )
         return json_resp_fn(200, {"ok": True, "devid": devid, **preview_res})
 
+    m_al_ack = _ALARM_ACK_RX.match(path)
+    if m_al_ack and method == "POST":
+        devid = urllib.parse.unquote(m_al_ack.group(1))
+        alarm_id = urllib.parse.unquote(m_al_ack.group(2))
+        store.get_alarm(user_id=ctx.user_id, devid=devid, alarm_id=alarm_id)
+        sched = getattr(router.runtime, "alarm_scheduler", None)
+        ack_res = (
+            sched.ack_alarm(alarm_id=alarm_id, devid=devid, user_id=ctx.user_id, reason="portal_manual")
+            if sched is not None
+            else {"alarm_id": alarm_id, "devid": devid, "acked": False, "status": "idle", "ack_reason": "portal_manual", "acked_at": None}
+        )
+        return json_resp_fn(200, {"ok": True, **ack_res})
+
     m_al_it = _ALARM_ITEM_RX.match(path)
     if m_al_it:
         devid = urllib.parse.unquote(m_al_it.group(1))
@@ -90,6 +110,10 @@ def handle_box_controls_api(
                 ringtone_type=str(payload["ringtone_type"]) if "ringtone_type" in payload and payload["ringtone_type"] is not None else None,
                 ringtone_source=str(payload["ringtone_source"]) if "ringtone_source" in payload and payload["ringtone_source"] is not None else None,
                 ringtone_title=str(payload["ringtone_title"]) if "ringtone_title" in payload and payload["ringtone_title"] is not None else None,
+                alarm_mode=str(payload["alarm_mode"]) if "alarm_mode" in payload and payload["alarm_mode"] is not None else None,
+                nag_interval_s=payload.get("nag_interval_s") if "nag_interval_s" in payload else None,
+                nag_max_attempts=payload.get("nag_max_attempts") if "nag_max_attempts" in payload else None,
+                override_dnd=payload.get("override_dnd") if "override_dnd" in payload else None,
             )
             op = "modify_alarm" if item.get("enabled", True) else "delete_alarm"
             push_res = try_push_alarm(
@@ -99,6 +123,7 @@ def handle_box_controls_api(
                 op=op,
                 alarm=item,
                 prev_ringtone_type=str(prev_alarm.get("ringtone_type") or "default"),
+                prev_alarm_mode=str(prev_alarm.get("alarm_mode") or "announce"),
             )
             return json_resp_fn(200, {"ok": True, "devid": devid, "alarm": item, "mqtt_push": push_res})
         if method == "DELETE":
@@ -111,6 +136,7 @@ def handle_box_controls_api(
                 op="delete_alarm",
                 alarm=prev_alarm,
                 prev_ringtone_type=str(prev_alarm.get("ringtone_type") or "default"),
+                prev_alarm_mode=str(prev_alarm.get("alarm_mode") or "announce"),
             )
             return json_resp_fn(200, {"ok": True, "devid": devid, "deleted": True, "alarm_id": alarm_id, "mqtt_push": push_res})
 

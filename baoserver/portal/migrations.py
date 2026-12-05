@@ -385,13 +385,45 @@ def apply_v11_migration(db: Any) -> None:
     )
 
 
+def apply_v12_migration(db: Any) -> None:
+    """Apply idempotent v12 dual-mode alarm columns on box_alarms and alarm_nag_state table."""
+    cols = table_columns(db, "box_alarms")
+    if cols:
+        for col, spec in (
+            ("alarm_mode", "TEXT NOT NULL DEFAULT 'announce' CHECK(alarm_mode IN ('announce','nag'))"),
+            ("nag_interval_s", "INTEGER NOT NULL DEFAULT 60"),
+            ("nag_max_attempts", "INTEGER NOT NULL DEFAULT 10"),
+            ("override_dnd", "INTEGER NOT NULL DEFAULT 0"),
+        ):
+            if col not in cols:
+                db.execute(f"ALTER TABLE box_alarms ADD COLUMN {col} {spec}")
+    db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS alarm_nag_state (
+            alarm_id TEXT PRIMARY KEY REFERENCES box_alarms(alarm_id) ON DELETE CASCADE,
+            devid TEXT NOT NULL,
+            user_id TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'idle' CHECK(status IN ('idle','nagging','acked','capped','suppressed_dnd')),
+            last_fired_minute TEXT NOT NULL DEFAULT '',
+            started_at TEXT NULL,
+            next_nag_at TEXT NULL,
+            attempt_count INTEGER NOT NULL DEFAULT 0,
+            acked_at TEXT NULL,
+            ack_reason TEXT NOT NULL DEFAULT '',
+            updated_at TEXT NOT NULL
+        )
+        """
+    )
+    db.execute("CREATE INDEX IF NOT EXISTS idx_alarm_nag_state_dev_status ON alarm_nag_state(devid, status, next_nag_at)")
+
+
 def _apply_v1_migration(db: Any) -> None:
     for stmt in MIGRATION_V1_STATEMENTS:
         db.execute(stmt)
 
 
 def run_migrations(db: Any, *, utc_now_iso_fn: Callable[[], str] | None = None) -> int:
-    """Apply idempotent schema migrations v1..v11 and restrict DB file mode to 0640."""
+    """Apply idempotent schema migrations v1..v12 and restrict DB file mode to 0640."""
     now_fn = utc_now_iso_fn or _default_utc_now_iso
     steps: tuple[tuple[int, Callable[[Any], None]], ...] = (
         (1, _apply_v1_migration),
@@ -405,6 +437,7 @@ def run_migrations(db: Any, *, utc_now_iso_fn: Callable[[], str] | None = None) 
         (9, apply_v9_migration),
         (10, apply_v10_migration),
         (11, apply_v11_migration),
+        (12, apply_v12_migration),
     )
     with db.transaction():
         db.execute(
@@ -427,6 +460,7 @@ def run_migrations(db: Any, *, utc_now_iso_fn: Callable[[], str] | None = None) 
 __all__ = [
     "apply_v10_migration",
     "apply_v11_migration",
+    "apply_v12_migration",
     "apply_v7_migration",
     "apply_v8_migration",
     "apply_v9_migration",
