@@ -1,0 +1,62 @@
+[
+  {
+    "StepNumber": 0,
+    "ModuleRef": "A1",
+    "StepType": "initial",
+    "StepAction": "IDLE: Alarm saved with alarm_mode=nag; waiting for Taipei HH:MM match",
+    "LinkInputType": ["convergence_or"],
+    "LinkInputNumber": [1, 4],
+    "LinkOutputNumber": [1],
+    "LinkOutputType": "track",
+    "Condition": ["nag_hhmm_matched"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 1,
+    "ModuleRef": "A2",
+    "StepType": "normal",
+    "StepAction": "DND_CHECK: Evaluate dnd_config and override_dnd before starting or repeating",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [0],
+    "LinkOutputNumber": [2, 4],
+    "LinkOutputType": "divergence_or",
+    "Condition": ["dnd_allowed", "dnd_suppressed"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 2,
+    "ModuleRef": "A3",
+    "StepType": "normal",
+    "StepAction": "NAG_PUSH: Increment attempt_count and push open-mic audio via action=13",
+    "LinkInputType": ["convergence_or"],
+    "LinkInputNumber": [1, 3],
+    "LinkOutputNumber": [3],
+    "LinkOutputType": "track",
+    "Condition": ["nag_dispatched_or_skipped_offline"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 3,
+    "ModuleRef": "A3",
+    "StepType": "normal",
+    "StepAction": "WAIT_ACK: Wait nag_interval_s for ptc=200 wake, ASR speech, or Portal ack",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [2],
+    "LinkOutputNumber": [2, 4],
+    "LinkOutputType": "divergence_or",
+    "Condition": ["interval_elapsed_under_cap", "acked_or_cap_reached"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 4,
+    "ModuleRef": "A4",
+    "StepType": "normal",
+    "StepAction": "FINALIZE: Persist acked_at and stop_reason in alarm_nag_state",
+    "LinkInputType": ["convergence_or"],
+    "LinkInputNumber": [1, 3],
+    "LinkOutputNumber": [0],
+    "LinkOutputType": "track",
+    "Condition": ["state_persisted"],
+    "SubGrafcet": []
+  }
+]

@@ -1,0 +1,62 @@
+{
+  "schema_version": 12,
+  "migration_fn": "apply_v12_migration",
+  "note": "migrations.py already implements v1..v11; alarm-modes adds v12.",
+  "tables": {
+    "box_alarms_alter_columns": {
+      "alarm_mode": "TEXT NOT NULL DEFAULT 'announce' CHECK(alarm_mode IN ('announce','nag'))",
+      "nag_interval_s": "INTEGER NOT NULL DEFAULT 60",
+      "nag_max_attempts": "INTEGER NOT NULL DEFAULT 10",
+      "override_dnd": "INTEGER NOT NULL DEFAULT 0"
+    },
+    "alarm_nag_state": {
+      "alarm_id": "TEXT PRIMARY KEY REFERENCES box_alarms(alarm_id) ON DELETE CASCADE",
+      "devid": "TEXT NOT NULL",
+      "user_id": "TEXT NOT NULL",
+      "status": "TEXT NOT NULL DEFAULT 'idle' CHECK(status IN ('idle','nagging','acked','capped','suppressed_dnd'))",
+      "last_fired_minute": "TEXT NOT NULL DEFAULT ''",
+      "started_at": "TEXT NULL",
+      "next_nag_at": "TEXT NULL",
+      "attempt_count": "INTEGER NOT NULL DEFAULT 0",
+      "acked_at": "TEXT NULL",
+      "ack_reason": "TEXT NOT NULL DEFAULT ''",
+      "updated_at": "TEXT NOT NULL"
+    }
+  },
+  "api_contracts": {
+    "alarm_object_extensions": {
+      "alarm_mode": "'announce' | 'nag' (default 'announce')",
+      "nag_interval_s": "integer 15..300 (default 60)",
+      "nag_max_attempts": "integer 1..30 (default 10)",
+      "override_dnd": "boolean (default false)"
+    },
+    "POST /api/portal/devices/{devid}/alarms/{alarm_id}/ack": {
+      "response_200": {
+        "alarm_id": "string",
+        "devid": "string",
+        "acked": "boolean",
+        "status": "string",
+        "ack_reason": "'portal_manual'",
+        "acked_at": "ISO-8601 UTC string"
+      }
+    },
+    "GET /api/portal/devices/{devid}/alarms": {
+      "response_extensions": {
+        "active_nags": [
+          {
+            "alarm_id": "string",
+            "attempt_count": "integer",
+            "nag_max_attempts": "integer",
+            "started_at": "ISO-8601 UTC string",
+            "next_nag_at": "ISO-8601 UTC string | null"
+          }
+        ]
+      }
+    }
+  },
+  "intent_protocol_open_mic_fields": {
+    "is_middle_result": 1,
+    "is_timeout": 1,
+    "constraint": "Prompt text MUST NOT contain '确认'"
+  }
+}

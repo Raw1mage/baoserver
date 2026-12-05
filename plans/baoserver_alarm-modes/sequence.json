@@ -1,0 +1,32 @@
+[
+  {
+    "name": "nag_schedule_and_open_mic_push",
+    "participants": [
+      "PortalUI",
+      "BoxControls",
+      "AlarmNagScheduler",
+      "MqttPushAndH2TTS",
+      "XiaoBaoSpeaker"
+    ],
+    "steps": [
+      { "from": "PortalUI", "to": "BoxControls", "action": "POST /alarms with alarm_mode=nag, nag_interval_s=60, nag_max_attempts=10" },
+      { "from": "BoxControls", "to": "AlarmNagScheduler", "action": "Persist v12 box_alarms; skip setBigMaster (cancelBigMaster if switched from announce)" },
+      { "from": "AlarmNagScheduler", "to": "AlarmNagScheduler", "action": "On Taipei HH:MM match, check dnd_config/override_dnd and update alarm_nag_state" },
+      { "from": "AlarmNagScheduler", "to": "MqttPushAndH2TTS", "action": "push_audio_to_speaker(..., open_mic=True)" },
+      { "from": "MqttPushAndH2TTS", "to": "XiaoBaoSpeaker", "action": "MQTT action=13 -> /text-asr/v1 returns play/speak + is_middle_result=1 + is_timeout=1" }
+    ]
+  },
+  {
+    "name": "dual_track_voice_ack",
+    "participants": [
+      "XiaoBaoSpeaker",
+      "VoiceEdge",
+      "AlarmNagScheduler"
+    ],
+    "steps": [
+      { "from": "XiaoBaoSpeaker", "to": "VoiceEdge", "action": "ptc=200 wake OR direct spoken response via open mic" },
+      { "from": "VoiceEdge", "to": "AlarmNagScheduler", "action": "ack_active_nags_for_device(devid, reason=wake_ptc_200|asr_speech|asr_ack_phrase)" },
+      { "from": "VoiceEdge", "to": "XiaoBaoSpeaker", "action": "If pure ack phrase: Zero-AI reply '好的，已停止提醒。'; if normal command: execute normally" }
+    ]
+  }
+]

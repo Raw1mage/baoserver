@@ -1,0 +1,44 @@
+[
+  {
+    "id": "TV-1",
+    "name": "v12_migration_idempotent_and_validation_bounds",
+    "input": { "alarm_mode": "nag", "nag_interval_s": 10, "nag_max_attempts": 10 },
+    "expected": "apply_v12_migration runs twice cleanly; nag_interval_s=10 raises PORTAL_INVALID_INPUT"
+  },
+  {
+    "id": "TV-2",
+    "name": "announce_to_nag_cleans_bigmaster",
+    "input": { "prev_alarm_mode": "announce", "new_alarm_mode": "nag", "ringtone_type": "tts" },
+    "expected": "build_alarm_push_sequence emits cancelBigMaster + delete_alarm and NO setBigMaster"
+  },
+  {
+    "id": "TV-3",
+    "name": "nag_scheduler_dnd_suppression_and_override",
+    "input": { "dnd_config": { "enabled": true, "start_hhmm": "23:00", "end_hhmm": "07:00" }, "tpe_time": "23:30", "override_dnd": false },
+    "expected": "status='suppressed_dnd', 0 MQTT pushes; with override_dnd=true pushes open_mic=True"
+  },
+  {
+    "id": "TV-4",
+    "name": "nag_scheduler_max_attempts_cap",
+    "input": { "nag_interval_s": 30, "nag_max_attempts": 3 },
+    "expected": "Pushes 3 times then sets status='capped' and stops"
+  },
+  {
+    "id": "TV-5",
+    "name": "open_mic_flags_on_text_asr_v1",
+    "input": { "open_mic": true, "audio_url": "http://192.168.50.12/ainirobot/alarm/aid-1.m4a" },
+    "expected": "/text-asr/v1 IntentProtocol includes is_middle_result=1 and is_timeout=1"
+  },
+  {
+    "id": "TV-6",
+    "name": "dual_track_voice_ack_ptc200_and_speech",
+    "input": { "active_nag": true, "events": ["ptc=200", "asr='知道了'", "asr='今天天氣如何'"] },
+    "expected": "ptc=200 acks nag; '知道了' acks nag with Zero-AI reply (zero LLM quota); '今天天氣如何' acks nag silently and runs normal dispatch"
+  },
+  {
+    "id": "TV-7",
+    "name": "portal_manual_ack_route_and_idor",
+    "input": { "route": "POST /api/portal/devices/{devid}/alarms/{alarm_id}/ack" },
+    "expected": "Owner gets 200 acked=true; non-owner gets 403 PORTAL_TENANT_FORBIDDEN"
+  }
+]

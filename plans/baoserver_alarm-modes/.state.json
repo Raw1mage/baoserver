@@ -1,0 +1,55 @@
+{
+  "version": "1",
+  "plan": "baoserver_alarm-modes",
+  "state": "planned",
+  "profile": [],
+  "module_contract": {
+    "version": "1",
+    "leaf_target_lines": 800
+  },
+  "updated_at": "2026-12-05T23:30:00+08:00",
+  "history": [
+    {
+      "from": "proposed",
+      "to": "designed",
+      "at": "2026-12-05T15:32:08.706Z",
+      "by": "pkcs12",
+      "mode": "promote",
+      "reason": "IDEF0 and GRAFCET validated and design.md authored"
+    },
+    {
+      "from": "designed",
+      "to": "planned",
+      "at": "2026-12-05T15:32:19.711Z",
+      "by": "pkcs12",
+      "mode": "promote",
+      "reason": "Full plan package authored with tasks, schema, errors, and test vectors"
+    },
+    {
+      "at": "2026-12-05T15:32:19.851Z",
+      "by": "pkcs12",
+      "mode": "sync",
+      "reason": "drift detected: baoserver/portal/static/app.js, baoserver/portal/static/settings_ctrl.js, baoserver/portal/static/ytlite_curation.js, baoserver/portal/views_shell.py, baoserver/portal/ytlite_routes.py, baoserver/providers/media/ytlite_bridge.py, baoserver/providers/media/ytlite_dedup.py, baoserver/tests/test_portal_media_channel_search.py, baoserver/tests/test_portal_media_topics_excel.py, baoserver/tests/test_portal_onboarding_mqtt_ux.py, baoserver/tests/test_portal_playback_studio_js_e2e.py, baoserver/tests/test_portal_ytlite_control.py, baoserver/tests/test_v11_agents_onboarding.py, baoserver/tests/test_v11_ytlite_submodule.py, baoserver/tests/test_v7_box_ui_api.py",
+      "result": "warned",
+      "drift": [
+        "baoserver/portal/static/app.js",
+        "baoserver/portal/static/settings_ctrl.js",
+        "baoserver/portal/static/ytlite_curation.js",
+        "baoserver/portal/views_shell.py",
+        "baoserver/portal/ytlite_routes.py",
+        "baoserver/providers/media/ytlite_bridge.py",
+        "baoserver/providers/media/ytlite_dedup.py",
+        "baoserver/tests/test_portal_media_channel_search.py",
+        "baoserver/tests/test_portal_media_topics_excel.py",
+        "baoserver/tests/test_portal_onboarding_mqtt_ux.py",
+        "baoserver/tests/test_portal_playback_studio_js_e2e.py",
+        "baoserver/tests/test_portal_ytlite_control.py",
+        "baoserver/tests/test_v11_agents_onboarding.py",
+        "baoserver/tests/test_v11_ytlite_submodule.py",
+        "baoserver/tests/test_v7_box_ui_api.py"
+      ],
+      "commit": "32b9d8d01d3a99e0b7f883c5f6ee5a46b4ea5c0e"
+    }
+  ],
+  "schema_version": 1
+}

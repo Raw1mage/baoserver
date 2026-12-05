@@ -1,0 +1,169 @@
+{
+  "diagram_title": "baoserver 雙模式鬧鐘（報時型 announce vs 催促型 nag）(IDEF0)",
+  "node_reference": "A0",
+  "activities": [
+    {
+      "id": "A1",
+      "title": "雙模式鬧鐘設定與清理",
+      "description": "Persist alarm_mode (announce|nag), nag_interval_s, nag_max_attempts, override_dnd (SQLite v12), and cancel device-local setBigMaster when mode is nag.",
+      "decomposition": null,
+      "modules": [
+        {
+          "path": "baoserver/portal/migrations.py",
+          "responsibility": "Add idempotent v12 migration for box_alarms columns & alarm_nag_state table (<= 500 LOC)"
+        },
+        {
+          "path": "baoserver/portal/box_controls.py",
+          "responsibility": "Validate alarm_mode, nag_interval_s (15..300), nag_max_attempts (1..30), override_dnd, serialize nag fields (<= 560 LOC)"
+        },
+        {
+          "path": "baoserver/portal/mqtt_routes.py",
+          "responsibility": "Skip setBigMaster on nag alarms and send cancelBigMaster + delete_alarm when switching announce->nag (<= 380 LOC)"
+        },
+        {
+          "path": "baoserver/edge/mqtt_push.py",
+          "responsibility": "Guard build_alarm_push_sequence() for alarm_mode='nag' and add open_mic flag to push_audio_to_speaker() (<= 220 LOC)"
+        }
+      ]
+    },
+    {
+      "id": "A2",
+      "title": "伺服器催促排程與勿擾守門",
+      "description": "Evaluate Asia/Taipei HH:MM triggers, dnd_config, cadence, and max attempt caps; persist alarm_nag_state and dispatch action=13.",
+      "decomposition": {
+        "diagram_title": "A2 伺服器催促排程與勿擾守門",
+        "node_reference": "A2",
+        "activities": [
+          {
+            "id": "A21",
+            "title": "台北時間比對與首響啟動",
+            "description": "Match enabled nag alarms against Asia/Taipei HH:MM and repeat_mask, preventing duplicate same-minute firing across restarts.",
+            "decomposition": null,
+            "modules": [
+              {
+                "path": "baoserver/portal/alarm_scheduler.py",
+                "shared": true,
+                "responsibility": "Background scheduler tick loop & last_fired_minute deduplication (<= 350 LOC)"
+              }
+            ]
+          },
+          {
+            "id": "A22",
+            "title": "勿擾檢查與次數上限守門",
+            "description": "Suppress firing when settings.dnd_config is active unless override_dnd=True, and auto-stop at nag_max_attempts.",
+            "decomposition": null,
+            "modules": [
+              {
+                "path": "baoserver/portal/alarm_scheduler.py",
+                "shared": true,
+                "responsibility": "DND window evaluator (Asia/Taipei) and attempt cap enforcement (<= 350 LOC)"
+              },
+              {
+                "path": "baoserver/portal/runtime.py",
+                "shared": true,
+                "responsibility": "Start AlarmNagScheduler with PortalRuntime and stop cleanly on close() (<= 460 LOC)"
+              }
+            ]
+          },
+          {
+            "id": "A23",
+            "title": "持久化狀態與音訊推播",
+            "description": "Persist attempt_count, next_nag_at, acked_at in alarm_nag_state and push open-mic audio via push_audio_to_speaker.",
+            "decomposition": null,
+            "modules": [
+              {
+                "path": "baoserver/portal/alarm_scheduler.py",
+                "shared": true,
+                "responsibility": "Atomic SQLite alarm_nag_state updates & action=13 dispatch (<= 350 LOC)"
+              }
+            ]
+          }
+        ],
+        "arrows": [
+          { "id": "A2_I1", "label": "雙模式鬧鐘", "type": "input", "source": "EXTERNAL", "target": "A21:input" },
+          { "id": "A2_C1", "label": "台北時區規則", "type": "control", "source": "EXTERNAL", "target": "A21:control" },
+          { "id": "A2_F1", "label": "待催促會話", "type": "output", "source": "A21:output", "target": "A22:input" },
+          { "id": "A2_I2", "label": "勿擾設定", "type": "input", "source": "EXTERNAL", "target": "A22:input" },
+          { "id": "A2_F2", "label": "放行催促指令", "type": "output", "source": "A22:output", "target": "A23:input" },
+          { "id": "A2_I3", "label": "應聲停止事件", "type": "input", "source": "EXTERNAL", "target": "A23:input" },
+          { "id": "A2_O1", "label": "開麥推送請求", "type": "output", "source": "A23:output", "target": "EXTERNAL" },
+          { "id": "A2_O2", "label": "催促狀態快照", "type": "output", "source": "A23:output", "target": "EXTERNAL" }
+        ]
+      },
+      "modules": [
+        {
+          "path": "baoserver/portal/alarm_scheduler.py",
+          "shared": true,
+          "responsibility": "Server-driven nagging scheduler, DND guard, and SQLite nag state store (<= 350 LOC)"
+        },
+        {
+          "path": "baoserver/portal/runtime.py",
+          "shared": true,
+          "responsibility": "Lifecycle wiring for AlarmNagScheduler (<= 460 LOC)"
+        }
+      ]
+    },
+    {
+      "id": "A3",
+      "title": "開麥催促與雙軌語音應聲",
+      "description": "Attach is_middle_result=1 & is_timeout=1 on nag /text-asr/v1 response (no '确认' word), and ack active nags on ptc=200 wake or non-filler ASR speech.",
+      "decomposition": null,
+      "modules": [
+        {
+          "path": "baoserver/edge/h2tts.py",
+          "responsibility": "Propagate open_mic flag to /text-asr/v1 IntentProtocol with is_middle_result=1 & is_timeout=1 (<= 510 LOC)"
+        },
+        {
+          "path": "baoserver/edge/h2asr.py",
+          "responsibility": "Ack active nags on ptc=200 wakeup_ack when PORTAL is attached (<= 550 LOC)"
+        },
+        {
+          "path": "baoserver/edge/nlu_dispatch.py",
+          "responsibility": "Pre-LLM active nag interception & silent ack for normal commands (<= 280 LOC)"
+        },
+        {
+          "path": "baoserver/edge/zero_ai_dispatch.py",
+          "responsibility": "Match pure ack phrases (知道了/好/停/收到/我起來了) with crisp Zero-AI reply (<= 170 LOC)"
+        }
+      ]
+    },
+    {
+      "id": "A4",
+      "title": "入口網站催促狀態與手動停止",
+      "description": "Expose POST /api/portal/devices/{devid}/alarms/{alarm_id}/ack and render nag mode controls & active nag banner in Settings.",
+      "decomposition": null,
+      "modules": [
+        {
+          "path": "baoserver/portal/box_controls_routes.py",
+          "responsibility": "Add POST /alarms/{alarm_id}/ack route and include active_nags in alarm list payload (<= 180 LOC)"
+        },
+        {
+          "path": "baoserver/portal/static/box_alarms.js",
+          "responsibility": "Wire mode selector and delegate nag banner/controls to box_alarms_nag_ui.js (<= 500 LOC)"
+        },
+        {
+          "path": "baoserver/portal/static/box_alarms_nag_ui.js",
+          "responsibility": "Render alarm_mode/interval/cap/override_dnd controls and active nag stop banner (<= 200 LOC)"
+        }
+      ]
+    }
+  ],
+  "arrows": [
+    { "id": "AR1", "label": "鬧鐘設定請求", "type": "input", "source": "EXTERNAL", "target": "A1:input" },
+    { "id": "AR2", "label": "v12 Schema 規則", "type": "control", "source": "EXTERNAL", "target": "A1:control" },
+    { "id": "AR3", "label": "雙模式鬧鐘記錄", "type": "output", "source": "A1:output", "target": "A2:input" },
+    { "id": "AR4", "label": "BigMaster 清理", "type": "output", "source": "A1:output", "target": "EXTERNAL" },
+    { "id": "AR5", "label": "裝置勿擾設定", "type": "input", "source": "EXTERNAL", "target": "A2:input" },
+    { "id": "AR6", "label": "台北時區與上限", "type": "control", "source": "EXTERNAL", "target": "A2:control" },
+    { "id": "AR7", "label": "催促推播請求", "type": "output", "source": "A2:output", "target": "A3:input" },
+    { "id": "AR8", "label": "催促狀態快照", "type": "output", "source": "A2:output", "target": "A4:input" },
+    { "id": "AR9", "label": "音箱喚醒與語音", "type": "input", "source": "EXTERNAL", "target": "A3:input" },
+    { "id": "AR10", "label": "免配額應聲規則", "type": "control", "source": "EXTERNAL", "target": "A3:control" },
+    { "id": "AR11", "label": "開麥回覆協議", "type": "output", "source": "A3:output", "target": "EXTERNAL" },
+    { "id": "AR12", "label": "語音應聲停止", "type": "output", "source": "A3:output", "target": "A2:input" },
+    { "id": "AR13", "label": "手動停止指令", "type": "input", "source": "EXTERNAL", "target": "A4:input" },
+    { "id": "AR14", "label": "裝置權限驗證", "type": "control", "source": "EXTERNAL", "target": "A4:control" },
+    { "id": "AR15", "label": "手動停止確認", "type": "output", "source": "A4:output", "target": "A2:input" },
+    { "id": "AR16", "label": "催促橫幅畫面", "type": "output", "source": "A4:output", "target": "EXTERNAL" }
+  ]
+}
