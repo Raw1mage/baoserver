@@ -46,7 +46,7 @@ DEFAULT_SYSTEM_PROMPT_NO_WEATHER = (
     + "嚴禁假裝已執行不支援的裝置操作（例如鬧鐘、計時器、提醒事項、智慧家電控制），請誠實告訴使用者目前尚不支援該功能。"
 )
 YTLITE_PROMPT_INSTRUCTION = (
-    "只有在使用者明確要求播放歌曲、音樂、Podcast、有聲書或音訊節目時才可呼叫 play_audio_program 工具；"
+    "只有在使用者明確要求播放歌曲、音樂、已儲存播放清單、Podcast、節目或切換播放模式（單曲循環、隨機播放、全部循環、順序播放）時才可呼叫 play_audio_program 工具；"
     "一般知識問答、閒聊或非點播請求嚴禁呼叫 play_audio_program。"
 )
 
@@ -169,19 +169,15 @@ END_CONVERSATION_DECLARATION: dict[str, Any] = {
 
 PLAY_AUDIO_PROGRAM_DECLARATION: dict[str, Any] = {
     "name": "play_audio_program",
-    "description": (
-        "搜尋並播放歌曲、音樂、Podcast 或音訊節目。"
-        "僅在使用者明確要求播放特定歌曲、音樂、節目、Podcast 或音訊內容時呼叫；一般問答嚴禁呼叫。"
-    ),
+    "description": "搜尋並播放歌曲、音樂、已儲存播放清單或節目，或切換播放模式（sequential/repeat_all/repeat_one/shuffle）。",
     "parameters": {
         "type": "object",
         "properties": {
-            "query": {
-                "type": "string",
-                "description": "要搜尋並播放的歌曲名稱、歌手、收藏頻道別名或節目關鍵字",
-            }
+            "query": {"type": "string", "description": "歌曲、歌手、播放清單名稱/別名、收藏頻道或節目關鍵字"},
+            "playlist_name": {"type": "string", "description": "已儲存播放清單名稱或別名（選填）"},
+            "play_mode": {"type": "string", "enum": ["sequential", "repeat_all", "repeat_one", "shuffle"], "description": "播放模式（選填）"},
         },
-        "required": ["query"],
+        "required": [],
     },
 }
 

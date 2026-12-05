@@ -149,6 +149,19 @@
       "reason": "post-task sync, clean",
       "result": "clean",
       "commit": "18157813f67a46e596e9c57411caa99d9d5057a3"
+    },
+    {
+      "at": "2026-12-05T02:39:54.185Z",
+      "by": "pkcs12",
+      "mode": "sync",
+      "reason": "drift detected: baoserver/providers/media/__init__.py, baoserver/providers/media/range_proxy.py, baoserver/providers/stt/__init__.py",
+      "result": "warned",
+      "drift": [
+        "baoserver/providers/media/__init__.py",
+        "baoserver/providers/media/range_proxy.py",
+        "baoserver/providers/stt/__init__.py"
+      ],
+      "commit": "bd9f6f65c381acea5b3a30fb7f0486c975ea26e4"
     }
   ],
   "tasks_contract": {

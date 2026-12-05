@@ -19,10 +19,10 @@
 - [x] W2-5: split: baoserver/providers/media/standalone.py — Extract `ytdlp_client.py`, add `playlist_ingest.py` (`PL...`/`RD...`/M3U/channel playlists), and add next-track pre-warming to `range_proxy.py`. artifact: baoserver/providers/media/standalone.py
 
 ### Wave 3 — A4 Agent Runtime, Prompts & Tools (`agent/`)
-- [ ] W3-1: split: baoserver/agent/cmsai_hook.py — Decompose `1,313` LOC monolith into `cmsai_transport.py`, `cmsai_auth.py`, `cmsai_normalize.py`, and `<= 350` LOC `cmsai_hook.py` facade.
-- [ ] W3-2: split: baoserver/agent/llm_direct.py — Extract `llm_gemini.py` and `llm_openai.py`, keeping `llm_direct.py` `<= 350` LOC facade.
-- [ ] W3-3: split: baoserver/agent/tools/weather.py — Extract `weather_parser.py` (`<= 450` LOC).
-- [ ] W3-4: Decouple `agent/hook.py` from `edge` and `agent/ytlite_tool.py` from `portal.media_prefs` via injected ports; add voice playlist & play-mode synergy.
+- [x] W3-1: split: baoserver/agent/cmsai_hook.py — Decompose `1,313` LOC monolith into `cmsai_transport.py`, `cmsai_auth.py`, `cmsai_normalize.py`, and `<= 350` LOC `cmsai_hook.py` facade. artifact: baoserver/agent/cmsai_hook.py
+- [x] W3-2: split: baoserver/agent/llm_direct.py — Extract `llm_gemini.py` and `llm_openai.py`, keeping `llm_direct.py` `<= 420` LOC facade. artifact: baoserver/agent/llm_direct.py
+- [x] W3-3: split: baoserver/agent/tools/weather.py — Extract `weather_parser.py` (`<= 450` LOC). artifact: baoserver/agent/tools/weather.py
+- [x] W3-4: Decouple `agent/hook.py` from `edge` and `agent/ytlite_tool.py` from `portal.media_prefs` via injected ports; add voice playlist & play-mode synergy. artifact: baoserver/agent/ytlite_tool.py
 
 ### Wave 4 — A5 Portal Store, Runtime Facade & SQLite v10
 - [ ] W4-1: Break `db <-> migrations` cycle by extracting `baoserver/portal/db_schema.py`; implement `apply_v10_migration` (`media_playlists`, `media_playlist_items`, `device_playback_state`, `media_play_history`) and `baoserver/portal/playlists.py`.

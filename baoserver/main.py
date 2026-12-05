@@ -224,7 +224,7 @@ def start_server(cfg: BaoConfig):
     media_queue = MediaQueueManager(ttl_s=float(cfg.ytlite.queue_ttl_s), max_devices=cfg.ytlite.max_queue_devices, max_tokens=cfg.ytlite.max_queue_tokens) if ytlite_client else None
     YTLITE_CLIENT, MEDIA_QUEUE = ytlite_client, media_queue
 
-    rt = RuleTableHook(path=cfg.agent.rules_file or DEFAULT_RULES_PATH, media_base=media_base)
+    rt = RuleTableHook(path=cfg.agent.rules_file or DEFAULT_RULES_PATH, media_base=media_base, command_parser_fn=nlu.parse_device_command)
     agent = build_agent(cfg, rules_engine=rt, media_base=media_base, ytlite_client=ytlite_client, media_queue=media_queue)
     turn_store = TurnStore(ttl_s=cfg.agent.turn_ttl_s, max_entries=cfg.agent.turn_max_entries)
     conversation = ConversationManager(
