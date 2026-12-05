@@ -33,8 +33,12 @@ _BYOK_PROVIDER_LABELS: dict[str, str] = {
 }
 
 
-def render_settings_body_html(*, select_html: str, esc_fn: Callable[[Any], str]) -> str:
-    """Render flattened 1-level Box Settings, Remote Deck, Alarms/Timers, and AI Service Connections."""
+def render_settings_body_html(*, select_html: str, esc_fn: Callable[[Any], str], section: str = "box") -> str:
+    """Render focused single-view Box Settings vs AI Connection settings (A62 / DD-6)."""
+    is_ai = (section or "box").strip().lower() == "ai"
+    box_cls = ' class="hidden" hidden' if is_ai else ""
+    ai_cls = "" if is_ai else ' class="hidden" hidden'
+    page_heading = "AI 對話與金鑰連線" if is_ai else "音箱設定與遠端遙控"
     county_opts = "".join(f'<option value="{esc_fn(c)}">{esc_fn(c)}</option>' for c in CANONICAL_LOCATIONS)
     model_opts = "".join(f'<option value="{esc_fn(m)}"></option>' for m in ALLOWED_VERTEX_LLM_MODELS)
     tts_provider_opts = "".join(
@@ -51,8 +55,9 @@ def render_settings_body_html(*, select_html: str, esc_fn: Callable[[Any], str])
     )
     return (
         '<main class="container">'
-        "<h1>音箱設定與遠端遙控</h1>"
+        f"<h1>{esc_fn(page_heading)}</h1>"
         '<div id="settings-status" class="status-banner hidden"></div>'
+        f'<div id="settings-section-box"{box_cls}>'
         '<section id="routing-card" class="card">'
         '<div class="card-head"><h2>目前音箱狀態</h2><div class="actions">'
         '<span id="routing-account-badge" class="badge badge-off">載入中</span>'
@@ -118,10 +123,10 @@ def render_settings_body_html(*, select_html: str, esc_fn: Callable[[Any], str])
         "<span>目前使用<strong>免費本機語音</strong>（無需 API 金鑰，音色固定但反應迅速，可直接於下方調整語速並試聽）。</span></div>"
         '<div id="tts-slot-group" class="field hidden"><label for="tts_slot_id">選擇用來發聲的雲端 AI 連線</label>'
         '<div class="actions"><select id="tts_slot_id" form="settings-form"><option value="none">不使用（改用免費本機語音）</option></select>'
-        '<a class="btn btn-sm" href="#byok-card">管理 AI 金鑰 →</a></div></div>'
+        '<a class="btn btn-sm" href="/portal/settings?section=ai#byok-card">管理 AI 金鑰 →</a></div></div>'
         '<div id="tts-slot-required-notice" class="causal-notice hidden">'
         "<span>請先於下方新增一組支援語音的雲端 AI 連線後，即可挑選 30 種以上雲端自然人聲音色。</span>"
-        '<a class="btn btn-sm btn-primary" href="#byok-card">前往新增 AI 連線</a></div>'
+        '<a class="btn btn-sm btn-primary" href="/portal/settings?section=ai#byok-card">前往新增 AI 連線</a></div>'
         '<div id="tts-cloud-voice-group" class="field hidden">'
         '<label for="tts_voice_select">雲端語音音色（多種自然人聲或自訂名稱）</label>'
         f'<select id="tts_voice_select" form="settings-form">{voice_opts}</select>'
@@ -147,7 +152,16 @@ def render_settings_body_html(*, select_html: str, esc_fn: Callable[[Any], str])
         '<input id="dnd_end_hhmm" form="settings-form" type="text" value="07:00" placeholder="07:00"></div>'
         '<p id="dnd-sync-hint" class="muted section-gap-sm">音箱在線時儲存將立即同步；離線時會先記下來，等上線後套用。</p>'
         "</fieldset></section>"
-        '<section id="panel-llm" class="card">'
+        "</div>"
+        f'<div id="settings-section-ai"{ai_cls}>'
+        '<section id="mcp-onboarding-promo-card" class="card mcp-promo-card">'
+        '<div class="card-head"><div><h2>使用 MCP 代理連線（推薦）</h2>'
+        '<p class="muted">只要 3 步驟產生一次性授權，即可將小豹音箱直接交給您的 OpenCode／Claude Code／Cursor 助理控制，免手動填寫繁瑣 API 金鑰與 cURL。</p>'
+        '</div><a class="btn btn-primary" href="/portal/agents">前往 AI 代理連線精靈 →</a></div>'
+        "</section>"
+        '<details id="legacy-manual-api-details" class="legacy-details">'
+        '<summary>進階手動設定（傳統 API）</summary>'
+        '<section id="panel-llm" class="card section-gap-sm">'
         "<h2>🤖 AI 智慧對話（選配）</h2>"
         '<div class="field"><label for="llm_slot_id">選擇已連接的 AI 服務</label>'
         '<div class="actions"><select id="llm_slot_id" form="settings-form"><option value="none">關閉 AI 對話（僅使用免費本機功能）</option></select>'
@@ -168,13 +182,7 @@ def render_settings_body_html(*, select_html: str, esc_fn: Callable[[Any], str])
         '<div class="field"><label for="max_history_turns">記住前幾輪對話（0 到 20 輪）</label>'
         '<input id="max_history_turns" form="settings-form" type="number" min="0" max="20" step="1" value="10"></div>'
         "</details></div></section>"
-        '<form id="settings-form" class="settings-save-bar" novalidate>'
-        '<span id="settings-dirty-hint" class="muted hidden">有尚未儲存的設定變更（按下儲存後立即套用到這台音箱）。</span>'
-        '<div id="box-settings-actions" class="actions hidden" hidden>'
-        '<button type="submit" id="box-settings-save-btn" class="btn btn-primary">💾 儲存此音箱設定</button>'
-        '<button type="button" id="box-settings-cancel-btn" class="btn">取消</button>'
-        "</div></form>"
-        '<section id="byok-card" class="card">'
+        '<section id="byok-card" class="card section-gap-sm">'
         "<h2>🔑 AI 服務連線（選配）</h2>"
         '<p class="muted">不用連接 AI 服務也可直接使用音箱的報時、鬧鐘、音量與免費本機語音。若想開啟自由 AI 對話或使用雲端音色，請貼上您的 Google Gemini 或 OpenAI 金鑰（以加密方式安全保存在您的帳號下）。</p>'
         '<div id="byok-status" class="status-banner hidden"></div>'
@@ -198,5 +206,11 @@ def render_settings_body_html(*, select_html: str, esc_fn: Callable[[Any], str])
         '<div class="actions section-gap-sm">'
         '<button type="submit" id="byok-save-btn" class="btn btn-primary">測試並儲存</button>'
         '<button type="button" id="byok-test-btn" class="btn">僅測試連線</button>'
-        '</div></form><div id="byok-list" class="section-gap"></div></section></main>'
+        '</div></form><div id="byok-list" class="section-gap"></div></section></details></div>'
+        '<form id="settings-form" class="settings-save-bar" novalidate>'
+        '<span id="settings-dirty-hint" class="muted hidden">有尚未儲存的設定變更（按下儲存後立即套用到這台音箱）。</span>'
+        '<div id="box-settings-actions" class="actions hidden" hidden>'
+        '<button type="submit" id="box-settings-save-btn" class="btn btn-primary">💾 儲存此音箱設定</button>'
+        '<button type="button" id="box-settings-cancel-btn" class="btn">取消</button>'
+        "</div></form></main>"
     )

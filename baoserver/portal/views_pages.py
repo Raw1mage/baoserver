@@ -71,16 +71,17 @@ def render_dashboard_body_html(ctx: SessionContext) -> str:
         "<h1>我的小豹音箱</h1>"
         '<div id="dashboard-status" class="status-banner hidden"></div>'
         '<section id="onboarding-card" class="card section-gap">'
-        '<details id="onboarding-details" class="onboarding-details" open>'
+        '<details id="onboarding-details" class="onboarding-details">'
         '<summary id="onboarding-summary" class="onboarding-summary">'
-        '<span class="onboarding-summary-title">歡迎使用！4 步驟快速上手與配對音箱</span>'
-        '<span class="muted onboarding-summary-sub">不需 API 金鑰就能用本機語音、音量、報時與鬧鐘；點擊可展開或收合。</span>'
+        '<span class="onboarding-summary-title">快速上手與配對音箱</span>'
+        '<span class="muted onboarding-summary-sub">不需 API 金鑰就能用本機語音、音量、報時與鬧鐘；點擊展開配對或連線步驟。</span>'
         "</summary>"
         '<div class="onboarding-steps">'
         '<div class="onboarding-step">'
         '<div class="step-title"><strong>步驟 1｜選用方式</strong></div>'
-        '<p class="muted">可直接使用「免費本機功能」（音量、報時、藍牙、音樂、鬧鐘與免費本機語音），或選擇連接 Gemini / OpenAI 開啟 AI 智慧對話。</p>'
-        '<div class="actions"><a class="btn btn-sm" href="/portal/settings#byok-card">連接 Gemini / OpenAI（選配）</a></div>'
+        '<p class="muted">可直接使用「免費本機功能」（音量、報時、藍牙、音樂、鬧鐘與免費本機語音），或使用 1→2→3 AI 代理連線。</p>'
+        '<div class="actions"><a class="btn btn-sm btn-primary" href="/portal/agents">AI 代理連線（MCP 推薦）</a>'
+        '<a class="btn btn-sm" href="/portal/settings?section=ai">手動 API 設定</a></div>'
         "</div>"
         '<div class="onboarding-step" id="onboarding-step-pair">'
         '<div class="step-title"><strong>步驟 2｜配對音箱</strong></div>'
@@ -107,8 +108,8 @@ def render_dashboard_body_html(ctx: SessionContext) -> str:
         "</div>"
         '<div class="onboarding-step">'
         '<div class="step-title"><strong>步驟 4｜開啟 AI 對話（選配）</strong></div>'
-        '<p class="muted">想問天氣以外的百科、聊天或切換雲端音色？貼上 Gemini 或 OpenAI 金鑰後立即生效。</p>'
-        '<div class="actions"><a class="btn btn-sm" href="/portal/settings#byok-card">調整聲音與 AI 設定 →</a></div>'
+        '<p class="muted">讓您的 OpenCode／Claude Code 透過 MCP 連接音箱，或於手動進階區貼上 Gemini／OpenAI 金鑰。</p>'
+        '<div class="actions"><a class="btn btn-sm" href="/portal/agents">前往 AI 代理連線 →</a></div>'
         "</div>"
         "</div>"
         "</details>"
@@ -166,7 +167,12 @@ def render_users_body_html() -> str:
     )
 
 
-def render_media_body_html(ctx: SessionContext, *, select_html: str = "") -> str:
+def render_media_body_html(
+    ctx: SessionContext,
+    *,
+    select_html: str = "",
+    active_section: str = "playlists",
+) -> str:
     warn_html = ""
     if not ctx.ytlite_entitled and (ctx.role or "").strip().lower() != "owner":
         warn_html = (
@@ -174,6 +180,14 @@ def render_media_body_html(ctx: SessionContext, *, select_html: str = "") -> str
             "您的帳號目前尚未開啟 YouTube 語音播放權限，您仍可先編輯播放清單與喜好規則；若需啟用請聯繫家庭管理員開啟「可使用 YouTube 播放」。"
             "</div>"
         )
+    sec = active_section if active_section in ("playlists", "discover", "play-history", "prefs") else "playlists"
+    cls_pl = "card card-compact" if sec == "playlists" else "card card-compact hidden"
+    hid_pl = "" if sec == "playlists" else " hidden"
+    cls_di = "card card-compact" if sec == "discover" else "card card-compact hidden"
+    hid_di = "" if sec == "discover" else " hidden"
+    cls_hi = "card card-compact" if sec == "play-history" else "card card-compact hidden"
+    hid_hi = "" if sec == "play-history" else " hidden"
+    cls_pr = "" if sec == "prefs" else " class=\"hidden\" hidden"
     dev_picker = f'<div class="field"><label for="studio-device-select">投放音箱</label>{select_html}</div>' if select_html else ""
     return (
         '<main class="container">'
@@ -184,10 +198,10 @@ def render_media_body_html(ctx: SessionContext, *, select_html: str = "") -> str
         '<p class="muted">管理播放清單、搜尋 YouTube 曲目／頻道、檢視播放紀錄與設定過濾規則。</p>'
         f"{dev_picker}"
         "</div>"
-        '<section id="playlists" class="card card-compact"><div id="studio-playlists-root"><h2>我的播放清單</h2></div></section>'
-        '<section id="discover" class="card card-compact"><div id="studio-discover-root"><h2>探索與搜尋</h2></div></section>'
-        '<section id="play-history" class="card card-compact"><div id="studio-history-root"><h2>播放紀錄</h2></div></section>'
-        '<div id="prefs">'
+        f'<section id="playlists" class="{cls_pl}"{hid_pl}><div id="studio-playlists-root"><h2>我的播放清單</h2></div></section>'
+        f'<section id="discover" class="{cls_di}"{hid_di}><div id="studio-discover-root"><h2>探索與搜尋</h2></div></section>'
+        f'<section id="play-history" class="{cls_hi}"{hid_hi}><div id="studio-history-root"><h2>播放紀錄</h2></div></section>'
+        f'<div id="prefs"{cls_pr}>'
         '<section class="card card-compact">'
         '<div class="device-grid-head"><h2>常聽 YouTube 頻道</h2><div class="actions">'
         '<span class="muted media-head-hint">貼上網址／@名稱，或點右側搜尋</span>'
@@ -239,6 +253,7 @@ def render_ytlite_body_html() -> str:
         '<div id="ytlite-admin-warning" class="status-banner warn" role="alert">'
         "<strong>進階系統維護：</strong>此頁供機房部署與工程偵錯使用，一般家庭成員不需調整。</div>"
         '<div id="ytlite-status" class="status-banner hidden"></div>'
+        '<section id="ytlite-curation-card" class="card"><div id="ytlite-curation-root"></div></section>'
         '<section class="card ytlite-health-card"><div class="card-head">'
         '<div><h1>媒體服務維護（ytlite 引擎）</h1>'
         '<p class="muted">系統層級 LAN 音訊服務、即時熱重載開關、金鑰管理與播放佇列監控（僅管理員可見）。</p></div>'

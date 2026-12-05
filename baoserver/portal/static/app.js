@@ -64,13 +64,18 @@ function mountPageScript(scriptUrl, initGlobalName, statusIds, label) {
 }
 
 function syncFlatSidebarActive(page) {
+  if (typeof globalThis.syncSidebarActive === "function") {
+    globalThis.syncSidebarActive(page);
+    return;
+  }
   const hash = (typeof window !== "undefined" && window.location && window.location.hash) || "";
+  const search = (typeof window !== "undefined" && window.location && window.location.search) || "";
   let targetKey = page;
-  if (page === "settings" && hash === "#byok-card") targetKey = "settings_ai";
+  if (page === "settings" && (search.includes("section=ai") || hash === "#byok-card" || hash === "#panel-llm")) targetKey = "settings_ai";
   else if (page === "media") {
-    if (hash === "#discover") targetKey = "media_discover";
-    else if (hash === "#play-history") targetKey = "media_history";
-    else if (hash === "#prefs") targetKey = "media_prefs";
+    if (hash === "#discover" || search.includes("section=discover")) targetKey = "media_discover";
+    else if (hash === "#play-history" || search.includes("section=play-history")) targetKey = "media_history";
+    else if (hash === "#prefs" || search.includes("section=prefs")) targetKey = "media_prefs";
   }
   document.querySelectorAll(".sidebar-nav .nav-leaf").forEach((link) => {
     const isMatch = link.getAttribute("data-nav-key") === targetKey;
@@ -81,7 +86,7 @@ function syncFlatSidebarActive(page) {
 async function mountStickyPlayerIfPresent() {
   if (!document.getElementById("playback-mini-player")) return;
   try {
-    await import("/portal/static/playback_player.js?v=18");
+    await import("/portal/static/playback_player.js?v=19");
     if (typeof globalThis.initStickyPlayer === "function") {
       globalThis.initStickyPlayer({ apiJson, setBanner, withButtonBusy });
     }
@@ -92,37 +97,53 @@ async function mountStickyPlayerIfPresent() {
 
 document.addEventListener("DOMContentLoaded", async () => {
   try {
-    await import("/portal/static/portal_common.js?v=18");
+    await Promise.all([
+      import("/portal/static/portal_common.js?v=19"),
+      import("/portal/static/sidebar_nav.js?v=19").catch(() => {}),
+    ]);
   } catch (err) {
-    surfaceImportError(["settings-status", "media-status", "users-status", "ytlite-status", "dashboard-status"], "portal_common.js", err);
+    surfaceImportError(["settings-status", "media-status", "users-status", "ytlite-status", "dashboard-status", "agents-status"], "portal_common.js", err);
     return;
   }
   const common = globalThis.BaoPortalCommon;
   common.bindLogout();
   const page = document.body.getAttribute("data-page") || "";
-  syncFlatSidebarActive(page);
-  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
-    window.addEventListener("hashchange", () => syncFlatSidebarActive(page));
+  if (typeof globalThis.initCollapsibleSidebar === "function") {
+    globalThis.initCollapsibleSidebar({ page });
+  } else {
+    syncFlatSidebarActive(page);
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      window.addEventListener("hashchange", () => syncFlatSidebarActive(page));
+    }
   }
 
   mountStickyPlayerIfPresent();
 
   const pageScripts = {
-    dashboard: ["/portal/static/dashboard.js?v=18", "initDashboardPage", ["dashboard-status"], "dashboard.js"],
-    settings: ["/portal/static/settings_ctrl.js?v=18", "initSettingsPage", ["settings-status", "byok-status"], "settings_ctrl.js"],
-    ytlite: ["/portal/static/ytlite.js?v=18", "initYtlitePage", ["ytlite-status"], "ytlite.js"],
-    users: ["/portal/static/users.js?v=18", "initUsersPage", ["users-status"], "users.js"],
+    dashboard: ["/portal/static/dashboard.js?v=19", "initDashboardPage", ["dashboard-status"], "dashboard.js"],
+    settings: ["/portal/static/settings_ctrl.js?v=19", "initSettingsPage", ["settings-status", "byok-status"], "settings_ctrl.js"],
+    agents: ["/portal/static/agents.js?v=19", "initAgentsPage", ["agents-status"], "agents.js"],
+    users: ["/portal/static/users.js?v=19", "initUsersPage", ["users-status"], "users.js"],
   };
   if (page === "login") common.initLoginPage();
   else if (page === "register") common.initRegisterPage();
   else if (page === "history") common.initHistoryPage();
-  else if (page === "media") {
+  else if (page === "ytlite") {
+    import("/portal/static/ytlite_curation.js?v=19").catch(() => {})
+      .then(() => mountPageScript("/portal/static/ytlite.js?v=19", "initYtlitePage", ["ytlite-status"], "ytlite.js"));
+  } else if (page === "media") {
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      window.addEventListener("hashchange", () => {
+        if (typeof globalThis.syncMediaHashSection === "function") globalThis.syncMediaHashSection();
+      });
+    }
     Promise.all([
-      import("/portal/static/media_channels.js?v=18"),
-      import("/portal/static/media_topics.js?v=18"),
-      import("/portal/static/playback_studio.js?v=18"),
+      import("/portal/static/media_channels.js?v=19"),
+      import("/portal/static/media_topics.js?v=19"),
+      import("/portal/static/ytlite_curation.js?v=19").catch(() => {}),
+      import("/portal/static/playback_studio.js?v=19"),
     ])
-      .then(() => mountPageScript("/portal/static/media_prefs.js?v=18", "initMediaPage", ["media-status", "mc-inline-status"], "media_prefs.js"))
+      .then(() => mountPageScript("/portal/static/media_prefs.js?v=19", "initMediaPage", ["media-status", "mc-inline-status"], "media_prefs.js"))
       .catch((err) => surfaceImportError(["media-status", "mc-inline-status"], "media modules", err));
   } else if (pageScripts[page]) {
     mountPageScript(...pageScripts[page]);

@@ -34,7 +34,7 @@
   }
 
   globalThis.initMediaChannels = function initMediaChannels(ctx) {
-    const { statusEl, apiJson, setBanner, confirmModal, withButtonBusy, onReload } = ctx;
+    const { statusEl, apiJson, setBanner, confirmModal, withButtonBusy, onReload, getActiveDevid, onPlaylistMutated } = ctx;
     const mcStatusEl = document.getElementById("mc-inline-status");
     const chForm = document.getElementById("media-channel-form");
     const chInput = document.getElementById("mc-input");
@@ -59,26 +59,145 @@
       previewBox.replaceChildren();
     }
 
-    function renderPreview(channel, videos) {
+    async function renderPreview(channel, videos) {
       if (!previewBox) return;
+      previewBox.hidden = false;
       previewBox.classList.remove("hidden");
       previewBox.replaceChildren();
       const chName = channel.title || channel.channel_id || "YouTube 頻道";
       const list = Array.isArray(videos) ? videos : [];
-      previewBox.appendChild(el("h3", null, `找到頻道：「${chName}」（近期 ${list.length} 部影片）`));
-      const details = el("details", "legacy-details section-gap-sm");
-      details.appendChild(el("summary", null, "檢視頻道近期影片與技術詳細資料"));
+      const head = el("div", "card-head");
+      head.appendChild(el("h3", null, `找到頻道：「${chName}」（近期 ${list.length} 部影片）`));
+      const hideBtn = Object.assign(el("button", "btn btn-sm", "收合清單"), { type: "button" });
+      hideBtn.addEventListener("click", clearPreview);
+      head.appendChild(hideBtn);
+      previewBox.appendChild(head);
       if (channel.channel_id || channel.channel_handle) {
-        details.appendChild(el("p", "muted section-gap-sm", `頻道識別資料：${[channel.channel_handle, channel.channel_id].filter(Boolean).join(" · ")}`));
+        previewBox.appendChild(el("p", "muted section-gap-sm", `頻道識別資料：${[channel.channel_handle, channel.channel_id].filter(Boolean).join(" · ")}`));
       }
       if (!list.length) {
-        details.appendChild(el("p", "muted section-gap-sm", "此頻道目前尚未讀取到公開最新影片。"));
-      } else {
-        const ul = el("ul", "queue-tracks section-gap-sm");
-        for (const v of list) ul.appendChild(el("li", null, `${v.title || v.video_id} (${v.video_id})`));
-        details.appendChild(ul);
+        previewBox.appendChild(el("p", "muted section-gap-sm", "此頻道目前尚未讀取到公開最新影片。"));
+        if (typeof previewBox.scrollIntoView === "function") previewBox.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        return;
       }
-      previewBox.appendChild(details);
+
+      let playlists = [];
+      try {
+        const plRes = await apiJson("/api/portal/playlists");
+        playlists = Array.isArray(plRes.playlists) ? plRes.playlists : [];
+      } catch (_) { playlists = []; }
+
+      const toTrack = (v) => ({
+        video_id: v.video_id,
+        title: v.title || v.video_id,
+        author: v.author || chName,
+        author_id: v.author_id || channel.channel_id || "",
+        length_seconds: Number(v.length_seconds || 0),
+        thumbnail: v.thumbnail || `https://i.ytimg.com/vi/${v.video_id}/hqdefault.jpg`,
+      });
+      const mappedTracks = list.map(toTrack);
+      const selectedIdx = new Set();
+
+      const batchBar = el("div", "preview-batch-bar");
+      const selAllLbl = el("label", "media-inline-check");
+      const selAllCb = Object.assign(el("input"), { id: "mc-preview-select-all", type: "checkbox" });
+      selAllLbl.appendChild(selAllCb);
+      selAllLbl.appendChild(document.createTextNode(" 全選／取消全選"));
+      const plSelect = Object.assign(el("select"), { id: "mc-preview-pl-select" });
+      if (!playlists.length) {
+        const opt = el("option", null, "尚無播放清單（請先至「播放清單」建立）");
+        opt.value = "";
+        plSelect.appendChild(opt);
+      } else {
+        for (const p of playlists) {
+          const opt = el("option", null, p.name);
+          opt.value = p.playlist_id;
+          plSelect.appendChild(opt);
+        }
+        plSelect.value = playlists[0].playlist_id;
+      }
+      const addItemsToPlaylist = async (items, triggerBtn) => {
+        const pid = String(plSelect.value || "").trim();
+        if (!pid) { setChannelFeedback("請先建立或選擇目標播放清單。", true); return; }
+        await withButtonBusy(triggerBtn, "加入中…", async () => {
+          try {
+            const res = await apiJson(`/api/portal/playlists/${encodeURIComponent(pid)}/items`, { method: "POST", body: { items } });
+            setChannelFeedback(`已加入 ${res.added_count ?? items.length} 部影片至播放清單。`);
+            if (typeof onPlaylistMutated === "function") await onPlaylistMutated(pid);
+          } catch (err) {
+            setChannelFeedback(err.message || "加入播放清單失敗", true);
+          }
+        });
+      };
+
+      const batchAddBtn = Object.assign(el("button", "btn btn-sm btn-primary", "+ 已選加入播放清單"), { id: "mc-preview-batch-add-btn", type: "button", disabled: !playlists.length });
+      batchAddBtn.addEventListener("click", () => {
+        const picks = Array.from(selectedIdx).sort((a, b) => a - b).map((idx) => mappedTracks[idx]).filter(Boolean);
+        if (!picks.length) { setChannelFeedback("請先勾選至少一部近期影片。", true); return; }
+        return addItemsToPlaylist(picks, batchAddBtn);
+      });
+      for (const n of [selAllLbl, plSelect, batchAddBtn]) batchBar.appendChild(n);
+      previewBox.appendChild(batchBar);
+
+      const rowCbs = [];
+      const rowsWrap = el("div", "section-gap-sm");
+      list.forEach((v, idx) => {
+        const tr = mappedTracks[idx];
+        const row = el("div", "preview-track-row");
+        const meta = el("div", "preview-track-meta");
+        const cb = Object.assign(el("input", "mc-track-check"), { type: "checkbox" });
+        cb.addEventListener("change", () => {
+          if (cb.checked) selectedIdx.add(idx);
+          else selectedIdx.delete(idx);
+          selAllCb.checked = rowCbs.length > 0 && selectedIdx.size === rowCbs.length;
+        });
+        rowCbs.push(cb);
+        meta.appendChild(cb);
+        const txtWrap = el("div");
+        txtWrap.appendChild(el("strong", null, tr.title));
+        const subParts = [tr.video_id];
+        if (v.published) subParts.push(String(v.published).slice(0, 10));
+        txtWrap.appendChild(el("div", "muted", subParts.join(" · ")));
+        meta.appendChild(txtWrap);
+
+        const acts = el("div", "actions");
+        const prevPlayBtn = Object.assign(el("button", "btn btn-sm", "🎧 試聽"), { type: "button" });
+        prevPlayBtn.addEventListener("click", () => {
+          if (globalThis.BaoStickyPlayer && typeof globalThis.BaoStickyPlayer.playBrowserTrack === "function") {
+            globalThis.BaoStickyPlayer.playBrowserTrack(tr, mappedTracks, idx);
+          }
+        });
+        const spkBtn = Object.assign(el("button", "btn btn-sm", "▶ 投放音箱"), { type: "button" });
+        spkBtn.addEventListener("click", () => withButtonBusy(spkBtn, "投放中…", async () => {
+          const selEl = document.getElementById("studio-device-select");
+          const devid = (typeof getActiveDevid === "function" && getActiveDevid()) || (selEl && selEl.value) || "";
+          if (!devid) { setChannelFeedback("請先在頁面頂端選擇要投放的音箱。", true); return; }
+          try {
+            await apiJson(`/api/portal/devices/${encodeURIComponent(devid)}/playback/play`, {
+              method: "POST", body: { tracks: mappedTracks, index: idx, playlist_title: chName },
+            });
+            setChannelFeedback(`已投放「${tr.title}」至音箱。`);
+          } catch (err) {
+            setChannelFeedback(err.message || "投放音箱失敗", true);
+          }
+        }));
+        const addOneBtn = Object.assign(el("button", "btn btn-sm btn-primary", "＋ 加入清單"), { type: "button", disabled: !playlists.length });
+        addOneBtn.addEventListener("click", () => addItemsToPlaylist([tr], addOneBtn));
+
+        for (const b of [prevPlayBtn, spkBtn, addOneBtn]) acts.appendChild(b);
+        row.appendChild(meta);
+        row.appendChild(acts);
+        rowsWrap.appendChild(row);
+      });
+      selAllCb.addEventListener("change", () => {
+        selectedIdx.clear();
+        rowCbs.forEach((cb, i) => {
+          cb.checked = selAllCb.checked;
+          if (selAllCb.checked) selectedIdx.add(i);
+        });
+      });
+      previewBox.appendChild(rowsWrap);
+      if (typeof previewBox.scrollIntoView === "function") previewBox.scrollIntoView({ behavior: "smooth", block: "nearest" });
     }
 
     function renderChannels(channels) {
@@ -122,7 +241,7 @@
           try {
             const data = await apiJson(`/api/portal/media/channels/${encodeURIComponent(ch.id)}/preview`);
             const videos = data.videos || [];
-            renderPreview(data.channel || ch, videos);
+            await renderPreview(data.channel || ch, videos);
             setChannelFeedback(`已載入「${(data.channel || ch).title || ch.channel_id}」，共 ${videos.length} 部近期影片。`);
           } catch (err) {
             setChannelFeedback(err.message || "無法取得頻道影片清單，請稍後再試。", true);
@@ -306,7 +425,7 @@
           try {
             const data = await apiJson("/api/portal/media/channels/resolve", { method: "POST", body: { input: raw, preview: true, save: false } });
             const ch = data.channel || {}, videos = data.videos || [];
-            renderPreview(ch, videos);
+            await renderPreview(ch, videos);
             setChannelFeedback(`找到「${ch.title || ch.channel_handle || ch.channel_id || raw}」（近期 ${videos.length} 部影片），可直接按「加入常聽頻道」。`);
           } catch (err) {
             setChannelFeedback(`找不到這個 YouTube 頻道，請確認網址或 @頻道名稱是否正確${err && err.message ? `（${err.message}）` : ""}`, true);
@@ -334,6 +453,6 @@
       });
     }
 
-    return { renderChannels };
+    return { renderChannels, renderPreview };
   };
 })();

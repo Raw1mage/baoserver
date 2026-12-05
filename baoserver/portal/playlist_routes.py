@@ -1,6 +1,7 @@
 """User-scoped REST + SSE handlers for Playback Studio playlists and device playback (A61)."""
 from __future__ import annotations
 
+import inspect
 import json
 import re
 from typing import Any, Callable, Mapping
@@ -54,7 +55,7 @@ def _build_ingestor(router: Any) -> PlaylistIngestor:
     custom = getattr(router.runtime, "playlist_ingestor", None)
     if custom is not None:
         return custom
-    return PlaylistIngestor()
+    return PlaylistIngestor(ytlite_bridge=getattr(router.runtime, "ytlite_bridge", None))
 
 
 def _make_blocked_check(router: Any, user_id: str) -> Callable[[MediaTrack], bool]:
@@ -74,7 +75,10 @@ def _make_blocked_check(router: Any, user_id: str) -> Callable[[MediaTrack], boo
 def _run_ingest(router: Any, user_id: str, source: str, *, max_items: int | None = None) -> dict[str, Any]:
     ingestor = _build_ingestor(router)
     try:
-        res = ingestor.ingest(source, blocked_check=_make_blocked_check(router, user_id), max_items=max_items)
+        kwargs: dict[str, Any] = {"blocked_check": _make_blocked_check(router, user_id), "max_items": max_items}
+        if "user_id" in inspect.signature(ingestor.ingest).parameters:
+            kwargs["user_id"] = user_id
+        res = ingestor.ingest(source, **kwargs)
     except YtliteError as exc:
         st = exc.http_status if isinstance(getattr(exc, "http_status", None), int) and 400 <= exc.http_status < 600 else 502
         if st == 400:
@@ -122,9 +126,13 @@ def _push_speaker_inv(runtime: Any, *, devid: str, command: str) -> dict[str, An
 def _playback_snapshot(router: Any, *, user_id: str, devid: str) -> dict[str, Any]:
     router.runtime.db.assert_device_owner(devid, user_id)
     mq = getattr(router.runtime, "media_queue", None)
-    if mq is not None:
-        return mq.snapshot(devid, hydrate=True)
-    return router.runtime.playlists.get_playback_state(devid, user_id=user_id) or {"devid": devid, "play_state": "stopped", "tracks": []}
+    base = mq.snapshot(devid, hydrate=True) if mq is not None else (router.runtime.playlists.get_playback_state(devid, user_id=user_id) or {"devid": devid, "play_state": "stopped", "tracks": []})
+    snap = dict(base)
+    broker = getattr(router.runtime, "voice_broker", None)
+    lease = broker.get_active_lease(devid) if broker is not None else None
+    snap["voice_agent_bound"] = lease is not None
+    snap["voice_agent_name"] = str((lease or {}).get("display_name") or "")
+    return snap
 
 
 def _handle_preview_stream(router: Any, ctx: SessionContext, video_id: str, headers: Mapping[str, str]) -> PortalHttpResponse:
@@ -226,6 +234,7 @@ def _handle_playlist_routes(
             else:
                 raise PortalValidationError("PORTAL_INVALID_INPUT", "items, source, or video_id required")
             res = store.add_items(ctx.user_id, pid, tracks, deduplicate=bool(p.get("deduplicate", True)))
+            res["existing_video_ids"] = list(dict.fromkeys(str(it.get("video_id") or "") for it in (res.get("items") or []) if it.get("video_id")))
             return json_resp_fn(201, {"ok": True, **res})
 
     if m := _PLAYLIST_ITEM_DEL_RX.match(path):
@@ -237,7 +246,9 @@ def _handle_playlist_routes(
     if m := _PLAYLIST_ITEM_RX.match(path):
         pid = urllib.parse.unquote(m.group(1))
         if method == "GET":
-            return json_resp_fn(200, {"ok": True, "playlist": store.get_playlist(ctx.user_id, pid)})
+            pl = dict(store.get_playlist(ctx.user_id, pid))
+            pl["existing_video_ids"] = list(dict.fromkeys(str(it.get("video_id") or "") for it in (pl.get("items") or []) if it.get("video_id")))
+            return json_resp_fn(200, {"ok": True, "playlist": pl})
         if method in ("PATCH", "PUT"):
             p = parse_json_fn(body, headers, required=True)
             pl = store.update_playlist(

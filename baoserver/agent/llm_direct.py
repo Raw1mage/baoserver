@@ -51,6 +51,7 @@ from baoserver.agent.llm_slot_dispatch import (
     dispatch_slot_cmsgw_relay,
     dispatch_slot_gcp_vertex,
     probe_llm_direct_agent,
+    try_voice_bridge_turn,
 )
 from baoserver.agent.tools.weather import (
     CwaWeatherTool,
@@ -132,6 +133,7 @@ class LlmDirectAgent(BaseAgent):
         ytlite_denial_telemetry_fn: Callable[[str], None] | None = None,
         ytlite_log_fn: Callable[[dict[str, Any]], None] | None = None,
         strict_multi_tenant: bool = False,
+        voice_bridge: Any = None,
     ):
         norm_api = (api or "").strip().lower()
         if norm_api not in ALLOWED_APIS:
@@ -212,6 +214,11 @@ class LlmDirectAgent(BaseAgent):
         self._ytlite_play_mode_fn = ytlite_play_mode_fn
         self._ytlite_denial_telemetry_fn, self._ytlite_log_fn = ytlite_denial_telemetry_fn, ytlite_log_fn
         self.strict_multi_tenant = bool(strict_multi_tenant)
+        self._voice_bridge = voice_bridge
+
+    def set_voice_bridge(self, voice_bridge: Any) -> None:
+        """Attach runtime VoiceBridgePort (from main.py composition root)."""
+        self._voice_bridge = voice_bridge
 
     def set_ytlite_runtime(
         self,
@@ -370,10 +377,23 @@ class LlmDirectAgent(BaseAgent):
         det_mode = match_play_mode_fast_path(request.transcript.text)
         if det_mode is not None and self._turn_ytlite_policy(request).is_permitted:
             return self._execute_play_audio_program({"play_mode": det_mode}, device_id=request.device.id, request=request)
+        bridge_leased = bool(self._voice_bridge is not None and self._voice_bridge.has_active_lease(request.device.id))
+        if bridge_leased:
+            bridged = try_voice_bridge_turn(self, request)
+            if bridged is not None:
+                return bridged
         target = getattr(request, "_llm_execution_target", None)
         if target is not None:
             mode = getattr(target, "mode", "host_default")
             if mode == "none":
+                if bridge_leased:
+                    return TurnReply(
+                        speak_text="外部語音代理目前無回應，請稍後再試。",
+                        commands=[],
+                        session="end_session",
+                        domain="mcp_voice_fallback",
+                        intent="zero_ai_fallback",
+                    )
                 raise AgentError("QUOTA_BYOK_REQUIRED", "box is configured for Zero-AI mode", adapter=self.name)
             if mode == "byok_gemini_ai_studio":
                 return self._handle_gemini_ai_studio(request, api_key=target.api_key, base_url=target.base_url, default_model=getattr(target, "default_model", "") or "")

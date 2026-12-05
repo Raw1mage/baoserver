@@ -6,6 +6,8 @@ from typing import Any
 import urllib.parse
 
 from baoserver.agent.base import AgentError, TurnReply, TurnRequest
+from baoserver.core.turns import CommandAction, MAX_SPEAK_TEXT_CHARS, SESSION_POLICIES, TurnContractError
+from baoserver.core.voice_bridge import VoiceTurnRequest
 from baoserver.providers.vertex_auth import mint_gcp_sa_access_token
 from baoserver.providers.vertex_transport import (
     VertexGenerateContentClient,
@@ -145,3 +147,44 @@ def probe_llm_direct_agent(agent: Any) -> tuple[bool, str | None]:
     except Exception as exc:
         return False, str(exc)
     return True, None
+
+
+def try_voice_bridge_turn(agent: Any, request: TurnRequest) -> TurnReply | None:
+    """Dispatch voice turn to an active leased MCP agent and convert response to TurnReply."""
+    bridge = getattr(agent, "_voice_bridge", None)
+    if bridge is None or not bridge.has_active_lease(request.device.id):
+        return None
+    deadline_ms = int(getattr(request.context, "deadline_ms", 8000) or 8000)
+    raw_cap = getattr(agent, "voice_bridge_timeout_s", None)
+    timeout_s = max(0.05, min(float(raw_cap) if raw_cap is not None else (deadline_ms / 1000.0), 8.0))
+    policy = getattr(request, "_runtime_policy", None)
+    owner_uid = str(getattr(policy, "owner_user_id", "") or "")
+    vreq = VoiceTurnRequest(
+        turn_id=request.turn_id,
+        devid=request.device.id,
+        session_id=request.session.id,
+        user_id=owner_uid,
+        transcript=request.transcript.text,
+        history=list(request.context.history or []),
+        locale=request.device.locale,
+        deadline_s=timeout_s,
+    )
+    resp = bridge.dispatch_turn(vreq, timeout_s=timeout_s)
+    if resp is None:
+        return None
+    cmds: list[CommandAction] = []
+    if isinstance(resp.action, dict) and resp.action.get("name"):
+        try:
+            cmds.append(CommandAction.from_dict(resp.action))
+        except TurnContractError:
+            pass
+    eff_session = resp.session_policy if resp.session_policy in SESSION_POLICIES else "end_session"
+    speak = str(resp.speak_text or "")[:MAX_SPEAK_TEXT_CHARS]
+    return TurnReply(
+        speak_text=speak,
+        commands=cmds,
+        session=eff_session,
+        audio_url=resp.play_url,
+        domain="mcp_voice_agent",
+        intent="voice_takeover",
+    )

@@ -44,6 +44,28 @@ def _scrub_secret(text: str, secret: str) -> str:
     return text
 
 
+def media_track_from_ytlite(item: Any) -> MediaTrack:
+    """Normalize a ytlite_core Track dataclass or dict payload into canonical MediaTrack."""
+    if isinstance(item, MediaTrack):
+        return item
+    g = (lambda k, d=None: item.get(k, d)) if isinstance(item, dict) else (lambda k, d=None: getattr(item, k, d))
+    vid = str(g("video_id") or g("videoId") or g("id") or "").strip()
+    title = str(g("title") or vid).strip() or vid
+    author = str(g("author") or g("channel_title") or "").strip()
+    author_id = str(g("author_id") or g("authorId") or g("channel_id") or "").strip()
+    try:
+        length_s = max(0, int(g("length_seconds") or g("lengthSeconds") or g("duration") or 0))
+    except (TypeError, ValueError):
+        length_s = 0
+    thumb = str(g("thumbnail") or g("thumb_url") or "").strip()
+    if not thumb and vid:
+        thumb = f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"
+    return MediaTrack(
+        video_id=vid, title=title, author=author, author_id=author_id,
+        length_seconds=length_s, thumbnail=thumb, live_now=bool(g("live_now") or g("liveNow") or False),
+    )
+
+
 class YtliteClient:
     """Thread-safe HTTP client for ytlite LAN audio search & Range-aware M4A proxy."""
 
@@ -307,17 +329,7 @@ class YtliteClient:
                 continue
             if max_duration_s > 0 and not live_now and length_s > max_duration_s:
                 continue
-            tracks.append(
-                MediaTrack(
-                    video_id=vid,
-                    title=title or vid,
-                    author=str(item.get("author") or "").strip(),
-                    author_id=str(item.get("authorId") or "").strip(),
-                    length_seconds=length_s,
-                    thumbnail=str(item.get("thumbnail") or "").strip(),
-                    live_now=live_now,
-                )
-            )
+            tracks.append(media_track_from_ytlite({**item, "lengthSeconds": length_s}))
 
         if not tracks and saw_live:
             raise YtliteError(

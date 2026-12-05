@@ -462,6 +462,15 @@ class PairingService:
                         """,
                         (now_s, devid),
                     )
+                    self.db.execute("DELETE FROM agent_voice_leases WHERE devid = ?", (devid,))
+                    self.db.execute(
+                        """
+                        UPDATE agent_credentials SET revoked_at = ?
+                        WHERE revoked_at IS NULL AND agent_id IN (SELECT agent_id FROM agent_device_bindings WHERE devid = ?)
+                        """,
+                        (now_s, devid),
+                    )
+                    self.db.execute("DELETE FROM agent_device_bindings WHERE devid = ?", (devid,))
                     self._emit(
                         {
                             "kind": "portal.device.transferred",

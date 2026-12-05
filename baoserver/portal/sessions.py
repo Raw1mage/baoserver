@@ -35,6 +35,7 @@ class SessionContext:
     csrf_token: str
     expires_at: str
     ytlite_entitled: bool = True
+    reauth_at: str | None = None
 
 
 def hash_session_token(raw_token: str) -> str:
@@ -232,7 +233,7 @@ class SessionStore:
         row = self.db.fetchone(
             """
             SELECT s.session_id_hash, s.user_id, s.csrf_token, s.expires_at, s.last_seen_at, s.revoked_at,
-                   u.username, u.role, u.ytlite_entitled, u.disabled_at
+                   s.reauth_at, u.username, u.role, u.ytlite_entitled, u.disabled_at
             FROM sessions s
             JOIN users u ON u.user_id = s.user_id
             WHERE s.session_id_hash = ?
@@ -263,7 +264,32 @@ class SessionStore:
             csrf_token=row["csrf_token"],
             expires_at=row["expires_at"],
             ytlite_entitled=bool(row.get("ytlite_entitled", 1)),
+            reauth_at=row.get("reauth_at"),
         )
+
+    def stamp_reauth(self, session_id_hash: str) -> str:
+        """Stamp step-up re-authentication UTC timestamp on an active session."""
+        now_s = utc_now_iso(self._now())
+        self.db.execute(
+            "UPDATE sessions SET reauth_at = ? WHERE session_id_hash = ? AND revoked_at IS NULL",
+            (now_s, session_id_hash),
+        )
+        return now_s
+
+    def reauth_remaining_s(self, ctx: SessionContext, *, window_s: int = 300) -> int:
+        """Return remaining seconds inside the step-up reauth window (0 if stale/absent)."""
+        row = self.db.fetchone(
+            "SELECT reauth_at FROM sessions WHERE session_id_hash = ? AND revoked_at IS NULL",
+            (ctx.session_id_hash,),
+        )
+        raw = (row.get("reauth_at") if row is not None else ctx.reauth_at) or ""
+        reauth_dt = parse_utc_iso(raw)
+        if reauth_dt is None:
+            return 0
+        elapsed = (self._now() - reauth_dt).total_seconds()
+        if elapsed < 0 or elapsed > float(window_s):
+            return 0
+        return max(0, int(float(window_s) - elapsed))
 
     def revoke_session(self, session_id_hash: str) -> int:
         now_s = utc_now_iso(self._now())

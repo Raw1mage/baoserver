@@ -1,0 +1,80 @@
+{
+  "diagram_title": "baoserver MCP 外部代理納管與語音接管橋接 (IDEF0)",
+  "node_reference": "A0",
+  "activities": [
+    {
+      "id": "A1",
+      "title": "代理納管與憑證精靈",
+      "description": "Track A: SQLite v11 (portal_agents, agent_credentials, agent_device_bindings, agent_voice_leases), HMAC-SHA256 bao_ token lifecycle, 5-min step-up reauth, /portal/agents 1->2->3 wizard in 1-level flat sidebar, and legacy cURL/manual API tuck-away.",
+      "decomposition": null,
+      "modules": [
+        {"path": "baoserver/portal/migrations.py", "responsibility": "SQLite v11 schema migration for agents, HMAC credentials, device bindings, and voice leases"},
+        {"path": "baoserver/portal/agents.py", "responsibility": "AgentStore CRUD, HMAC-SHA256 bao_ token issuance/rotation/cascade revocation, and step-up reauth"},
+        {"path": "baoserver/portal/agent_routes.py", "responsibility": "/api/portal/agents/* REST handlers and /portal/agents SSR dispatch"},
+        {"path": "baoserver/portal/views_shell.py", "responsibility": "Pure clickable flat sidebar without non-clickable group titles, AI Agent leaf, and ?v=19"},
+        {"path": "baoserver/portal/views_pages.py", "responsibility": "Focused SSR views: collapsed dashboard onboarding default, per-section /portal/media, and /portal/agents mount"},
+        {"path": "baoserver/portal/settings_page.py", "responsibility": "Focused box vs ai section split with MCP Onboarding CTA and collapsible legacy manual API/cURL"},
+        {"path": "baoserver/portal/media_prefs_routes.py", "responsibility": "Focused /portal/media?section= SSR route dispatch"},
+        {"path": "baoserver/portal/static/agents.js", "responsibility": "Pure-DOM 1->2->3 onboarding wizard, one-time reveal closure, and management table"},
+        {"path": "baoserver/portal/static/app.js", "responsibility": "Initialize /portal/agents controller and sync flat clickable sidebar"}
+      ]
+    },
+    {
+      "id": "A2",
+      "title": "多租戶MCP串流端點",
+      "description": "Track B: Streamable HTTP /portal/mcp (POST JSON-RPC, GET SSE w/ 20s keepalive & Last-Event-ID, DELETE session), strict Bearer-only auth (401 on cookies/?token=), tokenless skill/guide resources, and devid-scoped tools.",
+      "decomposition": null,
+      "modules": [
+        {"path": "baoserver/portal/mcp_auth.py", "responsibility": "Bearer-only HMAC-SHA256 auth rejecting browser cookies and URL ?token= credentials"},
+        {"path": "baoserver/portal/mcp_tools.py", "responsibility": "Device-scoped MCP tools (settings, playlists, playback, alarms, TTS, voice turn wait/reply) + tokenless skill resources"},
+        {"path": "baoserver/portal/mcp_server.py", "responsibility": "Streamable HTTP /portal/mcp handler (Mcp-Session-Id, SSE push, Last-Event-ID replay)"},
+        {"path": "baoserver/portal/web_app.py", "responsibility": "Mount /portal/mcp, /portal/mcp/skill/*, and /portal/agents routes"}
+      ]
+    },
+    {
+      "id": "A3",
+      "title": "語音接管橋接契約",
+      "description": "Track C: Narrow VoiceBridgePort in core/ preserving core<-edge<-providers<-agent<-portal DAG; portal/voice_broker.py manages devid lease, SSE/long-poll turn wakeup, and deterministic fallback to llm_direct/cmsai_hook.",
+      "decomposition": null,
+      "modules": [
+        {"path": "baoserver/core/voice_bridge.py", "responsibility": "Narrow VoiceBridgePort Protocol and VoiceTurnEnvelope models (zero upward imports)"},
+        {"path": "baoserver/portal/voice_broker.py", "responsibility": "VoiceBridgeBroker implementing devid lease, turn dispatch, bao_wait_voice_turn, and fallback"},
+        {"path": "baoserver/agent/llm_slot_dispatch.py", "responsibility": "Check injected VoiceBridgePort before cloud LLM; fallback deterministically on timeout/disconnect"},
+        {"path": "baoserver/portal/runtime.py", "responsibility": "Wire AgentStore, McpServer, and VoiceBridgeBroker into PortalRuntime"},
+        {"path": "baoserver/main.py", "responsibility": "Composition root injecting VoiceBridgeBroker into agent runtime"}
+      ]
+    },
+    {
+      "id": "A4",
+      "title": "安全隔離與遠端狀態",
+      "description": "Web-vs-MCP auth isolation (strip/reject Authorization on cookie routes), live voice_agent_bound status badge on Device Deck, and reverse-proxy SSE buffering/timeout config.",
+      "decomposition": null,
+      "modules": [
+        {"path": "baoserver/portal/http_server.py", "responsibility": "Enforce Authorization rejection on cookie routes and SSE streaming headers for /portal/mcp"},
+        {"path": "baoserver/portal/static/box_playback_deck.js", "responsibility": "Display live external MCP Voice Agent lease badge on Device Deck"},
+        {"path": "baoserver/portal/static/style_base.css", "responsibility": "Styles for 1->2->3 wizard, one-time token card, and voice agent status badge"}
+      ]
+    }
+  ],
+  "arrows": [
+    {"id": "AR1", "source": "EXTERNAL", "target": "A1:input", "type": "input", "label": "使用者納管請求"},
+    {"id": "AR2", "source": "EXTERNAL", "target": "A1:control", "type": "control", "label": "5分鐘Reauth與CSP"},
+    {"id": "AR3", "source": "EXTERNAL", "target": "A1:mechanism", "type": "mechanism", "label": "v11與純DOM精靈"},
+    {"id": "AR4", "source": "A1:output", "target": "A2:control", "type": "control", "label": "HMAC雜湊與權限"},
+    {"id": "AR5", "source": "A1:output", "target": "EXTERNAL", "type": "output", "label": "一次性貼上提示"},
+    {"id": "AR6", "source": "EXTERNAL", "target": "A2:input", "type": "input", "label": "外部Agent MCP請求"},
+    {"id": "AR7", "source": "EXTERNAL", "target": "A2:mechanism", "type": "mechanism", "label": "Streamable HTTP"},
+    {"id": "AR8", "source": "A2:output", "target": "A3:input", "type": "input", "label": "租約與語音回覆"},
+    {"id": "AR9", "source": "A2:output", "target": "EXTERNAL", "type": "output", "label": "MCP結果與SSE事件"},
+    {"id": "AR10", "source": "EXTERNAL", "target": "A3:input", "type": "input", "label": "音箱語音回合"},
+    {"id": "AR11", "source": "EXTERNAL", "target": "A3:control", "type": "control", "label": "嚴格分層DAG介面"},
+    {"id": "AR12", "source": "EXTERNAL", "target": "A3:mechanism", "type": "mechanism", "label": "VoiceBridgeBroker"},
+    {"id": "AR13", "source": "A3:output", "target": "A2:input", "type": "input", "label": "待處理語音回合"},
+    {"id": "AR14", "source": "A3:output", "target": "A4:input", "type": "input", "label": "代理接管狀態"},
+    {"id": "AR15", "source": "A3:output", "target": "EXTERNAL", "type": "output", "label": "音箱回覆或降級LLM"},
+    {"id": "AR16", "source": "EXTERNAL", "target": "A4:input", "type": "input", "label": "HTTP邊界標頭"},
+    {"id": "AR17", "source": "EXTERNAL", "target": "A4:control", "type": "control", "label": "Web與MCP隔離規範"},
+    {"id": "AR18", "source": "EXTERNAL", "target": "A4:mechanism", "type": "mechanism", "label": "HTTP伺服器與Deck"},
+    {"id": "AR19", "source": "A4:output", "target": "EXTERNAL", "type": "output", "label": "隔離保護與Deck徽章"}
+  ]
+}

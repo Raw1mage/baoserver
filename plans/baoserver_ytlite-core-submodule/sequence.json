@@ -1,0 +1,17 @@
+[
+  {
+    "id": "SEQ-1",
+    "title": "Search/Resolve -> Add to '希希歌單' -> Play on Speaker",
+    "participants": ["User", "PortalUI", "PortalAPI", "YtliteBridge", "YtliteCore", "Speaker"],
+    "steps": [
+      { "from": "User", "to": "PortalUI", "action": "Select target playlist '希希歌單' and search or paste URL" },
+      { "from": "PortalUI", "to": "PortalAPI", "action": "GET /api/portal/ytlite/search?q=...&page=1 or POST /resolve" },
+      { "from": "PortalAPI", "to": "YtliteBridge", "action": "search_or_resolve(user_id, query_or_url)" },
+      { "from": "YtliteBridge", "to": "YtliteCore", "action": "Invidious HTTP or yt-dlp fallback" },
+      { "from": "YtliteCore", "to": "PortalUI", "action": "Normalized MediaTrack[] with length_seconds & already_in_playlist" },
+      { "from": "User", "to": "PortalUI", "action": "Click '+ 加入「希希歌單」' or '投放音箱'" },
+      { "from": "PortalUI", "to": "PortalAPI", "action": "POST /api/portal/playlists/{pid}/items or /playback/play" },
+      { "from": "PortalAPI", "to": "Speaker", "action": "Push m4a stream URL via MQTT" }
+    ]
+  }
+]

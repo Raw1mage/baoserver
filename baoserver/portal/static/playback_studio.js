@@ -232,8 +232,27 @@
       split.appendChild(left); split.appendChild(right); plRoot.appendChild(split);
     }
 
+    let discoveryCtrl = null;
     function renderDiscovery() {
       if (!discRoot) return;
+      if (typeof globalThis.initYtliteCuration === "function") {
+        if (!discoveryCtrl) {
+          discoveryCtrl = globalThis.initYtliteCuration({
+            rootEl: discRoot,
+            statusEl,
+            apiJson,
+            setBanner,
+            withButtonBusy,
+            getActiveDevid,
+            onPlaylistMutated: (pid) => reloadPlaylists(pid),
+            onSpeakerPlay: speakerPlay,
+            onSetAlarm: setTrackAsAlarm,
+          });
+        } else if (typeof discoveryCtrl.reloadTargetPlaylists === "function") {
+          discoveryCtrl.reloadTargetPlaylists(activePlaylist && activePlaylist.playlist_id);
+        }
+        return;
+      }
       discRoot.replaceChildren();
       discRoot.appendChild(el("h2", null, "探索與搜尋"));
       const form = el("form", "media-inline-bar section-gap-sm");
@@ -301,7 +320,11 @@
       } catch { histRoot.appendChild(el("p", "muted", "讀取播放紀錄失敗。")); }
     }
 
-    reloadPlaylists();
+    reloadPlaylists().then(() => {
+      if (discoveryCtrl && typeof discoveryCtrl.reloadTargetPlaylists === "function") {
+        discoveryCtrl.reloadTargetPlaylists(activePlaylist && activePlaylist.playlist_id);
+      }
+    });
     renderDiscovery();
     loadHistory();
     return { reloadPlaylists, onDeviceChange: () => {}, onPrefsLoaded: () => {} };

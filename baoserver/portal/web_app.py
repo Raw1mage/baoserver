@@ -8,7 +8,9 @@ import urllib.parse
 from baoserver.agent.llm_direct import ALLOWED_VERTEX_LLM_MODELS
 from baoserver.agent.tools.weather import CANONICAL_LOCATIONS
 from baoserver.portal.auth import SlidingWindowRateLimiter
+from baoserver.portal.agent_routes import _resolve_origin_url, handle_agents_api, handle_agents_page
 from baoserver.portal.box_controls_routes import handle_box_controls_api
+from baoserver.portal.mcp_auth import is_mcp_route, reject_bearer_on_web_route
 from baoserver.portal.credentials_routes import (
     _LEGACY_PROVIDER_RX as _CREDS_PROVIDER_RX,
     _SLOT_ITEM_RX as _CREDS_SLOT_RX,
@@ -71,7 +73,7 @@ from baoserver.portal.views_shell import (
 from baoserver.portal.ytlite_routes import handle_ytlite_api, handle_ytlite_page
 
 _PROTECTED_HTML_PATHS = frozenset(
-    {"/portal", "/portal/", "/portal/settings", "/portal/history", "/portal/media", "/portal/users", "/portal/ytlite"}
+    {"/portal", "/portal/", "/portal/settings", "/portal/agents", "/portal/history", "/portal/media", "/portal/users", "/portal/ytlite"}
 )
 _ALLOWED_METHODS = frozenset({"GET", "HEAD", "POST", "PATCH", "DELETE"})
 
@@ -139,7 +141,7 @@ class PortalRouter:
         selected = req if any(d["devid"] == req for d in devices) else (devices[0]["devid"] if devices else "")
         return device_select_html(select_id=select_id, devices=devices, selected_devid=selected)
 
-    def _page_resp(self, ctx: SessionContext, *, title: str, page: str, body_html: str) -> PortalHttpResponse:
+    def _page_resp(self, ctx: SessionContext, *, title: str, page: str, body_html: str, active_nav: str = "") -> PortalHttpResponse:
         return _html_response(
             200,
             render_shell(
@@ -148,7 +150,7 @@ class PortalRouter:
                 body_html=body_html,
                 csrf_token=ctx.csrf_token,
                 username=ctx.username,
-                active_nav=page,
+                active_nav=active_nav or page,
                 role=ctx.role,
                 ytlite_entitled=ctx.ytlite_entitled,
             ),
@@ -188,6 +190,18 @@ class PortalRouter:
             return serve_portal_static(path[len("/portal/static/") :])
 
         try:
+            reject_bearer_on_web_route(path, hdrs)
+            if is_mcp_route(path):
+                self.api_rate_limiter.consume(f"mcp:{origin.client_ip}")
+                return self.runtime.mcp_server.handle_http(
+                    m,
+                    path,
+                    qparams,
+                    split.query,
+                    hdrs,
+                    body,
+                    origin_url=_resolve_origin_url(self, hdrs),
+                )
             if path.startswith("/api/portal/"):
                 self.api_rate_limiter.consume(f"api:{origin.client_ip}")
                 return self._handle_api(m, path, qparams, hdrs, body, origin=origin)
@@ -211,7 +225,17 @@ class PortalRouter:
                 return self._page_resp(ctx, title="我的小豹音箱 · 小豹音箱管理", page="dashboard", body_html=render_dashboard_body_html(ctx))
             if path == "/portal/settings":
                 sel = self._selected_device_select(ctx, qparams, "device-select")
-                return self._page_resp(ctx, title="音箱設定與遙控 · 小豹音箱管理", page="settings", body_html=render_settings_body_html(select_html=sel, esc_fn=_esc))
+                sec = (qparams.get("section") or ["box"])[0].strip().lower()
+                eff_sec = "ai" if sec == "ai" else "box"
+                return self._page_resp(
+                    ctx,
+                    title="AI 對話與金鑰連線 · 小豹音箱管理" if eff_sec == "ai" else "音箱設定與遙控 · 小豹音箱管理",
+                    page="settings",
+                    active_nav="settings_ai" if eff_sec == "ai" else "settings",
+                    body_html=render_settings_body_html(select_html=sel, esc_fn=_esc, section=eff_sec),
+                )
+            if path == "/portal/agents":
+                return handle_agents_page(self, ctx, render_shell_fn=render_shell, html_resp_fn=_html_response)
             if path == "/portal/history":
                 sel = self._selected_device_select(ctx, qparams, "history-device-select")
                 return self._page_resp(ctx, title="對話紀錄 · 小豹音箱管理", page="history", body_html=render_history_body_html(select_html=sel))
@@ -257,6 +281,7 @@ class PortalRouter:
             verify_csrf(ctx, headers, log_fn=self._log_fn, route=path)
 
         for handler, extra in (
+            (handle_agents_api, ()),
             (handle_users_api, (qparams,)),
             (handle_playlist_api, (qparams,)),
             (handle_media_api, (qparams,)),

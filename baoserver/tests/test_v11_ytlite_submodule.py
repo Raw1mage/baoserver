@@ -1,0 +1,403 @@
+"""Tests for vendor/ytlite ytlite_core submodule, bridge, discovery APIs, curation JS & deploy docs (TV-1..TV-6)."""
+from __future__ import annotations
+
+import ast
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import importlib.util
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+import threading
+from types import SimpleNamespace
+import unittest
+
+from baoserver.core.config import BaoConfig
+from baoserver.portal.runtime import PortalRuntime
+from baoserver.portal.web_app import PortalRouter
+from baoserver.providers.media.ytlite import YtliteError
+from baoserver.providers.media.ytlite_bridge import YtliteCoreBridge
+
+_HAS_HTTPX = importlib.util.find_spec("httpx") is not None
+
+
+def _scratch_dir(name: str) -> str:
+    base = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
+    root = os.path.join(base, "scratch", "baoserver-v11-ytlite-tests", name)
+    os.makedirs(root, mode=0o700, exist_ok=True)
+    return root
+
+
+class _FakeAsyncCoreClient:
+    def __init__(self, calls: list[tuple[str, Any]]) -> None:
+        self.calls = calls
+        self.closed = False
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_args):
+        await self.aclose()
+
+    async def aclose(self):
+        self.closed = True
+
+    async def search_videos(self, query: str, *, page: int = 1, limit: int = 20):
+        self.calls.append(("search", query, page, limit))
+        tracks = [
+            {"video_id": "dQw4w9WgXcQ", "title": f"{query} One p{page}", "author": "Ch1", "author_id": "UC1", "length_seconds": 185},
+            {"video_id": "9bZkp7q19f0", "title": f"{query} Two p{page}", "author": "Ch2", "author_id": "UC2", "length_seconds": 212},
+        ]
+        return SimpleNamespace(query=query, page=page, limit=limit, has_more=(page == 1), tracks=tracks, source="mock")
+
+    async def get_video_metadata(self, vid: str):
+        self.calls.append(("video", vid))
+        return {"video_id": vid, "title": f"Video {vid}", "author": "Solo", "author_id": "UC9", "length_seconds": 140, "source": "mock"}
+
+    async def get_channel_details(self, target: str):
+        self.calls.append(("channel", target))
+        return {
+            "channel_id": "UC_DEMO_CH",
+            "title": "Demo Channel",
+            "handle": target,
+            "avatar": "",
+            "videos": [{"video_id": "dQw4w9WgXcQ", "title": "Ch Upload 1", "author": "Demo Channel", "length_seconds": 120}],
+            "source": "mock",
+        }
+
+    async def get_channel_playlists(self, target: str):
+        self.calls.append(("channel_pls", target))
+        return [{"playlist_id": "PLdemoChan01", "title": "Kids Mix", "video_count": 5, "author": "Demo Channel"}]
+
+    async def get_playlist_details(self, pid: str):
+        self.calls.append(("playlist", pid))
+        return {
+            "playlist_id": pid,
+            "title": "Kids Favorites",
+            "author": "Demo Channel",
+            "tracks": [
+                {"video_id": "dQw4w9WgXcQ", "title": "Song Alpha", "author": "ChA", "length_seconds": 95},
+                {"video_id": "9bZkp7q19f0", "title": "Song Beta", "author": "ChB", "length_seconds": 130},
+            ],
+            "source": "mock",
+        }
+
+
+class V11YtliteSubmoduleTests(unittest.TestCase):
+    @unittest.skipUnless(_HAS_HTTPX, "httpx not installed on system stdlib Python")
+    def test_tv1_real_ytlite_core_mock_transport_and_zero_side_effects(self) -> None:
+        import httpx
+
+        def _handler(request: httpx.Request) -> httpx.Response:
+            u = str(request.url)
+            if "/api/v1/search" in u:
+                return httpx.Response(200, json=[
+                    {"type": "video", "videoId": "dQw4w9WgXcQ", "title": "兒歌精選", "author": "Kids", "authorId": "UCkids", "lengthSeconds": 123}
+                ])
+            if "/api/v1/playlists/PLtest123" in u:
+                return httpx.Response(200, json={
+                    "playlistId": "PLtest123",
+                    "title": "童話歌單",
+                    "author": "Kids",
+                    "videos": [{"videoId": "9bZkp7q19f0", "title": "小星星", "author": "Kids", "lengthSeconds": 88}],
+                })
+            return httpx.Response(404, json={"error": "not mocked"})
+
+        bridge = YtliteCoreBridge(
+            invidious_url="https://invidious.local",
+            transport=httpx.MockTransport(_handler),
+            enable_ytdlp_fallback=False,
+        )
+        try:
+            parsed = bridge.parse_youtube_url("https://www.youtube.com/playlist?list=PLtest123")
+            self.assertEqual(parsed["kind"], "playlist")
+            self.assertEqual(parsed["playlist_id"], "PLtest123")
+
+            sr = bridge.search_videos(user_id="u1", query="兒歌", page=1)
+            self.assertEqual(len(sr["tracks"]), 1)
+            self.assertEqual(sr["tracks"][0].video_id, "dQw4w9WgXcQ")
+            self.assertEqual(sr["tracks"][0].length_seconds, 123)
+
+            res = bridge.resolve_url(user_id="u1", url="https://www.youtube.com/playlist?list=PLtest123")
+            self.assertEqual(res["kind"], "playlist")
+            self.assertEqual(res["tracks"][0].video_id, "9bZkp7q19f0")
+            self.assertEqual(res["tracks"][0].length_seconds, 88)
+        finally:
+            bridge.close()
+
+    def test_tv1_unavailable_without_runtime_deps_and_tv2_tenant_cache_and_zero_upward_imports(self) -> None:
+        # Verify zero upward imports in ytlite_bridge.py AST
+        bridge_src = pathlib.Path("baoserver/providers/media/ytlite_bridge.py").read_text(encoding="utf-8")
+        tree = ast.parse(bridge_src)
+        for node in ast.walk(tree):
+            mods = [node.module] if isinstance(node, ast.ImportFrom) and node.module else ([a.name for a in node.names] if isinstance(node, ast.Import) else [])
+            for m in mods:
+                self.assertFalse(m.startswith(("baoserver.agent", "baoserver.portal", "baoserver.edge")), f"upward import {m}")
+
+        if not _HAS_HTTPX:
+            raw_bridge = YtliteCoreBridge()
+            try:
+                with self.assertRaises(YtliteError) as ctx_err:
+                    raw_bridge.search_videos(user_id="u1", query="童話故事")
+                self.assertEqual(ctx_err.exception.code, "YTLITE_CORE_UNAVAILABLE")
+            finally:
+                raw_bridge.close()
+
+        # TV-2: DI client_factory proves tenant-isolated cache keys (no cross-user cache leakage)
+        calls: list[tuple[str, Any]] = []
+        bridge = YtliteCoreBridge(client_factory=lambda: _FakeAsyncCoreClient(calls), cache_ttl_s=60.0)
+        try:
+            r1 = bridge.search_videos(user_id="user_a", query="童話故事", page=1)
+            r2 = bridge.search_videos(user_id="user_a", query="童話故事", page=1)
+            r3 = bridge.search_videos(user_id="user_b", query="童話故事", page=1)
+            self.assertEqual(len(r1["tracks"]), 2)
+            self.assertEqual(len(r2["tracks"]), 2)
+            self.assertEqual(len(r3["tracks"]), 2)
+            self.assertEqual(len(calls), 2, "user_a repeat hits cache; user_b must miss and fetch isolated")
+        finally:
+            bridge.close()
+
+    def test_tv3_tv4_discovery_routes_playlist_curation_and_mcp_tools(self) -> None:
+        td = _scratch_dir("tv3-tv4")
+        try:
+            cfg = BaoConfig()
+            cfg.portal.enabled = True
+            cfg.portal.allow_insecure_http_dev = True
+            cfg.portal.db_path = os.path.join(td, "portal.db")
+            cfg.ytlite.enabled = True
+            calls: list[tuple[str, Any]] = []
+            bridge = YtliteCoreBridge(client_factory=lambda: _FakeAsyncCoreClient(calls))
+            rt = PortalRuntime(cfg, master_key=os.urandom(32), ytlite_bridge=bridge)
+            try:
+                owner = rt.auth.create_user("owner1", "OwnerPass!123", role="owner", ytlite_entitled=True)
+                member = rt.auth.create_user("xixi_mom", "MemberPass!123", role="member", ytlite_entitled=True)
+                restricted = rt.auth.create_user("no_yt", "NoYtPass!123", role="member", ytlite_entitled=False)
+
+                raw_m, ctx_m = rt.sessions.create_session(member.user_id)
+                raw_o, _ = rt.sessions.create_session(owner.user_id)
+                raw_r, _ = rt.sessions.create_session(restricted.user_id)
+                router = PortalRouter(rt)
+
+                # Non-owner entitled member can search/browse/curate but is blocked from /api/portal/admin/ytlite/*
+                r_adm = router.handle("GET", "/api/portal/admin/ytlite/config", {"Cookie": f"bao_sid={raw_m}"})
+                self.assertEqual(r_adm.status, 403)
+                r_no_yt = router.handle("GET", "/api/portal/ytlite/search?q=兒歌", {"Cookie": f"bao_sid={raw_r}"})
+                self.assertEqual(r_no_yt.status, 403)
+
+                # TV-4: Member creates 希希歌單 & batch adds 2 tracks
+                r_pl = router.handle(
+                    "POST", "/api/portal/playlists",
+                    {"Cookie": f"bao_sid={raw_m}", "X-CSRF-Token": ctx_m.csrf_token, "Content-Type": "application/json"},
+                    json.dumps({"name": "希希歌單"}).encode("utf-8"),
+                )
+                self.assertEqual(r_pl.status, 201)
+                pid = json.loads(r_pl.body)["playlist"]["playlist_id"]
+
+                # Owner cannot add/read member's private playlist (404)
+                r_other = router.handle("GET", f"/api/portal/playlists/{pid}", {"Cookie": f"bao_sid={raw_o}"})
+                self.assertEqual(r_other.status, 404)
+
+                # TV-3: Search page=2, playlist resolve, channel browse (mocked parse_youtube_url only if httpx absent)
+                if not _HAS_HTTPX:
+                    bridge.parse_youtube_url = lambda u: {"kind": "playlist", "playlist_id": "PLtest123", "raw": u}  # type: ignore[method-assign]
+
+                r_s2 = router.handle("GET", f"/api/portal/ytlite/search?q=%E5%85%92%E6%AD%8C&page=1&playlist_id={pid}", {"Cookie": f"bao_sid={raw_m}"})
+                self.assertEqual(r_s2.status, 200)
+                s2_json = json.loads(r_s2.body)
+                self.assertTrue(s2_json["has_more"])
+                self.assertTrue(all(isinstance(t["length_seconds"], int) and not t["already_in_playlist"] for t in s2_json["tracks"]))
+
+                # Batch add 2 tracks -> already_in_playlist flips true
+                r_add = router.handle(
+                    "POST", f"/api/portal/playlists/{pid}/items",
+                    {"Cookie": f"bao_sid={raw_m}", "X-CSRF-Token": ctx_m.csrf_token, "Content-Type": "application/json"},
+                    json.dumps({"items": s2_json["tracks"]}).encode("utf-8"),
+                )
+                self.assertEqual(r_add.status, 201)
+                add_json = json.loads(r_add.body)
+                self.assertEqual(add_json["added_count"], 2)
+                self.assertEqual(set(add_json["existing_video_ids"]), {"dQw4w9WgXcQ", "9bZkp7q19f0"})
+
+                r_s_after = router.handle("GET", f"/api/portal/ytlite/search?q=%E5%85%92%E6%AD%8C&page=1&playlist_id={pid}", {"Cookie": f"bao_sid={raw_m}"})
+                self.assertTrue(all(t["already_in_playlist"] for t in json.loads(r_s_after.body)["tracks"]))
+
+                r_res = router.handle(
+                    "POST", "/api/portal/ytlite/resolve",
+                    {"Cookie": f"bao_sid={raw_m}", "X-CSRF-Token": ctx_m.csrf_token, "Content-Type": "application/json"},
+                    json.dumps({"url": "https://www.youtube.com/playlist?list=PLtest123", "playlist_id": pid}).encode("utf-8"),
+                )
+                self.assertEqual(r_res.status, 200)
+                self.assertEqual(json.loads(r_res.body)["kind"], "playlist")
+
+                r_ch = router.handle("GET", "/api/portal/ytlite/channel/@demo", {"Cookie": f"bao_sid={raw_m}"})
+                self.assertEqual(r_ch.status, 200)
+                self.assertEqual(json.loads(r_ch.body)["playlists"][0]["playlist_id"], "PLdemoChan01")
+
+                # T5 MCP tools: bao_search_youtube + bao_add_playlist_track under media scope
+                rt.registry.bind_device("dev-m1", user_id=member.user_id)
+                rt.agents.require_reauth(ctx_m, password="MemberPass!123")
+                ag = rt.agents.create_agent(member.user_id, display_name="Curator", devids=["dev-m1"], scopes=["media"])
+                r_init = router.handle("POST", "/portal/mcp", {"Authorization": f"Bearer {ag.token}", "Content-Type": "application/json"}, b'{"jsonrpc":"2.0","id":1,"method":"initialize"}')
+                msid = r_init.headers["Mcp-Session-Id"]
+                r_ms = router.handle(
+                    "POST", "/portal/mcp",
+                    {"Authorization": f"Bearer {ag.token}", "Mcp-Session-Id": msid, "Content-Type": "application/json"},
+                    json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "bao_search_youtube", "arguments": {"query": "童話", "playlist_id": pid}}}).encode("utf-8"),
+                )
+                self.assertEqual(r_ms.status, 200)
+                self.assertEqual(len(json.loads(r_ms.body)["result"]["structuredContent"]["tracks"]), 2)
+
+                r_ma = router.handle(
+                    "POST", "/portal/mcp",
+                    {"Authorization": f"Bearer {ag.token}", "Mcp-Session-Id": msid, "Content-Type": "application/json"},
+                    json.dumps({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "bao_add_playlist_track", "arguments": {"playlist_id": pid, "video_id": "abc123XYZ00", "title": "New Song", "length_seconds": 99}}}).encode("utf-8"),
+                )
+                self.assertEqual(json.loads(r_ma.body)["result"]["structuredContent"]["added_count"], 1)
+            finally:
+                rt.close()
+        finally:
+            shutil.rmtree(td, ignore_errors=True)
+
+    def test_tv5_tv6_curation_js_dual_mount_e2e_and_deploy_docs(self) -> None:
+        # TV-6: verify submodule SHA + deploy/lxc/README.md packaging guide
+        sub_sha = subprocess.check_output(["git", "-C", "vendor/ytlite", "rev-parse", "HEAD"], text=True).strip()
+        self.assertEqual(sub_sha, "8406829ee85170edade755c497b0aba700e30667")
+        readme = pathlib.Path("deploy/lxc/README.md").read_text(encoding="utf-8")
+        for token in ("vendor/ytlite/ytlite_core", "git archive", "httpx>=0.25", "yt-dlp>=2026.11.23", "deno", "ffmpeg"):
+            self.assertIn(token, readme)
+
+        node = shutil.which("node")
+        if node is None:
+            self.skipTest("node required for TV-5 JS E2E")
+        td = _scratch_dir("tv5-e2e")
+        srv = None
+        try:
+            cfg = BaoConfig()
+            cfg.portal.enabled = True
+            cfg.portal.allow_insecure_http_dev = True
+            cfg.portal.db_path = os.path.join(td, "portal.db")
+            cfg.ytlite.enabled = True
+            calls: list[tuple[str, Any]] = []
+            bridge = YtliteCoreBridge(client_factory=lambda: _FakeAsyncCoreClient(calls))
+            rt = PortalRuntime(cfg, master_key=os.urandom(32), ytlite_bridge=bridge)
+            try:
+                owner = rt.auth.create_user("cur_owner", "OwnerPass!123", role="owner", ytlite_entitled=True)
+                rt.registry.bind_device("dev-cur-1", user_id=owner.user_id)
+                tok, ctx = rt.sessions.create_session(owner.user_id)
+                router = PortalRouter(rt)
+
+                class _Bridge(BaseHTTPRequestHandler):
+                    def log_message(self, *args): pass
+                    def _handle(self, m: str) -> None:
+                        n = int(self.headers.get("Content-Length") or "0")
+                        b = self.rfile.read(n) if n > 0 else b""
+                        r = router.handle(m, self.path, {k: v for k, v in self.headers.items()}, b)
+                        self.send_response(r.status); self.send_header("Content-Type", r.content_type)
+                        self.send_header("Content-Length", str(len(r.body))); self.end_headers()
+                        if r.body: self.wfile.write(r.body)
+                    def do_GET(self): self._handle("GET")
+                    def do_POST(self): self._handle("POST")
+
+                srv = ThreadingHTTPServer(("127.0.0.1", 0), _Bridge)
+                th = threading.Thread(target=srv.serve_forever, daemon=True)
+                th.start()
+                base_url = f"http://127.0.0.1:{srv.server_address[1]}"
+                static_dir = os.path.abspath("baoserver/portal/static")
+                auth_json = json.dumps({"token": tok, "csrf": ctx.csrf_token, "devid": "dev-cur-1"})
+
+                driver = r"""
+const fs = require('fs');
+const path = require('path');
+const [baseUrl, staticDir, authRaw] = process.argv.slice(1);
+const auth = JSON.parse(authRaw);
+const assert = (c, m) => { if (!c) throw new Error('ASSERT_FAIL: ' + m); };
+const rf = globalThis.fetch;
+globalThis.fetch = (u, opts = {}) => rf(String(u).startsWith('http') ? u : baseUrl + u, {
+  ...opts, headers: { ...(opts.headers || {}), Cookie: 'bao_sid=' + auth.token },
+});
+class El {
+  constructor(tag, id = '') {
+    this.tagName = String(tag).toUpperCase(); this.id = id; this.children = []; this._l = {}; this._attrs = {};
+    this._text = ''; this.value = ''; this.checked = false; this.disabled = false; this.hidden = false; this.className = '';
+  }
+  get textContent() { return this.children.length ? this._text + this.children.map((c) => c.textContent).join(' ') : this._text; }
+  set textContent(v) { this._text = String(v ?? ''); }
+  setAttribute(k, v) { this._attrs[k] = String(v); }
+  getAttribute(k) { return Object.prototype.hasOwnProperty.call(this._attrs, k) ? this._attrs[k] : null; }
+  appendChild(c) { if (c && typeof c === 'object') this.children.push(c); return c; }
+  replaceChildren(...ns) { this.children = []; this._text = ''; ns.forEach((n) => this.appendChild(n)); }
+  addEventListener(t, fn) { (this._l[t] ||= []).push(fn); }
+  async trigger(t, ev = { preventDefault() {} }) { for (const fn of (this._l[t] || [])) await fn(ev); }
+}
+globalThis.Option = function(l, v) { const o = new El('option'); o.textContent = l; o.value = v; return o; };
+const findAll = (r, pred) => { const out = []; (function w(n) { if (!n || typeof n !== 'object') return; if (pred(n)) out.push(n); (n.children || []).forEach(w); })(r); return out; };
+const nodes = {
+  'media-status': new El('div', 'media-status'),
+  'studio-playlists-root': new El('div', 'studio-playlists-root'),
+  'studio-discover-root': new El('div', 'studio-discover-root'),
+  'studio-history-root': new El('div', 'studio-history-root'),
+  'ytlite-curation-root': new El('div', 'ytlite-curation-root'),
+  'playback-mini-player': new El('div', 'playback-mini-player'),
+};
+globalThis.document = {
+  body: new El('body'),
+  createElement: (t) => new El(t),
+  getElementById: (id) => nodes[id] || findAll(nodes['studio-discover-root'], (x) => x.id === id)[0] || findAll(nodes['ytlite-curation-root'], (x) => x.id === id)[0] || null,
+  querySelector: (s) => s === 'meta[name="csrf-token"]' ? { getAttribute: () => auth.csrf } : null,
+  querySelectorAll: () => [],
+};
+async function run() {
+  for (const fn of ['portal_common.js', 'ytlite_curation.js', 'playback_studio.js']) {
+    new Function(fs.readFileSync(path.join(staticDir, fn), 'utf8'))();
+  }
+  const c = globalThis.BaoPortalCommon;
+  globalThis.BaoStickyPlayer = { playBrowserTrack: () => {} };
+  globalThis.initPlaybackStudio({ statusEl: nodes['media-status'], apiJson: c.apiJson, setBanner: c.setBanner, confirmModal: async () => true, withButtonBusy: c.withButtonBusy, getActiveDevid: () => auth.devid });
+  await new Promise((r) => setTimeout(r, 40));
+
+  // Quick-create 希希歌單 inline
+  const newInp = findAll(nodes['studio-discover-root'], (n) => n.id === 'cur-new-pl-name')[0];
+  const newBtn = findAll(nodes['studio-discover-root'], (n) => n.id === 'cur-new-pl-btn')[0];
+  newInp.value = '希希歌單';
+  await newBtn.trigger('click');
+  await new Promise((r) => setTimeout(r, 40));
+
+  // Search via #disc-search-query + #disc-search-btn and click + 加入「希希歌單」
+  const qInp = findAll(nodes['studio-discover-root'], (n) => n.id === 'disc-search-query')[0];
+  const sForm = findAll(nodes['studio-discover-root'], (n) => n.tagName === 'FORM')[0];
+  qInp.value = '兒歌';
+  await sForm.trigger('submit');
+  await new Promise((r) => setTimeout(r, 40));
+  assert(nodes['studio-discover-root'].textContent.includes('兒歌 One p1'), 'rendered search results');
+
+  const addBtn = findAll(nodes['studio-discover-root'], (n) => n.tagName === 'BUTTON' && n.textContent.includes('加入「希希歌單」'))[0];
+  assert(Boolean(addBtn), 'rendered + 加入「希希歌單」');
+  await addBtn.trigger('click');
+  await new Promise((r) => setTimeout(r, 40));
+  assert(nodes['studio-discover-root'].textContent.includes('已加入 ✓'), 'rendered 已加入 ✓ badge');
+
+  // Verify Load More appends page 2 + dual-mount on #ytlite-curation-root works too
+  const moreBtn = findAll(nodes['studio-discover-root'], (n) => n.tagName === 'BUTTON' && n.textContent.includes('載入更多'))[0];
+  assert(Boolean(moreBtn), 'rendered Load More button');
+  await moreBtn.trigger('click');
+  await new Promise((r) => setTimeout(r, 40));
+  assert(nodes['studio-discover-root'].textContent.includes('兒歌 One p2'), 'appended page 2');
+
+  globalThis.initYtliteCuration({ rootEl: nodes['ytlite-curation-root'], statusEl: nodes['media-status'], apiJson: c.apiJson, setBanner: c.setBanner, withButtonBusy: c.withButtonBusy });
+  await new Promise((r) => setTimeout(r, 30));
+  assert(nodes['ytlite-curation-root'].textContent.includes('希希歌單'), 'dual-mounted on ytlite root');
+  console.log('TV5_CURATION_DUAL_MOUNT_OK');
+}
+run().catch((e) => { console.error(e); process.exit(1); });
+"""
+                proc = subprocess.run([node, "-e", driver, base_url, static_dir, auth_json], capture_output=True, text=True, check=False)
+                self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+                self.assertIn("TV5_CURATION_DUAL_MOUNT_OK", proc.stdout)
+            finally:
+                if srv is not None:
+                    srv.shutdown()
+                    srv.server_close()
+                rt.close()
+        finally:
+            shutil.rmtree(td, ignore_errors=True)

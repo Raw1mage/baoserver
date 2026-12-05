@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "baoserver MCP Agent Onboarding Data Schema (SQLite v10 -> v11)",
+  "schema_version_from": 10,
+  "schema_version_to": 11,
+  "sqlite_v11_tables": {
+    "portal_agents": {
+      "columns": {
+        "agent_id": "TEXT PRIMARY KEY",
+        "user_id": "TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE",
+        "display_name": "TEXT NOT NULL",
+        "status": "TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','disabled'))",
+        "created_at": "TEXT NOT NULL",
+        "updated_at": "TEXT NOT NULL"
+      },
+      "constraints": ["UNIQUE(user_id, display_name)"],
+      "indexes": ["idx_portal_agents_user ON portal_agents(user_id, status)"]
+    },
+    "agent_credentials": {
+      "columns": {
+        "cred_id": "TEXT PRIMARY KEY",
+        "agent_id": "TEXT NOT NULL REFERENCES portal_agents(agent_id) ON DELETE CASCADE",
+        "token_prefix": "TEXT NOT NULL",
+        "token_hmac_sha256": "TEXT NOT NULL UNIQUE",
+        "last_used_at": "TEXT NULL",
+        "revoked_at": "TEXT NULL",
+        "created_at": "TEXT NOT NULL"
+      },
+      "indexes": ["idx_agent_creds_agent ON agent_credentials(agent_id, revoked_at)"]
+    },
+    "agent_device_bindings": {
+      "columns": {
+        "binding_id": "TEXT PRIMARY KEY",
+        "agent_id": "TEXT NOT NULL REFERENCES portal_agents(agent_id) ON DELETE CASCADE",
+        "devid": "TEXT NOT NULL REFERENCES devices(devid) ON DELETE CASCADE",
+        "device_locked": "INTEGER NOT NULL DEFAULT 1",
+        "scopes_json": "TEXT NOT NULL DEFAULT '[\"read\",\"control\",\"media\",\"alarms\",\"voice_takeover\"]'",
+        "created_at": "TEXT NOT NULL"
+      },
+      "constraints": ["UNIQUE(agent_id, devid)"],
+      "indexes": ["idx_agent_bindings_devid ON agent_device_bindings(devid)"]
+    },
+    "agent_voice_leases": {
+      "columns": {
+        "devid": "TEXT PRIMARY KEY REFERENCES devices(devid) ON DELETE CASCADE",
+        "agent_id": "TEXT NOT NULL REFERENCES portal_agents(agent_id) ON DELETE CASCADE",
+        "user_id": "TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE",
+        "session_id": "TEXT NOT NULL",
+        "status": "TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','disconnected'))",
+        "last_heartbeat_at": "TEXT NOT NULL",
+        "expires_at": "TEXT NOT NULL"
+      }
+    }
+  },
+  "sessions_reauth_extension": {
+    "table": "sessions",
+    "added_column": {
+      "reauth_at": "TEXT NULL"
+    },
+    "window_seconds": 300
+  }
+}

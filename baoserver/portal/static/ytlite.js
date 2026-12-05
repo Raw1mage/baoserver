@@ -16,7 +16,7 @@ function formatTs(raw) {
   return String(raw).replace("T", " ").replace("Z", " UTC");
 }
 
-function initYtlitePage({ apiJson, setBanner, confirmModal }) {
+function initYtlitePage({ apiJson, setBanner, confirmModal, withButtonBusy }) {
   const statusEl = document.getElementById("ytlite-status");
   const enabledEl = document.getElementById("ytlite-enabled");
   const saveBtn = document.getElementById("ytlite-save-btn");
@@ -33,8 +33,12 @@ function initYtlitePage({ apiJson, setBanner, confirmModal }) {
   const refreshStatusBtn = document.getElementById("ytlite-refresh-status-btn");
   const clearAllBtn = document.getElementById("ytlite-clear-all-btn");
   const auditListEl = document.getElementById("ytlite-audit-list");
+  const curationRootEl = document.getElementById("ytlite-curation-root");
 
   if (!enabledEl) return;
+  if (curationRootEl && typeof globalThis.initYtliteCuration === "function") {
+    globalThis.initYtliteCuration({ rootEl: curationRootEl, statusEl, apiJson, setBanner, withButtonBusy });
+  }
 
   function populateConfig(cfg, tokenStatus) {
     enabledEl.checked = Boolean(cfg.enabled);

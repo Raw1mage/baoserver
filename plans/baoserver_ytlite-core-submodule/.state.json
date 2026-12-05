@@ -1,0 +1,105 @@
+{
+  "schema_version": 1,
+  "state": "verified",
+  "profile": [],
+  "history": [
+    {
+      "from": null,
+      "to": "proposed",
+      "at": "2026-12-05T04:37:30.000Z",
+      "by": "pkcs12",
+      "mode": "new",
+      "reason": "initial IDEF0-first plan package for ytlite_core submodule integration & playlist track curation"
+    },
+    {
+      "from": "proposed",
+      "to": "designed",
+      "at": "2026-12-05T04:39:36.314Z",
+      "by": "pkcs12",
+      "mode": "promote",
+      "reason": "IDEF0 (A0->A1..A4) and GRAFCET (S0..S4) validated and rendered via drawmiat"
+    },
+    {
+      "from": "designed",
+      "to": "planned",
+      "at": "2026-12-05T04:39:47.709Z",
+      "by": "pkcs12",
+      "mode": "promote",
+      "reason": "Full spec package complete for pkcs12 review"
+    },
+    {
+      "at": "2026-12-05T04:39:47.859Z",
+      "by": "pkcs12",
+      "mode": "sync",
+      "reason": "post-task sync, clean",
+      "result": "clean",
+      "commit": "cc94256e624727f22f7cd53897135d53f48df083"
+    },
+    {
+      "at": "2026-12-05T04:40:26.488Z",
+      "by": "pkcs12",
+      "mode": "sync",
+      "reason": "post-task sync, clean",
+      "result": "clean",
+      "commit": "cc94256e624727f22f7cd53897135d53f48df083"
+    },
+    {
+      "at": "2026-12-05T05:04:39.227Z",
+      "by": "pkcs12",
+      "mode": "sync",
+      "reason": "post-task sync, clean",
+      "result": "clean",
+      "commit": "cc94256e624727f22f7cd53897135d53f48df083"
+    },
+    {
+      "at": "2026-12-05T05:04:47.024Z",
+      "by": "pkcs12",
+      "mode": "sync",
+      "reason": "post-task sync, clean",
+      "result": "clean",
+      "commit": "cc94256e624727f22f7cd53897135d53f48df083"
+    },
+    {
+      "at": "2026-12-05T05:05:01.397Z",
+      "by": "pkcs12",
+      "mode": "sync",
+      "reason": "post-task sync, clean",
+      "result": "clean",
+      "commit": "cc94256e624727f22f7cd53897135d53f48df083"
+    },
+    {
+      "from": "planned",
+      "to": "implementing",
+      "at": "2026-12-05T05:09:36.623Z",
+      "by": "pkcs12",
+      "mode": "promote",
+      "reason": "Start IMP-ytlite-submodule-w1 (T2..T9)"
+    },
+    {
+      "from": "implementing",
+      "to": "verified",
+      "at": "2026-12-05T05:13:52.026Z",
+      "by": "pkcs12",
+      "mode": "promote",
+      "reason": "Waves 0-3 (T1..T9, TV-1..TV-6) implemented and verified across system stdlib and uv venv"
+    },
+    {
+      "at": "2026-12-05T05:13:52.165Z",
+      "by": "pkcs12",
+      "mode": "sync",
+      "reason": "post-task sync, clean",
+      "result": "clean",
+      "commit": "cc94256e624727f22f7cd53897135d53f48df083"
+    }
+  ],
+  "tasks_contract": {
+    "version": "1"
+  },
+  "outcome_contract": {
+    "version": "1"
+  },
+  "module_contract": {
+    "version": "1",
+    "leaf_target_lines": 800
+  }
+}

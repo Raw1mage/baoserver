@@ -137,11 +137,13 @@ class PlaylistIngestor:
         max_mix_items: int = DEFAULT_MAX_MIX_ITEMS,
         timeout_s: float = 15.0,
         deno_bin: str = "/usr/local/bin/deno",
+        ytlite_bridge: Any = None,
     ) -> None:
         self._ytdlp_module = ytdlp_module
         self._playlist_extractor_fn = playlist_extractor_fn
         self._video_metadata_fn = video_metadata_fn
         self._channel_playlists_fn = channel_playlists_fn
+        self._ytlite_bridge = ytlite_bridge
         self.max_playlist_items = max(1, int(max_playlist_items))
         self.max_mix_items = max(1, int(max_mix_items))
         self.timeout_s = max(1.0, float(timeout_s))
@@ -240,10 +242,12 @@ class PlaylistIngestor:
                     entries.append({"videoId": tok})
         return entries
 
-    def discover_channel_playlists(self, channel_url: str, *, max_playlists: int = DEFAULT_MAX_CHANNEL_PLAYLISTS) -> list[dict[str, Any]]:
+    def discover_channel_playlists(self, channel_url: str, *, max_playlists: int = DEFAULT_MAX_CHANNEL_PLAYLISTS, user_id: str = "system") -> list[dict[str, Any]]:
         eff_max = max(1, min(50, int(max_playlists)))
         if self._channel_playlists_fn is not None:
             raw_list = list(self._channel_playlists_fn(channel_url, eff_max))[:eff_max]
+        elif self._ytlite_bridge is not None:
+            raw_list = list(self._ytlite_bridge.get_channel_playlists(user_id=user_id, channel_id_or_handle=channel_url))[:eff_max]
         else:
             info = self._extract_info(channel_url, {"extract_flat": "in_playlist", "skip_download": True, "playlistend": eff_max})
             raw_list = list(info.get("entries") or [])[:eff_max]
@@ -268,12 +272,13 @@ class PlaylistIngestor:
         *,
         blocked_check: Callable[[MediaTrack], bool] | None = None,
         max_items: int | None = None,
+        user_id: str = "system",
     ) -> PlaylistIngestResult:
         kind = classify_ingest_source(source)
         clean = source.strip()
 
         if kind == "channel_playlists":
-            pls = self.discover_channel_playlists(clean)
+            pls = self.discover_channel_playlists(clean, user_id=user_id)
             return PlaylistIngestResult(source_kind=kind, title="Channel Playlists", channel_playlists=pls)
 
         if kind == "m3u":
@@ -302,6 +307,9 @@ class PlaylistIngestor:
         url = clean if clean.startswith(("http://", "https://")) else f"https://www.youtube.com/playlist?list={urllib.parse.quote(list_id, safe='')}"
         if self._playlist_extractor_fn is not None:
             info = self._playlist_extractor_fn(url, limit + 1)
+        elif self._ytlite_bridge is not None and kind == "playlist":
+            det = self._ytlite_bridge.get_playlist_details(user_id=user_id, playlist_id=list_id)
+            info = {"title": det.get("title") or list_id, "entries": [t.to_dict() if hasattr(t, "to_dict") else dict(t) for t in det.get("tracks") or []]}
         else:
             info = self._extract_info(url, {"extract_flat": "in_playlist", "skip_download": True, "playlistend": limit + 1})
         raw_entries = list(info.get("entries") or [])

@@ -7,12 +7,36 @@
     return node;
   }
 
+  function syncMediaHashSection() {
+    const ids = ["playlists", "discover", "play-history", "prefs"];
+    const nodes = ids.map((id) => [id, document.getElementById(id)]);
+    if (!nodes.some(([, n]) => Boolean(n))) return;
+    const hash = (typeof window !== "undefined" && window.location && window.location.hash) || "";
+    const search = (typeof window !== "undefined" && window.location && window.location.search) || "";
+    let target = "playlists";
+    if (hash === "#discover" || search.includes("section=discover")) target = "discover";
+    else if (hash === "#play-history" || search.includes("section=play-history")) target = "play-history";
+    else if (hash === "#prefs" || search.includes("section=prefs")) target = "prefs";
+    for (const [id, node] of nodes) {
+      if (!node) continue;
+      const show = id === target;
+      node.hidden = !show;
+      if (node.classList) node.classList.toggle("hidden", !show);
+    }
+  }
+
+  globalThis.syncMediaHashSection = syncMediaHashSection;
+
   globalThis.initMediaPage = function initMediaPage(deps) {
     const { apiJson, setBanner, confirmModal } = deps;
     const withButtonBusy = (btn, busyText, fn) => {
       const helper = (deps && deps.withButtonBusy) || (globalThis.BaoPortalCommon && globalThis.BaoPortalCommon.withButtonBusy);
       return typeof helper === "function" ? helper(btn, busyText, fn) : fn();
     };
+    syncMediaHashSection();
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      window.addEventListener("hashchange", syncMediaHashSection);
+    }
     const statusEl = document.getElementById("media-status");
     const devSelect = document.getElementById("studio-device-select");
     const blForm = document.getElementById("media-block-form");
@@ -21,14 +45,19 @@
     const blLabel = document.getElementById("mb-label");
     const blList = document.getElementById("media-blocks-list");
 
+    const studioCtrl = typeof globalThis.initPlaybackStudio === "function"
+      ? globalThis.initPlaybackStudio({ statusEl, apiJson, setBanner, confirmModal, withButtonBusy, getActiveDevid: () => (devSelect && devSelect.value) || "" })
+      : null;
     const channelsCtrl = typeof globalThis.initMediaChannels === "function"
-      ? globalThis.initMediaChannels({ statusEl, apiJson, setBanner, confirmModal, withButtonBusy, onReload: () => loadPrefs() })
+      ? globalThis.initMediaChannels({
+          statusEl, apiJson, setBanner, confirmModal, withButtonBusy,
+          getActiveDevid: () => (devSelect && devSelect.value) || "",
+          onPlaylistMutated: () => studioCtrl && typeof studioCtrl.reloadPlaylists === "function" ? studioCtrl.reloadPlaylists() : undefined,
+          onReload: () => loadPrefs(),
+        })
       : null;
     const topicsCtrl = typeof globalThis.initMediaTopics === "function"
       ? globalThis.initMediaTopics({ statusEl, apiJson, setBanner, withButtonBusy, onReload: () => loadPrefs() })
-      : null;
-    const studioCtrl = typeof globalThis.initPlaybackStudio === "function"
-      ? globalThis.initPlaybackStudio({ statusEl, apiJson, setBanner, confirmModal, withButtonBusy, getActiveDevid: () => (devSelect && devSelect.value) || "" })
       : null;
 
     if (devSelect) {

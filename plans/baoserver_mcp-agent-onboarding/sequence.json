@@ -1,0 +1,30 @@
+[
+  {
+    "id": "SEQ-1",
+    "title": "1->2->3 MCP Agent Onboarding & One-Time Token Reveal",
+    "participants": ["User Browser", "portal/agents.js", "portal/agent_routes.py", "portal/agents.py", "SQLite v11"],
+    "steps": [
+      {"from": "User Browser", "to": "portal/agents.js", "message": "Step 1: Enter display_name (1-40 chars) + step-up password"},
+      {"from": "User Browser", "to": "portal/agents.js", "message": "Step 2: Select bound devid(s) (device_locked=true) & scopes"},
+      {"from": "portal/agents.js", "to": "portal/agent_routes.py", "message": "POST /api/portal/agents (CSRF + cookie)"},
+      {"from": "portal/agent_routes.py", "to": "portal/agents.py", "message": "Verify 5-min reauth, generate bao_<32B>, store HMAC-SHA256"},
+      {"from": "portal/agents.py", "to": "SQLite v11", "message": "Insert portal_agents, agent_credentials, agent_device_bindings"},
+      {"from": "portal/agent_routes.py", "to": "portal/agents.js", "message": "201 Cache-Control: no-store (one-time token + prompt + JSON)"},
+      {"from": "portal/agents.js", "to": "User Browser", "message": "Step 3: Show Tab 1 (AI prompt) / Tab 2 (JSON); wipe closure on close/pagehide"}
+    ]
+  },
+  {
+    "id": "SEQ-2",
+    "title": "Outbound Voice Agent Takeover & Deterministic Fallback",
+    "participants": ["Speaker", "agent/llm_slot_dispatch.py", "portal/voice_broker.py", "portal/mcp_server.py", "External Agent"],
+    "steps": [
+      {"from": "External Agent", "to": "portal/mcp_server.py", "message": "POST /portal/mcp (Bearer bao_...) -> bao_acquire_voice_lease(devid)"},
+      {"from": "External Agent", "to": "portal/mcp_server.py", "message": "GET /portal/mcp (SSE) or POST bao_wait_voice_turn(timeout=55)"},
+      {"from": "Speaker", "to": "agent/llm_slot_dispatch.py", "message": "Voice turn arrives for devid"},
+      {"from": "agent/llm_slot_dispatch.py", "to": "portal/voice_broker.py", "message": "VoiceBridgePort.dispatch_turn(turn, timeout_s<=8.0)"},
+      {"from": "portal/voice_broker.py", "to": "External Agent", "message": "Push VoiceTurnEnvelope via SSE / wake bao_wait_voice_turn"},
+      {"from": "External Agent", "to": "portal/mcp_server.py", "message": "[If online] bao_reply_voice_turn(turn_id, text, play_url?, action?)"},
+      {"from": "agent/llm_slot_dispatch.py", "to": "Speaker", "message": "Return MCP TurnReply OR fallback cleanly to llm_direct/cmsai_hook on timeout"}
+    ]
+  }
+]

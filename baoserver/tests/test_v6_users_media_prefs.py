@@ -64,10 +64,10 @@ class V6UsersAndMediaPrefsTest(unittest.TestCase):
                     db.execute(
                         "INSERT INTO users (user_id, username, password_hash, role, host_quota_entitled, created_at) VALUES ('u1', 'legacy_own', 'h', 'owner', 1, '2026-12-03T00:00:00Z')"
                     )
-                self.assertEqual(run_migrations(db), 10)
-                self.assertEqual(run_migrations(db), 10)
+                self.assertEqual(run_migrations(db), 11)
+                self.assertEqual(run_migrations(db), 11)
                 vers = [r["version"] for r in db.fetchall("SELECT version FROM schema_migrations ORDER BY version")]
-                self.assertEqual(vers, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+                self.assertEqual(vers, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
                 u_row = db.fetchone("SELECT username, ytlite_entitled FROM users WHERE user_id = 'u1'")
                 self.assertEqual(u_row["username"], "legacy_own")
                 self.assertEqual(u_row["ytlite_entitled"], 1)
@@ -246,7 +246,7 @@ class V6UsersAndMediaPrefsTest(unittest.TestCase):
         )
         unsafe_rx = re.compile(r"(innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\()")
         for fname in (
-            "app.js", "curl_parser.js", "settings_ctrl.js", "ytlite.js", "users.js",
+            "app.js", "agents.js", "sidebar_nav.js", "curl_parser.js", "settings_ctrl.js", "ytlite.js", "users.js",
             "media_prefs.js", "media_channels.js", "media_topics.js",
             "playback_studio.js", "playback_player.js",
             "portal_common.js", "dashboard.js", "credentials.js",

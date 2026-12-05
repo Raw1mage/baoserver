@@ -30,7 +30,9 @@
     const header = el("div", "card-head");
     const titleEl = el("strong", null, "目前尚未播放曲目");
     const stateBadge = el("span", "badge badge-off", "已停止");
+    const voiceBadge = Object.assign(el("span", "badge badge-agent hidden", ""), { id: "deck-voice-agent-badge", hidden: true });
     header.appendChild(titleEl);
+    header.appendChild(voiceBadge);
     header.appendChild(stateBadge);
     card.appendChild(header);
 
@@ -74,6 +76,11 @@
         : "選擇下方播放清單一鍵投放，或前往 Playback Studio 搜尋曲目。";
       stateBadge.textContent = st === "playing" ? "播放中" : st === "paused" ? "已暫停" : "已停止";
       stateBadge.className = st === "playing" ? "badge badge-ok" : "badge badge-off";
+      const vb = Boolean(currentSnap.voice_agent_bound);
+      const vn = String(currentSnap.voice_agent_name || "").trim() || "外部代理";
+      voiceBadge.textContent = vb ? `MCP 語音代理接管中（${vn}）` : "";
+      voiceBadge.className = vb ? "badge badge-agent" : "badge badge-agent hidden";
+      voiceBadge.hidden = !vb;
       toggleBtn.textContent = st === "playing" ? "⏸ 暫停" : "▶ 繼續";
       modeBtn.textContent = `模式：${MODE_LABELS[mode] || mode}`;
       alarmBtn.disabled = !cur;

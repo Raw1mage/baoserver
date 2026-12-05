@@ -5,13 +5,15 @@ from dataclasses import dataclass
 import html
 import json
 import os
-from typing import Any, Mapping
+from typing import Any, Iterable, Mapping
 
 from baoserver.portal.db import PortalError, PortalValidationError
 
 MAX_JSON_BODY_BYTES = 65536
 _STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 _ALLOWED_STATIC: dict[str, str] = {
+    "agents.js": "application/javascript; charset=utf-8",
+    "sidebar_nav.js": "application/javascript; charset=utf-8",
     "app.js": "application/javascript; charset=utf-8",
     "portal_common.js": "application/javascript; charset=utf-8",
     "dashboard.js": "application/javascript; charset=utf-8",
@@ -30,6 +32,7 @@ _ALLOWED_STATIC: dict[str, str] = {
     "media_topics.js": "application/javascript; charset=utf-8",
     "playback_studio.js": "application/javascript; charset=utf-8",
     "playback_player.js": "application/javascript; charset=utf-8",
+    "ytlite_curation.js": "application/javascript; charset=utf-8",
     "style.css": "text/css; charset=utf-8",
     "style_base.css": "text/css; charset=utf-8",
     "style_studio.css": "text/css; charset=utf-8",
@@ -58,6 +61,7 @@ class PortalHttpResponse:
     content_type: str
     headers: dict[str, str] | None = None
     cookies: list[str] | None = None
+    stream: Iterable[bytes] | None = None
 
 
 def _esc(val: Any) -> str:
@@ -184,7 +188,7 @@ def render_shell(
     role: str = "",
     ytlite_entitled: bool = True,
 ) -> str:
-    """Render shared HTML chrome with 1-Level Flat Sidebar Tree + Brand Logo Home + Sticky Mini-Player."""
+    """Render shared HTML chrome with CMSAI-aligned collapsible flat clickable sidebar (DD-6, DD-7)."""
     is_owner = (role or "").strip().lower() == "owner"
     brand_cls = "brand active" if active_nav == "dashboard" else "brand"
     brand_link = f'<a class="{brand_cls}" href="/portal/">小豹音箱管理</a>'
@@ -192,37 +196,43 @@ def render_shell(
     if not username:
         content_html = f'<header class="topbar"><div class="topbar-inner">{brand_link}</div></header>\n{body_html}\n'
     else:
-        groups: list[str] = [
-            '<div class="nav-group"><div class="nav-group-title">音箱與 AI</div>'
-            + _nav_leaf("settings", "/portal/settings", "音箱設定 & 遠端遙控", active_nav)
-            + _nav_leaf("settings_ai", "/portal/settings#byok-card", "AI 對話與金鑰連線", active_nav)
-            + "</div>"
+        nav_items: list[str] = [
+            _nav_leaf("settings", "/portal/settings", "音箱設定 & 遠端遙控", active_nav),
+            _nav_leaf("agents", "/portal/agents", "AI 代理連線", active_nav),
+            _nav_leaf("settings_ai", "/portal/settings?section=ai", "AI 對話與金鑰連線", active_nav),
         ]
         if ytlite_entitled or is_owner:
-            groups.append(
-                '<div class="nav-group"><div class="nav-group-title">Playback Studio</div>'
-                + _nav_leaf("media", "/portal/media#playlists", "播放清單", active_nav)
-                + _nav_leaf("media_discover", "/portal/media#discover", "探索與搜尋", active_nav)
-                + _nav_leaf("media_history", "/portal/media#play-history", "播放紀錄", active_nav)
-                + _nav_leaf("media_prefs", "/portal/media#prefs", "頻道與過濾", active_nav)
-                + "</div>"
-            )
+            nav_items.extend([
+                _nav_leaf("media", "/portal/media#playlists", "播放清單", active_nav),
+                _nav_leaf("media_discover", "/portal/media#discover", "探索與搜尋", active_nav),
+                _nav_leaf("media_history", "/portal/media#play-history", "播放紀錄", active_nav),
+                _nav_leaf("media_prefs", "/portal/media#prefs", "頻道與過濾", active_nav),
+            ])
             mini_player = '<div id="playback-mini-player" class="mini-player hidden" aria-live="polite"></div>\n'
-        admin_items = _nav_leaf("history", "/portal/history", "對話紀錄", active_nav)
+        nav_items.append(_nav_leaf("history", "/portal/history", "對話紀錄", active_nav))
         if is_owner:
-            admin_items += _nav_leaf("users", "/portal/users", "家庭成員", active_nav)
-            admin_items += _nav_leaf("ytlite", "/portal/ytlite", "媒體服務維護", active_nav)
-        groups.append(f'<div class="nav-group"><div class="nav-group-title">系統與紀錄</div>{admin_items}</div>')
+            nav_items.append(_nav_leaf("users", "/portal/users", "家庭成員", active_nav))
+            nav_items.append(_nav_leaf("ytlite", "/portal/ytlite", "媒體服務維護", active_nav))
+        topbar = (
+            '<header class="portal-topbar">'
+            '<button type="button" id="sidebar-toggle-btn" class="sidebar-toggle-btn" '
+            'aria-expanded="false" aria-controls="portal-sidebar" aria-label="切換導航側邊欄">☰</button>'
+            f"{brand_link}"
+            "</header>"
+        )
         sidebar = (
-            '<aside class="sidebar-tree" aria-label="側邊導覽">'
-            f'<div class="sidebar-brand">{brand_link}</div>'
-            f'<nav class="nav sidebar-nav" aria-label="主導覽">{"".join(groups)}</nav>'
+            '<div id="portal-sidebar-backdrop" class="sidebar-backdrop hidden" aria-hidden="true"></div>'
+            '<aside id="portal-sidebar" class="sidebar-tree" aria-label="側邊導覽" aria-hidden="true">'
+            '<div class="sidebar-head">'
+            '<button type="button" id="sidebar-pin-btn" class="btn btn-sm sidebar-pin-btn" aria-pressed="false" title="固定側邊欄">📌 固定側邊欄</button>'
+            "</div>"
+            f'<nav class="nav sidebar-nav" aria-label="主導覽">{"".join(nav_items)}</nav>'
             '<div class="sidebar-user">'
             f'<span class="muted">{_esc(username)}</span>'
             '<button type="button" id="logout-btn" class="btn btn-sm">登出</button>'
             "</div></aside>"
         )
-        content_html = f'<div class="portal-shell">{sidebar}<div class="portal-main">{body_html}</div></div>\n{mini_player}'
+        content_html = f'{topbar}\n<div class="portal-shell">{sidebar}<div id="portal-main-region" class="portal-main flex-1 min-w-0">{body_html}</div></div>\n{mini_player}'
 
     return (
         "<!doctype html>\n"
@@ -231,11 +241,11 @@ def render_shell(
         '  <meta name="viewport" content="width=device-width, initial-scale=1">\n'
         f'  <meta name="csrf-token" content="{_esc(csrf_token)}">\n'
         f"  <title>{_esc(title)}</title>\n"
-        '  <link rel="stylesheet" href="/portal/static/style.css?v=18">\n'
+        '  <link rel="stylesheet" href="/portal/static/style.css?v=19">\n'
         "</head>\n"
         f'<body data-page="{_esc(page)}">\n'
         f"{content_html}"
-        '<script type="module" src="/portal/static/app.js?v=18"></script>\n'
+        '<script type="module" src="/portal/static/app.js?v=19"></script>\n'
         "</body>\n</html>\n"
     )
 

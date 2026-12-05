@@ -185,6 +185,8 @@ def _wire_portal_and_mqtt(cfg: BaoConfig, log: JsonlLog, tracker: HealthTracker,
             denial_telemetry_fn=portal_runtime.ytlite_coordinator.record_denial,
             log_fn=log.write,
         )
+    if hasattr(agent, "set_voice_bridge"):
+        agent.set_voice_bridge(portal_runtime.voice_broker)
     h2tts.PORTAL, h2tts.POLICY_RESOLVER = portal_runtime, portal_runtime.resolve_tts_overrides
     stubs.configure_stubs(alarms_provider=portal_runtime.box_controls.list_alarms_for_device, mqtt_register_provider=portal_runtime.mqtt_store.provision_device)
 

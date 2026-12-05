@@ -204,13 +204,13 @@ function initSettingsPage() {
   async function initModularPanels() {
     try {
       await Promise.all([
-        import("/portal/static/curl_parser.js?v=18"),
-        import("/portal/static/credentials.js?v=18"),
-        import("/portal/static/box_alarms.js?v=18"),
-        import("/portal/static/box_timers.js?v=18"),
-        import("/portal/static/box_playback_deck.js?v=18"),
-        import("/portal/static/box_controls.js?v=18"),
-        import("/portal/static/settings_dirty.js?v=18"),
+        import("/portal/static/curl_parser.js?v=19"),
+        import("/portal/static/credentials.js?v=19"),
+        import("/portal/static/box_alarms.js?v=19"),
+        import("/portal/static/box_timers.js?v=19"),
+        import("/portal/static/box_playback_deck.js?v=19"),
+        import("/portal/static/box_controls.js?v=19"),
+        import("/portal/static/settings_dirty.js?v=19"),
       ]);
     } catch (err) {
       const msg = `載入設定模組失敗：${(err && err.message) || String(err || "未知錯誤")}`;
@@ -348,6 +348,25 @@ function initSettingsPage() {
     });
   });
 
+  function syncSettingsSection() {
+    const boxSec = document.getElementById("settings-section-box");
+    const aiSec = document.getElementById("settings-section-ai");
+    if (!boxSec || !aiSec) return;
+    const search = (typeof window !== "undefined" && window.location && window.location.search) || "";
+    const hash = (typeof window !== "undefined" && window.location && window.location.hash) || "";
+    const isAi = search.includes("section=ai") || hash === "#byok-card" || hash === "#panel-llm";
+    setVisible(boxSec, !isAi);
+    setVisible(aiSec, isAi);
+    if (hash === "#byok-card" || hash === "#panel-llm") {
+      const det = document.getElementById("legacy-manual-api-details");
+      if (det) det.open = true;
+    }
+  }
+
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("hashchange", syncSettingsSection);
+  }
+  syncSettingsSection();
   syncAllCausalVisibility();
   initModularPanels();
 }

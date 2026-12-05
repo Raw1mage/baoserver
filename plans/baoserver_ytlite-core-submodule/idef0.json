@@ -1,0 +1,67 @@
+{
+  "diagram_title": "baoserver ytlite_core 子模組整合與多源選曲編製 (IDEF0)",
+  "node_reference": "A0",
+  "activities": [
+    {
+      "id": "A1",
+      "title": "上游ytlite_core抽出與引入",
+      "description": "Cross-repo upstream contract: extract headless ytlite_core package in ytlite (pyproject.toml, YtliteCoreConfig DI, Invidious + yt-dlp fallback, pooled httpx.AsyncClient + _transport seam), push to origin, and add submodule at vendor/ytlite.",
+      "decomposition": null,
+      "modules": [
+        {"path": "vendor/ytlite/pyproject.toml", "responsibility": "Editable/local package definition for headless ytlite_core"},
+        {"path": "vendor/ytlite/ytlite_core/__init__.py", "responsibility": "Zero-side-effect public exports (YtliteCoreConfig, YtliteCoreClient, track/playlist/channel models)"}
+      ]
+    },
+    {
+      "id": "A2",
+      "title": "底座適配器與租戶快取隔離",
+      "description": "Wrap ytlite_core in baoserver/providers/media/ytlite_bridge.py (<= 350 LOC, 0 upward imports) with Invidious + yt-dlp fallback, per-tenant cache isolation, and config injection from core/config.",
+      "decomposition": null,
+      "modules": [
+        {"path": "baoserver/providers/media/ytlite_bridge.py", "responsibility": "Bridge ytlite_core into providers/media with multi-tenant cache isolation and config DI"},
+        {"path": "baoserver/providers/media/ytlite.py", "responsibility": "Preserve existing LAN ytlite client contract and delegate shared search/resolve helpers"},
+        {"path": "baoserver/providers/media/playlist_ingest.py", "responsibility": "Reuse ytlite_core URL/playlist/channel parsing cleanly"}
+      ]
+    },
+    {
+      "id": "A3",
+      "title": "擴展Portal選曲與加單API",
+      "description": "Extend baoserver/portal/ytlite_routes.py (<= 350 LOC) and playlist_routes.py with paginated YouTube search, URL/playlist/channel resolution, speaker preview/play, single-track & batch + Add to Playlist, and optional MCP tool seams.",
+      "decomposition": null,
+      "modules": [
+        {"path": "baoserver/portal/ytlite_routes.py", "responsibility": "Authenticated /api/portal/ytlite/{search,resolve,channel,playlist} endpoints + owner admin APIs"},
+        {"path": "baoserver/portal/playlist_routes.py", "responsibility": "Single/batch + Add to Playlist (e.g. 希希歌單) & speaker preview/play"},
+        {"path": "baoserver/portal/mcp_tools.py", "responsibility": "Optional MCP extension seam (bao_search_youtube, bao_add_playlist_track)"}
+      ]
+    },
+    {
+      "id": "A4",
+      "title": "多源選曲殼UI與部署封裝",
+      "description": "Build focused /portal/ytlite curation shell (ytlite_curation.js <= 350 LOC + ytlite.js <= 450 LOC, zero innerHTML) with target playlist bar, multi-source search/URL/channel tabs, instant +加入/試聽/投放/設為鬧鐘, and CT 510 submodule deploy bundle.",
+      "decomposition": null,
+      "modules": [
+        {"path": "baoserver/portal/static/ytlite_curation.js", "responsibility": "Pure-DOM target playlist bar, paginated search/URL/channel tabs, and per-track +加入/試聽/投放/鬧鐘 actions"},
+        {"path": "baoserver/portal/static/ytlite.js", "responsibility": "Owner maintenance controls + mount ytlite_curation.js cleanly (<= 450 LOC, zero innerHTML)"},
+        {"path": "baoserver/portal/views_shell.py", "responsibility": "Register ytlite_curation.js in _ALLOWED_STATIC and bump static cache version"},
+        {"path": "baoserver/portal/views_pages.py", "responsibility": "Render focused target playlist curation mount inside /portal/ytlite"}
+      ]
+    }
+  ],
+  "arrows": [
+    {"id": "AR1", "source": "EXTERNAL", "target": "A1:input", "type": "input", "label": "外部媒體與yt-dlp來源"},
+    {"id": "AR2", "source": "EXTERNAL", "target": "A1:control", "type": "control", "label": "跨倉BRNS與子模組規範"},
+    {"id": "AR3", "source": "EXTERNAL", "target": "A1:mechanism", "type": "mechanism", "label": "vendor/ytlite子模組"},
+    {"id": "AR4", "source": "A1:output", "target": "A2:input", "type": "input", "label": "ytlite_core套件"},
+    {"id": "AR5", "source": "EXTERNAL", "target": "A2:control", "type": "control", "label": "零向上依賴與租戶隔離"},
+    {"id": "AR6", "source": "EXTERNAL", "target": "A2:mechanism", "type": "mechanism", "label": "ytlite_bridge適配器"},
+    {"id": "AR7", "source": "A2:output", "target": "A3:input", "type": "input", "label": "搜尋解析與串流能力"},
+    {"id": "AR8", "source": "EXTERNAL", "target": "A3:input", "type": "input", "label": "使用者選曲與歌單指令"},
+    {"id": "AR9", "source": "EXTERNAL", "target": "A3:control", "type": "control", "label": "RBAC與播放權限門檻"},
+    {"id": "AR10", "source": "EXTERNAL", "target": "A3:mechanism", "type": "mechanism", "label": "Portal REST與MCP"},
+    {"id": "AR11", "source": "A3:output", "target": "EXTERNAL", "type": "output", "label": "音箱m4a串流與遙控"},
+    {"id": "AR12", "source": "A3:output", "target": "A4:input", "type": "input", "label": "分頁曲目與加單回應"},
+    {"id": "AR13", "source": "EXTERNAL", "target": "A4:control", "type": "control", "label": "零innerHTML與<=800LOC"},
+    {"id": "AR14", "source": "EXTERNAL", "target": "A4:mechanism", "type": "mechanism", "label": "Shell UI與CT510打包"},
+    {"id": "AR15", "source": "A4:output", "target": "EXTERNAL", "type": "output", "label": "已選曲目與希希歌單"}
+  ]
+}

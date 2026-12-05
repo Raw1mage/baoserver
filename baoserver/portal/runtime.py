@@ -7,12 +7,14 @@ from typing import Any, Callable
 
 from baoserver.core.config import BaoConfig
 from baoserver.core.media_queue import MediaQueueManager
+from baoserver.portal.agents import AgentStore
 from baoserver.portal.auth import AuthService
 from baoserver.portal.box_controls import BoxControlsStore
 from baoserver.portal.crypto import ByokCrypto, CredentialStore
 from baoserver.portal.db import PortalDatabase
 from baoserver.portal.devices import DeviceRegistry
 from baoserver.portal.history import HistoryStore
+from baoserver.portal.mcp_server import McpServer
 from baoserver.portal.media_prefs import MediaPrefsStore
 from baoserver.portal.mqtt_store import MqttDeviceStore
 from baoserver.portal.pairing import PairingService
@@ -31,10 +33,12 @@ from baoserver.portal.runtime_tts import (
 from baoserver.portal.sessions import SessionStore
 from baoserver.portal.settings import EffectiveDevicePolicy, SettingsStore
 from baoserver.portal.telemetry import DeviceTelemetry
+from baoserver.portal.voice_broker import VoiceBridgeBroker
 from baoserver.portal.ytlite_admin import YtliteSettingsStore
 from baoserver.portal.ytlite_coordinator import YtliteRuntimeCoordinator
 from baoserver.providers.media.standalone import MediaRouterClient
 from baoserver.providers.media.ytlite import YtliteClient
+from baoserver.providers.media.ytlite_bridge import YtliteCoreBridge
 from baoserver.providers.tts import VertexGeminiTtsProvider
 
 _SESSION_POLICY_TTL_S = 180.0
@@ -54,6 +58,7 @@ class PortalRuntime:
         tts_http_post: Callable[[str, bytes, dict[str, str], float], tuple[int, bytes]] | None = None,
         byok_http_fn: Callable[[str, str, dict[str, str], bytes | None, float], tuple[int, bytes]] | None = None,
         ytlite_client: YtliteClient | None = None,
+        ytlite_bridge: YtliteCoreBridge | None = None,
         media_queue: MediaQueueManager | None = None,
         log_fn: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
@@ -79,6 +84,13 @@ class PortalRuntime:
         self.pairing = PairingService(
             self.db, self.registry, hmac_key=(self.crypto._master_key if self.crypto is not None else None), log_fn=log_fn
         )
+        self.agents = AgentStore(
+            self.db,
+            self.auth,
+            self.sessions,
+            hmac_key=(self.crypto._master_key if self.crypto is not None else None),
+            log_fn=log_fn,
+        )
         self.quota = QuotaGuard(self.registry, self.credentials, cfg, log_fn=log_fn)
         self.settings = SettingsStore(self.db, cfg, registry=self.registry, log_fn=log_fn)
         self.box_controls = BoxControlsStore(self.db, log_fn=log_fn)
@@ -86,6 +98,7 @@ class PortalRuntime:
             self.db, product_key=cfg.mqtt_broker.product_key, endpoint_host=cfg.mqtt_broker.endpoint_host, log_fn=log_fn
         )
         self.mqtt_broker: Any = None
+        self.voice_broker: Any = None
         self.history = HistoryStore(self.db, log_fn=log_fn)
         self.telemetry = DeviceTelemetry(self.db, log_fn=log_fn)
         self.tts_provider = tts_provider
@@ -109,6 +122,11 @@ class PortalRuntime:
                 hydration_fn=self.playlists.hydrate_device_queue,
             )
         self.ytlite_client = eff_yt_client
+        self.ytlite_bridge = ytlite_bridge or YtliteCoreBridge(
+            invidious_url=getattr(cfg.ytlite, "invidious_api_url", "") or None,
+            timeout_s=cfg.ytlite.timeout_s,
+            log_fn=log_fn,
+        )
         self.media_queue = eff_media_queue
         self.ytlite_store = YtliteSettingsStore(
             self.db,
@@ -126,6 +144,8 @@ class PortalRuntime:
             log_fn=log_fn,
         )
         self.ytlite_coordinator.apply_reload()
+        self.mcp_server = McpServer(self)
+        self.voice_broker = VoiceBridgeBroker(self.db, mcp_server=self.mcp_server, log_fn=log_fn)
 
     def resolve_device_owner_info(self, device_id: str) -> tuple[str | None, bool, str]:
         """Return (owner_role, legacy_mode, owner_username) for a speaker devid."""
@@ -298,6 +318,16 @@ class PortalRuntime:
         self.mqtt_broker = broker
 
     def close(self) -> None:
+        if getattr(self, "ytlite_bridge", None) is not None:
+            try:
+                self.ytlite_bridge.close()
+            except Exception:
+                pass
+        if getattr(self, "mcp_server", None) is not None:
+            try:
+                self.mcp_server.close()
+            except Exception:
+                pass
         if self.mqtt_broker is not None:
             try:
                 self.mqtt_broker.close()

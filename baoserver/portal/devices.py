@@ -428,6 +428,15 @@ class DeviceRegistry:
                 """,
                 (now_s, cleaned),
             )
+            self.db.execute("DELETE FROM agent_voice_leases WHERE devid = ?", (cleaned,))
+            self.db.execute(
+                """
+                UPDATE agent_credentials SET revoked_at = ?
+                WHERE revoked_at IS NULL AND agent_id IN (SELECT agent_id FROM agent_device_bindings WHERE devid = ?)
+                """,
+                (now_s, cleaned),
+            )
+            self.db.execute("DELETE FROM agent_device_bindings WHERE devid = ?", (cleaned,))
             row = self.db.fetchone(
                 f"SELECT {_DEVICE_COLS} FROM devices WHERE devid = ?",
                 (cleaned,),

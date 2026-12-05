@@ -1,0 +1,147 @@
+[
+  {
+    "StepNumber": 0,
+    "ModuleRef": "A1",
+    "StepType": "initial",
+    "StepAction": "IDLE: Await Onboarding, MCP, or Voice Event",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [4],
+    "LinkOutputNumber": [1],
+    "LinkOutputType": "track",
+    "Condition": ["event_arrived"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 1,
+    "ModuleRef": "A1",
+    "StepType": "normal",
+    "StepAction": "ONBOARD: Reauth, Scope Lock & Issue bao_ Token",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [0],
+    "LinkOutputNumber": [2],
+    "LinkOutputType": "track",
+    "Condition": ["token_issued_or_skipped"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 2,
+    "ModuleRef": "A2",
+    "StepType": "normal",
+    "StepAction": "MCP_AUTH: Verify Bearer-Only & Mcp-Session-Id",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [1],
+    "LinkOutputNumber": [3],
+    "LinkOutputType": "track",
+    "Condition": ["mcp_session_ready"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 3,
+    "ModuleRef": "A3",
+    "StepType": "sub_grafcet",
+    "StepAction": "VOICE_BRIDGE: Takeover Lease & Fallback (G3)",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [2],
+    "LinkOutputNumber": [4],
+    "LinkOutputType": "track",
+    "Condition": ["X36"],
+    "SubGrafcet": [
+      {
+        "StepNumber": 30,
+        "ModuleRef": "A3",
+        "StepType": "initial",
+        "StepAction": "",
+        "LinkInputType": ["track"],
+        "LinkInputNumber": [36],
+        "LinkOutputNumber": [31],
+        "LinkOutputType": "track",
+        "Condition": ["X3"],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 31,
+        "ModuleRef": "A3",
+        "StepType": "normal",
+        "StepAction": "LEASE_PROBE: Check devid Voice Lease & Push Turn",
+        "LinkInputType": ["track"],
+        "LinkInputNumber": [30],
+        "LinkOutputNumber": [32, 33],
+        "LinkOutputType": "divergence_or",
+        "Condition": ["mcp_replied", "NOT mcp_replied"],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 32,
+        "ModuleRef": "A3",
+        "StepType": "normal",
+        "StepAction": "MCP_REPLY: Use External Agent Text/Play/Action",
+        "LinkInputType": ["track"],
+        "LinkInputNumber": [31],
+        "LinkOutputNumber": [34],
+        "LinkOutputType": "track",
+        "Condition": ["reply_mapped"],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 33,
+        "ModuleRef": "A3",
+        "StepType": "normal",
+        "StepAction": "FALLBACK_LLM: Route to llm_direct/cmsai_hook",
+        "LinkInputType": ["track"],
+        "LinkInputNumber": [31],
+        "LinkOutputNumber": [34],
+        "LinkOutputType": "track",
+        "Condition": ["fallback_mapped"],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 34,
+        "ModuleRef": "A3",
+        "StepType": "normal",
+        "StepAction": "EMIT_TURN: Return TurnReply to Speaker",
+        "LinkInputType": ["convergence_or"],
+        "LinkInputNumber": [32, 33],
+        "LinkOutputNumber": [35],
+        "LinkOutputType": "track",
+        "Condition": ["turn_delivered"],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 35,
+        "ModuleRef": "A3",
+        "StepType": "normal",
+        "StepAction": "SYNC_LEASE: Update Heartbeat & Deck Status",
+        "LinkInputType": ["track"],
+        "LinkInputNumber": [34],
+        "LinkOutputNumber": [36],
+        "LinkOutputType": "track",
+        "Condition": ["=1"],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 36,
+        "ModuleRef": "A3",
+        "StepType": "normal",
+        "StepAction": "DONE_IDLE: Return to Idle",
+        "LinkInputType": ["track"],
+        "LinkInputNumber": [35],
+        "LinkOutputNumber": [30],
+        "LinkOutputType": "track",
+        "Condition": ["NOT X3"],
+        "SubGrafcet": []
+      }
+    ]
+  },
+  {
+    "StepNumber": 4,
+    "ModuleRef": "A4",
+    "StepType": "normal",
+    "StepAction": "ISOLATE_SYNC: Enforce Cookie/Bearer Split & Deck",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [3],
+    "LinkOutputNumber": [0],
+    "LinkOutputType": "track",
+    "Condition": ["cycle_complete"],
+    "SubGrafcet": []
+  }
+]

@@ -1,0 +1,65 @@
+[
+  {
+    "id": "TV-1",
+    "layer": "A1",
+    "name": "1->2->3 Onboarding requires reauth, stores HMAC-SHA256 only, and wipes one-time token",
+    "input": {"display_name": "My OpenCode", "devid": "000000000000001", "device_locked": true, "reauth_age_s": 10},
+    "expected": {"token_prefix": "bao_", "plaintext_in_db": false, "cache_control": "no-store"}
+  },
+  {
+    "id": "TV-2",
+    "layer": "A1",
+    "name": "Atomic rotation and device-transfer cascade revoke credentials and voice leases",
+    "input": {"action": "rotate_then_transfer_devid", "devid": "000000000000001"},
+    "expected": {"old_token_valid": false, "lease_active": false}
+  },
+  {
+    "id": "TV-3",
+    "layer": "A2",
+    "name": "Strict Web-vs-MCP auth isolation rejects cookies/?token= on /portal/mcp and Bearer on Web",
+    "input": {"mcp_with_cookie": true, "mcp_with_query_token": true, "web_with_bearer": true},
+    "expected": {"mcp_cookie_status": 401, "mcp_query_status": 401, "web_bearer_status": 401}
+  },
+  {
+    "id": "TV-4",
+    "layer": "A2",
+    "name": "Tokenless skill endpoint and MCP resource contain zero secrets",
+    "input": {"endpoints": ["/portal/mcp/skill/onboarding", "baoserver://skill/onboarding"]},
+    "expected": {"http_status": 200, "contains_bao_token": false, "contains_placeholder": "<YOUR_PORTAL_ISSUED_TOKEN>"}
+  },
+  {
+    "id": "TV-5",
+    "layer": "A2",
+    "name": "Device-locked agent cannot mutate or read unbound devid",
+    "input": {"bound_devids": ["dev-a"], "target_devid": "dev-b", "tool": "bao_update_device_settings"},
+    "expected": {"jsonrpc_error": -32003}
+  },
+  {
+    "id": "TV-6",
+    "layer": "A3",
+    "name": "Outbound voice takeover replies via bao_reply_voice_turn and falls back cleanly on timeout",
+    "input": {"devid": "000000000000001", "lease_active": true, "agent_reply_ms": 120, "timeout_test": true},
+    "expected": {"replied_via_mcp": true, "timeout_fallback_to_llm": true}
+  },
+  {
+    "id": "TV-7",
+    "layer": "A1",
+    "name": "Sidebar removes all non-clickable .nav-group-title headings and enforces single-view IA across /portal/, /portal/settings, and /portal/media",
+    "input": {"routes": ["/portal/", "/portal/settings", "/portal/settings?section=ai", "/portal/media#prefs"]},
+    "expected": {"nav_group_title_count": 0, "media_visible_sections": 1, "settings_visible_sections": 1, "dashboard_onboarding_open": false}
+  },
+  {
+    "id": "TV-8",
+    "layer": "A1",
+    "name": "BR_20261205 channel recent videos render open, visible, and support single/batch playlist curation",
+    "input": {"page": "/portal/media#prefs", "action": "click_recent_videos", "add_to_playlist": true},
+    "expected": {"collapsed_details_wrapper": false, "preview_box_hidden": false, "track_row_actions": ["preview", "play_speaker", "add_to_playlist"], "playlist_refreshed": true}
+  },
+  {
+    "id": "TV-9",
+    "layer": "A1",
+    "name": "CMSAI-aligned collapsible sidebar defaults collapsed off-canvas (0px), persists pin on >=768px, and auto-closes unpinned drawer",
+    "input": {"storage_key": "baoserver.portal.sidebar.v1", "viewport_px": [390, 1280], "actions": ["load_default", "toggle_open", "click_nav_leaf", "pin_desktop"]},
+    "expected": {"initial_opened": false, "initial_sidebar_width_px": 0, "auto_closed_on_nav_click": true, "pinned_desktop_pushes_main": true, "auto_focus_called": false}
+  }
+]

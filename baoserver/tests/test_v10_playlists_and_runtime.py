@@ -42,7 +42,7 @@ class V10PlaylistsAndRuntimeTests(unittest.TestCase):
 
     def test_v10_migration_idempotent_and_tables_present(self):
         db = PortalDatabase(":memory:")
-        self.assertEqual(run_migrations(db), 10)
+        self.assertGreaterEqual(run_migrations(db), 11)
         apply_v10_migration(db)
         tables = {r["name"] for r in db.fetchall("SELECT name FROM sqlite_master WHERE type = 'table'")}
         self.assertTrue(

@@ -1,0 +1,185 @@
+{
+  "schema_version": 1,
+  "state": "verified",
+  "profile": [],
+  "history": [
+    {
+      "from": null,
+      "to": "proposed",
+      "at": "2026-12-05T04:19:00.734Z",
+      "by": "pkcs12",
+      "mode": "new",
+      "reason": "initial spec created via plan-init.ts"
+    },
+    {
+      "from": "proposed",
+      "to": "designed",
+      "at": "2026-12-05T04:21:13.648Z",
+      "by": "pkcs12",
+      "mode": "promote",
+      "reason": "IDEF0 (A0->A1..A4) and GRAFCET (G0+G3) validated/rendered; Track A/B/C design.md and SQLite v11 schema authored"
+    },
+    {
+      "from": "designed",
+      "to": "planned",
+      "at": "2026-12-05T04:21:13.772Z",
+      "by": "pkcs12",
+      "mode": "promote",
+      "reason": "Wave 1..4 tasks.md, handoff.md, test-vectors.json, errors.md, observability.md, sequence.json complete for review"
+    },
+    {
+      "at": "2026-12-05T04:21:13.849Z",
+      "by": "pkcs12",
+      "mode": "sync",
+      "reason": "post-task sync, clean",
+      "result": "clean",
+      "commit": "cc94256e624727f22f7cd53897135d53f48df083"
+    },
+    {
+      "at": "2026-12-05T04:27:01.090Z",
+      "by": "pkcs12",
+      "mode": "sync",
+      "reason": "post-task sync, clean",
+      "result": "clean",
+      "commit": "cc94256e624727f22f7cd53897135d53f48df083"
+    },
+    {
+      "at": "2026-12-05T04:27:08.012Z",
+      "by": "pkcs12",
+      "mode": "sync",
+      "reason": "post-task sync, clean",
+      "result": "clean",
+      "commit": "cc94256e624727f22f7cd53897135d53f48df083"
+    },
+    {
+      "at": "2026-12-05T04:31:11.213Z",
+      "by": "pkcs12",
+      "mode": "sync",
+      "reason": "post-task sync, clean",
+      "result": "clean",
+      "commit": "cc94256e624727f22f7cd53897135d53f48df083"
+    },
+    {
+      "from": "planned",
+      "to": "implementing",
+      "at": "2026-12-05T04:31:11.417Z",
+      "by": "pkcs12",
+      "mode": "promote",
+      "reason": "Start Wave 1 IMP-mcp-agent-w1 backend T1/T2/T3 APIs cleanly while holding views_shell/style_base for CMSAI sidebar collapse spec"
+    },
+    {
+      "at": "2026-12-05T04:33:32.556Z",
+      "by": "pkcs12",
+      "mode": "sync",
+      "reason": "post-task sync, clean",
+      "result": "clean",
+      "commit": "cc94256e624727f22f7cd53897135d53f48df083"
+    },
+    {
+      "at": "2026-12-05T04:34:36.807Z",
+      "by": "pkcs12",
+      "mode": "sync",
+      "reason": "post-task sync, clean",
+      "result": "clean",
+      "commit": "cc94256e624727f22f7cd53897135d53f48df083"
+    },
+    {
+      "at": "2026-12-05T04:40:07.882Z",
+      "by": "pkcs12",
+      "mode": "sync",
+      "reason": "post-task sync, clean",
+      "result": "clean",
+      "commit": "cc94256e624727f22f7cd53897135d53f48df083"
+    },
+    {
+      "at": "2026-12-05T04:40:44.482Z",
+      "by": "pkcs12",
+      "mode": "sync",
+      "reason": "post-task sync, clean",
+      "result": "clean",
+      "commit": "cc94256e624727f22f7cd53897135d53f48df083"
+    },
+    {
+      "at": "2026-12-05T04:41:50.843Z",
+      "by": "pkcs12",
+      "mode": "sync",
+      "reason": "post-task sync, clean",
+      "result": "clean",
+      "commit": "cc94256e624727f22f7cd53897135d53f48df083"
+    },
+    {
+      "at": "2026-12-05T04:43:51.734Z",
+      "by": "pkcs12",
+      "mode": "sync",
+      "reason": "post-task sync, clean",
+      "result": "clean",
+      "commit": "cc94256e624727f22f7cd53897135d53f48df083"
+    },
+    {
+      "at": "2026-12-05T04:52:00.944Z",
+      "by": "pkcs12",
+      "mode": "sync",
+      "reason": "post-task sync, clean",
+      "result": "clean",
+      "commit": "cc94256e624727f22f7cd53897135d53f48df083"
+    },
+    {
+      "at": "2026-12-05T04:53:44.287Z",
+      "by": "pkcs12",
+      "mode": "sync",
+      "reason": "post-task sync, clean",
+      "result": "clean",
+      "commit": "cc94256e624727f22f7cd53897135d53f48df083"
+    },
+    {
+      "at": "2026-12-05T04:58:55.844Z",
+      "by": "pkcs12",
+      "mode": "sync",
+      "reason": "post-task sync, clean",
+      "result": "clean",
+      "commit": "cc94256e624727f22f7cd53897135d53f48df083"
+    },
+    {
+      "at": "2026-12-05T05:00:15.927Z",
+      "by": "pkcs12",
+      "mode": "sync",
+      "reason": "post-task sync, clean",
+      "result": "clean",
+      "commit": "cc94256e624727f22f7cd53897135d53f48df083"
+    },
+    {
+      "at": "2026-12-05T05:01:47.168Z",
+      "by": "pkcs12",
+      "mode": "sync",
+      "reason": "post-task sync, clean",
+      "result": "clean",
+      "commit": "cc94256e624727f22f7cd53897135d53f48df083"
+    },
+    {
+      "from": "implementing",
+      "to": "verified",
+      "at": "2026-12-05T05:05:11.621Z",
+      "by": "pkcs12",
+      "mode": "promote",
+      "reason": "Waves 1-4 (T1..T11, TV-1..TV-9) implemented and verified cleanly across unittest, AST, LOC, leak_guard, and JS XSS gates"
+    },
+    {
+      "at": "2026-12-05T05:05:11.764Z",
+      "by": "pkcs12",
+      "mode": "sync",
+      "reason": "post-task sync, clean",
+      "result": "clean",
+      "commit": "cc94256e624727f22f7cd53897135d53f48df083"
+    }
+  ],
+  "tasks_contract": {
+    "version": "1"
+  },
+  "outcome_contract": {
+    "version": "1"
+  },
+  "module_contract": {
+    "version": "1",
+    "leaf_target_lines": 800
+  }
+}

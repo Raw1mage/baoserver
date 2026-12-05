@@ -1,0 +1,3 @@
+[submodule "vendor/ytlite"]
+	path = vendor/ytlite
+	url = git@github.com:Raw1mage/ytlite_i6plus.git

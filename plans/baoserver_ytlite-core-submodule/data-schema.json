@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "baoserver_ytlite-core-submodule Data Contracts",
+  "type": "object",
+  "definitions": {
+    "YtliteCoreConfig": {
+      "type": "object",
+      "required": ["enable_ytdlp_fallback", "timeout_s"],
+      "properties": {
+        "invidious_url": { "type": ["string", "null"] },
+        "enable_ytdlp_fallback": { "type": "boolean", "default": true },
+        "timeout_s": { "type": "number", "minimum": 1.0, "maximum": 30.0, "default": 10.0 }
+      }
+    },
+    "YtliteTrackDTO": {
+      "type": "object",
+      "required": ["video_id", "title", "length_seconds"],
+      "properties": {
+        "video_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{6,32}$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "author": { "type": "string", "maxLength": 120 },
+        "author_id": { "type": "string", "maxLength": 64 },
+        "length_seconds": { "type": "integer", "minimum": 0 },
+        "thumbnail": { "type": "string" },
+        "already_in_playlist": { "type": "boolean" }
+      }
+    },
+    "YtliteResolveResponse": {
+      "type": "object",
+      "required": ["ok", "kind", "tracks"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "kind": { "type": "string", "enum": ["video", "playlist", "channel"] },
+        "source_id": { "type": "string" },
+        "title": { "type": "string" },
+        "tracks": { "type": "array", "items": { "$ref": "#/definitions/YtliteTrackDTO" } }
+      }
+    },
+    "YtliteSearchResponse": {
+      "type": "object",
+      "required": ["ok", "query", "page", "has_more", "tracks"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "query": { "type": "string" },
+        "page": { "type": "integer", "minimum": 1 },
+        "has_more": { "type": "boolean" },
+        "tracks": { "type": "array", "items": { "$ref": "#/definitions/YtliteTrackDTO" } }
+      }
+    }
+  }
+}

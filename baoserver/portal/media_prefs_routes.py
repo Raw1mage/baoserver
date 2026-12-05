@@ -37,15 +37,23 @@ def handle_media_page(
         devices=devices,
         selected_devid=selected,
     )
+    raw_sec = ((query_params or {}).get("section") or ["playlists"])[0].strip().lower()
+    active_section = raw_sec if raw_sec in ("playlists", "discover", "play-history", "prefs") else "playlists"
+    nav_map = {
+        "playlists": "media",
+        "discover": "media_discover",
+        "play-history": "media_history",
+        "prefs": "media_prefs",
+    }
     return html_resp_fn(
         200,
         render_shell_fn(
             title="Playback Studio · 小豹音箱管理",
             page="media",
-            body_html=render_media_body_html(ctx, select_html=select_html),
+            body_html=render_media_body_html(ctx, select_html=select_html, active_section=active_section),
             csrf_token=ctx.csrf_token,
             username=ctx.username,
-            active_nav="media",
+            active_nav=nav_map[active_section],
             role=ctx.role,
             ytlite_entitled=ctx.ytlite_entitled,
         ),

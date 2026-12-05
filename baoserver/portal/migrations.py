@@ -317,13 +317,81 @@ def apply_v10_migration(db: Any) -> None:
     )
 
 
+def apply_v11_migration(db: Any) -> None:
+    """Apply idempotent v11 MCP Agent Onboarding schema (`portal_agents`, credentials, bindings, voice leases, reauth)."""
+    sess_cols = table_columns(db, "sessions")
+    if sess_cols and "reauth_at" not in sess_cols:
+        db.execute("ALTER TABLE sessions ADD COLUMN reauth_at TEXT NULL")
+    db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS portal_agents (
+            agent_id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+            display_name TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','disabled')),
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            UNIQUE(user_id, display_name)
+        )
+        """
+    )
+    db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_portal_agents_user ON portal_agents(user_id, status)"
+    )
+    db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS agent_credentials (
+            cred_id TEXT PRIMARY KEY,
+            agent_id TEXT NOT NULL REFERENCES portal_agents(agent_id) ON DELETE CASCADE,
+            token_prefix TEXT NOT NULL,
+            token_hmac_sha256 TEXT NOT NULL UNIQUE,
+            last_used_at TEXT NULL,
+            revoked_at TEXT NULL,
+            created_at TEXT NOT NULL
+        )
+        """
+    )
+    db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_agent_creds_agent ON agent_credentials(agent_id, revoked_at)"
+    )
+    db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS agent_device_bindings (
+            binding_id TEXT PRIMARY KEY,
+            agent_id TEXT NOT NULL REFERENCES portal_agents(agent_id) ON DELETE CASCADE,
+            devid TEXT NOT NULL REFERENCES devices(devid) ON DELETE CASCADE,
+            device_locked INTEGER NOT NULL DEFAULT 1,
+            scopes_json TEXT NOT NULL DEFAULT '["read","control","media","alarms","voice_takeover"]',
+            created_at TEXT NOT NULL,
+            UNIQUE(agent_id, devid)
+        )
+        """
+    )
+    db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_agent_bindings_devid ON agent_device_bindings(devid)"
+    )
+    db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS agent_voice_leases (
+            devid TEXT PRIMARY KEY REFERENCES devices(devid) ON DELETE CASCADE,
+            agent_id TEXT NOT NULL REFERENCES portal_agents(agent_id) ON DELETE CASCADE,
+            user_id TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+            session_id TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','disconnected')),
+            last_heartbeat_at TEXT NOT NULL,
+            expires_at TEXT NOT NULL
+        )
+        """
+    )
+
+
 def _apply_v1_migration(db: Any) -> None:
     for stmt in MIGRATION_V1_STATEMENTS:
         db.execute(stmt)
 
 
 def run_migrations(db: Any, *, utc_now_iso_fn: Callable[[], str] | None = None) -> int:
-    """Apply idempotent schema migrations v1..v10 and restrict DB file mode to 0640."""
+    """Apply idempotent schema migrations v1..v11 and restrict DB file mode to 0640."""
     now_fn = utc_now_iso_fn or _default_utc_now_iso
     steps: tuple[tuple[int, Callable[[Any], None]], ...] = (
         (1, _apply_v1_migration),
@@ -336,6 +404,7 @@ def run_migrations(db: Any, *, utc_now_iso_fn: Callable[[], str] | None = None) 
         (8, apply_v8_migration),
         (9, apply_v9_migration),
         (10, apply_v10_migration),
+        (11, apply_v11_migration),
     )
     with db.transaction():
         db.execute(
@@ -357,6 +426,7 @@ def run_migrations(db: Any, *, utc_now_iso_fn: Callable[[], str] | None = None) 
 
 __all__ = [
     "apply_v10_migration",
+    "apply_v11_migration",
     "apply_v7_migration",
     "apply_v8_migration",
     "apply_v9_migration",

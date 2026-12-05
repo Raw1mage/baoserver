@@ -1,0 +1,44 @@
+[
+  {
+    "id": "TV-1",
+    "layer": "A1",
+    "name": "Headless ytlite_core imports with zero FastAPI/filesystem side effects and supports _transport seam",
+    "input": {"invidious_url": null, "enable_ytdlp_fallback": true, "transport": "mock_async_transport"},
+    "expected": {"import_ok": true, "side_effects": false, "ytdlp_fallback_ready": true}
+  },
+  {
+    "id": "TV-2",
+    "layer": "A2",
+    "name": "ytlite_bridge enforces zero upward imports and tenant-isolated cache keys",
+    "input": {"users": ["user_a", "user_b"], "query": "童話故事"},
+    "expected": {"upward_imports": 0, "cache_key_scoped_by_user": true, "cross_tenant_hit": false}
+  },
+  {
+    "id": "TV-3",
+    "layer": "A3",
+    "name": "Paginated search and URL/playlist/channel resolve return normalized MediaTrack items with durations",
+    "input": {"search_query": "兒歌", "page": 2, "resolve_url": "https://www.youtube.com/playlist?list=PLtest123"},
+    "expected": {"http_status": 200, "has_more": true, "all_tracks_have_length_seconds": true}
+  },
+  {
+    "id": "TV-4",
+    "layer": "A3",
+    "name": "Single-track and batch + Add to Playlist curate '希希歌單' and prevent cross-user playlist mutation",
+    "input": {"playlist_name": "希希歌單", "track_video_ids": ["dQw4w9WgXcQ", "9bZkp7q19f0"], "other_user_access": true},
+    "expected": {"added_count": 2, "already_in_playlist": true, "other_user_status": 404}
+  },
+  {
+    "id": "TV-5",
+    "layer": "A4",
+    "name": "ytlite_curation.js renders target playlist bar, multi-source tabs, and '+ 加入「希希歌單」' with zero innerHTML",
+    "input": {"target_playlist": "希希歌單", "tab": "search", "click_add": true},
+    "expected": {"innerHTML_hits": 0, "badge_text": "已加入 ✓", "actions_present": ["試聽", "投放", "設為鬧鐘"]}
+  },
+  {
+    "id": "TV-6",
+    "layer": "A4",
+    "name": "CT 510 deploy bundle includes vendor/ytlite/ytlite_core even though git archive skips submodules",
+    "input": {"deploy_mode": "ct510_bundle"},
+    "expected": {"ytlite_core_importable": true, "deno_ffmpeg_ytdlp_verified": true}
+  }
+]

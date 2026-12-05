@@ -5,7 +5,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import ssl
 import threading
 from typing import Any, Callable
+import urllib.parse
 
+from baoserver.portal.db import PortalError
+from baoserver.portal.mcp_auth import reject_bearer_on_web_route
 from baoserver.portal.proxy import ClientOriginContext, resolve_client_context
 from baoserver.portal.views_pages import LOGIN_BODY_HTML, REGISTER_BODY_HTML
 from baoserver.portal.views_shell import (
@@ -84,6 +87,13 @@ def serve_portal(
                 hdr_dict["Cookie"] = "; ".join(cookie_vals)
 
             peer_ip = self.client_address[0] if self.client_address else "127.0.0.1"
+            req_path = urllib.parse.urlsplit(self.path or "/").path or "/"
+            try:
+                reject_bearer_on_web_route(req_path, hdr_dict)
+            except PortalError as exc:
+                self._write_response(_error_response(exc), head_only=(method == "HEAD"))
+                return
+
             origin: ClientOriginContext = resolve_client_context(
                 hdr_dict,
                 remote_ip=peer_ip,
@@ -104,9 +114,10 @@ def serve_portal(
             self._write_response(resp, head_only=(method == "HEAD"))
 
         def _write_response(self, resp: PortalHttpResponse, *, head_only: bool = False) -> None:
+            is_stream = resp.stream is not None
             self.send_response(resp.status)
             self.send_header("Content-Type", resp.content_type)
-            if resp.status not in (204, 304):
+            if not is_stream and resp.status not in (204, 304):
                 self.send_header("Content-Length", str(len(resp.body)))
             self.send_header("Content-Security-Policy", _CSP_HEADER)
             self.send_header("X-Content-Type-Options", "nosniff")
@@ -114,13 +125,36 @@ def serve_portal(
             self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
             extra = dict(resp.headers or {})
-            if "Cache-Control" not in extra:
+            if is_stream:
+                extra.setdefault("Cache-Control", "no-cache")
+                extra.setdefault("X-Accel-Buffering", "no")
+                extra.setdefault("Connection", "close")
+                self.close_connection = True
+            elif "Cache-Control" not in extra:
                 self.send_header("Cache-Control", "no-store")
             for k, v in extra.items():
                 self.send_header(k, v)
             for c in resp.cookies or ():
                 self.send_header("Set-Cookie", c)
             self.end_headers()
+            if is_stream:
+                try:
+                    if not head_only and resp.stream is not None:
+                        for chunk in resp.stream:
+                            if not chunk:
+                                continue
+                            self.wfile.write(chunk)
+                            self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    pass
+                finally:
+                    close_fn = getattr(resp.stream, "close", None)
+                    if callable(close_fn):
+                        try:
+                            close_fn()
+                        except Exception:
+                            pass
+                return
             if not head_only and resp.body:
                 self.wfile.write(resp.body)
 

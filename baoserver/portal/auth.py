@@ -148,6 +148,18 @@ class AuthService:
                 raise PortalAuthError("PORTAL_USER_NOT_FOUND", "user not found")
             self.db.execute("UPDATE users SET disabled_at = ? WHERE user_id = ?", (now, row["user_id"]))
             self.db.execute("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL", (now, row["user_id"]))
+            self.db.execute(
+                "UPDATE portal_agents SET status = 'disabled', updated_at = ? WHERE user_id = ?",
+                (now, row["user_id"]),
+            )
+            self.db.execute(
+                """
+                UPDATE agent_credentials SET revoked_at = ?
+                WHERE revoked_at IS NULL AND agent_id IN (SELECT agent_id FROM portal_agents WHERE user_id = ?)
+                """,
+                (now, row["user_id"]),
+            )
+            self.db.execute("DELETE FROM agent_voice_leases WHERE user_id = ?", (row["user_id"],))
 
     def login(self, username: str, password: str, *, remote_ip: str = "127.0.0.1") -> UserRecord:
         norm_user = (username or "").strip().lower()
@@ -366,6 +378,18 @@ class AuthService:
                 self.db.execute(f"UPDATE users SET {', '.join(sets)} WHERE user_id = ?", tuple(params))
             if disabled is True:
                 revoked_sessions = self.db.execute("DELETE FROM sessions WHERE user_id = ?", (clean_target,))
+                self.db.execute(
+                    "UPDATE portal_agents SET status = 'disabled', updated_at = ? WHERE user_id = ?",
+                    (now_s, clean_target),
+                )
+                self.db.execute(
+                    """
+                    UPDATE agent_credentials SET revoked_at = ?
+                    WHERE revoked_at IS NULL AND agent_id IN (SELECT agent_id FROM portal_agents WHERE user_id = ?)
+                    """,
+                    (now_s, clean_target),
+                )
+                self.db.execute("DELETE FROM agent_voice_leases WHERE user_id = ?", (clean_target,))
             updated_row = self.db.fetchone(
                 """
                 SELECT u.user_id, u.username, u.role, u.ytlite_entitled, u.created_at, u.disabled_at,
@@ -385,3 +409,16 @@ class AuthService:
     def disable_user(self, *, actor_user_id: str, target_user_id: str) -> dict[str, Any]:
         """Disable target user and atomically delete active sessions while enforcing last-owner guard."""
         return self.update_user_entitlements(actor_user_id=actor_user_id, target_user_id=target_user_id, disabled=True)
+
+    def verify_user_password(self, user_id: str, password: str) -> bool:
+        """Constant-time password check for step-up re-authentication on an active user."""
+        clean_id = (user_id or "").strip()
+        if not clean_id or not password:
+            return False
+        row = self.db.fetchone(
+            "SELECT password_hash, disabled_at FROM users WHERE user_id = ?",
+            (clean_id,),
+        )
+        if row is None or row.get("disabled_at") is not None:
+            return False
+        return verify_password(password, row["password_hash"])
