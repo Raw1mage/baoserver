@@ -1,0 +1,29 @@
+[
+  {
+    "id": "SEQ-1",
+    "title": "Save TTS Reminder Alarm, Pre-Render M4A & Push setBigMaster",
+    "steps": [
+      { "from": "box_alarms.js", "to": "box_controls_routes.py", "action": "POST /api/portal/devices/{devid}/alarms {ringtone_type:'tts', ringtone_source:'記得吃維他命'}" },
+      { "from": "box_controls.py", "to": "SQLite box_alarms", "action": "Persist alarm row and enqueue alarm_tts_cache.prerender_async()" },
+      { "from": "mqtt_routes.py", "to": "mqtt_push.py", "action": "build_alarm_push_sequence() emits BizSchedule/setBigMaster (soundUrl: .../ainirobot/alarm/{id}.m4a)" },
+      { "from": "alarm_tts_cache.py", "to": "runtime_tts + ffmpeg", "action": "Synthesize speech & encode faststart M4A atomically" }
+    ]
+  },
+  {
+    "id": "SEQ-2",
+    "title": "Scheduled Speaker Pull & Fallback",
+    "steps": [
+      { "from": "XiaoBao Speaker", "to": "main.py", "action": "GET /ainirobot/alarm/{alarm_id}.m4a (HEAD/GET Range)" },
+      { "from": "main.py", "to": "alarm_tts_cache.py", "action": "Serve cached faststart M4A via file_range.serve_file_range() (or on-demand synth -> chime fallback)" }
+    ]
+  },
+  {
+    "id": "SEQ-3",
+    "title": "Inline Speaker TTS Preview Toggle",
+    "steps": [
+      { "from": "box_alarms.js", "to": "box_controls_routes.py", "action": "POST /api/portal/devices/{devid}/alarms/preview-ringtone {ringtone_type:'tts', ringtone_source}" },
+      { "from": "mqtt_routes.py", "to": "push_audio_to_speaker", "action": "Synthesize preview M4A, register token, and push action=13 sentinel" },
+      { "from": "box_alarms.js", "to": "DOM", "action": "Toggle button state to 停止 until stopped or finished" }
+    ]
+  }
+]

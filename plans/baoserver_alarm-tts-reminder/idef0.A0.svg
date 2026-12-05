@@ -1,0 +1,92 @@
+<svg width="1139.0" height="1082.6" viewBox="-116.0 -131.4 1139.0 1082.6" xmlns="http://www.w3.org/2000/svg">
+<defs>
+<marker id="arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="black" /></marker>
+<marker id="call_arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 M 0 2 L 6 5 L 0 8" fill="none" stroke="black" stroke-width="1" /></marker>
+</defs>
+<rect x="-116.0" y="-131.4" width="1139.0" height="1082.6" fill="white" />
+<rect x="130.0" y="207.8" width="200.0" height="200.0" stroke="black" fill="white" stroke-width="1.5" data-id="A1" />
+<text x="230.0" y="282.2" text-anchor="middle" font-size="22" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A1" >A1</text>
+<text x="230.0" y="323.7" text-anchor="middle" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A1" >驗證與持久化</text>
+<text x="230.0" y="353.7" text-anchor="middle" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A1" >TTS鬧鐘設定</text>
+<rect x="577.0" y="207.8" width="200.0" height="200.0" stroke="black" fill="white" stroke-width="1.5" data-id="A2" />
+<text x="677.0" y="282.2" text-anchor="middle" font-size="22" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A2" >A2</text>
+<text x="677.0" y="323.7" text-anchor="middle" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A2" >預先合成與快取</text>
+<text x="677.0" y="353.7" text-anchor="middle" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A2" >M4A提醒音訊</text>
+<rect x="130.0" y="623.4" width="200.0" height="200.0" stroke="black" fill="white" stroke-width="1.5" data-id="A3" />
+<text x="230.0" y="697.8" text-anchor="middle" font-size="22" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A3" >A3</text>
+<text x="230.0" y="739.3" text-anchor="middle" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A3" >提供鬧鐘拉取與</text>
+<text x="230.0" y="769.3" text-anchor="middle" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A3" >預聽切換介面</text>
+<rect x="577.0" y="623.4" width="200.0" height="200.0" stroke="black" fill="white" stroke-width="1.5" data-id="A4" />
+<text x="677.0" y="697.8" text-anchor="middle" font-size="22" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A4" >A4</text>
+<text x="677.0" y="739.3" text-anchor="middle" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A4" >驗證語音鬧鐘</text>
+<text x="677.0" y="769.3" text-anchor="middle" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A4" >與行動端門檻</text>
+<rect x="80.0" y="90.0" width="747.0" height="851.2" stroke="black" fill="none" stroke-width="2" />
+<rect x="278.5" y="-121.4" width="350.0" height="121.4" stroke="black" fill="white" stroke-width="1.5" data-id="A0" />
+<text x="453.5" y="-86.3" text-anchor="middle" font-size="22" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A0" >A0</text>
+<text x="453.5" y="-44.9" text-anchor="middle" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A0" >BAOSERVER 本機鬧鐘</text>
+<text x="453.5" y="-14.9" text-anchor="middle" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A0" >合成語音提醒 (IDEF0)</text>
+<line x1="278.5" y1="-121.4" x2="80.0" y2="90.0" stroke="red" stroke-dasharray="5,5" stroke-width="1.0" opacity="0.6" />
+<line x1="628.5" y1="-121.4" x2="827.0" y2="90.0" stroke="red" stroke-dasharray="5,5" stroke-width="1.0" opacity="0.6" />
+<path d="M 330.0 274.5 L 577.0 274.5" stroke="black" stroke-width="1.2" data-arrow-id="AR5" data-waypoints="330.0,274.5 577.0,274.5" marker-end="url(#arrow)" fill="none" />
+<path d="M 330.0 723.4 L 577.0 723.4" stroke="black" stroke-width="1.2" data-arrow-id="AR14" data-waypoints="330.0,723.4 577.0,723.4" marker-end="url(#arrow)" fill="none" />
+<path d="M 330.0 341.1 L 527.0 341.1 Q 537.0 341.1 537.0 351.1 L 537.0 663.4 Q 537.0 673.4 547.0 673.4 L 577.0 673.4" stroke="black" stroke-width="1.2" data-arrow-id="AR13" data-waypoints="330.0,341.1 537.0,341.1 537.0,673.4 577.0,673.4" marker-end="url(#arrow)" fill="none" />
+<path d="M 30.0 274.5 L 130.0 274.5" stroke="black" stroke-width="1.2" data-arrow-id="AR1" data-waypoints="30.0,274.5 130.0,274.5" marker-end="url(#arrow)" fill="none" />
+<path d="M 230.0 172.0 L 230.0 207.8" stroke="black" stroke-width="1.2" data-arrow-id="AR3" data-waypoints="230.0,172.0 230.0,207.8" marker-end="url(#arrow)" fill="none" />
+<path d="M 230.0 443.6 L 230.0 407.8" stroke="black" stroke-width="1.2" data-arrow-id="AR4" data-waypoints="230.0,443.6 230.0,407.8" marker-end="url(#arrow)" fill="none" />
+<path d="M 677.0 172.0 L 677.0 207.8" stroke="black" stroke-width="1.2" data-arrow-id="AR6" data-waypoints="677.0,172.0 677.0,207.8" marker-end="url(#arrow)" fill="none" />
+<path d="M 677.0 443.6 L 677.0 407.8" stroke="black" stroke-width="1.2" data-arrow-id="AR7" data-waypoints="677.0,443.6 677.0,407.8" marker-end="url(#arrow)" fill="none" />
+<path d="M 30.0 691.4 L 90.0 691.4 L 90.0 690.1 L 130.0 690.1" stroke="black" stroke-width="1.2" data-arrow-id="AR9" data-waypoints="30.0,691.4 90.0,691.4 90.0,690.1 130.0,690.1" marker-end="url(#arrow)" fill="none" />
+<path d="M 230.0 587.6 L 230.0 623.4" stroke="black" stroke-width="1.2" data-arrow-id="AR10" data-waypoints="230.0,587.6 230.0,623.4" marker-end="url(#arrow)" fill="none" />
+<path d="M 230.0 859.2 L 230.0 823.4" stroke="black" stroke-width="1.2" data-arrow-id="AR11" data-waypoints="230.0,859.2 230.0,823.4" marker-end="url(#arrow)" fill="none" />
+<path d="M 330.0 773.4 L 487.0 773.4 Q 497.0 773.4 497.0 783.4 L 497.0 891.2 Q 497.0 901.2 507.0 901.2 L 877.0 901.2" stroke="black" stroke-width="1.2" data-arrow-id="AR12" data-waypoints="330.0,773.4 497.0,773.4 497.0,901.2 877.0,901.2" marker-end="url(#arrow)" fill="none" />
+<path d="M 677.0 587.6 L 677.0 623.4" stroke="black" stroke-width="1.2" data-arrow-id="AR15" data-waypoints="677.0,587.6 677.0,623.4" marker-end="url(#arrow)" fill="none" />
+<path d="M 677.0 859.2 L 677.0 823.4" stroke="black" stroke-width="1.2" data-arrow-id="AR16" data-waypoints="677.0,859.2 677.0,823.4" marker-end="url(#arrow)" fill="none" />
+<path d="M 30.0 723.4 L 80.0 723.4 Q 90.0 723.4 90.0 713.4 L 90.0 525.6 Q 90.0 515.6 100.0 515.6 L 487.0 515.6 Q 497.0 515.6 497.0 525.6 L 497.0 713.4 Q 497.0 723.4 507.0 723.4 L 566.3 723.4" stroke="black" stroke-width="1.2" data-arrow-id="AR17" data-waypoints="30.0,723.4 90.0,723.4 90.0,515.6 497.0,515.6 497.0,723.4 566.3,723.4" marker-end="url(#arrow)" fill="none" />
+<line x1="330.0" y1="673.4" x2="360.0" y2="673.4" stroke="black" stroke-width="1.5" data-flying-arrow="AR2" />
+<line x1="100.0" y1="341.1" x2="130.0" y2="341.1" stroke="black" stroke-width="1.5" data-flying-arrow="AR2" marker-end="url(#arrow)" />
+<line x1="777.0" y1="307.8" x2="807.0" y2="307.8" stroke="black" stroke-width="1.5" data-flying-arrow="AR8" />
+<line x1="100.0" y1="756.7" x2="130.0" y2="756.7" stroke="black" stroke-width="1.5" data-flying-arrow="AR8" marker-end="url(#arrow)" />
+<text x="230.0" y="128.3" font-size="24" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR3">裝置擁有權</text>
+<text x="230.0" y="159.1" font-size="24" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR3">與字數規則</text>
+<text x="230.0" y="473.6" font-size="24" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR4">box_controls與</text>
+<text x="230.0" y="504.5" font-size="24" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR4">MQTT</text>
+<text x="677.0" y="128.3" font-size="24" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR6">TTS配額與</text>
+<text x="677.0" y="159.1" font-size="24" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR6">Faststart</text>
+<text x="677.0" y="473.6" font-size="24" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR7">TTS合成與</text>
+<text x="677.0" y="504.5" font-size="24" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR7">快取模組</text>
+<text x="230.0" y="543.9" font-size="24" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR10">Fronten</text>
+<text x="230.0" y="574.7" font-size="24" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR10">dRunbook</text>
+<text x="230.0" y="889.2" font-size="24" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR11">音訊端點與UI</text>
+<text x="677.0" y="543.9" font-size="24" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR15">零innerHTML與</text>
+<text x="677.0" y="574.7" font-size="24" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR15">手機版門檻</text>
+<text x="677.0" y="889.2" font-size="24" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR16">自動化測試套件</text>
+<text x="453.5" y="259.6" font-size="24" font-weight="bold" fill="black" text-anchor="middle" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR5">廣播文字與裝置設定</text>
+<text x="425.3" y="714.8" font-size="22" font-weight="bold" fill="black" text-anchor="middle" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR14">音訊串流</text>
+<text x="425.3" y="747.9" font-size="22" font-weight="bold" fill="black" text-anchor="middle" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR14">與DOM結構</text>
+<text x="507.0" y="463.0" font-size="22" font-weight="bold" fill="black" text-anchor="end" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR13">BigMaster排</text>
+<text x="507.0" y="491.3" font-size="22" font-weight="bold" fill="black" text-anchor="end" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR13">程封包</text>
+<text x="26.0" y="264.3" font-size="24" text-anchor="end" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR1">鬧鐘建立</text>
+<text x="26.0" y="294.3" font-size="24" text-anchor="end" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR1">與更新指令</text>
+<text x="6.0" y="632.7" font-size="24" text-anchor="end" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR9">音箱</text>
+<text x="6.0" y="662.7" font-size="24" text-anchor="end" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR9">HTTP拉</text>
+<text x="6.0" y="692.7" font-size="24" text-anchor="end" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR9">取與操作</text>
+<path d="M 30.00 691.40 C 18.00 691.40 18.00 657.90 6.00 657.90" stroke="black" stroke-width="0.6" class="flying-label-leader ext-label-leader" fill="none" />
+<text x="881.0" y="891.0" font-size="24" text-anchor="start" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR12">語音鬧鐘</text>
+<text x="881.0" y="921.0" font-size="24" text-anchor="start" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR12">播放與狀態</text>
+<text x="-34.0" y="746.7" font-size="24" text-anchor="end" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR17">驗收通</text>
+<text x="-34.0" y="776.7" font-size="24" text-anchor="end" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR17">過報告</text>
+<path d="M 30.00 723.40 C -2.00 723.40 -2.00 729.90 -34.00 729.90" stroke="black" stroke-width="0.6" class="flying-label-leader ext-label-leader" fill="none" />
+<path d="M 360.00 673.40 C 391.66 673.40 417.56 656.99 417.56 636.93" stroke="black" stroke-width="0.6" class="flying-label-leader" fill="none" />
+<text x="354.0" y="574.1" font-size="22" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" text-anchor="start" >A3-A1</text>
+<text x="354.0" y="602.4" font-size="22" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" text-anchor="start" >鬧鐘CRUD與</text>
+<text x="354.0" y="630.6" font-size="22" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" text-anchor="start" >預聽請求</text>
+<path d="M 100.00 341.13 C 84.04 341.13 84.04 376.94 68.09 376.94" stroke="black" stroke-width="0.6" class="flying-label-leader" fill="none" />
+<text x="1.4" y="400.9" font-size="24" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" text-anchor="start" >A3-A1</text>
+<path d="M 807.00 307.80 C 826.00 307.80 826.00 346.09 845.00 346.09" stroke="black" stroke-width="0.6" class="flying-label-leader" fill="none" />
+<text x="845.0" y="308.4" font-size="24" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" text-anchor="start" >A2-A3</text>
+<text x="845.0" y="339.2" font-size="24" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" text-anchor="start" >已快取</text>
+<text x="845.0" y="370.1" font-size="24" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" text-anchor="start" >M4A音</text>
+<text x="845.0" y="400.9" font-size="24" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" text-anchor="start" >訊路徑</text>
+<path d="M 100.00 756.73 C 84.04 756.73 84.04 792.54 68.09 792.54" stroke="black" stroke-width="0.6" class="flying-label-leader" fill="none" />
+<text x="1.4" y="816.5" font-size="24" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" text-anchor="start" >A2-A3</text>
+</svg>

@@ -1,0 +1,67 @@
+[
+  {
+    "StepNumber": 0,
+    "ModuleRef": "A1",
+    "StepType": "initial",
+    "StepAction": "ALARM_READY: Persist tts alarm in SQLite and push BizSchedule/setBigMaster",
+    "LinkInputType": ["convergence_or"],
+    "LinkInputNumber": [1, 2, 3, 4],
+    "LinkOutputNumber": [1, 2, 3, 4],
+    "LinkOutputType": "divergence_or",
+    "Condition": [
+      "alarm_tts_saved",
+      "preview_tts_clicked",
+      "alarm_http_pull_received",
+      "tts_synthesis_failed"
+    ],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 1,
+    "ModuleRef": "A2",
+    "StepType": "normal",
+    "StepAction": "PRERENDER_M4A: Synthesize device TTS and cache faststart M4A atomically",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [0],
+    "LinkOutputNumber": [0],
+    "LinkOutputType": "track",
+    "Condition": ["m4a_cached_or_error"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 2,
+    "ModuleRef": "A3",
+    "StepType": "normal",
+    "StepAction": "PREVIEW_SPEAKER: Push synthesized TTS URL via action=13 and toggle 停止 button",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [0],
+    "LinkOutputNumber": [0],
+    "LinkOutputType": "track",
+    "Condition": ["preview_stopped_or_finished"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 3,
+    "ModuleRef": "A3",
+    "StepType": "normal",
+    "StepAction": "SERVE_CACHED_M4A: Stream cached audio.m4a via Range 200/206 on /ainirobot/alarm/{id}.m4a",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [0],
+    "LinkOutputNumber": [0],
+    "LinkOutputType": "track",
+    "Condition": ["alarm_stream_closed"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 4,
+    "ModuleRef": "A3",
+    "StepType": "normal",
+    "StepAction": "CHIME_FALLBACK: Serve fallback WAV chime if TTS cache missing and synthesis fails",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [0],
+    "LinkOutputNumber": [0],
+    "LinkOutputType": "track",
+    "Condition": ["chime_stream_closed"],
+    "SubGrafcet": []
+  }
+]

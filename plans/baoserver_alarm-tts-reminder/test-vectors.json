@@ -1,0 +1,30 @@
+[
+  {
+    "id": "TV-1",
+    "name": "box_controls CRUD Accepts ringtone_type='tts' (1..200 chars) & Rejects > 200",
+    "module": "baoserver/portal/box_controls.py",
+    "input": { "ringtone_type": "tts", "ringtone_source": "早上七點半記得吃藥", "overlong_len": 201 },
+    "expected": { "valid_saved": true, "overlong_status": 400 }
+  },
+  {
+    "id": "TV-2",
+    "name": "build_alarm_push_sequence Emits setBigMaster for ringtone_type='tts'",
+    "module": "baoserver/edge/mqtt_push.py",
+    "input": { "op": "set_alarm", "alarm": { "alarm_id": "a1", "enabled": true, "ringtone_type": "tts", "time_hhmm": "07:30" } },
+    "expected": { "intents": ["cancelBigMaster", "delete_alarm", "setBigMaster"], "sound_url_suffix": "/ainirobot/alarm/a1.m4a" }
+  },
+  {
+    "id": "TV-3",
+    "name": "Alarm TTS M4A Cache Hit & Chime Fallback on Synthesis Error",
+    "module": "baoserver/portal/alarm_tts_cache.py",
+    "input": { "alarm_id": "a1", "text": "開會提醒", "synth_fails": true },
+    "expected": { "cached_status": 200, "cached_ctype": "audio/mp4", "fallback_ctype": "audio/wav" }
+  },
+  {
+    "id": "TV-4",
+    "name": "Inline TTS Preview Endpoint & Zero-innerHTML box_alarms.js",
+    "module": "baoserver/portal/static/box_alarms.js",
+    "input": { "post": "/api/portal/devices/bao-01/alarms/preview-ringtone", "body": { "ringtone_type": "tts", "ringtone_source": "測試廣播" } },
+    "expected": { "status": 200, "innerHTML_matches": 0, "inline_style_matches": 0, "has_tts_option": true }
+  }
+]

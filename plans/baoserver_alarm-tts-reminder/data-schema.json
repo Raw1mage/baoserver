@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-09/schema",
+  "title": "baoserver Scheduled TTS Alarm Data Contracts",
+  "definitions": {
+    "BoxAlarmTtsRecord": {
+      "type": "object",
+      "required": ["alarm_id", "user_id", "devid", "time_hhmm", "enabled", "ringtone_type", "ringtone_source"],
+      "properties": {
+        "alarm_id": { "type": "string" },
+        "user_id": { "type": "string" },
+        "devid": { "type": "string" },
+        "time_hhmm": { "type": "string", "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$" },
+        "repeat_mask": { "type": "string" },
+        "label": { "type": "string", "maxLength": 64 },
+        "enabled": { "type": "boolean" },
+        "ringtone_type": { "type": "string", "enum": ["default", "youtube", "tts"] },
+        "ringtone_source": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "ringtone_title": { "type": "string", "maxLength": 120 }
+      }
+    },
+    "AlarmPreviewRingtoneRequest": {
+      "type": "object",
+      "required": ["ringtone_source"],
+      "properties": {
+        "ringtone_type": { "type": "string", "enum": ["youtube", "tts"], "default": "youtube" },
+        "ringtone_source": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "ringtone_title": { "type": "string", "maxLength": 120 }
+      }
+    }
+  }
+}

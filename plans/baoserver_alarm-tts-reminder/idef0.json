@@ -1,0 +1,345 @@
+{
+  "diagram_title": "baoserver 本機鬧鐘合成語音提醒 (IDEF0)",
+  "node_reference": "A0",
+  "activities": [
+    {
+      "id": "A1",
+      "title": "驗證與持久化TTS鬧鐘設定",
+      "description": "Validate ringtone_type='tts' and 1..200 char broadcast text in box_controls.py, persist to box_alarms, and emit BigMaster MQTT sync.",
+      "decomposition": null,
+      "modules": [
+        {
+          "path": "baoserver/portal/box_controls.py",
+          "responsibility": "Allow ringtone_type='tts', validate 1..200 char text, serialize alarm (<= 500 LOC)"
+        },
+        {
+          "path": "baoserver/edge/mqtt_push.py",
+          "responsibility": "Treat ringtone_type='tts' as BigMaster alarm in build_alarm_push_sequence() (<= 220 LOC)"
+        }
+      ]
+    },
+    {
+      "id": "A2",
+      "title": "預先合成與快取M4A提醒音訊",
+      "description": "Synthesize TTS audio using device effective voice/speed, transcode to faststart M4A via ffmpeg, and cache atomically under state_dir/alarm_tts.",
+      "decomposition": {
+        "diagram_title": "A2 預先合成與快取 M4A 提醒音訊",
+        "node_reference": "A2",
+        "activities": [
+          {
+            "id": "A21",
+            "title": "呼叫裝置有效TTS引擎合成",
+            "description": "Resolve device effective tts_provider, tts_voice, and tts_speed and synthesize WAV/PCM bytes safely.",
+            "decomposition": null,
+            "modules": [
+              {
+                "path": "baoserver/portal/runtime_tts.py",
+                "responsibility": "Reuse TTS target resolution & synthesis for alarm text (<= 220 LOC)"
+              }
+            ]
+          },
+          {
+            "id": "A22",
+            "title": "轉檔FaststartM4A並原子快取",
+            "description": "Convert synthesized PCM/WAV to faststart audio/mp4 via ffmpeg and commit atomically keyed by alarm_id + text/voice hash.",
+            "decomposition": null,
+            "modules": [
+              {
+                "path": "baoserver/portal/alarm_tts_cache.py",
+                "responsibility": "Pre-render & serve cached alarm TTS M4A with chime fallback (<= 220 LOC)"
+              }
+            ]
+          }
+        ],
+        "arrows": [
+          {
+            "id": "AR2_1",
+            "source": "EXTERNAL",
+            "target": "A21:input",
+            "type": "input",
+            "label": "廣播文字與裝置設定"
+          },
+          {
+            "id": "AR2_2",
+            "source": "EXTERNAL",
+            "target": "A21:control",
+            "type": "control",
+            "label": "租戶配額與字數上限"
+          },
+          {
+            "id": "AR2_3",
+            "source": "EXTERNAL",
+            "target": "A21:mechanism",
+            "type": "mechanism",
+            "label": "runtime_tts"
+          },
+          {
+            "id": "AR2_4",
+            "source": "A21:output",
+            "target": "A22:input",
+            "type": "input",
+            "label": "合成語音位元組"
+          },
+          {
+            "id": "AR2_5",
+            "source": "EXTERNAL",
+            "target": "A22:control",
+            "label": "Faststart與原子寫入",
+            "type": "control"
+          },
+          {
+            "id": "AR2_6",
+            "source": "EXTERNAL",
+            "target": "A22:mechanism",
+            "label": "alarm_tts_cache",
+            "type": "mechanism"
+          },
+          {
+            "id": "AR2_7",
+            "source": "A22:output",
+            "target": "EXTERNAL",
+            "type": "output",
+            "label": "已快取M4A音訊路徑"
+          }
+        ]
+      }
+    },
+    {
+      "id": "A3",
+      "title": "提供鬧鐘拉取與預聽切換介面",
+      "description": "Serve /ainirobot/alarm/{id}.m4a via Range stream (with chime fallback), support /alarms/preview-ringtone for TTS, and render compact box_alarms.js UI.",
+      "decomposition": {
+        "diagram_title": "A3 提供鬧鐘拉取與預聽切換介面",
+        "node_reference": "A3",
+        "activities": [
+          {
+            "id": "A31",
+            "title": "回應音箱鬧鐘HTTP音訊與預聽",
+            "description": "Serve cached M4A on /ainirobot/alarm/{id}.m4a and push preview URL on /alarms/preview-ringtone.",
+            "decomposition": null,
+            "modules": [
+              {
+                "path": "baoserver/main.py",
+                "responsibility": "Dispatch alarm ringtone_type='tts' to alarm_tts_cache (<= 360 LOC)"
+              },
+              {
+                "path": "baoserver/portal/mqtt_routes.py",
+                "responsibility": "Support ringtone_type='tts' in trigger_alarm_ringtone_preview() (<= 400 LOC)"
+              }
+            ]
+          },
+          {
+            "id": "A32",
+            "title": "呈現精簡語音鬧鐘與預聽切換",
+            "description": "Add tts option in box_alarms.js reusing alarm-yt-cell-wrap with 0px layout shift, stateful preview toggle, and 0 innerHTML.",
+            "decomposition": null,
+            "modules": [
+              {
+                "path": "baoserver/portal/static/box_alarms.js",
+                "responsibility": "Inline tts option, 1..200 char input & stateful preview toggle (<= 495 LOC)"
+              }
+            ]
+          }
+        ],
+        "arrows": [
+          {
+            "id": "AR3_1",
+            "source": "EXTERNAL",
+            "target": "A31:input",
+            "type": "input",
+            "label": "音箱鬧鐘HTTP請求"
+          },
+          {
+            "id": "AR3_2",
+            "source": "EXTERNAL",
+            "target": "A31:input",
+            "type": "input",
+            "label": "已快取M4A音訊路徑"
+          },
+          {
+            "id": "AR3_3",
+            "source": "EXTERNAL",
+            "target": "A31:control",
+            "type": "control",
+            "label": "Range與Chime回退"
+          },
+          {
+            "id": "AR3_4",
+            "source": "EXTERNAL",
+            "target": "A31:mechanism",
+            "label": "main與mqtt_routes",
+            "type": "mechanism"
+          },
+          {
+            "id": "AR3_5",
+            "source": "A31:output",
+            "target": "EXTERNAL",
+            "type": "output",
+            "label": "音訊串流與預聽結果"
+          },
+          {
+            "id": "AR3_6",
+            "source": "EXTERNAL",
+            "target": "A32:input",
+            "type": "input",
+            "label": "使用者編輯與預聽點擊"
+          },
+          {
+            "id": "AR3_7",
+            "source": "EXTERNAL",
+            "target": "A32:control",
+            "type": "control",
+            "label": "FrontendRunbook"
+          },
+          {
+            "id": "AR3_8",
+            "source": "EXTERNAL",
+            "target": "A32:mechanism",
+            "label": "box_alarms介面",
+            "type": "mechanism"
+          },
+          {
+            "id": "AR3_9",
+            "source": "A32:output",
+            "target": "EXTERNAL",
+            "type": "output",
+            "label": "鬧鐘CRUD與預聽請求"
+          }
+        ]
+      }
+    },
+    {
+      "id": "A4",
+      "title": "驗證語音鬧鐘與行動端門檻",
+      "description": "Verify DB/MQTT BigMaster sequence, TTS M4A pre-render & chime fallback, preview toggle, zero innerHTML, and 390x844 mobile parity.",
+      "decomposition": null,
+      "modules": [
+        {
+          "path": "baoserver/tests/test_alarm_ringtone_and_silent_yt.py",
+          "responsibility": "Add tests for ringtone_type='tts' CRUD, BigMaster push, M4A serve & fallback"
+        }
+      ]
+    }
+  ],
+  "arrows": [
+    {
+      "id": "AR1",
+      "source": "EXTERNAL",
+      "target": "A1:input",
+      "type": "input",
+      "label": "鬧鐘建立與更新指令"
+    },
+    {
+      "id": "AR2",
+      "source": "A3:output",
+      "target": "A1:input",
+      "type": "input",
+      "label": "鬧鐘CRUD與預聽請求"
+    },
+    {
+      "id": "AR3",
+      "source": "EXTERNAL",
+      "target": "A1:control",
+      "type": "control",
+      "label": "裝置擁有權與字數規則"
+    },
+    {
+      "id": "AR4",
+      "source": "EXTERNAL",
+      "target": "A1:mechanism",
+      "type": "mechanism",
+      "label": "box_controls與MQTT"
+    },
+    {
+      "id": "AR5",
+      "source": "A1:output",
+      "target": "A2:input",
+      "type": "input",
+      "label": "廣播文字與裝置設定"
+    },
+    {
+      "id": "AR6",
+      "source": "EXTERNAL",
+      "target": "A2:control",
+      "type": "control",
+      "label": "TTS配額與Faststart"
+    },
+    {
+      "id": "AR7",
+      "source": "EXTERNAL",
+      "target": "A2:mechanism",
+      "label": "TTS合成與快取模組",
+      "type": "mechanism"
+    },
+    {
+      "id": "AR8",
+      "source": "A2:output",
+      "target": "A3:input",
+      "type": "input",
+      "label": "已快取M4A音訊路徑"
+    },
+    {
+      "id": "AR9",
+      "source": "EXTERNAL",
+      "target": "A3:input",
+      "label": "音箱HTTP拉取與操作",
+      "type": "input"
+    },
+    {
+      "id": "AR10",
+      "source": "EXTERNAL",
+      "target": "A3:control",
+      "type": "control",
+      "label": "FrontendRunbook"
+    },
+    {
+      "id": "AR11",
+      "source": "EXTERNAL",
+      "target": "A3:mechanism",
+      "label": "音訊端點與UI",
+      "type": "mechanism"
+    },
+    {
+      "id": "AR12",
+      "source": "A3:output",
+      "target": "EXTERNAL",
+      "type": "output",
+      "label": "語音鬧鐘播放與狀態"
+    },
+    {
+      "id": "AR13",
+      "source": "A1:output",
+      "target": "A4:input",
+      "type": "input",
+      "label": "BigMaster排程封包"
+    },
+    {
+      "id": "AR14",
+      "source": "A3:output",
+      "target": "A4:input",
+      "type": "input",
+      "label": "音訊串流與DOM結構"
+    },
+    {
+      "id": "AR15",
+      "source": "EXTERNAL",
+      "target": "A4:control",
+      "type": "control",
+      "label": "零innerHTML與手機版門檻"
+    },
+    {
+      "id": "AR16",
+      "source": "EXTERNAL",
+      "target": "A4:mechanism",
+      "label": "自動化測試套件",
+      "type": "mechanism"
+    },
+    {
+      "id": "AR17",
+      "source": "EXTERNAL",
+      "target": "A4:output",
+      "type": "output",
+      "label": "驗收通過報告"
+    }
+  ]
+}

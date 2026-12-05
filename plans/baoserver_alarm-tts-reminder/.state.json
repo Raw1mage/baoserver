@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "state": "planned",
+  "profile": [],
+  "history": [
+    {
+      "from": null,
+      "to": "proposed",
+      "at": "2026-12-05T14:28:59.937Z",
+      "by": "pkcs12",
+      "mode": "new",
+      "reason": "initial spec created via plan-init.ts"
+    },
+    {
+      "from": "proposed",
+      "to": "designed",
+      "at": "2026-12-05T14:30:28.040Z",
+      "by": "pkcs12",
+      "mode": "promote",
+      "reason": "IDEF0/GRAFCET validated & rendered; architecture DD-1..DD-3 authored"
+    },
+    {
+      "from": "designed",
+      "to": "planned",
+      "at": "2026-12-05T14:30:28.243Z",
+      "by": "pkcs12",
+      "mode": "promote",
+      "reason": "Tasks, test-vectors, handoff, errors, observability, and sequence authored"
+    },
+    {
+      "at": "2026-12-05T14:30:28.384Z",
+      "by": "pkcs12",
+      "mode": "sync",
+      "reason": "post-task sync, clean",
+      "result": "clean",
+      "commit": "b2abda9b7643ff8293a83417ac23abdc41078d81"
+    }
+  ],
+  "tasks_contract": {
+    "version": "1"
+  },
+  "outcome_contract": {
+    "version": "1"
+  },
+  "module_contract": {
+    "version": "1"
+  }
+}
