@@ -15,8 +15,8 @@
 - [x] W2-1: Create `baoserver/edge/ports.py` (`AgentPort`, `PortalTurnPort`, `MqttStorePort`) and invert all `edge -> agent/portal` upward imports (`h2asr.py`, `h2tts.py`, `nlu.py`, `mqtt_broker.py`, `stubs.py`, `zero_ai_dispatch.py`). artifact: baoserver/edge/ports.py
 - [x] W2-2: split: baoserver/edge/nlu.py — Extract `nlu_transport.py` (fixing `next_command`/`previous_command`/`key_next`/`key_previous`/`auto_next` & `reportStatus`) and `nlu_dispatch.py`, keeping `nlu.py` `<= 200` LOC facade. artifact: baoserver/edge/nlu.py
 - [x] W2-3: split: baoserver/edge/mqtt_broker.py — Extract `mqtt_codec.py`, `mqtt_push.py` (with generalized `action=13` `/text-asr/v1` helper), and `mqtt_server.py`, keeping `mqtt_broker.py` `<= 200` LOC facade. artifact: baoserver/edge/mqtt_broker.py
-- [ ] W2-4: split: baoserver/providers/vertex_transport.py — Extract `vertex_http.py`, `tts/resampler.py` (from `vertex_gemini.py`), and `stt/base.py` (from `openai_whisper.py`).
-- [ ] W2-5: split: baoserver/providers/media/standalone.py — Extract `ytdlp_client.py`, add `playlist_ingest.py` (`PL...`/`RD...`/M3U/channel playlists), and add next-track pre-warming to `range_proxy.py`.
+- [x] W2-4: split: baoserver/providers/vertex_transport.py — Extract `vertex_http.py`, `tts/resampler.py` (from `vertex_gemini.py`), and `stt/base.py` (from `openai_whisper.py`). artifact: baoserver/providers/vertex_transport.py
+- [x] W2-5: split: baoserver/providers/media/standalone.py — Extract `ytdlp_client.py`, add `playlist_ingest.py` (`PL...`/`RD...`/M3U/channel playlists), and add next-track pre-warming to `range_proxy.py`. artifact: baoserver/providers/media/standalone.py
 
 ### Wave 3 — A4 Agent Runtime, Prompts & Tools (`agent/`)
 - [ ] W3-1: split: baoserver/agent/cmsai_hook.py — Decompose `1,313` LOC monolith into `cmsai_transport.py`, `cmsai_auth.py`, `cmsai_normalize.py`, and `<= 350` LOC `cmsai_hook.py` facade.

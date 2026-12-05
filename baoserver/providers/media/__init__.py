@@ -1,6 +1,7 @@
 """Media provider adapters: standalone pure-Python yt-dlp/deno/RSS core and optional ytlite HTTP client."""
 from __future__ import annotations
 
+from baoserver.providers.media.playlist_ingest import PlaylistIngestResult, PlaylistIngestor
 from baoserver.providers.media.range_proxy import (
     RangeAudioProxy,
     RangeUnsatisfiableError,
@@ -33,6 +34,8 @@ __all__ = [
     "ChannelSearchResult",
     "MediaRouterClient",
     "MediaTrack",
+    "PlaylistIngestResult",
+    "PlaylistIngestor",
     "RangeAudioProxy",
     "RangeUnsatisfiableError",
     "ResolvedChannel",

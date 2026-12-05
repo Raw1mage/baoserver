@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import http.client
 import io
+import json
 import os
 import re
 import socket
@@ -14,9 +15,26 @@ from typing import Any, Callable, Iterator, Mapping
 import urllib.parse
 import wave
 
-from baoserver.edge.http1 import Response, json_resp
 from baoserver.providers.media.ytlite import YtliteError
 from baoserver.providers.speech import synthesize_tone_pcm
+
+
+class MediaResponse:
+    """Duck-typed HTTP response compatible with edge.http1 Handler without edge import."""
+
+    def __init__(
+        self, status: int = 200, body: Any = b"", ctype: str = "application/json; charset=utf-8",
+        headers: dict[str, str] | None = None, stream: Iterator[bytes] | None = None,
+        content_length: int | None = None, on_close: Callable[[], Any] | None = None,
+    ) -> None:
+        if stream is None:
+            body = json.dumps(body, ensure_ascii=False).encode("utf-8") if isinstance(body, (dict, list)) else (body.encode("utf-8") if isinstance(body, str) else body)
+        self.status, self.body, self.ctype, self.headers = status, body, ctype, headers or {}
+        self.stream, self.content_length, self.on_close = stream, content_length, on_close
+
+
+def _json_resp(obj: Any, status: int = 200) -> MediaResponse:
+    return MediaResponse(status, obj)
 
 UPSTREAM_CHUNK = 8 * 1024 * 1024  # 8 MiB segment window
 READ_CHUNK = 64 * 1024  # 64 KiB read/stream slice
@@ -670,7 +688,7 @@ def build_alarm_chime_wav_bytes() -> bytes:
     return _ALARM_CHIME_WAV_CACHE
 
 
-def serve_fallback_alarm_chime_wav(req: Any) -> Response:
+def serve_fallback_alarm_chime_wav(req: Any) -> MediaResponse:
     """Serve RIFF/WAV fallback alarm chime supporting HEAD, GET, and byte-Range 206."""
     wav_bytes = build_alarm_chime_wav_bytes()
     total = len(wav_bytes)
@@ -679,12 +697,28 @@ def serve_fallback_alarm_chime_wav(req: Any) -> Response:
     try:
         parsed_rng = parse_range(rng or None, total)
     except RangeUnsatisfiableError:
-        return Response(416, b"", "audio/wav", {"Accept-Ranges": "bytes", "Content-Range": f"bytes */{total}"}, content_length=0)
+        return MediaResponse(416, b"", "audio/wav", {"Accept-Ranges": "bytes", "Content-Range": f"bytes */{total}"}, content_length=0)
     if parsed_rng is not None:
         start, end = parsed_rng
         body = b"" if req.method == "HEAD" else wav_bytes[start : end + 1]
-        return Response(206, body, "audio/wav", {"Accept-Ranges": "bytes", "Content-Range": f"bytes {start}-{end}/{total}"}, content_length=end - start + 1)
-    return Response(200, b"" if req.method == "HEAD" else wav_bytes, "audio/wav", {"Accept-Ranges": "bytes"}, content_length=total)
+        return MediaResponse(206, body, "audio/wav", {"Accept-Ranges": "bytes", "Content-Range": f"bytes {start}-{end}/{total}"}, content_length=end - start + 1)
+    return MediaResponse(200, b"" if req.method == "HEAD" else wav_bytes, "audio/wav", {"Accept-Ranges": "bytes"}, content_length=total)
+
+
+def schedule_next_track_prewarm(
+    next_video_id: str, *, ytlite_client: Any = None, prewarm_fn: Callable[[str], Any] | None = None,
+) -> bool:
+    """Trigger non-blocking next-track URL pre-warming when current track starts streaming."""
+    vid = (next_video_id or "").strip()
+    if not vid:
+        return False
+    fn = prewarm_fn or getattr(ytlite_client, "prewarm_track_url", None)
+    if not callable(fn):
+        return False
+    try:
+        return bool(fn(vid))
+    except Exception:
+        return False
 
 
 def stream_ytlite_video(
@@ -694,12 +728,14 @@ def stream_ytlite_video(
     ytlite_client: Any,
     coordinator: Any = None,
     allow_chime_fallback: bool = False,
-) -> Response:
-    """Stream YouTube M4A audio via ytlite_client with HEAD/GET/Range support and optional alarm chime fallback."""
+    next_video_id: str = "",
+    prewarm_next_fn: Callable[[str], Any] | None = None,
+) -> MediaResponse:
+    """Stream YouTube M4A audio via ytlite_client with HEAD/GET/Range support and next-track pre-warming."""
     if ytlite_client is None or (not allow_chime_fallback and coordinator is not None and not coordinator.is_enabled()) or not ytlite_client.is_enabled():
         if coordinator is not None:
             coordinator.record_stream(False, 503, video_id, "YTLITE_DISABLED")
-        return serve_fallback_alarm_chime_wav(req) if allow_chime_fallback else json_resp({"code": "503", "error": "YTLITE_DISABLED", "desc": "ytlite media proxy disabled"}, 503)
+        return serve_fallback_alarm_chime_wav(req) if allow_chime_fallback else _json_resp({"code": "503", "error": "YTLITE_DISABLED", "desc": "ytlite media proxy disabled"}, 503)
 
     rng = req.headers.get("Range", "")
     req.note["range"] = rng or None
@@ -709,7 +745,7 @@ def stream_ytlite_video(
         status = exc.http_status or 502
         if coordinator is not None:
             coordinator.record_stream(False, status, video_id, exc.code)
-        return serve_fallback_alarm_chime_wav(req) if allow_chime_fallback else json_resp({"code": str(status), "error": exc.code, "desc": exc.message}, status)
+        return serve_fallback_alarm_chime_wav(req) if allow_chime_fallback else _json_resp({"code": str(status), "error": exc.code, "desc": exc.message}, status)
 
     hdrs = dict(stream.response_headers())
     hdrs.setdefault("Accept-Ranges", "bytes")
@@ -720,21 +756,22 @@ def stream_ytlite_video(
             err_body = b"" if req.method == "HEAD" else stream._resp.read(65536)
         finally:
             stream.close()
-        return serve_fallback_alarm_chime_wav(req) if allow_chime_fallback else Response(stream.status, err_body, stream.content_type, hdrs, content_length=stream.content_length if req.method == "HEAD" else None)
+        return serve_fallback_alarm_chime_wav(req) if allow_chime_fallback else MediaResponse(stream.status, err_body, stream.content_type, hdrs, content_length=stream.content_length if req.method == "HEAD" else None)
 
     if coordinator is not None:
         coordinator.record_stream(True, stream.status, video_id, None)
     if req.method == "HEAD":
         stream.close()
-        return Response(stream.status, b"", stream.content_type, hdrs, content_length=stream.content_length)
-    return Response(stream.status, b"", stream.content_type, hdrs, stream=stream.iter_chunks(), content_length=stream.content_length, on_close=stream.close)
+        return MediaResponse(stream.status, b"", stream.content_type, hdrs, content_length=stream.content_length)
+    schedule_next_track_prewarm(next_video_id, ytlite_client=ytlite_client, prewarm_fn=prewarm_next_fn)
+    return MediaResponse(stream.status, b"", stream.content_type, hdrs, stream=stream.iter_chunks(), content_length=stream.content_length, on_close=stream.close)
 
 
-def serve_static_media_file(req: Any, media_dir: str) -> Response:
+def serve_static_media_file(req: Any, media_dir: str) -> MediaResponse:
     """Serve local LAN media asset file with optional byte-Range 206 response."""
     p = os.path.join(media_dir, os.path.basename(req.path))
     if not os.path.isfile(p):
-        return json_resp({"code": "404"}, 404)
+        return _json_resp({"code": "404"}, 404)
     with open(p, "rb") as f:
         data = f.read()
     rng = req.headers.get("Range", "")
@@ -744,5 +781,5 @@ def serve_static_media_file(req: Any, media_dir: str) -> Response:
         a, _, b = rng[6:].partition("-")
         a_i, b_i = int(a or 0), (int(b) if b else len(data) - 1)
         part = data[a_i : b_i + 1]
-        return Response(206, part, ct, {"Content-Range": f"bytes {a_i}-{a_i + len(part) - 1}/{len(data)}", "Accept-Ranges": "bytes"})
-    return Response(200, data, ct, {"Accept-Ranges": "bytes"})
+        return MediaResponse(206, part, ct, {"Content-Range": f"bytes {a_i}-{a_i + len(part) - 1}/{len(data)}", "Accept-Ranges": "bytes"})
+    return MediaResponse(200, data, ct, {"Accept-Ranges": "bytes"})
