@@ -136,9 +136,8 @@ class PortalDatabase:
         self.is_memory = raw_path == ":memory:"
         self.db_path = raw_path if self.is_memory else os.path.abspath(os.path.expanduser(raw_path))
         self._lock = threading.RLock()
-        self._local = threading.local()
         self._all_conns: list[sqlite3.Connection] = []
-        self._shared_mem_conn: sqlite3.Connection | None = None
+        self._shared_conn: sqlite3.Connection | None = None
         self._tx_depth = 0
         self._tx_thread_id: int | None = None
         if not self.is_memory:
@@ -162,18 +161,12 @@ class PortalDatabase:
             raise PortalDbError("PORTAL_DB_ERROR", f"failed opening sqlite db: {exc}") from exc
 
     def _conn(self) -> sqlite3.Connection:
-        if self.is_memory:
-            if self._shared_mem_conn is None:
-                self._shared_mem_conn = self._open_conn()
-                self._all_conns.append(self._shared_mem_conn)
-            return self._shared_mem_conn
-        conn = getattr(self._local, "conn", None)
-        if conn is None:
-            conn = self._open_conn()
-            self._local.conn = conn
-            with self._lock:
-                self._all_conns.append(conn)
-        return conn
+        with self._lock:
+            if self._shared_conn is None:
+                conn = self._open_conn()
+                self._shared_conn = conn
+                self._all_conns = [conn]
+            return self._shared_conn
 
     def _adapt_sql(self, sql: str) -> str:
         return sql
@@ -290,9 +283,9 @@ class PortalDatabase:
                 except sqlite3.Error:
                     pass
             self._all_conns.clear()
-            self._shared_mem_conn = None
-            if hasattr(self._local, "conn"):
-                self._local.conn = None
+            self._shared_conn = None
+            self._tx_depth = 0
+            self._tx_thread_id = None
 
 
 __all__ = [

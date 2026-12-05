@@ -7,11 +7,24 @@ Both modes share the exact same connection handler:
 """
 from __future__ import annotations
 
+import errno
 import socket
 import ssl
 import threading
+import time
+import weakref
 
 from baoserver.edge import h2asr, http1
+
+_CLOSED_ACCEPT_ERRNOS = frozenset({errno.EBADF, errno.ENOTSOCK})
+_RESOURCE_ACCEPT_ERRNOS = frozenset(
+    getattr(errno, name)
+    for name in ("EMFILE", "ENFILE", "ENOMEM", "ENOBUFS")
+    if hasattr(errno, name)
+)
+_ACCEPT_LOG_INTERVAL_S = 5.0
+_LISTENER_LOCK = threading.Lock()
+_LISTENER_STATES: weakref.WeakKeyDictionary[object, dict[str, object]] = weakref.WeakKeyDictionary()
 
 H2_SNI = {"jp-h2asr.ainirobot.com"}
 
@@ -113,22 +126,90 @@ def _handle_conn(raw, addr, ctx_h1, srv, log, backend=None, raw_dir=None):
             pass
 
 
+def _socket_fd(ls) -> int:
+    try:
+        return int(getattr(ls, "fileno", lambda: -1)())
+    except OSError:
+        return -1
+
+
+def is_listener_alive(ls) -> bool:
+    """Return True when listener `ls` has a valid fd and an active mux accept loop."""
+    if _socket_fd(ls) < 0:
+        return False
+    with _LISTENER_LOCK:
+        state = _LISTENER_STATES.get(ls)
+    if state is None:
+        return True
+    th = state.get("thread")
+    return bool(state.get("alive")) and isinstance(th, threading.Thread) and th.is_alive()
+
+
+def _log_accept_error(log, *, listener_name: str, exc: BaseException, event: str) -> None:
+    if log is None:
+        return
+    try:
+        log.write(
+            {
+                "kind": "replica-error",
+                "role": "mux",
+                "event": event,
+                "listener": listener_name,
+                "errno": getattr(exc, "errno", None),
+                "error": type(exc).__name__,
+                "detail": str(exc)[:160],
+            }
+        )
+    except Exception:
+        pass
+
+
 def _start_listener(host, port, ctx_h1, srv, log, backend=None, raw_dir=None, name="baoserver-mux"):
     ls = socket.create_server((host, port), reuse_port=False)
+    state: dict[str, object] = {"alive": True, "thread": None}
 
     def accept_loop():
-        while True:
-            try:
-                raw, addr = ls.accept()
-            except OSError:
-                break
-            threading.Thread(
-                target=_handle_conn,
-                args=(raw, addr, ctx_h1, srv, log, backend, raw_dir),
-                daemon=True,
-            ).start()
+        last_err_log = -_ACCEPT_LOG_INTERVAL_S
+        try:
+            while True:
+                try:
+                    raw, addr = ls.accept()
+                except OSError as exc:
+                    if exc.errno in _CLOSED_ACCEPT_ERRNOS or _socket_fd(ls) < 0:
+                        break
+                    now = time.monotonic()
+                    if now - last_err_log >= _ACCEPT_LOG_INTERVAL_S:
+                        last_err_log = now
+                        _log_accept_error(log, listener_name=name, exc=exc, event="accept-transient")
+                    time.sleep(0.05 if exc.errno in _RESOURCE_ACCEPT_ERRNOS else 0.01)
+                    continue
+                try:
+                    threading.Thread(
+                        target=_handle_conn,
+                        args=(raw, addr, ctx_h1, srv, log, backend, raw_dir),
+                        daemon=True,
+                    ).start()
+                except (RuntimeError, OSError) as exc:
+                    try:
+                        raw.close()
+                    except OSError:
+                        pass
+                    now = time.monotonic()
+                    if now - last_err_log >= _ACCEPT_LOG_INTERVAL_S:
+                        last_err_log = now
+                        _log_accept_error(log, listener_name=name, exc=exc, event="spawn-transient")
+                    time.sleep(0.05)
+        finally:
+            state["alive"] = False
 
-    threading.Thread(target=accept_loop, name=name, daemon=True).start()
+    th = threading.Thread(target=accept_loop, name=name, daemon=True)
+    state["thread"] = th
+    with _LISTENER_LOCK:
+        try:
+            _LISTENER_STATES[ls] = state
+        except TypeError:
+            pass
+    th.start()
     return ls
 
 

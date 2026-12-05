@@ -8,6 +8,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import unittest
 import uuid
 
@@ -169,6 +170,57 @@ tls_key_file = "{key_path}"
                 self.assertEqual(mode & 0o007, 0)
             finally:
                 db.close()
+
+    def test_ephemeral_threads_do_not_leak_sqlite_fds(self):
+        def _count_db_fds(target_prefix: str) -> int:
+            fd_dir = "/proc/self/fd"
+            if not os.path.isdir(fd_dir):
+                return 0
+            hits = 0
+            for entry in os.listdir(fd_dir):
+                try:
+                    resolved = os.readlink(os.path.join(fd_dir, entry))
+                except OSError:
+                    continue
+                if resolved.startswith(target_prefix):
+                    hits += 1
+            return hits
+
+        with _WorkspaceTempDir() as tmp:
+            db_path = os.path.join(tmp, "portal.db")
+            db = PortalDatabase(db_path)
+            errs: list[BaseException] = []
+            try:
+                def _worker(idx: int) -> None:
+                    try:
+                        with db.transaction():
+                            db.execute(
+                                "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+                                (1000 + idx, "2026-12-05T00:00:00Z"),
+                            )
+                        row = db.fetchone("SELECT version FROM schema_migrations WHERE version = ?", (1000 + idx,))
+                        if not row or row["version"] != 1000 + idx:
+                            raise AssertionError(f"unexpected row {row!r}")
+                    except BaseException as exc:
+                        errs.append(exc)
+
+                for start in range(0, 120, 12):
+                    batch = [threading.Thread(target=_worker, args=(start + i,)) for i in range(12)]
+                    for th in batch:
+                        th.start()
+                    for th in batch:
+                        th.join(timeout=5.0)
+                self.assertEqual(errs, [])
+                self.assertEqual(db.scalar("SELECT COUNT(*) FROM schema_migrations WHERE version >= 1000"), 120)
+                self.assertLessEqual(len(db._all_conns), 1)
+                if os.path.isdir("/proc/self/fd"):
+                    # Single SQLite WAL connection uses at most 3 FDs: .db, -wal, -shm
+                    self.assertLessEqual(_count_db_fds(db_path), 3)
+            finally:
+                db.close()
+            self.assertEqual(len(db._all_conns), 0)
+            if os.path.isdir("/proc/self/fd"):
+                self.assertEqual(_count_db_fds(db_path), 0)
 
 
 class PortalAuthSessionsCliTest(unittest.TestCase):

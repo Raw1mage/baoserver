@@ -1,12 +1,15 @@
 """Unit tests for baoserver.ops.health and direct multi-port mux (task 0.4 + direct mode)."""
 from __future__ import annotations
 
+import errno
 import json
 import os
 import socket
 import ssl
 import tempfile
+import threading
 import unittest
+from unittest import mock
 import urllib.error
 import urllib.request
 
@@ -214,6 +217,74 @@ class DirectMultiPortMuxTest(unittest.TestCase):
             http1.LOG = old_log
             if os.path.exists(log_path):
                 os.unlink(log_path)
+
+    def test_mux_accept_loop_survives_transient_emfile_and_tracks_liveness(self):
+        class _DummyClient:
+            def __init__(self) -> None:
+                self.closed = False
+
+            def close(self) -> None:
+                self.closed = True
+
+        class _FakeAcceptSocket:
+            def __init__(self) -> None:
+                self._fd = 42
+                self.step = 0
+                self.accepted_ev = threading.Event()
+                self.stop_ev = threading.Event()
+
+            def fileno(self) -> int:
+                return self._fd
+
+            def accept(self):
+                self.step += 1
+                if self.step <= 2:
+                    raise OSError(errno.EMFILE, "Too many open files")
+                if self.step == 3:
+                    return _DummyClient(), ("127.0.0.1", 55555)
+                if self.step == 4:
+                    raise OSError(errno.ECONNABORTED, "Software caused connection abort")
+                self.stop_ev.wait(timeout=2.0)
+                self._fd = -1
+                raise OSError(errno.EBADF, "Bad file descriptor")
+
+        class _MemLog:
+            def __init__(self) -> None:
+                self.records: list[dict] = []
+
+            def write(self, rec: dict) -> None:
+                self.records.append(rec)
+
+        fake_ls = _FakeAcceptSocket()
+        handled: list[tuple] = []
+        handled_ev = threading.Event()
+        log = _MemLog()
+        tracker = HealthTracker(BaoConfig(), backend=_DummyBackend())
+
+        def _fake_handle(raw, addr, *_args, **_kwargs):
+            handled.append((raw, addr))
+            handled_ev.set()
+
+        with mock.patch("baoserver.edge.mux.socket.create_server", return_value=fake_ls), mock.patch(
+            "baoserver.edge.mux._handle_conn", side_effect=_fake_handle
+        ):
+            ls = mux._start_listener("127.0.0.1", 0, None, object(), log, name="test-mux")
+            tracker.set_listeners([ls])
+            self.assertTrue(handled_ev.wait(timeout=2.0), "accept loop did not survive EMFILE to accept connection")
+            self.assertEqual(len(handled), 1)
+            self.assertTrue(mux.is_listener_alive(ls))
+            self.assertTrue(tracker.check_mux_listening())
+            self.assertTrue(any(r.get("kind") == "replica-error" and r.get("event") == "accept-transient" for r in log.records))
+
+            # Trigger controlled EBADF close -> accept loop terminates and liveness flips False
+            fake_ls.stop_ev.set()
+            deadline = threading.Event()
+            for _ in range(40):
+                if not mux.is_listener_alive(ls):
+                    break
+                deadline.wait(0.025)
+            self.assertFalse(mux.is_listener_alive(ls))
+            self.assertFalse(tracker.check_mux_listening())
 
 
 if __name__ == "__main__":

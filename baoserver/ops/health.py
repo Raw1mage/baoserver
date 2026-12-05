@@ -10,6 +10,7 @@ import time
 import urllib.parse
 
 from baoserver import __version__
+from baoserver.edge.mux import is_listener_alive
 
 
 class HealthTracker:
@@ -104,7 +105,7 @@ class HealthTracker:
             listeners = list(self.listeners)
         if not listeners:
             return False
-        return all(getattr(ls, "fileno", lambda: -1)() >= 0 for ls in listeners)
+        return all(is_listener_alive(ls) for ls in listeners)
 
     def probe_once(self) -> dict:
         """Probe configured STT, TTS, and agent providers (design §13)."""
