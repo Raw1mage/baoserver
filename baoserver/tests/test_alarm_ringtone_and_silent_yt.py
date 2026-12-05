@@ -589,41 +589,56 @@ globalThis.fetch = (u, opts = {}) => rf(String(u).startsWith("http") ? u : baseU
   });
   await bc.loadForDevice(devid);
 
-  // Saved youtube row has visible enabled ▶ 預聽 & ⏹
+  // Zero separate stop buttons anywhere; single merged preview/stop toggle button per YouTube cell
+  assert(findAll(nodes["box-alarms-panel"], (n) => n.classList.contains("alarm-yt-stop-btn")).length === 0, "no separate stop button");
   const row0 = findAll(nodes["box-alarms-panel"], (n) => n.tagName === "TR" && n.classList.contains("alarm-row"))[0];
   const rowPrev = findAll(row0, (n) => n.classList.contains("alarm-yt-preview-btn"))[0];
-  const rowStop = findAll(row0, (n) => n.classList.contains("alarm-yt-stop-btn"))[0];
-  assert(!rowPrev.disabled && !rowPrev.classList.contains("hidden"), "row preview btn visible & enabled");
-  assert(!rowStop.disabled && !rowStop.classList.contains("hidden"), "row stop btn visible & enabled");
+  assert(!rowPrev.disabled && !rowPrev.classList.contains("hidden"), "row preview toggle btn visible & enabled");
+  assert(rowPrev.getAttribute("aria-pressed") === "false" && rowPrev.textContent.includes("預聽"), "row toggle starts idle");
 
-  // Bottom add row starts default (hidden/disabled), reveals buttons immediately on switching to youtube
+  // Bottom add row starts default (hidden/disabled), reveals single toggle immediately on switching to youtube
   const addRow = findAll(nodes["box-alarms-panel"], (n) => n.tagName === "TR" && n.classList.contains("alarm-add-row"))[0];
   const addPrev = findAll(addRow, (n) => n.classList.contains("alarm-yt-preview-btn"))[0];
   const addRtype = findAll(addRow, (n) => n.id === "alarm-ringtone-type")[0];
   const addUrl = findAll(addRow, (n) => n.id === "alarm-yt-url")[0];
-  assert(addPrev.disabled && addPrev.classList.contains("hidden"), "add row preview btn hidden when default");
+  assert(addPrev.disabled && addPrev.classList.contains("hidden"), "add row preview toggle hidden when default");
 
   addRtype.value = "youtube";
   await addRtype.trigger("change");
-  assert(!addPrev.disabled && !addPrev.classList.contains("hidden"), "add row preview btn revealed cleanly on youtube");
+  assert(!addPrev.disabled && !addPrev.classList.contains("hidden"), "add row preview toggle revealed cleanly on youtube");
 
-  // Test unsaved URL directly from add row
+  // 1) Click addPrev -> switches addPrev to active/stop state
   addUrl.value = "https://youtu.be/9bZkp7q19f0";
   await addPrev.trigger("click");
   assert(nodes["box-controls-status"].textContent.includes("已傳送預聽至小豹"), "add row unsaved preview succeeded: " + nodes["box-controls-status"].textContent);
+  assert(addPrev.getAttribute("aria-pressed") === "true" && addPrev.classList.contains("btn-danger") && addPrev.textContent.includes("停止"), "add toggle switched to stop state");
 
-  // Stop button pushes pause
-  await rowStop.trigger("click");
-  assert(nodes["box-controls-status"].textContent.includes("已送出停止預聽指令"), "stop button paused speaker");
+  // 2) Switch preview to rowPrev -> automatically resets addPrev to idle while rowPrev becomes active
+  await rowPrev.trigger("click");
+  assert(addPrev.getAttribute("aria-pressed") === "false" && !addPrev.classList.contains("btn-danger") && addPrev.textContent.includes("預聽"), "switching row resets previous toggle");
+  assert(rowPrev.getAttribute("aria-pressed") === "true" && rowPrev.classList.contains("btn-danger") && rowPrev.textContent.includes("停止"), "new row toggle becomes active");
+
+  // 3) Click same rowPrev again -> sends pause & resets to idle
+  await rowPrev.trigger("click");
+  assert(nodes["box-controls-status"].textContent.includes("已送出停止預聽指令"), "same toggle button stops preview");
+  assert(rowPrev.getAttribute("aria-pressed") === "false" && !rowPrev.classList.contains("btn-danger") && rowPrev.textContent.includes("預聽"), "row toggle resets cleanly after stop");
+
+  // 4) Re-trigger rowPrev and verify ended event auto-resets toggle back to idle
+  await rowPrev.trigger("click");
+  assert(rowPrev.getAttribute("aria-pressed") === "true", "row toggle active before ended");
+  await rowPrev.trigger("ended");
+  assert(rowPrev.getAttribute("aria-pressed") === "false" && !rowPrev.classList.contains("btn-danger") && rowPrev.textContent.includes("預聽"), "ended event resets toggle back to idle");
   console.log("ALARM_PREVIEW_UI_OK");
 })().catch((e) => { console.error(e); process.exit(1); });
 """
                 res = subprocess.run([node, "-e", driver, base_url, static_dir, json.dumps({"token": tok, "csrf": ctx.csrf_token}), devid], capture_output=True, text=True, check=False)
                 self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
                 self.assertIn("ALARM_PREVIEW_UI_OK", res.stdout)
-                self.assertEqual(len(broker.published), 2)
+                self.assertEqual(len(broker.published), 4)
                 self.assertTrue(broker.published[0][3]["value"]["text"].startswith("__bao_yt_preview__:"))
-                self.assertEqual(broker.published[1][3]["action"], "0")
+                self.assertTrue(broker.published[1][3]["value"]["text"].startswith("__bao_yt_preview__:"))
+                self.assertEqual(broker.published[2][3]["action"], "0")
+                self.assertTrue(broker.published[3][3]["value"]["text"].startswith("__bao_yt_preview__:"))
             finally:
                 if srv is not None:
                     srv.shutdown()

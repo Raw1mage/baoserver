@@ -1,5 +1,6 @@
-/* Excel-style per-box alarms table & inline YouTube ringtone preview (A63). */
+/* Excel-style per-box alarms table & inline YouTube ringtone preview toggle (A63). */
 (function () {
+  const SVG_NS = "http://www.w3.org/2000/svg";
   const REPEAT_PRESETS = [["", "單次"], ["daily", "每天"], ["weekdays", "週一至五"], ["weekends", "週末"]];
   const pad2 = (v) => String(Math.max(0, parseInt(String(v), 10) || 0)).padStart(2, "0");
 
@@ -8,6 +9,21 @@
     if (className) node.className = className;
     if (text !== undefined && text !== null) node.textContent = String(text);
     return node;
+  }
+
+  function svgIcon(paths, size = 14) {
+    const svg = document.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("width", String(size));
+    svg.setAttribute("height", String(size));
+    svg.setAttribute("fill", "currentColor");
+    svg.setAttribute("aria-hidden", "true");
+    for (const d of paths) {
+      const p = document.createElementNS(SVG_NS, "path");
+      p.setAttribute("d", d);
+      svg.appendChild(p);
+    }
+    return svg;
   }
 
   function setVisible(node, visible) {
@@ -58,6 +74,8 @@
   globalThis.initBoxAlarms = function initBoxAlarms(ctx) {
     const { alarmsPanel, statusEl, apiJson, setBanner, runBusy, mapMqttErr, formatPushNote, onReload } = ctx;
     let currentDevid = "";
+    let activePreview = null;
+    let previewSeq = 0;
 
     const formatPreviewError = (err, fallback) => {
       const msg = String((err && err.message) || ""), code = String((err && err.code) || "");
@@ -65,15 +83,91 @@
         ? (msg || fallback) : mapMqttErr(err, fallback);
     };
 
-    function buildYtCellGroup(ytInp, getTitleFn, onState) {
-      const rowWrap = el("div", "alarm-yt-cell-wrap");
-      const previewBtn = Object.assign(el("button", "btn btn-sm alarm-yt-preview-btn", "▶ 預聽"), { type: "button", title: "傳送到小豹音箱試聽此 YouTube 音訊" });
-      const stopBtn = Object.assign(el("button", "btn btn-sm alarm-yt-stop-btn", "⏹"), { type: "button", title: "停止預聽" });
-      rowWrap.appendChild(ytInp); rowWrap.appendChild(previewBtn); rowWrap.appendChild(stopBtn);
-      const syncBtns = (isYt) => { previewBtn.disabled = !isYt; stopBtn.disabled = !isYt; setVisible(previewBtn, isYt); setVisible(stopBtn, isYt); };
+    function setPreviewToggleUi(btn, isPlaying) {
+      const active = Boolean(isPlaying);
+      btn.replaceChildren();
+      btn.appendChild(svgIcon(active ? ["M6 6h12v12H6z"] : ["M8 5v14l11-7z"], 14));
+      btn.appendChild(document.createTextNode(active ? " 停止" : " 預聽"));
+      btn.className = active ? "btn btn-sm btn-danger alarm-yt-preview-btn is-playing" : "btn btn-sm alarm-yt-preview-btn";
+      btn.setAttribute("aria-pressed", active ? "true" : "false");
+      btn.setAttribute("aria-label", active ? "停止預聽" : "預聽鬧鐘鈴聲");
+      btn.title = active ? "點擊停止小豹音箱預聽" : "傳送到小豹音箱試聽此 YouTube 音訊";
+    }
 
-      previewBtn.addEventListener("click", async () => {
+    async function sendPauseSilent(devid) {
+      if (!devid) return;
+      await apiJson(`/api/portal/devices/${encodeURIComponent(devid)}/mqtt/control`, {
+        method: "POST",
+        body: JSON.stringify({ command: "pause" }),
+      });
+    }
+
+    function clearActivePreviewLocal({ onlyBodyRow = false } = {}) {
+      if (!activePreview) return;
+      if (onlyBodyRow && activePreview.isAddRow) return;
+      const prev = activePreview;
+      activePreview = null;
+      previewSeq += 1;
+      prev.aborted = true;
+      prev.setIdle();
+    }
+
+    async function stopActivePreview({ sendPause = true, notify = true, targetDevid = currentDevid } = {}) {
+      if (!activePreview) return;
+      const prev = activePreview;
+      activePreview = null;
+      previewSeq += 1;
+      prev.aborted = true;
+      prev.setIdle();
+      if (sendPause && targetDevid && prev.started) {
+        try {
+          await sendPauseSilent(targetDevid);
+          if (prev.onState) prev.onState("saved", "已停播");
+          if (notify) setBanner(statusEl, "已送出停止預聽指令至小豹。");
+        } catch (err) {
+          if (prev.onState) prev.onState("err", "⚠ 失敗");
+          if (notify) setBanner(statusEl, mapMqttErr(err, "停止預聽失敗"), true);
+        }
+      } else if (notify) {
+        if (prev.onState) prev.onState("saved", "已停播");
+        setBanner(statusEl, "已取消預聽。");
+      }
+    }
+
+    function buildYtCellGroup(ytInp, getTitleFn, onState, { isAddRow = false } = {}) {
+      const rowWrap = el("div", "alarm-yt-cell-wrap");
+      const toggleBtn = Object.assign(el("button", "btn btn-sm alarm-yt-preview-btn"), { type: "button" });
+      setPreviewToggleUi(toggleBtn, false);
+      rowWrap.appendChild(ytInp);
+      rowWrap.appendChild(toggleBtn);
+
+      const resetSelf = (statusKind, statusLabel) => {
+        if (activePreview && activePreview.btn === toggleBtn) {
+          activePreview.aborted = true;
+          activePreview = null;
+          previewSeq += 1;
+        }
+        setPreviewToggleUi(toggleBtn, false);
+        if (statusKind && onState) onState(statusKind, statusLabel || "");
+      };
+
+      const syncBtns = (isYt) => {
+        toggleBtn.disabled = !isYt;
+        setVisible(toggleBtn, isYt);
+        if (!isYt && activePreview && activePreview.btn === toggleBtn) {
+          stopActivePreview({ sendPause: true, notify: false });
+        }
+      };
+
+      toggleBtn.addEventListener("ended", () => resetSelf("saved", "✓ 已存"));
+      toggleBtn.addEventListener("error", () => resetSelf("err", "⚠ 失敗"));
+
+      toggleBtn.addEventListener("click", async () => {
         if (!currentDevid) return;
+        if (activePreview && activePreview.btn === toggleBtn) {
+          await runBusy(toggleBtn, null, () => stopActivePreview({ sendPause: true, notify: true }));
+          return;
+        }
         const src = String(ytInp.value || "").trim();
         if (!src) {
           if (onState) onState("pending", "待貼連結");
@@ -81,29 +175,48 @@
           if (typeof ytInp.focus === "function") ytInp.focus();
           return;
         }
-        await runBusy(previewBtn, "送出中…", async () => {
-          try {
-            if (onState) onState("saving", "送出中…");
-            const res = await apiJson(`/api/portal/devices/${encodeURIComponent(currentDevid)}/alarms/preview-ringtone`, {
-              method: "POST", body: JSON.stringify({ ringtone_source: src, ringtone_title: typeof getTitleFn === "function" ? getTitleFn() : "" }),
-            });
-            if (onState) onState("saved", "已送預聽");
-            setBanner(statusEl, `已傳送預聽至小豹（${(res && res.video_id) || src}）`);
-          } catch (err) {
-            if (onState) onState("err", "⚠ 失敗");
-            setBanner(statusEl, formatPreviewError(err, "無法傳送 YouTube 預聽至小豹"), true);
+        if (activePreview) {
+          const prev = activePreview;
+          activePreview = null;
+          prev.aborted = true;
+          prev.setIdle();
+        }
+        const devidAtStart = currentDevid;
+        const mySeq = ++previewSeq;
+        const entry = {
+          seq: mySeq,
+          btn: toggleBtn,
+          isAddRow,
+          aborted: false,
+          started: false,
+          onState,
+          setIdle: () => setPreviewToggleUi(toggleBtn, false),
+        };
+        activePreview = entry;
+        setPreviewToggleUi(toggleBtn, true);
+        if (onState) onState("saving", "送出中…");
+        try {
+          const res = await apiJson(`/api/portal/devices/${encodeURIComponent(devidAtStart)}/alarms/preview-ringtone`, {
+            method: "POST",
+            body: JSON.stringify({ ringtone_source: src, ringtone_title: typeof getTitleFn === "function" ? getTitleFn() : "" }),
+          });
+          if (entry.aborted || mySeq !== previewSeq || currentDevid !== devidAtStart) {
+            if (!activePreview) await sendPauseSilent(devidAtStart).catch(() => {});
+            return;
           }
-        });
+          entry.started = true;
+          if (onState) onState("saved", "預聽中");
+          setBanner(statusEl, `已傳送預聽至小豹（${(res && res.video_id) || src}）`);
+        } catch (err) {
+          if (entry.aborted || mySeq !== previewSeq) return;
+          activePreview = null;
+          setPreviewToggleUi(toggleBtn, false);
+          if (onState) onState("err", "⚠ 失敗");
+          setBanner(statusEl, formatPreviewError(err, "無法傳送 YouTube 預聽至小豹"), true);
+        }
       });
 
-      stopBtn.addEventListener("click", () => currentDevid && runBusy(stopBtn, "…", async () => {
-        try {
-          await apiJson(`/api/portal/devices/${encodeURIComponent(currentDevid)}/mqtt/control`, { method: "POST", body: JSON.stringify({ command: "pause" }) });
-          if (onState) onState("saved", "已停播");
-          setBanner(statusEl, "已送出停止預聽指令至小豹。");
-        } catch (err) { if (onState) onState("err", "⚠ 失敗"); setBanner(statusEl, mapMqttErr(err, "停止預聽失敗"), true); }
-      }));
-      return { rowWrap, syncBtns };
+      return { rowWrap, syncBtns, resetSelf, toggleBtn };
     }
 
     function buildAlarmSheetRow(al) {
@@ -141,7 +254,7 @@
         cellStatus.className = "alarm-cell-status" + (kind ? ` is-${kind}` : "");
         cellStatus.textContent = labelText;
       };
-      const ytGroup = buildYtCellGroup(ytInp, () => saved.ringtone_title, setRowState);
+      const ytGroup = buildYtCellGroup(ytInp, () => saved.ringtone_title, setRowState, { isAddRow: false });
       tdYt.appendChild(ytGroup.rowWrap); tdYt.appendChild(ytSub); tdYt.appendChild(cachedBadge);
       const tdAct = el("td", "col-act"), actWrap = el("div", "alarm-cell-actions");
       const delBtn = Object.assign(el("button", "btn btn-danger btn-sm alarm-del-btn", "刪除"), { type: "button" });
@@ -262,6 +375,9 @@
       });
       delBtn.addEventListener("click", () => runBusy(delBtn, "刪除中…", async () => {
         try {
+          if (activePreview && activePreview.btn === ytGroup.toggleBtn) {
+            await stopActivePreview({ sendPause: true, notify: false });
+          }
           const res = await apiJson(`/api/portal/devices/${encodeURIComponent(currentDevid)}/alarms/${encodeURIComponent(al.alarm_id)}`, { method: "DELETE" });
           setBanner(statusEl, "已刪除鬧鐘" + formatPushNote(res));
           if (typeof onReload === "function") await onReload(currentDevid);
@@ -292,7 +408,7 @@
       const tdAddRtype = el("td", "col-rtype"), ringtoneSel = buildRingtoneSelect("alarm-ringtone-type", "alarm-create-form", "新增鬧鈴型態", "default");
       tdAddRtype.appendChild(ringtoneSel);
       const tdAddYt = el("td", "col-yt"), ytUrlInp = mkCtrl("input", "alarm-cell-input alarm-cell-yt", "新增 YouTube 連結", "alarm-yt-url", "alarm-create-form", { type: "text", placeholder: "原廠預設", disabled: true });
-      const addYtGroup = buildYtCellGroup(ytUrlInp, () => "", null);
+      const addYtGroup = buildYtCellGroup(ytUrlInp, () => "", null, { isAddRow: true });
       tdAddYt.appendChild(addYtGroup.rowWrap);
       const tdAddAct = el("td", "col-act"), addActs = el("div", "alarm-cell-actions");
       const addBtn = Object.assign(el("button", "btn btn-sm btn-primary", "+ 新增"), { id: "alarm-submit-btn", type: "submit" });
@@ -337,10 +453,15 @@
 
     buildAlarmScaffold();
     return {
-      setDevid(devid) { currentDevid = devid || ""; },
+      setDevid(devid) {
+        const next = devid || "";
+        if (next !== currentDevid) clearActivePreviewLocal({ onlyBodyRow: false });
+        currentDevid = next;
+      },
       renderAlarms(alarms) {
         const tbody = document.getElementById("box-alarms-tbody");
         if (!tbody) return;
+        clearActivePreviewLocal({ onlyBodyRow: true });
         tbody.replaceChildren();
         const items = Array.isArray(alarms) ? alarms : [];
         if (!items.length) {
