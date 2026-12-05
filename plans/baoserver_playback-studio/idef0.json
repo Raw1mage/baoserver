@@ -1,0 +1,160 @@
+{
+  "diagram_title": "baoserver 專業播放管理後臺與音箱串流引擎 (IDEF0)",
+  "node_reference": "A0",
+  "activities": [
+    {
+      "id": "A1",
+      "title": "統一音箱傳輸與導航",
+      "description": "Unified Speaker Transport & Navigation Engine: handles /intent/invoke next_command/previous_command/key_next/key_previous/auto_next, warm RAM hydration from SQLite, generalized action=13 /text-asr/v1 silent push, reportStatus/updateStatus telemetry, and fast-sync SSE snapshots.",
+      "decomposition": null,
+      "modules": [
+        {
+          "path": "baoserver/edge/nlu.py",
+          "responsibility": "Handle next_command/previous_command/key_next/key_previous/auto_next and reportStatus/updateStatus",
+          "exports": ["dispatch_turn"]
+        },
+        {
+          "path": "baoserver/edge/mqtt_broker.py",
+          "responsibility": "Generalized action=13 /text-asr/v1 silent Web-to-Speaker push helper",
+          "shared": true,
+          "exports": ["MqttDownlinkBroker"]
+        },
+        {
+          "path": "baoserver/portal/mqtt_routes.py",
+          "responsibility": "SSE / fast-sync playback snapshot and remote transport endpoints",
+          "exports": ["handle_mqtt_api"]
+        }
+      ]
+    },
+    {
+      "id": "A2",
+      "title": "v10播放清單持久化",
+      "description": "v10 Multi-Tenant Persistence & Rich MediaQueueManager: SQLite v10 tables (media_playlists, media_playlist_items, device_playback_state, media_play_history) plus rich queue modes (sequential, repeat_all, repeat_one, shuffle), insert_next, reorder, jump_to, and remove.",
+      "decomposition": null,
+      "modules": [
+        {
+          "path": "baoserver/portal/migrations.py",
+          "responsibility": "SQLite v10 schema migration for playlists, items, device_playback_state, and play history",
+          "exports": ["apply_v10_migration"]
+        },
+        {
+          "path": "baoserver/portal/playlists.py",
+          "responsibility": "Multi-tenant PlaylistStore CRUD, item reorder, and device_playback_state hydration",
+          "exports": ["PlaylistStore"]
+        },
+        {
+          "path": "baoserver/core/media_queue.py",
+          "responsibility": "Rich MediaQueueManager with play_mode, insert_next, jump_to, reorder, and SQLite hydration",
+          "exports": ["MediaQueueManager"]
+        }
+      ]
+    },
+    {
+      "id": "A3",
+      "title": "YouTube匯入與預熱",
+      "description": "YouTube & Channel Ingestion Pipeline: yt-dlp/Atom resolvers for list=PL... (+ continuation >100 items, RD... Mix), single video URL, batch M3U/newline import, channel playlists browser, duration extraction, blocklist filtering, and next-track URL pre-warming.",
+      "decomposition": null,
+      "modules": [
+        {
+          "path": "baoserver/providers/media/playlist_ingest.py",
+          "responsibility": "Resolve YouTube playlist URLs, Mix RD..., M3U/newline batch, durations, and channel playlists",
+          "exports": ["PlaylistIngestor"]
+        },
+        {
+          "path": "baoserver/providers/media/standalone.py",
+          "responsibility": "yt-dlp search/resolve with Googlevideo TTL and unavailable/live error handling",
+          "exports": ["StandaloneMediaClient"]
+        },
+        {
+          "path": "baoserver/providers/media/range_proxy.py",
+          "responsibility": "RFC 9110 Range proxy with next-track stream pre-warming and 403/410 single retry",
+          "exports": ["RangeAudioProxy"]
+        }
+      ]
+    },
+    {
+      "id": "A4",
+      "title": "專業播放室與遙控",
+      "description": "Pro Playback Studio UI (/portal/media) + Compact Now-Playing Deck (/portal/settings): multi-playlist sidebar, Excel-style tracklist with reorder/multi-select batch ops, Discovery Implicit Dynamic Queue, Browser <audio> Sticky Mini-Player, History tab, and #box-mqtt-remote-card Now-Playing Deck.",
+      "decomposition": null,
+      "modules": [
+        {
+          "path": "baoserver/portal/playlist_routes.py",
+          "responsibility": "User-scoped /api/portal/playlists/* & /api/portal/devices/{devid}/playback/* endpoints",
+          "exports": ["handle_playlist_api"]
+        },
+        {
+          "path": "baoserver/portal/media_prefs_routes.py",
+          "responsibility": "/portal/media SSR shell hosting Studio tabs alongside channels/topics/blocks",
+          "exports": ["handle_media_page"]
+        },
+        {
+          "path": "baoserver/portal/static/playback_studio.js",
+          "responsibility": "Modular DOM-only Playback Studio (playlists, tracklist multi-select/reorder, discovery dynamic queue, history)",
+          "exports": ["initPlaybackStudio"]
+        },
+        {
+          "path": "baoserver/portal/static/playback_player.js",
+          "responsibility": "Browser <audio> Sticky Mini-Player Bar & Live Speaker Queue Drawer",
+          "exports": ["initStickyPlayer"]
+        },
+        {
+          "path": "baoserver/portal/static/box_playback_deck.js",
+          "responsibility": "Compact Now-Playing Remote Deck & collapsible Up Next drawer inside #box-mqtt-remote-card",
+          "exports": ["initBoxPlaybackDeck"]
+        }
+      ]
+    },
+    {
+      "id": "A5",
+      "title": "語音與鬧鐘協同",
+      "description": "Voice + Alarm Cross-Feature Synergy: voice '播放 <清單名稱/別名>', voice play_mode toggles ('單曲循環'/'隨機播放'), 1-click '設為鬧鐘鈴聲' from any playlist track, and strict separation from owner-only /portal/ytlite infra console.",
+      "decomposition": null,
+      "modules": [
+        {
+          "path": "baoserver/agent/ytlite_tool.py",
+          "responsibility": "Match user playlists by name/alias, apply play_mode, and filter blocklists",
+          "exports": ["resolve_playlist_turn"]
+        },
+        {
+          "path": "baoserver/agent/llm_direct.py",
+          "responsibility": "Inject owner's playlist names/aliases into LLM prompt context",
+          "exports": ["LlmDirectAgent"]
+        },
+        {
+          "path": "baoserver/portal/box_controls.py",
+          "responsibility": "1-click bind playlist track as box_alarms ringtone",
+          "exports": ["BoxControlsStore"]
+        }
+      ]
+    }
+  ],
+  "arrows": [
+    {"id": "AR1", "source": "EXTERNAL", "target": "A3:input", "type": "input", "label": "YT網址與M3U"},
+    {"id": "AR2", "source": "EXTERNAL", "target": "A3:control", "type": "control", "label": "封鎖清單與配額"},
+    {"id": "AR3", "source": "EXTERNAL", "target": "A3:mechanism", "type": "mechanism", "label": "yt-dlp與Atom"},
+    {"id": "AR4", "source": "A3:output", "target": "A2:input", "type": "input", "label": "標準化曲目中繼資料"},
+    {"id": "AR5", "source": "A3:output", "target": "A1:input", "type": "input", "label": "預熱串流URL"},
+    {"id": "AR6", "source": "EXTERNAL", "target": "A2:input", "type": "input", "label": "清單CRUD與排序"},
+    {"id": "AR7", "source": "EXTERNAL", "target": "A2:control", "type": "control", "label": "租戶與音箱歸屬"},
+    {"id": "AR8", "source": "EXTERNAL", "target": "A2:mechanism", "type": "mechanism", "label": "SQLite v10引擎"},
+    {"id": "AR9", "source": "A2:output", "target": "A1:control", "type": "control", "label": "持久化佇列與模式"},
+    {"id": "AR10", "source": "A2:output", "target": "A4:input", "type": "input", "label": "清單狀態與歷史"},
+    {"id": "AR11", "source": "A2:output", "target": "A5:input", "label": "清單別名與曲目"},
+    {"id": "AR12", "source": "EXTERNAL", "target": "A1:input", "type": "input", "label": "音箱按鍵與狀態"},
+    {"id": "AR13", "source": "EXTERNAL", "target": "A1:mechanism", "type": "mechanism", "label": "Edge與MQTT通道"},
+    {"id": "AR14", "source": "A1:output", "target": "EXTERNAL", "label": "音箱音訊與推播"},
+    {"id": "AR15", "source": "A1:output", "target": "A4:input", "label": "即時播放快照SSE"},
+    {"id": "AR16", "source": "EXTERNAL", "target": "A4:input", "label": "使用者操作與瀏覽"},
+    {"id": "AR17", "source": "EXTERNAL", "target": "A4:control", "type": "control", "label": "CSP零內嵌HTML"},
+    {"id": "AR18", "source": "EXTERNAL", "target": "A4:mechanism", "label": "Portal模組JS"},
+    {"id": "AR19", "source": "A4:output", "target": "A1:input", "label": "網頁遙控切歌指令"},
+    {"id": "AR20", "source": "A4:output", "target": "A5:input", "label": "設為鬧鐘鈴聲請求"},
+    {"id": "AR21", "source": "A4:output", "target": "EXTERNAL", "label": "瀏覽器試聽串流"},
+    {"id": "AR22", "source": "EXTERNAL", "target": "A5:input", "label": "語音點播與模式"},
+    {"id": "AR23", "source": "EXTERNAL", "target": "A5:control", "type": "control", "label": "ytlite權限檢查"},
+    {"id": "AR24", "source": "EXTERNAL", "target": "A5:mechanism", "label": "Agent與鬧鐘模組"},
+    {"id": "AR25", "source": "A5:output", "target": "A1:input", "label": "語音佇列切換指令"},
+    {"id": "AR26", "source": "A5:output", "target": "EXTERNAL", "label": "鬧鐘鈴聲同步結果"}
+  ]
+}

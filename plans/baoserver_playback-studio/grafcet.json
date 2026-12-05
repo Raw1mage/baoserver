@@ -1,0 +1,171 @@
+[
+  {
+    "StepNumber": 0,
+    "ModuleRef": "A1",
+    "StepType": "initial",
+    "StepAction": "IDLE: Await Studio, Voice, or Speaker Event",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [5],
+    "LinkOutputNumber": [1],
+    "LinkOutputType": "track",
+    "Condition": ["event_received"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 1,
+    "ModuleRef": "A3",
+    "StepType": "normal",
+    "StepAction": "INGEST: Resolve YT Playlist / URL / Atom RSS",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [0],
+    "LinkOutputNumber": [2],
+    "LinkOutputType": "track",
+    "Condition": ["tracks_normalized"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 2,
+    "ModuleRef": "A2",
+    "StepType": "normal",
+    "StepAction": "PERSIST: Update SQLite v10 Playlist & State",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [1],
+    "LinkOutputNumber": [3],
+    "LinkOutputType": "track",
+    "Condition": ["state_persisted"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 3,
+    "ModuleRef": "A4",
+    "StepType": "normal",
+    "StepAction": "STUDIO_UI: Render Studio / Mini-Player / Deck",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [2],
+    "LinkOutputNumber": [4],
+    "LinkOutputType": "track",
+    "Condition": ["command_or_turn_ready"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 4,
+    "ModuleRef": "A5",
+    "StepType": "normal",
+    "StepAction": "SYNERGY: Match Voice Alias or Bind Ringtone",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [3],
+    "LinkOutputNumber": [5],
+    "LinkOutputType": "track",
+    "Condition": ["transport_dispatched"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 5,
+    "ModuleRef": "A1",
+    "StepType": "sub_grafcet",
+    "StepAction": "TRANSPORT: Execute Speaker Nav & Push (G5)",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [4],
+    "LinkOutputNumber": [0],
+    "LinkOutputType": "track",
+    "Condition": ["X57"],
+    "SubGrafcet": [
+      {
+        "StepNumber": 50,
+        "ModuleRef": "A1",
+        "StepType": "initial",
+        "StepAction": "",
+        "LinkInputType": ["track"],
+        "LinkInputNumber": [57],
+        "LinkOutputNumber": [51],
+        "LinkOutputType": "track",
+        "Condition": ["X5"],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 51,
+        "ModuleRef": "A1",
+        "StepType": "normal",
+        "StepAction": "HYDRATE: Load Queue from RAM or SQLite v10",
+        "LinkInputType": ["track"],
+        "LinkInputNumber": [50],
+        "LinkOutputNumber": [52],
+        "LinkOutputType": "track",
+        "Condition": ["queue_ready"],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 52,
+        "ModuleRef": "A1",
+        "StepType": "normal",
+        "StepAction": "NAV_RESOLVE: Apply PlayMode (Seq/Rep/Shuf)",
+        "LinkInputType": ["track"],
+        "LinkInputNumber": [51],
+        "LinkOutputNumber": [53, 54],
+        "LinkOutputType": "divergence_or",
+        "Condition": ["track_selected", "NOT track_selected"],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 53,
+        "ModuleRef": "A1",
+        "StepType": "normal",
+        "StepAction": "DELIVER_AUDIO: Emit IntentProtocol or action=13",
+        "LinkInputType": ["track"],
+        "LinkInputNumber": [52],
+        "LinkOutputNumber": [55],
+        "LinkOutputType": "track",
+        "Condition": ["audio_dispatched"],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 54,
+        "ModuleRef": "A1",
+        "StepType": "normal",
+        "StepAction": "EMPTY_QUEUE: Return Graceful End-of-Queue",
+        "LinkInputType": ["track"],
+        "LinkInputNumber": [52],
+        "LinkOutputNumber": [55],
+        "LinkOutputType": "track",
+        "Condition": ["notice_dispatched"],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 55,
+        "ModuleRef": "A1",
+        "StepType": "normal",
+        "StepAction": "PREWARM_LOG: Prewarm Next URL & Record History",
+        "LinkInputType": ["convergence_or"],
+        "LinkInputNumber": [53, 54],
+        "LinkOutputNumber": [56],
+        "LinkOutputType": "track",
+        "Condition": ["history_recorded"],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 56,
+        "ModuleRef": "A1",
+        "StepType": "normal",
+        "StepAction": "SSE_SYNC: Broadcast Playback Snapshot to UI",
+        "LinkInputType": ["track"],
+        "LinkInputNumber": [55],
+        "LinkOutputNumber": [57],
+        "LinkOutputType": "track",
+        "Condition": ["sse_sent"],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 57,
+        "ModuleRef": "A1",
+        "StepType": "normal",
+        "StepAction": "WAIT_IDLE: Return to Idle",
+        "LinkInputType": ["track"],
+        "LinkInputNumber": [56],
+        "LinkOutputNumber": [50],
+        "LinkOutputType": "track",
+        "Condition": ["NOT X5"],
+        "SubGrafcet": []
+      }
+    ]
+  }
+]

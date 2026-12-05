@@ -11,6 +11,7 @@ import socket
 import ssl
 import struct
 import tempfile
+import time
 import unittest
 
 from cryptography import x509
@@ -104,6 +105,16 @@ def _login_session(router: PortalRouter, username: str, password: str) -> tuple[
     return "; ".join(ck_parts), csrf
 
 
+def _wait_until(predicate, *, timeout_s: float = 5.0, interval_s: float = 0.01) -> bool:
+    deadline = time.monotonic() + timeout_s
+    while True:
+        if predicate():
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(interval_s)
+
+
 class T8T9MqttBrokerAndRemoteControlTest(unittest.TestCase):
     def setUp(self) -> None:
         self.orig_alarms = stubs.ALARMS_LIST_PROVIDER
@@ -150,6 +161,7 @@ class T8T9MqttBrokerAndRemoteControlTest(unittest.TestCase):
                 keepalive_s=30,
             )
             port = broker.start()
+            self.assertTrue(_wait_until(broker.is_listening), "broker did not start listening")
             rt.set_mqtt_broker(broker)
             tracker = HealthTracker(cfg)
             tracker.set_mqtt_broker(broker)
@@ -266,6 +278,12 @@ class T8T9MqttBrokerAndRemoteControlTest(unittest.TestCase):
                     tls_ok.sendall(b"\xc0\x00")  # PINGREQ
                     pt_ping, _f, _pb = read_mqtt_packet(tls_ok)
                     self.assertEqual(pt_ping, 13)  # PINGRESP
+
+                    # Wait deterministically for live broker session & subscription readiness
+                    self.assertTrue(
+                        _wait_until(lambda: broker.is_device_online(devid) and broker.is_device_subscribed(devid)),
+                        "broker session/subscription did not become ready",
+                    )
 
                     # Health tracker & Portal status confirm online + TLS SAN ok
                     snap = tracker.snapshot()
@@ -404,14 +422,14 @@ class T8T9MqttBrokerAndRemoteControlTest(unittest.TestCase):
                 finally:
                     tls_ok.close()
 
-                # Wait briefly for broker disconnect cleanup before asserting offline
-                for _ in range(40):
-                    if not broker.is_device_online(devid):
-                        break
-                    import time
-                    time.sleep(0.025)
+                # Wait deterministically for broker disconnect cleanup before asserting offline
+                self.assertTrue(
+                    _wait_until(lambda: not broker.is_device_online(devid)),
+                    "broker did not clear disconnected session cleanly",
+                )
                 self.assertFalse(broker.is_device_online(devid))
             finally:
+                broker.close()
                 rt.close()
 
     def test_sherpa_backend_with_gemini_cli_pool_and_mqtt_sync_helpers(self):
@@ -604,7 +622,9 @@ class T8T9MqttBrokerAndRemoteControlTest(unittest.TestCase):
                     allow_insecure_dev=True,
                     log_fn=events.append,
                 )
-                return b, b.start()
+                p = b.start()
+                self.assertTrue(_wait_until(b.is_listening), "broker did not start listening")
+                return b, p
 
             b1, p1 = _mk_broker()
             rt.set_mqtt_broker(b1)
@@ -658,15 +678,15 @@ class T8T9MqttBrokerAndRemoteControlTest(unittest.TestCase):
                 s2.sendall(_mqtt_connect_packet(cid, uname, pwd))
                 self.assertEqual(read_mqtt_packet(s2)[0], 2)
 
-                self.assertTrue(b2.is_device_online(devid))
-                self.assertTrue(b2.is_device_subscribed(devid))
-                import time
-                restored_evs = []
-                for _ in range(40):
-                    restored_evs = [e for e in events if e.get("kind") == "mqtt.client.subscription_restored"]
-                    if restored_evs:
-                        break
-                    time.sleep(0.01)
+                self.assertTrue(
+                    _wait_until(lambda: b2.is_device_online(devid) and b2.is_device_subscribed(devid)),
+                    "reconnected broker session did not become ready",
+                )
+                self.assertTrue(
+                    _wait_until(lambda: any(e.get("kind") == "mqtt.client.subscription_restored" for e in events)),
+                    "subscription_restored event not emitted",
+                )
+                restored_evs = [e for e in events if e.get("kind") == "mqtt.client.subscription_restored"]
                 self.assertEqual(len(restored_evs), 1)
                 self.assertEqual(restored_evs[0]["reason"], "reconnect_cache")
                 self.assertEqual(restored_evs[0]["topic"], reg["sub_topic"])

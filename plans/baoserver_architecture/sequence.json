@@ -1,0 +1,25 @@
+[
+  {
+    "id": "SEQ-1",
+    "title": "Mode B Brownfield Extraction Wave Execution",
+    "participants": ["Plan Coordinator", "Layer Worker", "idef0.json", "plan-validate.ts", "unittest Suite"],
+    "steps": [
+      {"from": "Plan Coordinator", "to": "Layer Worker", "message": "Dispatch Wave k (Target Layer Ak & split: paths)"},
+      {"from": "Layer Worker", "to": "idef0.json", "message": "Scaffold new leaf modules <=800 LOC & slim facade <=500 LOC"},
+      {"from": "Layer Worker", "to": "Layer Worker", "message": "Preserve thin re-exports & inject Protocol ports"},
+      {"from": "Layer Worker", "to": "unittest Suite", "message": "Run facade smoke instantiation + full 194+ unit tests"},
+      {"from": "Layer Worker", "to": "plan-validate.ts", "message": "Verify 0 module blockers & 0 CODE_MAP_DRIFT"}
+    ]
+  },
+  {
+    "id": "SEQ-2",
+    "title": "Composition Root Injection (Zero Upward Imports)",
+    "participants": ["baoserver/main.py", "A1 core/media_models.py", "A2 edge/ports.py", "A4 agent/hook.py", "A5 portal/runtime.py"],
+    "steps": [
+      {"from": "baoserver/main.py", "to": "A1 core/media_models.py", "message": "Load BaoConfig & shared MediaTrack/TurnReply"},
+      {"from": "baoserver/main.py", "to": "A5 portal/runtime.py", "message": "Instantiate PortalRuntime & PlaylistStore (v10)"},
+      {"from": "baoserver/main.py", "to": "A4 agent/hook.py", "message": "Inject rules_fn & prefs/playlist ports"},
+      {"from": "baoserver/main.py", "to": "A2 edge/ports.py", "message": "Inject AgentPort, PortalTurnPort & MqttStorePort"}
+    ]
+  }
+]

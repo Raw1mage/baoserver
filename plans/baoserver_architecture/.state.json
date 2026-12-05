@@ -1,0 +1,102 @@
+{
+  "schema_version": 1,
+  "state": "implementing",
+  "profile": [],
+  "history": [
+    {
+      "from": null,
+      "to": "proposed",
+      "at": "2026-12-04T19:48:03.929Z",
+      "by": "pkcs12",
+      "mode": "new",
+      "reason": "initial spec created via plan-init.ts"
+    },
+    {
+      "from": "proposed",
+      "to": "designed",
+      "at": "2026-12-04T19:52:07.510Z",
+      "by": "pkcs12",
+      "mode": "promote",
+      "reason": "2-level IDEF0 (A0->A1..A6->A11..A63, 135 modules covering 94/94 brownfield files) and GRAFCET (G0+G6) validated/rendered"
+    },
+    {
+      "from": "designed",
+      "to": "planned",
+      "at": "2026-12-04T19:52:07.661Z",
+      "by": "pkcs12",
+      "mode": "promote",
+      "reason": "Mode B Wave 0-6 refactor roadmap, monolith splits, cycle/upward-edge inversion, and 1-level flat Portal IA + Playback Studio complete"
+    },
+    {
+      "at": "2026-12-04T19:52:07.737Z",
+      "by": "pkcs12",
+      "mode": "sync",
+      "reason": "drift detected: baoserver/portal/settings_page.py, baoserver/portal/static/dashboard.js, baoserver/portal/static/portal_common.js, baoserver/tests/test_portal_media_channel_search.py, baoserver/tests/test_portal_media_topics_excel.py, baoserver/tests/test_portal_onboarding_mqtt_ux.py, baoserver/tests/test_portal_ytlite_control.py, baoserver/tests/test_v7_box_ui_api.py",
+      "result": "warned",
+      "drift": [
+        "baoserver/portal/settings_page.py",
+        "baoserver/portal/static/dashboard.js",
+        "baoserver/portal/static/portal_common.js",
+        "baoserver/tests/test_portal_media_channel_search.py",
+        "baoserver/tests/test_portal_media_topics_excel.py",
+        "baoserver/tests/test_portal_onboarding_mqtt_ux.py",
+        "baoserver/tests/test_portal_ytlite_control.py",
+        "baoserver/tests/test_v7_box_ui_api.py"
+      ],
+      "commit": "2c8fca47b510e6e908b31647e47c51e26df1bead"
+    },
+    {
+      "from": "planned",
+      "to": "implementing",
+      "at": "2026-12-05T01:56:19.800Z",
+      "by": "pkcs12",
+      "mode": "promote",
+      "reason": "Start Wave 0 and Wave 1 A1 implementation"
+    },
+    {
+      "at": "2026-12-05T02:05:15.732Z",
+      "by": "pkcs12",
+      "mode": "sync",
+      "reason": "post-task sync, clean",
+      "result": "clean",
+      "commit": "2c8fca47b510e6e908b31647e47c51e26df1bead"
+    },
+    {
+      "at": "2026-12-05T02:05:24.033Z",
+      "by": "pkcs12",
+      "mode": "sync",
+      "reason": "post-task sync, clean",
+      "result": "clean",
+      "commit": "2c8fca47b510e6e908b31647e47c51e26df1bead"
+    },
+    {
+      "at": "2026-12-05T02:06:33.054Z",
+      "by": "pkcs12",
+      "mode": "sync",
+      "reason": "post-task sync, clean",
+      "result": "clean",
+      "commit": "2c8fca47b510e6e908b31647e47c51e26df1bead"
+    },
+    {
+      "at": "2026-12-05T02:08:41.135Z",
+      "by": "pkcs12",
+      "mode": "sync",
+      "reason": "post-task sync, clean",
+      "result": "clean",
+      "commit": "2c8fca47b510e6e908b31647e47c51e26df1bead"
+    }
+  ],
+  "tasks_contract": {
+    "version": "1"
+  },
+  "outcome_contract": {
+    "version": "1"
+  },
+  "module_contract": {
+    "version": "1",
+    "leaf_target_lines": 800,
+    "source_roots": [
+      "baoserver"
+    ]
+  }
+}

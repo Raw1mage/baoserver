@@ -1,0 +1,44 @@
+[
+  {
+    "id": "TV-1",
+    "layer": "A1",
+    "name": "MQTT action=4 (next_command) and hardware key_next advance queue with text=''",
+    "input": {"devid": "000000000000001", "text": "", "intent_raw": "[{\"english_domain\":\"general_command\",\"intent\":\"next_command\"}]"},
+    "expected": {"turn_status": "media_queue", "intent": "play_audio", "index_advanced": true}
+  },
+  {
+    "id": "TV-2",
+    "layer": "A1",
+    "name": "Cold RAM after restart hydrates queue from SQLite v10 device_playback_state",
+    "input": {"devid": "000000000000001", "ram_empty": true, "db_playlist_id": "pl-1", "db_index": 2, "intent": "previous_command"},
+    "expected": {"hydrated": true, "new_index": 1, "intent": "play_audio"}
+  },
+  {
+    "id": "TV-3",
+    "layer": "A2",
+    "name": "Play modes repeat_one, repeat_all, and shuffle behave deterministically",
+    "input": {"items": 3, "index": 2, "modes": ["sequential", "repeat_all", "repeat_one", "shuffle"]},
+    "expected": {"sequential_next": null, "repeat_all_next": 0, "repeat_one_next": 2, "shuffle_covers_all": true}
+  },
+  {
+    "id": "TV-4",
+    "layer": "A3",
+    "name": "Import YouTube list=PL... >100 items extracts durations and filters user_media_blocks",
+    "input": {"url": "https://www.youtube.com/playlist?list=PLtest125", "blocked_keyword": "ads"},
+    "expected": {"continued_past_100": true, "has_duration_sec": true, "blocked_excluded": true}
+  },
+  {
+    "id": "TV-5",
+    "layer": "A4",
+    "name": "Discovery track click builds Implicit Dynamic Queue around surrounding tracks",
+    "input": {"results": ["v1", "v2", "v3", "v4"], "clicked_index": 2},
+    "expected": {"queue_len": 4, "current_index": 2, "prev_video": "v2", "next_video": "v4"}
+  },
+  {
+    "id": "TV-6",
+    "layer": "A5",
+    "name": "Voice playlist launch and 1-click set as box_alarms ringtone",
+    "input": {"voice": "播放睡前清單", "alarm_track": {"video_id": "dQw4w9WgXcQ", "title": "Track A"}},
+    "expected": {"playlist_loaded": true, "alarm_ringtone_type": "youtube", "alarm_ringtone_source": "dQw4w9WgXcQ"}
+  }
+]

@@ -1,0 +1,60 @@
+{
+  "schema_version": 1,
+  "state": "planned",
+  "profile": [],
+  "history": [
+    {
+      "from": null,
+      "to": "proposed",
+      "at": "2026-12-04T18:49:26.692Z",
+      "by": "pkcs12",
+      "mode": "new",
+      "reason": "initial spec created via plan-init.ts"
+    },
+    {
+      "from": "proposed",
+      "to": "designed",
+      "at": "2026-12-04T18:52:14.916Z",
+      "by": "pkcs12",
+      "mode": "promote",
+      "reason": "IDEF0 (A0->A1..A5) and GRAFCET (G0+G5) validated/rendered; 5-pillar design.md and SQLite v10 schema authored"
+    },
+    {
+      "from": "designed",
+      "to": "planned",
+      "at": "2026-12-04T18:52:15.059Z",
+      "by": "pkcs12",
+      "mode": "promote",
+      "reason": "Wave 1..4 tasks.md, handoff.md, test-vectors.json, errors.md, observability.md, sequence.json complete for user review"
+    },
+    {
+      "at": "2026-12-04T18:52:36.488Z",
+      "by": "pkcs12",
+      "mode": "sync",
+      "reason": "drift detected: baoserver/portal/http_server.py, baoserver/portal/settings_page.py, baoserver/portal/static/app.js, baoserver/portal/static/dashboard.js, baoserver/portal/static/portal_common.js, baoserver/tests/test_portal_media_channel_search.py, baoserver/tests/test_portal_media_topics_excel.py, baoserver/tests/test_portal_onboarding_mqtt_ux.py, baoserver/tests/test_portal_ytlite_control.py, baoserver/tests/test_v7_box_ui_api.py",
+      "result": "warned",
+      "drift": [
+        "baoserver/portal/http_server.py",
+        "baoserver/portal/settings_page.py",
+        "baoserver/portal/static/app.js",
+        "baoserver/portal/static/dashboard.js",
+        "baoserver/portal/static/portal_common.js",
+        "baoserver/tests/test_portal_media_channel_search.py",
+        "baoserver/tests/test_portal_media_topics_excel.py",
+        "baoserver/tests/test_portal_onboarding_mqtt_ux.py",
+        "baoserver/tests/test_portal_ytlite_control.py",
+        "baoserver/tests/test_v7_box_ui_api.py"
+      ],
+      "commit": "2c8fca47b510e6e908b31647e47c51e26df1bead"
+    }
+  ],
+  "tasks_contract": {
+    "version": "1"
+  },
+  "outcome_contract": {
+    "version": "1"
+  },
+  "module_contract": {
+    "version": "1"
+  }
+}

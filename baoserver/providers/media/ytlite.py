@@ -1,7 +1,6 @@
 """Ytlite LAN audio search & itag 140 M4A streaming client."""
 from __future__ import annotations
 
-from dataclasses import dataclass
 import http.client
 import json
 import os
@@ -9,10 +8,11 @@ import re
 import socket
 import threading
 import time
-from typing import Any, Callable, Iterator
+from typing import Any, Callable
 import urllib.parse
 
 from baoserver.core.config import ConfigError, SecretPermissionError, check_secret_file
+from baoserver.core.media_models import MediaTrack, UpstreamAudioStream
 
 _VIDEO_ID_RX = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
@@ -36,76 +36,6 @@ class YtliteError(RuntimeError):
         if self.http_status is not None:
             return f"[ytlite:{self.code}:http={self.http_status}] {self.message}"
         return f"[ytlite:{self.code}] {self.message}"
-
-
-@dataclass(frozen=True)
-class MediaTrack:
-    video_id: str
-    title: str
-    author: str = ""
-    author_id: str = ""
-    length_seconds: int = 0
-    thumbnail: str = ""
-    live_now: bool = False
-
-
-class UpstreamAudioStream:
-    """Streaming HTTP response wrapper holding an open upstream connection."""
-
-    def __init__(
-        self,
-        *,
-        status: int,
-        content_type: str,
-        content_length: int | None,
-        content_range: str | None,
-        accept_ranges: str | None,
-        resp: http.client.HTTPResponse,
-        conn: http.client.HTTPConnection,
-        method: str = "GET",
-    ):
-        self.status = int(status)
-        self.content_type = content_type
-        self.content_length = content_length
-        self.content_range = content_range
-        self.accept_ranges = accept_ranges
-        self._resp = resp
-        self._conn = conn
-        self._method = method.upper()
-        self._closed = False
-
-    def response_headers(self) -> dict[str, str]:
-        hdrs: dict[str, str] = {}
-        if self.accept_ranges:
-            hdrs["Accept-Ranges"] = self.accept_ranges
-        if self.content_range:
-            hdrs["Content-Range"] = self.content_range
-        return hdrs
-
-    def iter_chunks(self, chunk_size: int = 65536) -> Iterator[bytes]:
-        if self._method == "HEAD":
-            return
-        try:
-            while not self._closed:
-                chunk = self._resp.read(chunk_size)
-                if not chunk:
-                    break
-                yield chunk
-        finally:
-            self.close()
-
-    def close(self) -> None:
-        if self._closed:
-            return
-        self._closed = True
-        try:
-            self._resp.close()
-        except Exception:
-            pass
-        try:
-            self._conn.close()
-        except Exception:
-            pass
 
 
 def _scrub_secret(text: str, secret: str) -> str:

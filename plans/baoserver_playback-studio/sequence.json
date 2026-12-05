@@ -1,0 +1,26 @@
+[
+  {
+    "id": "SEQ-1",
+    "title": "Unified Speaker Prev/Next Transport & Cold-RAM Hydration",
+    "participants": ["Speaker / MQTT action=4|5", "edge/nlu.py", "core/media_queue.py", "portal/playlists.py (v10)", "range_proxy.py", "Portal SSE"],
+    "steps": [
+      {"from": "Speaker / MQTT action=4|5", "to": "edge/nlu.py", "message": "POST /intent/invoke (text='', intent=next_command|previous_command|key_next|key_previous|auto_next)"},
+      {"from": "edge/nlu.py", "to": "core/media_queue.py", "message": "Ensure queue hydrated from device_playback_state + media_playlist_items if RAM empty"},
+      {"from": "core/media_queue.py", "to": "edge/nlu.py", "message": "Resolve next/prev track using play_mode (sequential|repeat_all|repeat_one|shuffle)"},
+      {"from": "edge/nlu.py", "to": "range_proxy.py", "message": "Schedule background pre-warm for upcoming track URL"},
+      {"from": "edge/nlu.py", "to": "Portal SSE", "message": "Broadcast updated playback snapshot + record media_play_history"},
+      {"from": "edge/nlu.py", "to": "Speaker / MQTT action=4|5", "message": "Return IntentProtocol (domain=music, intent=play_audio, audio_url, has_next)"}
+    ]
+  },
+  {
+    "id": "SEQ-2",
+    "title": "Web Studio Playlist Launch via Generalized action=13 Silent Push",
+    "participants": ["Owner Browser", "portal/playlist_routes.py", "edge/mqtt_broker.py", "Speaker", "edge/nlu.py"],
+    "steps": [
+      {"from": "Owner Browser", "to": "portal/playlist_routes.py", "message": "POST /api/portal/devices/{devid}/playback/play (playlist_id, index)"},
+      {"from": "portal/playlist_routes.py", "to": "edge/mqtt_broker.py", "message": "Hydrate MediaQueueManager & persist device_playback_state"},
+      {"from": "edge/mqtt_broker.py", "to": "Speaker", "message": "MQTT action=13 -> trigger /text-asr/v1 sentinel (answer.type='A', text='')"},
+      {"from": "Speaker", "to": "edge/nlu.py", "message": "Fetch current queue item audio_url silently & begin playback"}
+    ]
+  }
+]

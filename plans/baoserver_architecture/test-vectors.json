@@ -1,0 +1,37 @@
+[
+  {
+    "id": "TV-1",
+    "layer": "W0",
+    "name": "Full unittest suite passes 100% without MQTT timing flake",
+    "input": {"cmd": "python3 -m unittest discover -s baoserver/tests -v"},
+    "expected": {"failed": 0, "mqtt_test_stable": true}
+  },
+  {
+    "id": "TV-2",
+    "layer": "A1..A6",
+    "name": "Zero files > 800 LOC and zero facades > 500 LOC after Wave 5",
+    "input": {"scan_root": "baoserver/", "exclude": "tests/"},
+    "expected": {"files_gt_800_loc": 0, "facades_gt_500_loc": 0}
+  },
+  {
+    "id": "TV-3",
+    "layer": "A1..A6",
+    "name": "Tarjan SCC and layer DAG audit report 0 cycles and 0 upward imports",
+    "input": {"layers": ["A1:core", "A2:edge", "A3:providers", "A4:agent", "A5:portal_store", "A6:portal_ui"]},
+    "expected": {"scc_gt_1": 0, "upward_edges": 0}
+  },
+  {
+    "id": "TV-4",
+    "layer": "A6",
+    "name": "1-Level Flat Sidebar Tree has zero nested sub-tabs, zero .js-open-vault, and Brand Logo Home",
+    "input": {"portal_pages": ["/portal/", "/portal/settings", "/portal/media", "/portal/history"]},
+    "expected": {"nested_tab_layers": 0, "brand_home_href": "/portal/", "redundant_home_tab": false, "innerHTML_sinks": 0}
+  },
+  {
+    "id": "TV-5",
+    "layer": "W6",
+    "name": "Facade instantiation smoke check and plan-validate pass with 0 module blockers",
+    "input": {"plan": "plans/baoserver_architecture", "placeholders": "block"},
+    "expected": {"module_blockers": 0, "code_map_drift": false, "delta_ledger_uploaded": true}
+  }
+]

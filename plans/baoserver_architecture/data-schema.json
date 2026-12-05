@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "baoserver Architecture Modularization, v10 Schema & Flat IA Contract",
+  "baseline_metrics": {
+    "git_head": "2c8fca47b510e6e908b31647e47c51e26df1bead",
+    "production_files": 94,
+    "production_loc": 36972,
+    "files_gt_800_loc": 11,
+    "import_cycles_scc_gt_1": 2,
+    "upward_cross_layer_imports": 17,
+    "tests_total": 194
+  },
+  "target_architecture_budgets": {
+    "facade_max_loc": 500,
+    "facade_target_loc": 300,
+    "leaf_target_loc": 800,
+    "leaf_hard_max_loc": 1000,
+    "files_gt_800_loc": 0,
+    "import_cycles_scc_gt_1": 0,
+    "upward_cross_layer_imports": 0,
+    "mapped_modules_total": 135
+  },
+  "portal_flat_tree_ia": {
+    "brand_home_href": "/portal/",
+    "remove_redundant_nav": ["首頁"],
+    "remove_cross_jumps": [".js-open-vault", "?view=vault"],
+    "remove_legacy_fields": ["#llm_provider"],
+    "deduplicate_owner_invites": "keep_only_in_/portal/users",
+    "flat_sidebar_leaves": [
+      "總覽",
+      "音箱設定",
+      "遠端遙控與鬧鐘",
+      "AI 金鑰庫",
+      "播放清單",
+      "探索與搜尋",
+      "播放紀錄",
+      "頻道與過濾",
+      "對話紀錄",
+      "成員管理 (owner)",
+      "系統引擎 (owner)"
+    ],
+    "persistent_chrome": ["Sticky Mini-Player Bar (playback_player.js)"]
+  },
+  "sqlite_v10_reference": {
+    "from_version": 9,
+    "to_version": 10,
+    "tables_added": [
+      "media_playlists",
+      "media_playlist_items",
+      "device_playback_state",
+      "media_play_history"
+    ],
+    "authoritative_schema": "plans/baoserver_playback-studio/data-schema.json"
+  }
+}

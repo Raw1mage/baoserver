@@ -1,0 +1,147 @@
+[
+  {
+    "StepNumber": 0,
+    "ModuleRef": "A1",
+    "StepType": "initial",
+    "StepAction": "W0_BASELINE: Fix MQTT Test Race & Lock Baseline",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [6],
+    "LinkOutputNumber": [1],
+    "LinkOutputType": "track",
+    "Condition": ["baseline_green"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 1,
+    "ModuleRef": "A1",
+    "StepType": "normal",
+    "StepAction": "W1_CORE: Split config.py & Extract MediaModels",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [0],
+    "LinkOutputNumber": [2],
+    "LinkOutputType": "track",
+    "Condition": ["core_clean"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 2,
+    "ModuleRef": "A2",
+    "StepType": "normal",
+    "StepAction": "W2_EDGE_PROV: Split Edge/Providers & Inject Ports",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [1],
+    "LinkOutputNumber": [3],
+    "LinkOutputType": "track",
+    "Condition": ["edge_prov_clean"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 3,
+    "ModuleRef": "A4",
+    "StepType": "normal",
+    "StepAction": "W3_AGENT: Decompose cmsai_hook, llm_direct, weather",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [2],
+    "LinkOutputNumber": [4],
+    "LinkOutputType": "track",
+    "Condition": ["agent_clean"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 4,
+    "ModuleRef": "A5",
+    "StepType": "normal",
+    "StepAction": "W4_PORTAL_STORE: Break db Cycle, Split Runtime & v10",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [3],
+    "LinkOutputNumber": [5],
+    "LinkOutputType": "track",
+    "Condition": ["store_v10_ready"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 5,
+    "ModuleRef": "A6",
+    "StepType": "normal",
+    "StepAction": "W5_FLAT_STUDIO: Break http Cycle, 1-Level Tree & Studio",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [4],
+    "LinkOutputNumber": [6],
+    "LinkOutputType": "track",
+    "Condition": ["ui_studio_ready"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 6,
+    "ModuleRef": "A1",
+    "StepType": "sub_grafcet",
+    "StepAction": "W6_VERIFY: Smoke, 194+ Tests & Delta Ledger (G6)",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [5],
+    "LinkOutputNumber": [0],
+    "LinkOutputType": "track",
+    "Condition": ["X64"],
+    "SubGrafcet": [
+      {
+        "StepNumber": 60,
+        "ModuleRef": "A1",
+        "StepType": "initial",
+        "StepAction": "",
+        "LinkInputType": ["track"],
+        "LinkInputNumber": [64],
+        "LinkOutputNumber": [61],
+        "LinkOutputType": "track",
+        "Condition": ["X6"],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 61,
+        "ModuleRef": "A1",
+        "StepType": "normal",
+        "StepAction": "SMOKE_FACADES: Instantiate All Facades & Lifecycle",
+        "LinkInputType": ["track"],
+        "LinkInputNumber": [60],
+        "LinkOutputNumber": [62],
+        "LinkOutputType": "track",
+        "Condition": ["smoke_ok"],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 62,
+        "ModuleRef": "A1",
+        "StepType": "normal",
+        "StepAction": "GATE_VALIDATE: Run plan-validate & 194+ Unit Tests",
+        "LinkInputType": ["track"],
+        "LinkInputNumber": [61],
+        "LinkOutputNumber": [63],
+        "LinkOutputType": "track",
+        "Condition": ["tests_green"],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 63,
+        "ModuleRef": "A1",
+        "StepType": "normal",
+        "StepAction": "DELTA_LEDGER: Publish Before/After to gdrive Metrics",
+        "LinkInputType": ["track"],
+        "LinkInputNumber": [62],
+        "LinkOutputNumber": [64],
+        "LinkOutputType": "track",
+        "Condition": ["ledger_published"],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 64,
+        "ModuleRef": "A1",
+        "StepType": "normal",
+        "StepAction": "DONE_IDLE: Ready for Graduation",
+        "LinkInputType": ["track"],
+        "LinkInputNumber": [63],
+        "LinkOutputNumber": [60],
+        "LinkOutputType": "track",
+        "Condition": ["NOT X6"],
+        "SubGrafcet": []
+      }
+    ]
+  }
+]
