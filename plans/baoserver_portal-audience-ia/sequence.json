@@ -1,30 +1,30 @@
 [
   {
-    "name": "audience_sidebar_navigation",
+    "name": "global_top_dock_and_two_group_navigation",
     "participants": [
       "UserBrowser",
       "WebApp",
       "ViewsShell",
-      "RemoteOrInfoPage"
+      "GlobalPlaybackDock"
     ],
     "steps": [
-      { "from": "UserBrowser", "to": "WebApp", "action": "GET /portal/remote or /portal/info#devices" },
-      { "from": "WebApp", "to": "ViewsShell", "action": "Validate session & role; render 3-audience sidebar (expanded primary, collapsible settings/info)" },
-      { "from": "ViewsShell", "to": "RemoteOrInfoPage", "action": "Render focused SSR body without header telemetry bloat" },
-      { "from": "RemoteOrInfoPage", "to": "UserBrowser", "action": "Return CSP-compliant HTML + ?v=32 static modules" }
+      { "from": "UserBrowser", "to": "WebApp", "action": "GET /portal/ or /portal/alarms or /portal/media" },
+      { "from": "WebApp", "to": "ViewsShell", "action": "Render 2-group 7-item sidebar + top #global-playback-dock (collapsed by default)" },
+      { "from": "ViewsShell", "to": "UserBrowser", "action": "Return CSP HTML + ?v=33 modules (topChromeH <= 140px, zero duplicate players)" },
+      { "from": "UserBrowser", "to": "GlobalPlaybackDock", "action": "User clicks Expand -> reveals queue/cast (if ytlite_entitled|owner) & quick TTS broadcast" }
     ]
   },
   {
-    "name": "owner_only_and_entitlement_guard",
+    "name": "legacy_redirect_and_owner_rbac",
     "participants": [
-      "MemberBrowser",
+      "MemberOrOwnerBrowser",
       "WebApp",
-      "MediaPrefsOrInfo"
+      "AdminOrSettingsPage"
     ],
     "steps": [
-      { "from": "MemberBrowser", "to": "WebApp", "action": "GET /portal/info?section=media or POST /api/portal/media/channels/search (ytlite_entitled=false)" },
-      { "from": "WebApp", "to": "MediaPrefsOrInfo", "action": "Invoke require_owner / require_ytlite_entitled" },
-      { "from": "MediaPrefsOrInfo", "to": "MemberBrowser", "action": "Fail-closed 403 PORTAL_OWNER_REQUIRED / YTLITE_PERMISSION_DENIED" }
+      { "from": "MemberOrOwnerBrowser", "to": "WebApp", "action": "GET /portal/admin or /portal/users or /portal/ytlite or /portal/agents" },
+      { "from": "WebApp", "to": "AdminOrSettingsPage", "action": "Enforce require_owner BEFORE redirect on /users, /ytlite, /admin (403 on member)" },
+      { "from": "AdminOrSettingsPage", "to": "MemberOrOwnerBrowser", "action": "Owner gets 200 /portal/admin or 302 to canonical tab; member gets 403 on owner routes" }
     ]
   }
 ]

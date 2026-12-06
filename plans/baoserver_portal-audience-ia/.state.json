@@ -42,6 +42,25 @@
         "baoserver/tests/test_portal_ytlite_control.py"
       ],
       "commit": "d7e90f41f6d2d2920342b555682e580fed1bea16"
+    },
+    {
+      "at": "2026-12-06T09:30:13.521Z",
+      "by": "pkcs12",
+      "mode": "sync",
+      "reason": "drift detected: baoserver/portal/static/dashboard.js, baoserver/portal/static/playback_studio.js, baoserver/portal/static/settings_dirty.js, baoserver/tests/test_alarm_modes.py, baoserver/tests/test_portal_inplace_transfer.py, baoserver/tests/test_portal_media_channel_search.py, baoserver/tests/test_portal_media_topics_excel.py, baoserver/tests/test_portal_voices_byok_ux.py, baoserver/tests/test_v11_ytlite_submodule.py",
+      "result": "warned",
+      "drift": [
+        "baoserver/portal/static/dashboard.js",
+        "baoserver/portal/static/playback_studio.js",
+        "baoserver/portal/static/settings_dirty.js",
+        "baoserver/tests/test_alarm_modes.py",
+        "baoserver/tests/test_portal_inplace_transfer.py",
+        "baoserver/tests/test_portal_media_channel_search.py",
+        "baoserver/tests/test_portal_media_topics_excel.py",
+        "baoserver/tests/test_portal_voices_byok_ux.py",
+        "baoserver/tests/test_v11_ytlite_submodule.py"
+      ],
+      "commit": "75e44495dc5174eaa24803a615d4391649220578"
     }
   ],
   "schema_version": 1

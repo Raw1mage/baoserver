@@ -2,24 +2,28 @@
 
 ## Execution Contract
 1. Follow `idef0.json` (`A1`–`A4`) and `design.md` (`DD-1`–`DD-4`).
-2. Keep every file `<= 800` LOC, zero `innerHTML`, zero inline `style=`, and synchronize `?v=32` across `views_shell.py` and `app.js`.
-3. Do NOT drop fail-closed `require_owner` (403) on `/portal/users`, `/portal/ytlite`, `/portal/info?section=media`, or admin APIs; add `require_ytlite_entitled` to `media_prefs_routes.py` live search/resolve/preview endpoints.
+2. Strictly enforce:
+   - Single global top sticky `#global-playback-dock` (zero `#playback-mini-player`, zero `#box-playback-deck`, zero sub-page playback/queue UI).
+   - 2-group sidebar (`日常使用` / `設定與系統`, max 7 items for owner).
+   - Mobile Chrome Budget (`headerH <= 64`, `topChromeH <= 140` at `390x844` and `375x667`, `overflowX === 0`, touch targets `>= 44px`).
+   - CSP compliance (`zero innerHTML`, `zero inline style=`, `?v=33`).
+3. Enforce `require_owner` (403) BEFORE any redirect on `/portal/admin`, `/portal/users`, `/portal/ytlite`, `/portal/info?section=media`, and `require_ytlite_entitled` on YouTube queue/cast & `media_prefs_routes.py` live search/resolve/preview.
 
 ## Required Reads
 - `plans/baoserver_portal-audience-ia/design.md`
 - `plans/baoserver_portal-audience-ia/data-schema.json`
 - `plans/baoserver_portal-audience-ia/tasks.md`
 - `baoserver/portal/views_shell.py`
-- `baoserver/portal/settings_page.py`
-- `baoserver/portal/static/sidebar_nav.js`
-- `baoserver/portal/static/app.js`
+- `baoserver/portal/web_app.py`
+- `baoserver/portal/static/playback_player.js`
+- `baoserver/portal/static/box_playback_deck.js`
 
 ## Stop Gates In Force
-- Stop if any operational page (`/portal/`, `/portal/remote`, `/portal/media`, `/portal/settings`) still renders `#routing-card`, `#mqtt-status-meta`, or P50/P95 `<details>` at page top.
-- Stop if `/portal/media#playlists` renders `#studio-omni-mount` or shared cache `📌` button, or `/portal/ytlite` renders `#ytlite-curation-card`.
-- Stop if Playwright reports `overflowX > 0` or `headerH > 64`.
+- Stop if `topChromeH > 140px` or `headerH > 64px` or `overflowX > 0` at `390x844` / `375x667`.
+- Stop if any sub-page embeds duplicate playback/queue/TTS controls outside `#global-playback-dock`.
+- Stop if any file exceeds `800` LOC.
 
 ## Execution-Ready Checklist
-- [x] IDEF0 & GRAFCET diagrams validated and rendered (`idef0.A0.svg`, `grafcet.svg`)
-- [x] Existing Portal LOCs, entitlement parity gap (`media_prefs_routes.py`), and test locks audited
-- [x] Three-audience route map and role isolation matrix defined
+- [x] IDEF0 & GRAFCET v2 diagrams validated and rendered (`idef0.A0.svg`, `grafcet.svg`)
+- [x] Existing `?v=32` (`b9b4068`) files and all 10 affected test files audited
+- [x] Mobile Chrome Budget & entitlement parity requirements specified

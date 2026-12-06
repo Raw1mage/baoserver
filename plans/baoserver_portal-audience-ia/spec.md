@@ -1,38 +1,36 @@
-# Specification: XiaoBao Portal 三層受眾導向資訊架構重構
+# Specification: XiaoBao Portal v2 全域頂部播放列與 2 群組 7 頁受眾架構
 
 ## Purpose
-將 XiaoBao Portal 側邊欄與頁面重構為「使用者功能」、「系統設定」與「系統資訊」三層受眾導向架構，將日常遙控與鬧鐘移入 `/portal/remote`，將唯讀診斷與健康監控集中至 `/portal/info`，移除操作頁重複搜尋與快取維護元件，並維持嚴格多租戶與管理員權限隔離。
+將 XiaoBao Portal 升級為單一全域頂部黏性播放列（`#global-playback-dock`）與精簡 2 群組（`日常使用` / `設定與系統`，管理員上限 7 項）架構，消除所有子頁重複播放控制面板，並確保手機 Chrome 高度預算與嚴格角色隔離。
 
 ## Requirements
 
-### Requirement: 三層受眾導向側邊欄與路由（IDEF0 A1）
-- `views_shell.py` MUST render three explicit sidebar sections in order: **使用者功能** (expanded by default), **系統設定** (collapsible `<details>`), and **系統資訊** (collapsible `<details>`), gating `ytlite_entitled` and `owner`-only items fail-closed.
-- `web_app.py` MUST serve `/portal/remote` and `/portal/info` for authenticated sessions and bump all static asset `?v=` query parameters uniformly (e.g. `?v=32`).
+### Requirement: 全域頂部黏性播放列與零重複原則（IDEF0 A1, A2）
+- `views_shell.py` and `global_playback_dock.js` MUST render `#global-playback-dock` directly below `.portal-topbar` on all authenticated pages and remove `#playback-mini-player` and `#box-playback-deck`.
+- Collapsed by default: MUST fit in a single compact row (`headerH <= 64px`, `topChromeH <= 140px` at `390x844` and `375x667`, `overflowX === 0`, touch targets `>= 44px`).
+- Expanded panel (closed by default on reload): MUST provide speaker queue/playlist cast (gated to `ytlite_entitled or owner`) and quick TTS broadcast (`文字廣播`, available to all authenticated users with bound devices).
+- No sub-page (`/portal/`, `/portal/alarms`, `/portal/media`, `/portal/history`, `/portal/settings`, `/portal/admin`, `/portal/info`) may embed its own playback/queue control panel.
 
-#### Scenario: 管理員與一般成員檢視三層側邊欄
-- WHEN `owner` 登入 Portal
-- THEN 側邊欄依序顯示「使用者功能」（7 項）、「系統設定」（5 項）、「系統資訊」（2 項），且非當前所在進階分區預設收摺。
-- WHEN 一般 `member`（無 `ytlite_entitled`）登入 Portal
-- THEN 「系統設定」僅顯示裝置／AI／代理項目，「系統資訊」僅顯示「裝置連線與效能統計」，不出現任何 `owner`-only 或媒體管理項目。
+#### Scenario: 精簡預設頂部列與展開佇列／廣播面板
+- WHEN 已登入使用者開啟任一 Portal 頁面
+- THEN 頂部僅出現收摺狀態的 `#global-playback-dock`（`topChromeH <= 140px`、`overflowX === 0`）；點擊展開後顯示「音箱佇列與歌單投放」（若具 YouTube 權限）與「快速文字廣播」，子頁內無任何重複播放器。
 
-### Requirement: 日常操作與重複元件拆解（IDEF0 A2）
-- `remote_page.py` and `remote_ctrl.js` MUST host remote control, TTS broadcast, playback deck, local alarms, timers, and DND at `/portal/remote`.
-- `settings_page.py` and `settings_ctrl.js` MUST keep `/portal/settings` focused on `Zero-AI` / `TTS` / unpair, and `?section=ai` clearly separating device AI prompt (`#panel-llm`) from account-level BYOK (`#byok-card`).
-- `playback_studio.js` MUST remove `#studio-omni-mount` and shared media cache pin button (`📌`) from `/portal/media#playlists`; `views_pages.py` (`render_ytlite_body_html`) MUST remove `#ytlite-curation-card`.
+### Requirement: 精簡 2 群組 7 項側邊欄與頁內分頁（IDEF0 A1, A2, A3）
+- Sidebar MUST contain exactly 2 groups (**日常使用** expanded at top; **設定與系統** collapsible `<details>`) with at most 7 items for `owner`: `/portal/`, `/portal/alarms`, `/portal/media` (if `ytlite_entitled or owner`), `/portal/history`, `/portal/settings` (3 tabs: `box`/`ai`/`agents`), `/portal/admin` (`owner`-only, 2 tabs: `users`/`ytlite`), `/portal/info` (2 tabs: `devices` + `owner`-only `media`).
+- Tab switches MUST cause `0px` horizontal layout shift (`overflowX === 0`), and all static assets MUST bump uniformly to `?v=33`.
 
-#### Scenario: 操作頁無頁首唯讀卡片與重複搜尋框
-- WHEN 使用者開啟 `/portal/`、`/portal/remote`、`/portal/media#playlists` 或 `/portal/settings`
-- THEN 頁面頂部不出現 `#routing-card`、`#mqtt-status-meta` 或 P50/P95 延遲 `<details>`，且 `/portal/media#playlists` 不含 `#studio-omni-mount` 或 `📌` 快取按鈕。
+#### Scenario: 成員與管理員的側欄項目數與分頁隔離
+- WHEN `owner` 登入時側欄共有 7 項（`日常使用` 4 項、`設定與系統` 3 項）；WHEN 無 YouTube 權限的 `member` 登入時隱藏 `音樂與歌單` 與 `系統管理`，且 `/portal/info` 不顯示 `媒體服務健康` 分頁。
 
-### Requirement: 唯讀系統資訊集中化與權限對齊（IDEF0 A3, A4）
-- `info_page.py` and `info_ctrl.js` MUST consolidate device connectivity/routing/latency into `/portal/info#devices` (scoped strictly to `ctx.user_id` devices) and `ytlite`/NFS cache health/queues/probe/audit into `/portal/info#media` (`owner`-only, `403` for members).
-- `media_prefs_routes.py` MUST enforce `require_ytlite_entitled(ctx)` on live YouTube upstream endpoints (`/api/portal/media/channels/search`, `/resolve`, `/{id}/preview`), matching `ytlite_routes.py`.
+### Requirement: 向後相容轉址與 Fail-Closed 權限守門（IDEF0 A4）
+- `web_app.py` MUST keep `/portal/remote` (`302 -> /portal/alarms`), `/portal/agents` (`302 -> /portal/settings?section=agents`), and `/portal/users` / `/portal/ytlite` (`require_owner` `403` on non-owner; `302 -> /portal/admin#users|#ytlite` for owner).
+- `media_prefs_routes.py` MUST enforce `require_ytlite_entitled(ctx)` on live YouTube channel search/resolve/preview endpoints.
 
-#### Scenario: 成員存取管理員資訊頁與未授權頻道搜尋遭拒
-- WHEN 非 `owner` 成員請求 `/portal/info?section=media` 或未開通成員呼叫 `POST /api/portal/media/channels/search`
-- THEN 伺服器 fail-closed 回傳 HTTP `403`（`PORTAL_OWNER_REQUIRED` / `YTLITE_PERMISSION_DENIED`）。
+#### Scenario: 舊路由權限優先於重導向
+- WHEN 一般 `member` 請求 `GET /portal/admin`、`GET /portal/users`、`GET /portal/ytlite` 或 `GET /portal/info?section=media`
+- THEN 伺服器皆 fail-closed 回傳 HTTP `403 PORTAL_OWNER_REQUIRED`。
 
 ## Acceptance Checks
-1. All modified/new Python, JS, and CSS files obey `<= 800` LOC (and zero `innerHTML`, zero inline `style=`).
-2. Updated test locks (`test_v11_agents_onboarding.py`, `test_v7_box_ui_api.py`, `test_portal_voices_byok_ux.py`, `test_v11_ytlite_submodule.py`, `test_portal_onboarding_mqtt_ux.py`) and new `test_portal_audience_ia.py` pass under `python3 -m unittest`.
-3. Playwright mobile (`390x844`) & desktop (`1280x800`) verification confirms `overflowX === 0`, `headerH <= 64`, working mobile drawer and desktop pinned sidebar across all three audience sections.
+1. Every Python/JS/CSS module remains `<= 800` LOC (strict CSP: zero `innerHTML`, zero inline `style=`, `?v=33`).
+2. All updated existing test locks + new `test_portal_audience_ia.py` pass under `python3 -m unittest`.
+3. Playwright real-phone CDP checks (`390x844`, `375x667`, `1280x800`) verify `headerH <= 64`, `topChromeH <= 140`, `overflowX === 0`, collapsed/expanded `#global-playback-dock`, and zero duplicate playback UI across all routes.

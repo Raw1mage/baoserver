@@ -1,134 +1,123 @@
 {
-  "diagram_title": "baoserver Portal 三層受眾導向資訊架構重構 (IDEF0)",
+  "diagram_title": "baoserver Portal v2 全域頂部播放列與 2 群組 7 頁架構 (IDEF0)",
   "node_reference": "A0",
   "activities": [
     {
       "id": "A1",
-      "title": "三層受眾側邊欄與路由導覽",
-      "description": "Split flat sidebar into 3 audience sections (使用者功能 / 系統設定 / 系統資訊), wire /portal/remote and /portal/info routes, and bump ?v= cache-bust.",
+      "title": "全域頂部播放列與雙群組側欄",
+      "description": "Render #global-playback-dock directly below .portal-topbar (replacing #playback-mini-player), consolidate sidebar to 2 groups / max 7 items (日常使用 / 設定與系統), and bump ?v=33.",
       "decomposition": null,
       "modules": [
         {
           "path": "baoserver/portal/views_shell.py",
-          "responsibility": "Render 3-section sidebar HTML (expanded primary, collapsible settings & info) with role/entitlement gating (<= 320 LOC)"
+          "responsibility": "Render 2-group 7-item sidebar, global #global-playback-dock anchor (with data-ytlite-entitled), _ALLOWED_STATIC, and ?v=33 (<= 320 LOC)"
+        },
+        {
+          "path": "baoserver/portal/static/global_playback_dock.js",
+          "responsibility": "Single global top sticky playback dock (collapsed compact row + expanded queue/cast/TTS panel) with entitlement gating (<= 320 LOC)"
         },
         {
           "path": "baoserver/portal/static/sidebar_nav.js",
-          "responsibility": "Sync active nav key across /portal/remote, /portal/settings, /portal/info, and /portal/media hashes (<= 210 LOC)"
+          "responsibility": "Sync active nav key across 7 canonical routes (/portal/, /alarms, /media, /history, /settings, /admin, /info) (<= 200 LOC)"
         },
         {
           "path": "baoserver/portal/static/app.js",
-          "responsibility": "Mount remote_ctrl.js and info_ctrl.js on new pages and drop ytlite_curation.js from ytlite page (<= 170 LOC)"
+          "responsibility": "Mount initGlobalPlaybackDock and route controllers (alarms_ctrl, admin_ctrl, settings_ctrl, media_prefs, info_ctrl) at ?v=33 (<= 160 LOC)"
         },
         {
           "path": "baoserver/portal/static/style_base.css",
-          "responsibility": "Style 3 audience sidebar groups, collapsible details sections, and keep headerH <= 64 / overflowX=0 (<= 250 LOC)"
-        },
-        {
-          "path": "baoserver/portal/web_app.py",
-          "shared": true,
-          "responsibility": "Register /portal/remote and /portal/info SSR routes with session/role guards (<= 440 LOC)"
+          "responsibility": "Style 2-group sidebar, top sticky #global-playback-dock (headerH<=64, topChromeH<=140, overflowX=0), and in-page tabs (<= 280 LOC)"
         }
       ]
     },
     {
       "id": "A2",
-      "title": "日常操作頁與媒體探索拆解",
-      "description": "Move remote/deck/alarms/timers/DND to /portal/remote, keep /portal/settings focused on Zero-AI/TTS/AI/BYOK, drop studio-omni-mount & ytlite-curation-card.",
+      "title": "日常頁面純化與無重複控制",
+      "description": "Replace /portal/remote with /portal/alarms (alarms/timers/DND only), consolidate /portal/media into 4 in-page tabs, and ensure zero duplicate playback UIs.",
       "decomposition": null,
       "modules": [
         {
-          "path": "baoserver/portal/remote_page.py",
-          "responsibility": "SSR body builder for /portal/remote (remote control, TTS broadcast, playback deck, alarms, timers, DND) (<= 140 LOC)"
+          "path": "baoserver/portal/alarms_page.py",
+          "responsibility": "SSR body builder for /portal/alarms (alarms, timers & DND only; zero playback/deck/TTS controls) (<= 100 LOC)"
         },
         {
-          "path": "baoserver/portal/static/remote_ctrl.js",
-          "responsibility": "Initialize box_controls, box_playback_deck, box_alarms, box_timers, and DND on /portal/remote (<= 160 LOC)"
-        },
-        {
-          "path": "baoserver/portal/settings_page.py",
-          "responsibility": "Focus /portal/settings on Zero-AI/TTS/unpair and ?section=ai on device AI prompt vs account BYOK (<= 200 LOC)"
-        },
-        {
-          "path": "baoserver/portal/static/settings_ctrl.js",
-          "responsibility": "Remove remote/alarm init from settings_ctrl.js; keep Zero-AI, TTS, AI prompt, and BYOK controllers (<= 360 LOC)"
-        },
-        {
-          "path": "baoserver/portal/static/playback_studio.js",
-          "responsibility": "Remove #studio-omni-mount and shared NFS cache pin button from /portal/media#playlists (<= 340 LOC)"
+          "path": "baoserver/portal/static/alarms_ctrl.js",
+          "responsibility": "Initialize box_alarms, box_timers, and DND settings_dirty on /portal/alarms (<= 130 LOC)"
         },
         {
           "path": "baoserver/portal/views_pages.py",
           "shared": true,
-          "responsibility": "Remove #ytlite-curation-card from render_ytlite_body_html and move ytlite health/queues/audit to /portal/info (<= 300 LOC)"
+          "responsibility": "Add 4-tab bar to /portal/media (歌單/探索/頻道過濾/紀錄) and keep /portal/ clean (<= 240 LOC)"
+        },
+        {
+          "path": "baoserver/portal/static/media_prefs.js",
+          "responsibility": "Handle 4 in-page media tabs with 0px layout shift and drive #global-playback-dock on play/cast (<= 260 LOC)"
         }
       ]
     },
     {
       "id": "A3",
-      "title": "唯讀系統資訊與監控集中化",
-      "description": "Consolidate routing summary, MQTT connectivity, P50/P95 latency, ytlite health/queues/probe/audit, and shared cache status into /portal/info.",
+      "title": "設定與系統管理分頁整合",
+      "description": "Consolidate /portal/settings into 3 tabs (box/ai/agents), /portal/admin into 2 owner-only tabs (users/ytlite), and /portal/info into 2 tabs (devices/media).",
       "decomposition": null,
       "modules": [
         {
+          "path": "baoserver/portal/settings_page.py",
+          "responsibility": "Render 3-tab /portal/settings (音箱能力與語音 / AI 模型與金鑰 / AI 代理 MCP) (<= 240 LOC)"
+        },
+        {
+          "path": "baoserver/portal/static/settings_ctrl.js",
+          "responsibility": "Coordinate 3 settings tabs + lazy-mount agents.js on #agents tab (<= 430 LOC)"
+        },
+        {
+          "path": "baoserver/portal/admin_page.py",
+          "responsibility": "Owner-only 2-tab /portal/admin SSR body (家庭成員 #users + 媒體引擎設定 #ytlite) (<= 160 LOC)"
+        },
+        {
+          "path": "baoserver/portal/static/admin_ctrl.js",
+          "responsibility": "Coordinate #users (users.js) and #ytlite (ytlite.js) tabs on /portal/admin (<= 80 LOC)"
+        },
+        {
           "path": "baoserver/portal/info_page.py",
-          "responsibility": "SSR body builder for /portal/info (#devices for user-owned boxes; #media owner-only health/queues/cache) (<= 160 LOC)"
-        },
-        {
-          "path": "baoserver/portal/static/info_ctrl.js",
-          "responsibility": "Fetch device telemetry/routing/MQTT status and owner-only ytlite/NFS cache health using strict DOM APIs (<= 260 LOC)"
-        },
-        {
-          "path": "baoserver/portal/static/dashboard.js",
-          "responsibility": "Remove P50/P95/error telemetry <details> bloat from Dashboard device cards (<= 420 LOC)"
-        },
-        {
-          "path": "baoserver/portal/static/ytlite.js",
-          "responsibility": "Keep engine config & token management on /portal/ytlite; move health/probe/queues/audit to info_ctrl.js (<= 240 LOC)"
+          "responsibility": "Render 2-tab /portal/info (#devices user-scoped + #media owner-only) (<= 160 LOC)"
         }
       ]
     },
     {
       "id": "A4",
-      "title": "權限隔離對齊與測試鎖更新",
-      "description": "Enforce require_owner on admin/info#media routes, align media_prefs_routes.py entitlement parity, and update flat-IA test locks + add Playwright checks.",
+      "title": "權限隔離相容路由與測試鎖",
+      "description": "Wire 302 redirects (/remote->/alarms, /agents->/settings?section=agents, /users & /ytlite->/admin w/ 403 guard), enforce entitlement/owner RBAC, and update test locks + Playwright checks.",
       "decomposition": null,
       "modules": [
+        {
+          "path": "baoserver/portal/web_app.py",
+          "shared": true,
+          "responsibility": "Serve 7 canonical routes + legacy 302 redirects with fail-closed 403 require_owner on /admin, /users, /ytlite, /info?section=media (<= 450 LOC)"
+        },
         {
           "path": "baoserver/portal/media_prefs_routes.py",
           "responsibility": "Enforce require_ytlite_entitled on live YouTube channel search/resolve/preview endpoints (<= 310 LOC)"
         },
         {
           "path": "baoserver/portal/ytlite_routes.py",
-          "responsibility": "Preserve require_owner on /api/portal/admin/ytlite/* and shared cache admin actions (<= 290 LOC)"
-        },
-        {
-          "path": "baoserver/portal/web_app.py",
-          "shared": true,
-          "responsibility": "Enforce fail-closed 403/redirect on owner-only routes and /portal/info#media (<= 440 LOC)"
-        },
-        {
-          "path": "baoserver/portal/views_pages.py",
-          "shared": true,
-          "responsibility": "Ensure render_dashboard_body_html & render_ytlite_body_html match updated audience IA contracts (<= 300 LOC)"
+          "responsibility": "Preserve require_owner on /api/portal/admin/ytlite/* and shared cache admin APIs (<= 290 LOC)"
         }
       ]
     }
   ],
   "arrows": [
-    { "id": "AR1", "label": "使用者頁面請求", "type": "input", "source": "EXTERNAL", "target": "A1:input" },
-    { "id": "AR2", "label": "受眾分層與RBAC規則", "type": "control", "source": "EXTERNAL", "target": "A1:control" },
-    { "id": "AR3", "label": "路由與側欄狀態", "type": "output", "source": "A1:output", "target": "A2:input" },
-    { "id": "AR4", "label": "資訊頁路由分派", "type": "output", "source": "A1:output", "target": "A3:input" },
-    { "id": "AR5", "label": "音箱與媒體操作", "type": "input", "source": "EXTERNAL", "target": "A2:input" },
-    { "id": "AR6", "label": "CSP與LOC上限", "type": "control", "source": "EXTERNAL", "target": "A2:control" },
-    { "id": "AR7", "label": "精簡操作畫面", "type": "output", "source": "A2:output", "target": "EXTERNAL" },
-    { "id": "AR8", "label": "移除的診斷卡片", "type": "output", "source": "A2:output", "target": "A3:input" },
-    { "id": "AR9", "label": "遙測與快取狀態", "type": "input", "source": "EXTERNAL", "target": "A3:input" },
-    { "id": "AR10", "label": "租戶與管理員隔離", "type": "control", "source": "EXTERNAL", "target": "A3:control" },
-    { "id": "AR11", "label": "唯讀系統資訊頁", "type": "output", "source": "A3:output", "target": "EXTERNAL" },
-    { "id": "AR12", "label": "權限與測試檢查", "type": "input", "source": "EXTERNAL", "target": "A4:input" },
-    { "id": "AR13", "label": "零洩漏安全規範", "type": "control", "source": "EXTERNAL", "target": "A4:control" },
-    { "id": "AR14", "label": "合規守門與測試套件", "type": "output", "source": "A4:output", "target": "EXTERNAL" }
+    { "id": "AR1", "label": "頁面與播放請求", "type": "input", "source": "EXTERNAL", "target": "A1:input" },
+    { "id": "AR2", "label": "Chrome預算與受眾規則", "type": "control", "source": "EXTERNAL", "target": "A1:control" },
+    { "id": "AR3", "label": "全域播放控制與分頁狀態", "type": "output", "source": "A1:output", "target": "A2:input" },
+    { "id": "AR4", "label": "設定管理路由分派", "type": "output", "source": "A1:output", "target": "A3:input" },
+    { "id": "AR5", "label": "鬧鐘與歌單操作", "type": "input", "source": "EXTERNAL", "target": "A2:input" },
+    { "id": "AR6", "label": "零重複播放與CSP規則", "type": "control", "source": "EXTERNAL", "target": "A2:control" },
+    { "id": "AR7", "label": "精簡日常使用頁面", "type": "output", "source": "A2:output", "target": "EXTERNAL" },
+    { "id": "AR8", "label": "設定與管理操作", "type": "input", "source": "EXTERNAL", "target": "A3:input" },
+    { "id": "AR9", "label": "多租戶與管理員隔離", "type": "control", "source": "EXTERNAL", "target": "A3:control" },
+    { "id": "AR10", "label": "分頁式設定管理資訊頁", "type": "output", "source": "A3:output", "target": "EXTERNAL" },
+    { "id": "AR11", "label": "舊路由與權限檢查", "type": "input", "source": "EXTERNAL", "target": "A4:input" },
+    { "id": "AR12", "label": "FailClosed安全守門", "type": "control", "source": "EXTERNAL", "target": "A4:control" },
+    { "id": "AR13", "label": "相容轉址與測試套件", "type": "output", "source": "A4:output", "target": "EXTERNAL" }
   ]
 }

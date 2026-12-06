@@ -8,7 +8,7 @@ created: 2026-12-06
 updated: 2026-12-06
 ---
 
-# Proposal: XiaoBao Portal 三層受眾導向資訊架構重構
+# Proposal: XiaoBao Portal v2 全域頂部播放列與 2 群組 7 頁受眾架構
 
 _語言：[zh-hant](./) · **en**_
 
@@ -16,30 +16,30 @@ _語言：[zh-hant](./) · **en**_
 
 ## Status
 
-**Planned** · 3 history entries · last advance 2026-12-06 (mode `sync` from (initial))
+**Planned** · 4 history entries · last advance 2026-12-06 (mode `sync` from (initial))
 
 ## Source artifacts
 
 - [`proposal.md`](./proposal.md) — why this exists · modified 2026-12-06
 - [`design.md`](./design.md) — architecture & decisions · modified 2026-12-06
-- [`tasks.md`](./tasks.md) — checklist · 0/8 done (0%) · modified 2026-12-06
+- [`tasks.md`](./tasks.md) — checklist · 0/7 done (0%) · modified 2026-12-06
 - [`idef0.json`](./idef0.json) + [idef0.A0.svg](./idef0.A0.svg) — formal functional decomposition
 - [`grafcet.json`](./grafcet.json) + [grafcet.svg](./grafcet.svg) — formal runtime behavior
 - `.state.json` — lifecycle state machine
 
 ## Why (excerpt)
 
-目前 XiaoBao Portal 的側邊導覽與頁面結構將「日常使用功能」、「進階系統微調」與「唯讀系統資訊」混置於同一層級：
-1. `/portal/settings` 同時塞入日常遠端遙控／廣播／播放遙控台／鬧鐘／倒數／勿擾與頁首 `#routing-card` 狀態卡、Zero-AI 與 TTS 引擎微調。
-2. `/portal/media#playlists` 內含重複的 `#studio-omni-mount` 搜尋器與僅管理員應看到的共用媒體快取固定按鈕（`📌`），而 `/portal/ytlite` 也混入了面向使用者的 `#ytlite-curation-card` 搜尋建單區塊。
-3. 唯讀系統資訊（`#routing-card`、`#mqtt-status-meta`、Dashboard 延遲／錯誤 `<details>`、`ytlite` 健康檢查與佇列／稽核紀錄）佔據了日常操作頁首與版面。
+已部署的 `?v=32` 3 群組架構（`b9b4068`）雖已分離出 `/portal/remote` 與 `/portal/info`，但仍有兩項核心體驗問題：
+1. **播放介面重複且佔位**：底部 `#playback-mini-player`、`/portal/remote` 的 `#box-mqtt-remote-card` + `#box-playback-deck` 分散重複，讓使用者在不同頁面間找不到單一穩定的音箱播放／音量／廣播入口。
+2. **側邊欄過細碎**：3 群組展開後共 14 頁，其中「播放清單／探索／頻道／紀錄」與「音箱設定／AI 設定／代理」、「家庭成員／媒體引擎」各自佔用獨立側欄連結，增加手機切換成本。
 
-使用者明確裁定將 Portal 側邊欄與頁面全面重構為三個受眾導向分區：**使用者功能**（最上層優先展開）、**系統設定**（較深／可摺疊）、**系統資訊**（最深／唯讀且不佔頁首版面）。
+使用者已拍板修訂為：**單一全域頂部黏性播放列（`#global-playback-dock`）+ 精簡 2 群組（`日常使用` / `設定與系統`，管理員上限 7 項）+ 頁內分頁整合**。
 
 [Full →](./proposal.md)
 
 ## Recent activity
 
+- 2026-12-06: `sync` (initial) → undefined — drift detected: baoserver/portal/static/dashboard.js, baoserver/portal/static/playback_studio.js, baoserver/portal/static/settings_dirty.js, baoserver/tests/test_alarm_modes.py, baoserver/tests/test_portal_inplace_transfer.py, baoserver/tests/test_portal_media_channel_search.py, baoserver/tests/test_portal_media_topics_excel.py, baoserver/tests/test_portal_voices_byok_ux.py, baoserver/tests/test_v11_ytlite_submodule.py
 - 2026-12-06: `sync` (initial) → undefined — drift detected: baoserver/portal/static/box_alarms.js, baoserver/portal/static/box_alarms_nag_ui.js, baoserver/tests/test_alarm_modes.py, baoserver/tests/test_alarm_ringtone_and_silent_yt.py, baoserver/tests/test_alarm_tts_reminder.py, baoserver/tests/test_portal_media_channel_search.py, baoserver/tests/test_portal_media_topics_excel.py, baoserver/tests/test_portal_ytlite_control.py
 - 2026-12-06: `promote` designed → planned — Full 3-audience Portal IA plan package authored
 - 2026-12-06: `promote` proposed → designed — IDEF0 and GRAFCET validated and design.md authored
@@ -48,26 +48,24 @@ _語言：[zh-hant](./) · **en**_
 
 | Activity | Title | Kind | Module | Responsibility | Exports | Key symbols |
 | --- | --- | --- | --- | --- | --- | --- |
-| A1 | 三層受眾側邊欄與路由導覽 | leaf | `baoserver/portal/views_shell.py` | Render 3-section sidebar HTML (expanded primary, collapsible settings & info) with role/entitlement gating (<= 320 LOC) |  |  |
-| A1 | 三層受眾側邊欄與路由導覽 | leaf | `baoserver/portal/static/sidebar_nav.js` | Sync active nav key across /portal/remote, /portal/settings, /portal/info, and /portal/media hashes (<= 210 LOC) |  |  |
-| A1 | 三層受眾側邊欄與路由導覽 | leaf | `baoserver/portal/static/app.js` | Mount remote_ctrl.js and info_ctrl.js on new pages and drop ytlite_curation.js from ytlite page (<= 170 LOC) |  |  |
-| A1 | 三層受眾側邊欄與路由導覽 | leaf | `baoserver/portal/static/style_base.css` | Style 3 audience sidebar groups, collapsible details sections, and keep headerH <= 64 / overflowX=0 (<= 250 LOC) |  |  |
-| A1 | 三層受眾側邊欄與路由導覽 | leaf | `baoserver/portal/web_app.py` | Register /portal/remote and /portal/info SSR routes with session/role guards (<= 440 LOC) |  |  |
-| A2 | 日常操作頁與媒體探索拆解 | leaf | `baoserver/portal/remote_page.py` | SSR body builder for /portal/remote (remote control, TTS broadcast, playback deck, alarms, timers, DND) (<= 140 LOC) |  |  |
-| A2 | 日常操作頁與媒體探索拆解 | leaf | `baoserver/portal/static/remote_ctrl.js` | Initialize box_controls, box_playback_deck, box_alarms, box_timers, and DND on /portal/remote (<= 160 LOC) |  |  |
-| A2 | 日常操作頁與媒體探索拆解 | leaf | `baoserver/portal/settings_page.py` | Focus /portal/settings on Zero-AI/TTS/unpair and ?section=ai on device AI prompt vs account BYOK (<= 200 LOC) |  |  |
-| A2 | 日常操作頁與媒體探索拆解 | leaf | `baoserver/portal/static/settings_ctrl.js` | Remove remote/alarm init from settings_ctrl.js; keep Zero-AI, TTS, AI prompt, and BYOK controllers (<= 360 LOC) |  |  |
-| A2 | 日常操作頁與媒體探索拆解 | leaf | `baoserver/portal/static/playback_studio.js` | Remove #studio-omni-mount and shared NFS cache pin button from /portal/media#playlists (<= 340 LOC) |  |  |
-| A2 | 日常操作頁與媒體探索拆解 | leaf | `baoserver/portal/views_pages.py` | Remove #ytlite-curation-card from render_ytlite_body_html and move ytlite health/queues/audit to /portal/info (<= 300 LOC) |  |  |
-| A3 | 唯讀系統資訊與監控集中化 | leaf | `baoserver/portal/info_page.py` | SSR body builder for /portal/info (#devices for user-owned boxes; #media owner-only health/queues/cache) (<= 160 LOC) |  |  |
-| A3 | 唯讀系統資訊與監控集中化 | leaf | `baoserver/portal/static/info_ctrl.js` | Fetch device telemetry/routing/MQTT status and owner-only ytlite/NFS cache health using strict DOM APIs (<= 260 LOC) |  |  |
-| A3 | 唯讀系統資訊與監控集中化 | leaf | `baoserver/portal/static/dashboard.js` | Remove P50/P95/error telemetry <details> bloat from Dashboard device cards (<= 420 LOC) |  |  |
-| A3 | 唯讀系統資訊與監控集中化 | leaf | `baoserver/portal/static/ytlite.js` | Keep engine config & token management on /portal/ytlite; move health/probe/queues/audit to info_ctrl.js (<= 240 LOC) |  |  |
-| A4 | 權限隔離對齊與測試鎖更新 | leaf | `baoserver/portal/media_prefs_routes.py` | Enforce require_ytlite_entitled on live YouTube channel search/resolve/preview endpoints (<= 310 LOC) |  |  |
-| A4 | 權限隔離對齊與測試鎖更新 | leaf | `baoserver/portal/ytlite_routes.py` | Preserve require_owner on /api/portal/admin/ytlite/* and shared cache admin actions (<= 290 LOC) |  |  |
-| A4 | 權限隔離對齊與測試鎖更新 | leaf | `baoserver/portal/web_app.py` | Enforce fail-closed 403/redirect on owner-only routes and /portal/info#media (<= 440 LOC) |  |  |
-| A4 | 權限隔離對齊與測試鎖更新 | leaf | `baoserver/portal/views_pages.py` | Ensure render_dashboard_body_html & render_ytlite_body_html match updated audience IA contracts (<= 300 LOC) |  |  |
+| A1 | 全域頂部播放列與雙群組側欄 | leaf | `baoserver/portal/views_shell.py` | Render 2-group 7-item sidebar, global #global-playback-dock anchor (with data-ytlite-entitled), _ALLOWED_STATIC, and ?v=33 (<= 320 LOC) |  |  |
+| A1 | 全域頂部播放列與雙群組側欄 | leaf | `baoserver/portal/static/global_playback_dock.js` | Single global top sticky playback dock (collapsed compact row + expanded queue/cast/TTS panel) with entitlement gating (<= 320 LOC) |  |  |
+| A1 | 全域頂部播放列與雙群組側欄 | leaf | `baoserver/portal/static/sidebar_nav.js` | Sync active nav key across 7 canonical routes (/portal/, /alarms, /media, /history, /settings, /admin, /info) (<= 200 LOC) |  |  |
+| A1 | 全域頂部播放列與雙群組側欄 | leaf | `baoserver/portal/static/app.js` | Mount initGlobalPlaybackDock and route controllers (alarms_ctrl, admin_ctrl, settings_ctrl, media_prefs, info_ctrl) at ?v=33 (<= 160 LOC) |  |  |
+| A1 | 全域頂部播放列與雙群組側欄 | leaf | `baoserver/portal/static/style_base.css` | Style 2-group sidebar, top sticky #global-playback-dock (headerH<=64, topChromeH<=140, overflowX=0), and in-page tabs (<= 280 LOC) |  |  |
+| A2 | 日常頁面純化與無重複控制 | leaf | `baoserver/portal/alarms_page.py` | SSR body builder for /portal/alarms (alarms, timers & DND only; zero playback/deck/TTS controls) (<= 100 LOC) |  |  |
+| A2 | 日常頁面純化與無重複控制 | leaf | `baoserver/portal/static/alarms_ctrl.js` | Initialize box_alarms, box_timers, and DND settings_dirty on /portal/alarms (<= 130 LOC) |  |  |
+| A2 | 日常頁面純化與無重複控制 | leaf | `baoserver/portal/views_pages.py` | Add 4-tab bar to /portal/media (歌單/探索/頻道過濾/紀錄) and keep /portal/ clean (<= 240 LOC) |  |  |
+| A2 | 日常頁面純化與無重複控制 | leaf | `baoserver/portal/static/media_prefs.js` | Handle 4 in-page media tabs with 0px layout shift and drive #global-playback-dock on play/cast (<= 260 LOC) |  |  |
+| A3 | 設定與系統管理分頁整合 | leaf | `baoserver/portal/settings_page.py` | Render 3-tab /portal/settings (音箱能力與語音 / AI 模型與金鑰 / AI 代理 MCP) (<= 240 LOC) |  |  |
+| A3 | 設定與系統管理分頁整合 | leaf | `baoserver/portal/static/settings_ctrl.js` | Coordinate 3 settings tabs + lazy-mount agents.js on #agents tab (<= 430 LOC) |  |  |
+| A3 | 設定與系統管理分頁整合 | leaf | `baoserver/portal/admin_page.py` | Owner-only 2-tab /portal/admin SSR body (家庭成員 #users + 媒體引擎設定 #ytlite) (<= 160 LOC) |  |  |
+| A3 | 設定與系統管理分頁整合 | leaf | `baoserver/portal/static/admin_ctrl.js` | Coordinate #users (users.js) and #ytlite (ytlite.js) tabs on /portal/admin (<= 80 LOC) |  |  |
+| A3 | 設定與系統管理分頁整合 | leaf | `baoserver/portal/info_page.py` | Render 2-tab /portal/info (#devices user-scoped + #media owner-only) (<= 160 LOC) |  |  |
+| A4 | 權限隔離相容路由與測試鎖 | leaf | `baoserver/portal/web_app.py` | Serve 7 canonical routes + legacy 302 redirects with fail-closed 403 require_owner on /admin, /users, /ytlite, /info?section=media (<= 450 LOC) |  |  |
+| A4 | 權限隔離相容路由與測試鎖 | leaf | `baoserver/portal/media_prefs_routes.py` | Enforce require_ytlite_entitled on live YouTube channel search/resolve/preview endpoints (<= 310 LOC) |  |  |
+| A4 | 權限隔離相容路由與測試鎖 | leaf | `baoserver/portal/ytlite_routes.py` | Preserve require_owner on /api/portal/admin/ytlite/* and shared cache admin APIs (<= 290 LOC) |  |  |
 
 Source of truth: [`idef0.json`](./idef0.json) `modules[]` / `codeMap`.
 
-<!-- AUTO-GENERATED by plan-builder MCP plan_sync · 2026-12-06T08:34:01Z · do not edit this file. -->
+<!-- AUTO-GENERATED by plan-builder MCP plan_sync · 2026-12-06T09:30:13Z · do not edit this file. -->

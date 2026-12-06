@@ -1,35 +1,37 @@
-# Proposal: XiaoBao Portal 三層受眾導向資訊架構重構
+# Proposal: XiaoBao Portal v2 全域頂部播放列與 2 群組 7 頁受眾架構
 
 ## Why
-目前 XiaoBao Portal 的側邊導覽與頁面結構將「日常使用功能」、「進階系統微調」與「唯讀系統資訊」混置於同一層級：
-1. `/portal/settings` 同時塞入日常遠端遙控／廣播／播放遙控台／鬧鐘／倒數／勿擾與頁首 `#routing-card` 狀態卡、Zero-AI 與 TTS 引擎微調。
-2. `/portal/media#playlists` 內含重複的 `#studio-omni-mount` 搜尋器與僅管理員應看到的共用媒體快取固定按鈕（`📌`），而 `/portal/ytlite` 也混入了面向使用者的 `#ytlite-curation-card` 搜尋建單區塊。
-3. 唯讀系統資訊（`#routing-card`、`#mqtt-status-meta`、Dashboard 延遲／錯誤 `<details>`、`ytlite` 健康檢查與佇列／稽核紀錄）佔據了日常操作頁首與版面。
+已部署的 `?v=32` 3 群組架構（`b9b4068`）雖已分離出 `/portal/remote` 與 `/portal/info`，但仍有兩項核心體驗問題：
+1. **播放介面重複且佔位**：底部 `#playback-mini-player`、`/portal/remote` 的 `#box-mqtt-remote-card` + `#box-playback-deck` 分散重複，讓使用者在不同頁面間找不到單一穩定的音箱播放／音量／廣播入口。
+2. **側邊欄過細碎**：3 群組展開後共 14 頁，其中「播放清單／探索／頻道／紀錄」與「音箱設定／AI 設定／代理」、「家庭成員／媒體引擎」各自佔用獨立側欄連結，增加手機切換成本。
 
-使用者明確裁定將 Portal 側邊欄與頁面全面重構為三個受眾導向分區：**使用者功能**（最上層優先展開）、**系統設定**（較深／可摺疊）、**系統資訊**（最深／唯讀且不佔頁首版面）。
+使用者已拍板修訂為：**單一全域頂部黏性播放列（`#global-playback-dock`）+ 精簡 2 群組（`日常使用` / `設定與系統`，管理員上限 7 項）+ 頁內分頁整合**。
 
 ## What Changes
-1. **三層受眾側邊欄與新路由（`A1`）**：
-   - `views_shell.py`、`sidebar_nav.js`、`style_base.css`、`app.js`、`web_app.py` 將扁平側欄拆分為三區：
-     - **使用者功能**（預設展開）：我的音箱總覽（`/portal/`）、遙控與鬧鐘（`/portal/remote`）、播放清單（`/portal/media#playlists`）、音樂與節目探索（`/portal/media#discover`）、常聽頻道與過濾（`/portal/media#prefs`）、播放紀錄（`/portal/media#play-history`）、對話紀錄（`/portal/history`）。
-     - **系統設定**（可摺疊 `<details>`）：音箱能力與語音引擎（`/portal/settings`）、AI 人設與金鑰連線（`/portal/settings?section=ai`）、AI 代理連線（`/portal/agents`）、家庭成員與權限（`/portal/users`，僅 `owner`）、媒體引擎參數與金鑰（`/portal/ytlite#config`，僅 `owner`）。
-     - **系統資訊**（最深、可摺疊唯讀區）：裝置連線與效能統計（`/portal/info#devices`）、媒體服務健康與佇列監控（`/portal/info#media`，僅 `owner`）。
-2. **日常操作頁拆分與重複元件移除（`A2`）**：
-   - 新增 `remote_page.py` + `remote_ctrl.js`，將日常遙控、文字廣播、播放遙控台、本機鬧鐘、倒數計時器與勿擾時段移至 `/portal/remote`。
-   - `/portal/settings` 專注於 `Zero-AI`／`TTS`／重新配對與解綁；`?section=ai` 清楚區分裝置層級 AI 人設（`#panel-llm`）與帳號層級 BYOK／cURL／Relay／Vertex（`#byok-card`）。
-   - `/portal/media#playlists` 移除 `#studio-omni-mount` 與 `📌` 共用快取按鈕；`/portal/ytlite` 移除 `#ytlite-curation-card`。
-3. **唯讀系統資訊集中化（`A3`）**：
-   - 新增 `info_page.py` + `info_ctrl.js`，集中顯示 `#routing-card`、MQTT 連線、P50/P95 延遲、錯誤統計（`#devices`）及 `yt-dlp`/`deno` 健康、探測、佇列、NFS 快取狀態與稽核（`#media`，僅 `owner`），並自 Dashboard 與 `/portal/settings` 頁首移除佔版面的唯讀資訊。
-4. **權限對齊與測試鎖更新（`A4`）**：
-   - 保持 `require_owner`（403）於所有僅限管理員之路由與 `/portal/info#media`；補齊 `media_prefs_routes.py` 即時 YouTube 頻道搜尋／解析／預覽端點的 `require_ytlite_entitled(ctx)` 權限一致性。
-   - 更新舊扁平側欄與 DOM 順序測試鎖（`test_v11_agents_onboarding.py`、`test_v7_box_ui_api.py`、`test_v11_ytlite_submodule.py`、`test_portal_voices_byok_ux.py` 等），並新增 `test_portal_audience_ia.py` 與 Playwright 手機／桌面 CDP 檢查。
+1. **全域頂部黏性播放列 `#global-playback-dock`（`A1`）**：
+   - 固定於所有已登入頁面頂部 `.portal-topbar` 正下方，取代底部 `#playback-mini-player`，並移除 `/portal/remote` 的 `#box-mqtt-remote-card` 播放／音量／廣播及 `#box-playback-deck`；任何子頁皆不內嵌獨立播放／佇列面板。
+   - **預設收摺（精簡單列）**：符合 Mobile Chrome Budget（`headerH <= 64px`、`topChromeH <= 140px`、`overflowX === 0`、觸控目標 `>= 44px`），包含音箱選擇器、目前曲目／狀態、播放/暫停/上一首/下一首、音量/靜音與展開按鈕。
+   - **展開面板（重整預設關閉）**：顯示完整音箱播放佇列（點選跳播、移除、清除）、歌單快選一鍵投放，以及「快速文字廣播（TTS）」輸入送出；其中 YouTube 歌單／佇列與投放功能僅對 `ytlite_entitled or owner` 開放，而裝置綁定控制（音量、靜音、MQTT 播放控制、文字廣播）對所有擁有綁定音箱的登入者開放。
+2. **精簡 2 群組側邊欄（管理員上限 7 項，`A1`–`A3`）**：
+   - **群組 1：`日常使用`**（預設展開）：
+     1. **我的音箱**（`/portal/`）
+     2. **鬧鐘與排程**（`/portal/alarms`，`/portal/remote` 保留 302 相容轉址；僅含本機鬧鐘、倒數計時器與勿擾時段，零播放／廣播 UI）
+     3. **音樂與歌單**（`/portal/media`，僅 `ytlite_entitled or owner` 可見；以頁內 4 分頁整合 `歌單 #playlists` / `探索 #discover` / `頻道過濾 #prefs` / `紀錄 #play-history`）
+     4. **對話紀錄**（`/portal/history`）
+   - **群組 2：`設定與系統`**（可摺疊 `<details>`）：
+     5. **音箱與 AI 設定**（`/portal/settings`；以頁內 3 分頁整合 `音箱能力與語音 ?section=box|#box` / `AI 模型與金鑰 ?section=ai|#ai` / `AI 代理 (MCP) ?section=agents|#agents`，`/portal/agents` 保留相容轉址）
+     6. **系統管理**（`/portal/admin`，僅 `owner` 可見與存取，`403 PORTAL_OWNER_REQUIRED`；以頁內 2 分頁整合 `家庭成員 #users` / `媒體引擎設定 #ytlite`，`/portal/users` 與 `/portal/ytlite` 保留 `require_owner` + `302` 相容轉址）
+     7. **系統資訊**（`/portal/info`；`裝置狀態與效能 #devices` 嚴格限登入者自身音箱，`媒體服務健康 #media` 僅 `owner` 可見與存取）
+3. **技術衛生、權限與測試鎖更新（`A4`）**：
+   - 嚴格 CSP（零 `innerHTML`、零行內 `style=`）、分頁切換 `0px` 版面位移、事件驅動／SSE 更新（無失控輪詢）、靜態資源版本統一推進至 `?v=33`。
+   - 列出並更新所有受影響測試鎖（`test_portal_playlist_routes_and_flat_ia.py`、`test_portal_audience_ia.py`、`test_v11_agents_onboarding.py`、`test_portal_playback_studio_js_e2e.py`、`test_portal_onboarding_mqtt_ux.py`、`test_v7_mqtt_broker.py`、`test_portal_ytlite_control.py`、`test_v7_box_ui_api.py`、`test_v6_users_media_prefs.py`、`test_personalized_voice_media.py`）並新增 Playwright 手機／桌面實機 CDP 驗證。
 
 ## Capabilities
-- 使用者登入後優先看到日常操作與媒體功能，不受系統參數與遙測資訊干擾。
-- 進階微調與唯讀系統診斷分層收摺，降低誤觸風險並釋放操作頁首版面。
-- 嚴格執行多租戶與角色隔離（`member` 看不到 `owner`-only 設定與共用 NFS 快取維護）。
+- 全站統一單一頂部播放列，隨時切換音箱、看佇列、投歌單或發送文字廣播，且不重複佔用任何子頁版面。
+- 側欄精簡至 2 群組最多 7 項，常用功能一眼直達，進階設定與系統管理以頁內分頁集中管理。
+- 維持嚴格多租戶與管理員隔離，非授權成員無法存取 YouTube 佇列投放或系統管理頁。
 
 ## Impact
-- **後端新增／調整**：新增 `remote_page.py`（`<= 140` LOC）、`info_page.py`（`<= 160` LOC）；調整 `views_shell.py`、`views_pages.py`、`settings_page.py`、`web_app.py`、`media_prefs_routes.py`、`ytlite_routes.py`（全數 `<= 440` LOC）。
-- **前端新增／調整**：新增 `remote_ctrl.js`（`<= 160` LOC）、`info_ctrl.js`（`<= 260` LOC）；調整 `sidebar_nav.js`、`app.js`、`playback_studio.js`、`ytlite.js`、`settings_ctrl.js`、`dashboard.js`、`style_base.css`（全數 `<= 420` LOC，嚴格零 `innerHTML` 與零行內 `style=`，`?v=` 版本遞增）。
-- **測試與向後相容**：更新既有扁平側欄／頁面順序測試鎖，保留 `/portal/settings#box-mqtt-remote-card` 等舊錨點導向或相容提示，並驗證 Playwright `overflowX=0` 與 `headerH <= 64`。
+- **新增模組**：`alarms_page.py`、`admin_page.py`、`global_playback_dock.js`、`alarms_ctrl.js`、`admin_ctrl.js`。
+- **更新模組**：`views_shell.py`、`web_app.py`、`settings_page.py`、`views_pages.py`、`info_page.py`、`sidebar_nav.js`、`app.js`、`settings_ctrl.js`、`media_prefs.js`、`style_base.css`、`style_studio.css`（全部 `<= 450` LOC）。
+- **淘汰／相容**：`#playback-mini-player`（由 `#global-playback-dock` 取代）、`remote_page.py` / `remote_ctrl.js`（由 `alarms_page.py` / `alarms_ctrl.js` 取代）、`box_playback_deck.js` 與 `playback_player.js`（整併入 `global_playback_dock.js`）。

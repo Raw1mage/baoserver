@@ -1,31 +1,33 @@
 {
   "schema_version": 11,
   "db_changes": "none",
-  "routes": {
-    "user_features": [
-      { "nav_key": "dashboard", "path": "/portal/", "role": "authenticated", "notes": "Device cards without P50/P95/error <details>" },
-      { "nav_key": "remote", "path": "/portal/remote", "role": "authenticated", "notes": "Remote control, TTS broadcast, playback deck, alarms, timers, DND" },
-      { "nav_key": "media", "path": "/portal/media#playlists", "role": "ytlite_entitled|owner", "notes": "Playlists only; no #studio-omni-mount, no shared cache pin" },
-      { "nav_key": "media_discover", "path": "/portal/media#discover", "role": "ytlite_entitled|owner", "notes": "Sole music & playlist discovery/curation entry" },
-      { "nav_key": "media_prefs", "path": "/portal/media#prefs", "role": "ytlite_entitled|owner", "notes": "Channels, topics, block rules" },
-      { "nav_key": "media_history", "path": "/portal/media#play-history", "role": "ytlite_entitled|owner", "notes": "Playback history" },
-      { "nav_key": "history", "path": "/portal/history", "role": "authenticated", "notes": "Voice conversation history" }
+  "global_playback_dock": {
+    "element_id": "global-playback-dock",
+    "position": "sticky below .portal-topbar (top: 44px)",
+    "default_state": "collapsed (<= 52px, topChromeH <= 140px)",
+    "collapsed_controls": ["speaker_selector", "now_playing_title_status", "play_pause_prev_next", "volume_mute", "expand_toggle"],
+    "expanded_controls": {
+      "bound_device_all_users": ["quick_tts_broadcast"],
+      "ytlite_entitled_or_owner_only": ["speaker_queue_jump_remove_clear", "playlist_picker_one_click_cast", "play_mode_toggle"]
+    }
+  },
+  "sidebar_two_groups_max_7": {
+    "group_1_daily": [
+      { "nav_key": "dashboard", "path": "/portal/", "label": "我的音箱", "visibility": "authenticated" },
+      { "nav_key": "alarms", "path": "/portal/alarms", "label": "鬧鐘與排程", "visibility": "authenticated", "tabs": ["alarms", "timers", "dnd"] },
+      { "nav_key": "media", "path": "/portal/media", "label": "音樂與歌單", "visibility": "ytlite_entitled|owner", "tabs": ["playlists", "discover", "prefs", "play-history"] },
+      { "nav_key": "history", "path": "/portal/history", "label": "對話紀錄", "visibility": "authenticated" }
     ],
-    "system_settings": [
-      { "nav_key": "settings", "path": "/portal/settings", "role": "authenticated", "notes": "Zero-AI, TTS engine, nickname, re-pair/unbind" },
-      { "nav_key": "settings_ai", "path": "/portal/settings?section=ai", "role": "authenticated", "notes": "Device AI prompt (#panel-llm) vs Account BYOK (#byok-card)" },
-      { "nav_key": "agents", "path": "/portal/agents", "role": "authenticated", "notes": "MCP agent onboarding & voice leases" },
-      { "nav_key": "users", "path": "/portal/users", "role": "owner", "notes": "Family members & ytlite_entitled toggles" },
-      { "nav_key": "ytlite", "path": "/portal/ytlite#config", "role": "owner", "notes": "Media engine config, Bearer token & shared cache policy" }
-    ],
-    "system_info": [
-      { "nav_key": "info_devices", "path": "/portal/info#devices", "role": "authenticated (user-scoped)", "notes": "MQTT/voice status, routing summary, P50/P95 latency, errors" },
-      { "nav_key": "info_media", "path": "/portal/info#media", "role": "owner", "notes": "yt-dlp/deno health, probe, queues, NFS cache status & audit" }
+    "group_2_settings_system": [
+      { "nav_key": "settings", "path": "/portal/settings", "label": "音箱與 AI 設定", "visibility": "authenticated", "tabs": ["box", "ai", "agents"] },
+      { "nav_key": "admin", "path": "/portal/admin", "label": "系統管理", "visibility": "owner", "tabs": ["users", "ytlite"] },
+      { "nav_key": "info", "path": "/portal/info", "label": "系統資訊", "visibility": "authenticated", "tabs": ["devices", "media (owner-only)"] }
     ]
   },
-  "entitlement_parity": {
-    "POST /api/portal/media/channels/search": "require_ytlite_entitled(ctx)",
-    "POST /api/portal/media/channels/resolve": "require_ytlite_entitled(ctx)",
-    "GET /api/portal/media/channels/{id}/preview": "require_ytlite_entitled(ctx)"
+  "legacy_redirects": {
+    "/portal/remote": "302 -> /portal/alarms",
+    "/portal/agents": "302 -> /portal/settings?section=agents",
+    "/portal/users": "require_owner (403 on member) -> 302 /portal/admin#users",
+    "/portal/ytlite": "require_owner (403 on member) -> 302 /portal/admin#ytlite"
   }
 }

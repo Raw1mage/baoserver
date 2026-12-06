@@ -1,80 +1,74 @@
-# Design: XiaoBao Portal 三層受眾導向資訊架構重構
+# Design: XiaoBao Portal v2 全域頂部播放列與 2 群組 7 頁受眾架構
 
 ## Context
-目前 `baoserver/portal/views_shell.py`（`269` LOC）使用單一扁平側邊欄（`nav_items`），`settings_page.py`（`214` LOC）把日常遙控、鬧鐘、勿擾與唯讀 `#routing-card`、`Zero-AI`、`TTS` 全部混在同一頁，`playback_studio.js`（`384` LOC）與 `views_pages.py`（`325` LOC）分別在播放清單頁與工程維護頁重複掛載了搜尋建單元件（`#studio-omni-mount`、`#ytlite-curation-card`）。
+在已部署的 `?v=32`（`b9b4068`）架構中，Portal 側邊欄為 3 群組 14 頁，且同時存在底部 `#playback-mini-player`（`playback_player.js`，`204` LOC）與 `/portal/remote` 中的 `#box-mqtt-remote-card` + `#box-playback-deck`（`box_playback_deck.js` `197` LOC、`box_controls.js` `466` LOC）。
 
-本設計依 IDEF0 `A1`–`A4` 進行受眾分層重構：
-- **A1 (`L1-ShellNav`)**：`views_shell.py`、`sidebar_nav.js`、`app.js`、`style_base.css`、`web_app.py`
-- **A2 (`L2-PagesSplit`)**：`remote_page.py`、`remote_ctrl.js`、`settings_page.py`、`settings_ctrl.js`、`playback_studio.js`、`views_pages.py`
-- **A3 (`L3-InfoViews`)**：`info_page.py`、`info_ctrl.js`、`dashboard.js`、`ytlite.js`
-- **A4 (`L4-SecurityAndTests`)**：`media_prefs_routes.py`、`ytlite_routes.py`、`web_app.py`、`views_pages.py`
+本修訂版依 IDEF0 `A1`–`A4` 落實使用者裁定：
+- **A1 (`GlobalTopDockAnd2GroupShell`)**：`views_shell.py`、`global_playback_dock.js`、`sidebar_nav.js`、`app.js`、`style_base.css`
+- **A2 (`DailyPagesPurified`)**：`alarms_page.py`、`alarms_ctrl.js`、`views_pages.py`、`media_prefs.js`
+- **A3 (`TabbedSettingsAdminInfo`)**：`settings_page.py`、`settings_ctrl.js`、`admin_page.py`、`admin_ctrl.js`、`info_page.py`
+- **A4 (`SecurityCompatAndTests`)**：`web_app.py`、`media_prefs_routes.py`、`ytlite_routes.py`
 
 ![IDEF0 A0](idef0.A0.svg)
 ![GRAFCET](grafcet.svg)
 
 ## Goals / Non-Goals
 ### Goals
-- 側邊欄清楚切分為 **使用者功能**（最上層預設展開）、**系統設定**（可摺疊 `<details>`）、**系統資訊**（最深唯讀 `<details>`）。
-- 操作頁（`/portal/`、`/portal/remote`、`/portal/media`）完全移除頁首 `#routing-card`、`#mqtt-status-meta` 與 P50/P95/錯誤遙測 `<details>` 佔位。
-- `/portal/media#playlists` 移除 `#studio-omni-mount` 與 `📌` 共用快取按鈕；`/portal/ytlite` 移除 `#ytlite-curation-card`。
-- 嚴格保持 CSP（零 `innerHTML`、零行內 `style=`）、所有模組 `<= 440` LOC、`overflowX=0`、`headerH <= 64`。
+- 在所有已登入頁面的 `.portal-topbar` 正下方提供單一全域頂部黏性播放列 `#global-playback-dock`（預設收摺單列、展開後提供佇列管理／歌單快選投放／快速 TTS 廣播）。
+- 嚴格零重複：移除底部 `#playback-mini-player`、移除 `/portal/remote` 改為純粹的 `/portal/alarms`（僅鬧鐘／倒數／勿擾），所有子頁不得自帶播放或佇列控制台。
+- 側邊欄精簡為 2 群組（`日常使用` / `設定與系統`）上限 7 項（管理員 7 項、非管理員或無 YouTube 權限者依權限遞減）。
+- 遵守 Mobile Chrome Budget：`headerH <= 64px`、`topChromeH <= 140px`（`390x844` 與 `375x667`）、`overflowX === 0`、觸控目標 `>= 44px`、CSP 零 `innerHTML` / 零行內 `style=`、`0px` 分頁位移、`?v=33`。
 
 ### Non-Goals
-- 不改動底層語音管線（`h2asr`、`h2tts`、`nlu`）或資料庫 schema 版本。
-- 不開放 `member` 帳號存取任何 `owner`-only 設定、BYOK 共享資源或 NFS 快取控制。
+- 不改動後端 REST API 商業語意或 SQLite schema（保留既有 `/api/portal/*` 端點與權限契約）。
+- 不移除舊書籤／測試相容轉址的安全性（`/portal/users`、`/portal/ytlite` 必須先驗證 `require_owner` 才 302 導向 `/portal/admin`）。
 
 ## Decisions
 
-### DD-1: 三層受眾側邊欄與路由映射表（`A1`）
-| 受眾分區 | 側欄項目 (`data-nav-key`) | 目標路由 | 角色與權限 | 原來源位置 |
-| --- | --- | --- | --- | --- |
-| **使用者功能** (預設展開) | 我的音箱總覽 (`dashboard`) | `/portal/` | 已登入使用者 | 原僅 `.brand` 連結 |
-| **使用者功能** | 遙控與鬧鐘 (`remote`) | `/portal/remote` | 已登入使用者 | 拆出自 `/portal/settings` |
-| **使用者功能** | 播放清單 (`media`) | `/portal/media#playlists` | `ytlite_entitled` 或 `owner` | 保留（移除 `#studio-omni-mount` 與 `📌`） |
-| **使用者功能** | 音樂與節目探索 (`media_discover`) | `/portal/media#discover` | `ytlite_entitled` 或 `owner` | 保留為唯一找歌／貼歌單入口 |
-| **使用者功能** | 常聽頻道與過濾 (`media_prefs`) | `/portal/media#prefs` | `ytlite_entitled` 或 `owner` | 保留 |
-| **使用者功能** | 播放紀錄 (`media_history`) | `/portal/media#play-history` | `ytlite_entitled` 或 `owner` | 保留 |
-| **使用者功能** | 對話紀錄 (`history`) | `/portal/history` | 已登入使用者 | 保留 |
-| **系統設定** (`<details>` 收摺) | 音箱能力與語音引擎 (`settings`) | `/portal/settings` | 已登入使用者 | `Zero-AI`、`TTS`、重新配對與解綁 |
-| **系統設定** | AI 人設與金鑰連線 (`settings_ai`) | `/portal/settings?section=ai` | 已登入使用者 | 裝置 AI 人設 (`#panel-llm`) vs 帳號 BYOK (`#byok-card`) |
-| **系統設定** | AI 代理連線 (`agents`) | `/portal/agents` | 已登入使用者 | 保留 |
-| **系統設定** | 家庭成員與權限 (`users`) | `/portal/users` | `owner`-only (`403` on member) | 保留 |
-| **系統設定** | 媒體引擎參數與金鑰 (`ytlite`) | `/portal/ytlite#config` | `owner`-only (`403` on member) | 參數、Bearer Token 與共用快取策略 |
-| **系統資訊** (最深 `<details>` 收摺) | 裝置連線與效能統計 (`info_devices`) | `/portal/info#devices` | 已登入使用者（僅自己綁定裝置） | `#routing-card`、`#mqtt-status-meta`、P50/P95/錯誤數 |
-| **系統資訊** | 媒體服務健康與佇列監控 (`info_media`) | `/portal/info#media` | `owner`-only (`403` on member) | `yt-dlp`/`deno` 健康、探測、佇列、NFS 快取與稽核 |
+### DD-1: 全域頂部黏性播放列 `#global-playback-dock`（單一播放 UI 來源，`A1`）
+- **Placement & Chrome Budget**:
+  - `views_shell.py` 在 `.portal-topbar`（`height: 44px`）正下方渲染 `<section id="global-playback-dock" class="global-playback-dock" data-ytlite-entitled="1|0" aria-label="全域播放控制">`（取代原頁尾 `#playback-mini-player`）。
+  - **收摺預設狀態（精簡單列，`height <= 52px`）**：`.portal-topbar` (`44px`) + `#global-playback-dock` (`<= 52px`) = `topChromeH <= 96px`（遠低於 `140px` 上限）。單列包含：目標音箱選擇器（`#dock-device-select`）、目前曲目／狀態摘要、播放/暫停/上一首/下一首、音量滑桿／靜音鈕（觸控目標皆 `>= 44px`）與「展開」切換鈕（`aria-expanded="false"`）。
+  - **展開面板（重整預設關閉，`hidden`）**：平滑展開於精簡列下方，包含：
+    1. **完整播放清單與佇列管理**（僅 `data-ytlite-entitled="1"` 可見與啟用）：目標音箱即時佇列（點選跳播、移除、清除）、播放模式切換（順序／全循環／單曲／隨機）、快速選擇歌單一鍵投放。
+    2. **快速文字廣播（`文字廣播`）**（所有有綁定裝置的登入者皆可用）：快速 TTS 輸入框 + 送出至目標音箱。
+- **Event-Driven Updates**: 透過 SSE（`/api/portal/devices/{devid}/playback/events`）與頁內自訂事件（如 `/portal/media` 點擊播放或投放時觸發）更新狀態，禁止高頻輪詢風暴。
+- **Entitlement Parity**: 即使前端對無 `ytlite_entitled` 成員隱藏 YouTube 佇列／歌單投放面板，後端 `/api/portal/playlists/*`、`/api/portal/ytlite/*` 與 `/api/portal/media/channels/{search,resolve,preview}` 仍維持 `require_ytlite_entitled(ctx)` fail-closed `403`。
 
-- 若當前所在路由屬於「系統設定」或「系統資訊」，`sidebar_nav.js` 自動將該分區的 `<details>` 展開（`open = true`），確保使用者清楚知道目前所在層級；其餘時間進階分區預設收摺。
+### DD-2: 2 群組 7 項側邊欄與路由／分頁映射表（`A1`–`A4`）
+| 側欄群組 | 項目 (`data-nav-key`) | 規範路由 | 頁內分頁 (`tabs`) | 角色／權限 | 舊路由相容 |
+| --- | --- | --- | --- | --- | --- |
+| **日常使用** (展開) | 我的音箱 (`dashboard`) | `/portal/` | 無 | 已登入 | — |
+| **日常使用** | 鬧鐘與排程 (`alarms`) | `/portal/alarms` | 鬧鐘 / 倒數 / 勿擾 | 已登入 | `/portal/remote` -> `302 /portal/alarms` |
+| **日常使用** | 音樂與歌單 (`media`) | `/portal/media` | `歌單 #playlists` / `探索 #discover` / `頻道過濾 #prefs` / `紀錄 #play-history` | `ytlite_entitled \| owner` | 舊 `#discover` 等 hash 與 `?section=` 皆相容 |
+| **日常使用** | 對話紀錄 (`history`) | `/portal/history` | 無 | 已登入 | — |
+| **設定與系統** (摺疊) | 音箱與 AI 設定 (`settings`) | `/portal/settings` | `音箱能力與語音 #box` / `AI 模型與金鑰 #ai` / `AI 代理 (MCP) #agents` | 已登入 | `/portal/agents` -> `302 /portal/settings?section=agents` |
+| **設定與系統** | 系統管理 (`admin`) | `/portal/admin` | `家庭成員 #users` / `媒體引擎設定 #ytlite` | **`owner`-only** (`403`) | `/portal/users` -> `403` 或 `302 /portal/admin#users`；`/portal/ytlite` -> `403` 或 `302 /portal/admin#ytlite` |
+| **設定與系統** | 系統資訊 (`info`) | `/portal/info` | `裝置狀態與效能 #devices` / `媒體服務健康 #media` (`owner`-only) | 已登入（`#media` 限 `owner` `403`） | — |
 
-### DD-2: `/portal/remote` 獨立化與 `/portal/settings` 職責純化（`A2`）
-- **Choice**: 新增 `baoserver/portal/remote_page.py`（`<= 140` LOC）與 `baoserver/portal/static/remote_ctrl.js`（`<= 160` LOC）承接 `#box-mqtt-remote-card`、`#box-playback-deck`、`#box-alarms-timers-card`、`#dnd_enabled`；`/portal/settings` 僅保留音箱選擇、暱稱、`#panel-zero-ai`、`#panel-tts` 及重新配對／解綁；`/portal/settings?section=ai` 清楚標示「裝置層級說話人設（`#panel-llm`）」與「帳號層級金鑰保管庫（`#byok-card`）」。
-- **Compatibility**: 若外部舊連結（如書籤或測試）造訪 `/portal/settings#box-mqtt-remote-card` 或 `#panel-mqtt`，`settings_ctrl.js` 可在前端自動導向 `/portal/remote`（或由 `web_app.py` 提供清楚引導）。
+### DD-3: 模組整合與檔案精簡計畫（嚴格 `<= 450` LOC）
+- `global_playback_dock.js`（新增 `<= 320` LOC）：取代 `playback_player.js` 與 `box_playback_deck.js`，統一封裝頂部播放列、佇列抽屜與快速 TTS 廣播。
+- `alarms_page.py`（新增 `<= 100` LOC）+ `alarms_ctrl.js`（新增 `<= 130` LOC）：取代 `remote_page.py`（可保留 thin re-export 或於測試切換後淘汰）與 `remote_ctrl.js`，僅保留鬧鐘、倒數計時與勿擾時段。
+- `admin_page.py`（新增 `<= 160` LOC）+ `admin_ctrl.js`（新增 `<= 80` LOC）：將 `users.js` 與 `ytlite.js` 整合於 `/portal/admin` 雙分頁。
+- `settings_page.py`（`<= 240` LOC）+ `settings_ctrl.js`（`<= 430` LOC）：新增 3 分頁切換並於切換至 `#agents` 分頁時懶載入 `agents.js`。
+- 所有靜態資源路徑與 `app.js` 動態 `import()` 同步更新為 `?v=33`。
 
-### DD-3: 媒體探索單一入口與 `/portal/info` 唯讀集中化（`A2`, `A3`）
-- `/portal/media#playlists` 移除 `#studio-omni-mount` 與 `📌` 共用快取按鈕，並加上「前往音樂與節目探索 →」導向 `#discover`。
-- `/portal/ytlite` 移除 `#ytlite-curation-card` 與唯讀健康／佇列／稽核卡片，僅保留媒體引擎設定與 Service Bearer Token 管理（`#config`）。
-- `/portal/info` 由 `info_page.py`（`<= 160` LOC）與 `info_ctrl.js`（`<= 260` LOC）驅動：
-  - `#devices` 分頁僅查詢登入者自己的 `GET /api/portal/devices` 與 `GET /api/portal/devices/{devid}/status`（含 `routing`、`mqtt_status`、P50/P95、錯誤計數）。
-  - `#media` 分頁僅在 `role == "owner"` 時輸出於 DOM 並開放呼叫 `/api/portal/admin/ytlite/status`、探測與共用 NFS 快取狀態端點；`member` 直接存取 `/portal/info?section=media` 必須 fail-closed 回傳 `403`。
-
-### DD-4: `media_prefs_routes.py` 權限對齊與向後相容取捨（`A4`）
-- **Entitlement Parity**: 審計發現 `media_prefs_routes.py` 的 `/api/portal/media/channels/search`、`/api/portal/media/channels/resolve` 與 `/api/portal/media/channels/{id}/preview` 呼叫 `ytlite_client` 卻未檢查 `require_ytlite_entitled(ctx)`（與 `ytlite_routes.py` L29-32 不一致）。實作時須補上 `require_ytlite_entitled(ctx)`（非授權 `member` 回傳 `403 YTLITE_PERMISSION_DENIED`），同時保留已儲存頻道／主題／封鎖字 CRUD 讓未開通成員可預先整理規則。
-- **Compatibility Tradeoffs (Test Locks to Update)**:
-  1. `test_v11_agents_onboarding.py`（L377, L407）目前斷言 `assertNotIn("nav-group-title", dash_html)` 與 `.nav-group-title` 不在 `style_base.css`，必須更新為驗證三層受眾分組（`使用者功能` / `系統設定` / `系統資訊`）。
-  2. `test_v7_box_ui_api.py`（L197）與 `test_portal_voices_byok_ux.py`（L315）目前檢查 `/portal/settings` 含有 `#routing-card`、`#box-mqtt-remote-card`、`#box-alarms-timers-card`，必須拆分改為驗證 `/portal/remote`、`/portal/settings` 與 `/portal/info#devices`。
-  3. `test_v11_ytlite_submodule.py`（L413-507）包含 `#ytlite-curation-root` 與 `#studio-omni-query` 的 mock 測試，須同步改為僅驗證 `/portal/media#discover`（單一探索入口）。
-  4. `test_portal_onboarding_mqtt_ux.py`（L319）引用 `#mqtt-status-meta`，須對應調整至 `/portal/info#devices` 或更新 mock 目標。
+### DD-4: 既有測試鎖影響清單與安全取捨
+1. **受影響既有測試檔案**：
+   - `baoserver/tests/test_portal_playlist_routes_and_flat_ia.py`（L102, 107, 114-115）：原檢查 `#playback-mini-player` 與 `/portal/remote` `#box-playback-deck`，須改為檢查 `#global-playback-dock`、`/portal/alarms`（無播放器）與 `/portal/remote` `302` 轉址。
+   - `baoserver/tests/test_portal_audience_ia.py`（全檔）：由 3 群組 14 頁與 `/portal/remote` 更新為 2 群組 7 頁、`#global-playback-dock`、`/portal/alarms`、3 分頁 `/portal/settings`、2 分頁 `/portal/admin`、2 分頁 `/portal/info` 及 Playwright 手機／桌面 layout 斷言。
+   - `baoserver/tests/test_v11_agents_onboarding.py`（L229-234, 377, 398, 407）：`/portal/agents` 改為 `302 -> /portal/settings?section=agents`（或測試追蹤導向後取得 `200`）；`nav-group-title` 斷言已於前版調整，須確認符合 2 群組 `nav-audience-group`。
+   - `baoserver/tests/test_portal_playback_studio_js_e2e.py`（L184-259, 355-383）：JS mock harness 中的 `#playback-mini-player` 與 `#box-playback-deck` 須切換至測試 `global_playback_dock.js`（`#global-playback-dock`）。
+   - `baoserver/tests/test_portal_onboarding_mqtt_ux.py`（L320, 648-649）：原 `#box-playback-deck` / `#mqtt-remote-panel` 統一控制測試須對齊 `global_playback_dock.js`。
+   - `baoserver/tests/test_v7_mqtt_broker.py`（L410-413）、`test_v7_box_ui_api.py`（L193-200, 385-388）、`test_portal_ytlite_control.py`（L268-281）、`test_personalized_voice_media.py`（L414-421）、`test_v6_users_media_prefs.py`（L98-99）：檢查 `/portal/remote`、`/portal/users`、`/portal/ytlite` 的測試須改為驗證 `302` 轉址（且非 `owner` 對 `/portal/users`、`/portal/ytlite`、`/portal/admin` 仍直接回 `403`）與新規範頁面 DOM。
+2. **安全取捨**：
+   - `/portal/users` 與 `/portal/ytlite` 對非 `owner` 必須**先**執行 `require_owner(ctx)` 回傳 `403`，**僅對 `owner`** 執行 `302` 導向 `/portal/admin#users` / `/portal/admin#ytlite`，避免未授權使用者透過重導向探測管理頁面結構。
 
 ## Risks / Trade-offs
-- **既有測試鎖覆蓋面廣**：拆頁與移除重複元件會直接觸發上述 4 組舊測試斷言失敗，因此在 `tasks.md` 中將測試鎖更新與新端對端測試列為明確里程碑，與前後端重構同步交付。
-- **靜態資源快取**：所有 HTML `<link>` / `<script>` 與 `app.js` 動態 `import()` 必須同步遞增 `?v=32`（由 `?v=31` 升級），避免瀏覽器快取舊版 `sidebar_nav.js` 或 `settings_ctrl.js`。
+- **頂部 Chrome 高度預算**：手機窄螢幕（`375x667`、`390x844`）若頂部列換行容易超過 `topChromeH <= 140px`。必須在 `style_base.css` 使用單列 flex + `text-overflow: ellipsis` + 精簡按鈕配置，並於 Playwright 實機尺寸實測把關。
 
 ## Critical Files
-- `baoserver/portal/views_shell.py` (`render_shell` 3-audience sidebar, `_ALLOWED_STATIC`, `?v=32`)
-- `baoserver/portal/static/sidebar_nav.js` & `baoserver/portal/static/app.js`
-- `baoserver/portal/static/style_base.css`
-- `baoserver/portal/web_app.py` (`/portal/remote`, `/portal/info`, role guards)
-- `baoserver/portal/remote_page.py` (new) & `baoserver/portal/static/remote_ctrl.js` (new)
-- `baoserver/portal/info_page.py` (new) & `baoserver/portal/static/info_ctrl.js` (new)
-- `baoserver/portal/settings_page.py` & `baoserver/portal/static/settings_ctrl.js`
-- `baoserver/portal/views_pages.py` & `baoserver/portal/static/dashboard.js` & `baoserver/portal/static/playback_studio.js` & `baoserver/portal/static/ytlite.js`
-- `baoserver/portal/media_prefs_routes.py` & `baoserver/portal/ytlite_routes.py`
+- `baoserver/portal/views_shell.py`, `baoserver/portal/web_app.py`
+- `baoserver/portal/alarms_page.py` (new), `baoserver/portal/settings_page.py`, `baoserver/portal/admin_page.py` (new), `baoserver/portal/views_pages.py`, `baoserver/portal/info_page.py`
+- `baoserver/portal/static/global_playback_dock.js` (new), `baoserver/portal/static/alarms_ctrl.js` (new), `baoserver/portal/static/admin_ctrl.js` (new)
+- `baoserver/portal/static/sidebar_nav.js`, `baoserver/portal/static/app.js`, `baoserver/portal/static/settings_ctrl.js`, `baoserver/portal/static/media_prefs.js`, `baoserver/portal/static/info_ctrl.js`, `baoserver/portal/static/style_base.css`

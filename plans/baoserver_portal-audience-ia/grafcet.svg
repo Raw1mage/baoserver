@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1217" height="700" viewBox="12.00 -2.00 60.83 35.00" role="img">
+<svg xmlns="http://www.w3.org/2000/svg" width="1221" height="560" viewBox="12.00 -2.00 61.07 28.00" role="img">
 <style>
 .step{fill:#fff;stroke:#111;stroke-width:.14}.step-inner{fill:none;stroke:#111;stroke-width:.08}
 .action{fill:#fff;stroke:#111;stroke-width:.14}.action-inner{fill:none;stroke:#111;stroke-width:.08}.gate{stroke:#111;stroke-width:.16}
@@ -11,58 +11,50 @@
 .gate-id{font:.36px Arial, Helvetica, sans-serif;fill:#555;text-anchor:start;dominant-baseline:middle}.gate-id-left{text-anchor:end}
 </style>
 <defs><marker id="arrow" markerWidth="0.4" markerHeight="0.4" refX="0.36" refY="0.2" orient="auto" markerUnits="userSpaceOnUse"><path d="M 0 0 L 0.4 0.2 L 0 0.4 z" fill="#111"/></marker></defs>
-<rect x="12.00" y="-2.00" width="60.83" height="35.00" fill="white"/>
+<rect x="12.00" y="-2.00" width="61.07" height="28.00" fill="white"/>
 <path class="edge edge-arrow" data-edge-id="edge:S0O1G1I1" data-segment-ids="S0O1G1I1:1S" d="M 20.00 7.00 L 20.00 9.00"/>
-<path class="edge edge-arrow" data-edge-id="edge:G1O1S1I1" data-segment-ids="G1O1S1I1:1S" d="M 37.28 9.00 L 37.28 13.00"/>
-<path class="edge edge-arrow" data-edge-id="edge:G1O2S2I1" data-segment-ids="G1O2S2I1:1S" d="M 54.55 9.00 L 54.55 13.00"/>
-<path class="edge edge-arrow" data-edge-id="edge:G1O3S3I1" data-segment-ids="G1O3S3I1:1S" d="M 20.00 9.00 L 20.00 13.00"/>
-<path class="edge edge-arrow" data-edge-id="edge:S1O1G2I1" data-segment-ids="S1O1G2I1:1S" d="M 37.28 16.00 L 37.28 27.00"/>
-<path class="edge edge-arrow" data-edge-id="edge:G2O1S0I1" data-segment-ids="G2O1S0I1:1S G2O1S0I1:2W G2O1S0I1:3N G2O1S0I1:4E G2O1S0I1:5S" d="M 20.00 27.00 L 20.00 28.50 Q 20.00 29.00 19.50 29.00 L 16.50 29.00 Q 16.00 29.00 16.00 28.50 L 16.00 2.50 Q 16.00 2.00 16.50 2.00 L 19.50 2.00 Q 20.00 2.00 20.00 2.50 L 20.00 4.00"/>
-<path class="edge edge-arrow" data-edge-id="edge:S2O1G2I2" data-segment-ids="S2O1G2I2:1S" d="M 54.55 16.00 L 54.55 27.00"/>
-<path class="edge edge-arrow" data-edge-id="edge:S3O1S4I1" data-segment-ids="S3O1S4I1:1S" d="M 20.00 16.00 L 20.00 20.00"/>
-<path class="edge edge-arrow" data-edge-id="edge:S4O1G2I3" data-segment-ids="S4O1G2I3:1S" d="M 20.00 23.00 L 20.00 27.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:G1O1S1I1" data-segment-ids="G1O1S1I1:1S" d="M 20.00 9.00 L 20.00 13.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:G1O2S2I1" data-segment-ids="G1O2S2I1:1S" d="M 37.36 9.00 L 37.36 13.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:G1O3S3I1" data-segment-ids="G1O3S3I1:1S" d="M 54.71 9.00 L 54.71 13.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:S1O1G2I1" data-segment-ids="S1O1G2I1:1S" d="M 20.00 16.00 L 20.00 20.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:G2O1S0I1" data-segment-ids="G2O1S0I1:1S G2O1S0I1:2W G2O1S0I1:3N G2O1S0I1:4E G2O1S0I1:5S" d="M 20.00 20.00 L 20.00 21.50 Q 20.00 22.00 19.50 22.00 L 16.50 22.00 Q 16.00 22.00 16.00 21.50 L 16.00 2.50 Q 16.00 2.00 16.50 2.00 L 19.50 2.00 Q 20.00 2.00 20.00 2.50 L 20.00 4.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:S2O1G2I2" data-segment-ids="S2O1G2I2:1S" d="M 37.36 16.00 L 37.36 20.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:S3O1G2I3" data-segment-ids="S3O1G2I3:1S" d="M 54.71 16.00 L 54.71 20.00"/>
 <rect class="step" x="18.00" y="4.00" width="4.00" height="3.00" rx="0.35" ry="0.35"/>
 <rect class="step-inner" x="18.25" y="4.25" width="3.50" height="2.50" rx="0.22" ry="0.22"/>
 <text class="label" x="20.00" y="5.50">0</text>
-<rect class="step" x="35.28" y="13.00" width="4.00" height="3.00" rx="0.35" ry="0.35"/>
-<text class="label" x="37.28" y="14.50">1</text>
-<rect class="step" x="52.55" y="13.00" width="4.00" height="3.00" rx="0.35" ry="0.35"/>
-<text class="label" x="54.55" y="14.50">2</text>
 <rect class="step" x="18.00" y="13.00" width="4.00" height="3.00" rx="0.35" ry="0.35"/>
-<text class="label" x="20.00" y="14.50">3</text>
-<rect class="step" x="18.00" y="20.00" width="4.00" height="3.00" rx="0.35" ry="0.35"/>
-<text class="label" x="20.00" y="21.50">4</text>
+<text class="label" x="20.00" y="14.50">1</text>
+<rect class="step" x="35.36" y="13.00" width="4.00" height="3.00" rx="0.35" ry="0.35"/>
+<text class="label" x="37.36" y="14.50">2</text>
+<rect class="step" x="52.71" y="13.00" width="4.00" height="3.00" rx="0.35" ry="0.35"/>
+<text class="label" x="54.71" y="14.50">3</text>
 <line class="assoc" x1="22.00" y1="5.50" x2="23.00" y2="5.50"/>
-<rect class="action" x="23.00" y="4.07" width="11.28" height="2.86"/>
-<text class="action-label" x="28.64" y="4.68"><tspan x="28.64" dy="0">SHELL_RENDER: Render 3-section</tspan><tspan x="28.64" dy="0.82">sidebar (使用者功能 / 系統設定 / 系統</tspan><tspan x="28.64" dy="0.82">資訊) gated by role &amp; ytlite_entitled</tspan></text>
-<line class="assoc" x1="39.28" y1="14.50" x2="40.28" y2="14.50"/>
-<rect class="action" x="40.28" y="13.07" width="11.28" height="2.86"/>
-<text class="action-label" x="45.91" y="13.68"><tspan x="45.91" dy="0">USER_FEATURE_PAGE: Serve /portal/</tspan><tspan x="45.91" dy="0.82">, /portal/remote, /portal/media, /</tspan><tspan x="45.91" dy="0.82">portal/history without telemetry bloat</tspan></text>
-<line class="assoc" x1="56.55" y1="14.50" x2="57.55" y2="14.50"/>
-<rect class="action" x="57.55" y="13.07" width="11.28" height="2.86"/>
-<text class="action-label" x="63.19" y="13.68"><tspan x="63.19" dy="0">SYSTEM_SETTINGS_PAGE: Serve /portal/</tspan><tspan x="63.19" dy="0.82">settings, ?section=ai, /portal/agents, and</tspan><tspan x="63.19" dy="0.82">owner-only /portal/users &amp; /portal/ytlite</tspan></text>
+<rect class="action" x="23.00" y="4.07" width="11.36" height="2.86"/>
+<text class="action-label" x="28.68" y="4.68"><tspan x="28.68" dy="0">SHELL_AND_TOP_DOCK: Render 2-group</tspan><tspan x="28.68" dy="0.82">7-item sidebar + collapsed top #global-</tspan><tspan x="28.68" dy="0.82">playback-dock (topChromeH &lt;= 140px)</tspan></text>
 <line class="assoc" x1="22.00" y1="14.50" x2="23.00" y2="14.50"/>
-<rect class="action" x="23.00" y="13.07" width="11.28" height="2.86"/>
-<text class="action-label" x="28.64" y="13.68"><tspan x="28.64" dy="0">SYSTEM_INFO_GUARD: Enforce user-</tspan><tspan x="28.64" dy="0.82">scoped /portal/info#devices and owner-</tspan><tspan x="28.64" dy="0.82">only /portal/info#media (403 on member)</tspan></text>
-<line class="assoc" x1="22.00" y1="21.50" x2="23.00" y2="21.50"/>
-<rect class="action" x="23.00" y="20.07" width="11.28" height="2.86"/>
-<text class="action-label" x="28.64" y="20.68"><tspan x="28.64" dy="0">SYSTEM_INFO_RENDER: Load</tspan><tspan x="28.64" dy="0.82">MQTT/routing/P50-P95 or ytlite</tspan><tspan x="28.64" dy="0.82">health/queues/NFS cache audit read-only</tspan></text>
-<line class="gate" x1="18.00" y1="9.00" x2="56.55" y2="9.00"/>
-<line class="gate" x1="18.00" y1="27.00" x2="56.55" y2="27.00"/>
-<line class="gate" x1="19.00" y1="11.00" x2="21.00" y2="11.00" data-label-kind="condition-stub" data-edge-id="edge:G1O3S3I1" data-arrow-id="condition_stub:T3" data-transition-id="T3" data-condition-stub-id="condition_stub:T3"/>
-<text class="gate-label" x="21.40" y="11.00" data-label-kind="condition-stub" data-edge-id="edge:G1O3S3I1" data-arrow-id="condition_stub:T3" data-transition-id="T3" data-condition-stub-id="condition_stub:T3"><tspan x="21.40" dy="0">route_system_info</tspan></text>
-<line class="gate" x1="36.28" y1="11.00" x2="38.28" y2="11.00" data-label-kind="condition-stub" data-edge-id="edge:G1O1S1I1" data-arrow-id="condition_stub:T1" data-transition-id="T1" data-condition-stub-id="condition_stub:T1"/>
-<text class="gate-label" x="38.68" y="11.00" data-label-kind="condition-stub" data-edge-id="edge:G1O1S1I1" data-arrow-id="condition_stub:T1" data-transition-id="T1" data-condition-stub-id="condition_stub:T1"><tspan x="38.68" dy="0">route_user_feature</tspan></text>
-<line class="gate" x1="53.55" y1="11.00" x2="55.55" y2="11.00" data-label-kind="condition-stub" data-edge-id="edge:G1O2S2I1" data-arrow-id="condition_stub:T2" data-transition-id="T2" data-condition-stub-id="condition_stub:T2"/>
-<text class="gate-label" x="55.95" y="11.00" data-label-kind="condition-stub" data-edge-id="edge:G1O2S2I1" data-arrow-id="condition_stub:T2" data-transition-id="T2" data-condition-stub-id="condition_stub:T2"><tspan x="55.95" dy="0">route_system_settings</tspan></text>
-<line class="gate" x1="19.00" y1="18.00" x2="21.00" y2="18.00" data-label-kind="condition-stub" data-edge-id="edge:S3O1S4I1" data-arrow-id="condition_stub:T6" data-transition-id="T6" data-condition-stub-id="condition_stub:T6"/>
-<text class="gate-label" x="21.40" y="18.00" data-label-kind="condition-stub" data-edge-id="edge:S3O1S4I1" data-arrow-id="condition_stub:T6" data-transition-id="T6" data-condition-stub-id="condition_stub:T6"><tspan x="21.40" dy="0">info_authorized</tspan></text>
-<line class="gate" x1="19.00" y1="25.00" x2="21.00" y2="25.00" data-label-kind="condition-stub" data-edge-id="edge:S4O1G2I3" data-arrow-id="condition_stub:T7" data-transition-id="T7" data-condition-stub-id="condition_stub:T7"/>
-<text class="gate-label" x="21.40" y="25.00" data-label-kind="condition-stub" data-edge-id="edge:S4O1G2I3" data-arrow-id="condition_stub:T7" data-transition-id="T7" data-condition-stub-id="condition_stub:T7"><tspan x="21.40" dy="0">info_rendered</tspan></text>
-<line class="gate" x1="36.28" y1="25.00" x2="38.28" y2="25.00" data-label-kind="condition-stub" data-edge-id="edge:S1O1G2I1" data-arrow-id="condition_stub:T4" data-transition-id="T4" data-condition-stub-id="condition_stub:T4"/>
-<text class="gate-label" x="38.68" y="25.00" data-label-kind="condition-stub" data-edge-id="edge:S1O1G2I1" data-arrow-id="condition_stub:T4" data-transition-id="T4" data-condition-stub-id="condition_stub:T4"><tspan x="38.68" dy="0">user_page_rendered</tspan></text>
-<line class="gate" x1="53.55" y1="25.00" x2="55.55" y2="25.00" data-label-kind="condition-stub" data-edge-id="edge:S2O1G2I2" data-arrow-id="condition_stub:T5" data-transition-id="T5" data-condition-stub-id="condition_stub:T5"/>
-<text class="gate-label" x="55.95" y="25.00" data-label-kind="condition-stub" data-edge-id="edge:S2O1G2I2" data-arrow-id="condition_stub:T5" data-transition-id="T5" data-condition-stub-id="condition_stub:T5"><tspan x="55.95" dy="0">settings_page_rendered</tspan></text>
+<rect class="action" x="23.00" y="13.07" width="11.36" height="2.86"/>
+<text class="action-label" x="28.68" y="13.68"><tspan x="28.68" dy="0">DOCK_EXPANDED: Reveal</tspan><tspan x="28.68" dy="0.82">speaker queue/cast (if ytlite_</tspan><tspan x="28.68" dy="0.82">entitled|owner) &amp; quick TTS broadcast</tspan></text>
+<line class="assoc" x1="39.36" y1="14.50" x2="40.36" y2="14.50"/>
+<rect class="action" x="40.36" y="13.07" width="11.36" height="2.86"/>
+<text class="action-label" x="46.04" y="13.68"><tspan x="46.04" dy="0">DAILY_PAGES: Serve /portal/, /portal/</tspan><tspan x="46.04" dy="0.82">alarms, 4-tab /portal/media, /portal/</tspan><tspan x="46.04" dy="0.82">history with zero duplicate player</tspan></text>
+<line class="assoc" x1="56.71" y1="14.50" x2="57.71" y2="14.50"/>
+<rect class="action" x="57.71" y="13.07" width="11.36" height="2.86"/>
+<text class="action-label" x="63.39" y="13.68"><tspan x="63.39" dy="0">RBAC_AND_TABS: Enforce require_owner</tspan><tspan x="63.39" dy="0.82">on /admin &amp; /info#media, then render 3-</tspan><tspan x="63.39" dy="0.82">tab /settings, 2-tab /admin, 2-tab /info</tspan></text>
+<line class="gate" x1="18.00" y1="9.00" x2="56.71" y2="9.00"/>
+<line class="gate" x1="18.00" y1="20.00" x2="56.71" y2="20.00"/>
+<line class="gate" x1="19.00" y1="11.00" x2="21.00" y2="11.00" data-label-kind="condition-stub" data-edge-id="edge:G1O1S1I1" data-arrow-id="condition_stub:T1" data-transition-id="T1" data-condition-stub-id="condition_stub:T1"/>
+<text class="gate-label" x="21.40" y="11.00" data-label-kind="condition-stub" data-edge-id="edge:G1O1S1I1" data-arrow-id="condition_stub:T1" data-transition-id="T1" data-condition-stub-id="condition_stub:T1"><tspan x="21.40" dy="0">dock_expand_toggled</tspan></text>
+<line class="gate" x1="36.36" y1="11.00" x2="38.36" y2="11.00" data-label-kind="condition-stub" data-edge-id="edge:G1O2S2I1" data-arrow-id="condition_stub:T2" data-transition-id="T2" data-condition-stub-id="condition_stub:T2"/>
+<text class="gate-label" x="38.76" y="11.00" data-label-kind="condition-stub" data-edge-id="edge:G1O2S2I1" data-arrow-id="condition_stub:T2" data-transition-id="T2" data-condition-stub-id="condition_stub:T2"><tspan x="38.76" dy="0">route_daily_page</tspan></text>
+<line class="gate" x1="53.71" y1="11.00" x2="55.71" y2="11.00" data-label-kind="condition-stub" data-edge-id="edge:G1O3S3I1" data-arrow-id="condition_stub:T3" data-transition-id="T3" data-condition-stub-id="condition_stub:T3"/>
+<text class="gate-label" x="56.11" y="11.00" data-label-kind="condition-stub" data-edge-id="edge:G1O3S3I1" data-arrow-id="condition_stub:T3" data-transition-id="T3" data-condition-stub-id="condition_stub:T3"><tspan x="56.11" dy="0">route_settings_admin_info</tspan></text>
+<line class="gate" x1="19.00" y1="18.00" x2="21.00" y2="18.00" data-label-kind="condition-stub" data-edge-id="edge:S1O1G2I1" data-arrow-id="condition_stub:T4" data-transition-id="T4" data-condition-stub-id="condition_stub:T4"/>
+<text class="gate-label" x="21.40" y="18.00" data-label-kind="condition-stub" data-edge-id="edge:S1O1G2I1" data-arrow-id="condition_stub:T4" data-transition-id="T4" data-condition-stub-id="condition_stub:T4"><tspan x="21.40" dy="0">dock_collapsed_or_action_done</tspan></text>
+<line class="gate" x1="36.36" y1="18.00" x2="38.36" y2="18.00" data-label-kind="condition-stub" data-edge-id="edge:S2O1G2I2" data-arrow-id="condition_stub:T5" data-transition-id="T5" data-condition-stub-id="condition_stub:T5"/>
+<text class="gate-label" x="38.76" y="18.00" data-label-kind="condition-stub" data-edge-id="edge:S2O1G2I2" data-arrow-id="condition_stub:T5" data-transition-id="T5" data-condition-stub-id="condition_stub:T5"><tspan x="38.76" dy="0">daily_page_rendered</tspan></text>
+<line class="gate" x1="53.71" y1="18.00" x2="55.71" y2="18.00" data-label-kind="condition-stub" data-edge-id="edge:S3O1G2I3" data-arrow-id="condition_stub:T6" data-transition-id="T6" data-condition-stub-id="condition_stub:T6"/>
+<text class="gate-label" x="56.11" y="18.00" data-label-kind="condition-stub" data-edge-id="edge:S3O1G2I3" data-arrow-id="condition_stub:T6" data-transition-id="T6" data-condition-stub-id="condition_stub:T6"><tspan x="56.11" dy="0">settings_admin_info_rendered</tspan></text>
 <text class="gate-id gate-id-left" x="17.80" y="9.00" data-label-kind="gate-id" data-gate-id="gate:G1" data-gate-id-side="left">G1</text>
-<text class="gate-id gate-id-left" x="17.80" y="27.00" data-label-kind="gate-id" data-gate-id="gate:G2" data-gate-id-side="left">G2</text>
+<text class="gate-id gate-id-left" x="17.80" y="20.00" data-label-kind="gate-id" data-gate-id="gate:G2" data-gate-id-side="left">G2</text>
 </svg>
