@@ -1,0 +1,33 @@
+[
+  {
+    "name": "zero_fouc_manifest_boot_and_gateway_guard",
+    "participants": [
+      "UserBrowser",
+      "ViewsShell",
+      "ThemePreload",
+      "AppBoot",
+      "PortalCommon"
+    ],
+    "steps": [
+      { "from": "UserBrowser", "to": "ViewsShell", "action": "GET /portal/ (or any canonical Portal route)" },
+      { "from": "ViewsShell", "to": "UserBrowser", "action": "Return CSP HTML with flattened CSS <link>, theme_preload.js, and data-asset-manifest (sha12)" },
+      { "from": "UserBrowser", "to": "ThemePreload", "action": "Execute synchronous <head> preload before first paint (theme auto/light/dark, font 12-24px)" },
+      { "from": "UserBrowser", "to": "AppBoot", "action": "Resolve sha12 dynamic import() URLs from manifest and mount dock + page controller" },
+      { "from": "PortalCommon", "to": "UserBrowser", "action": "If apiJson receives HTML/302/5xx gateway error, emit retry/re-login toast" }
+    ]
+  },
+  {
+    "name": "destructive_row_delete_and_overflow_menu",
+    "participants": [
+      "UserBrowser",
+      "PortalIcons",
+      "RowController",
+      "PortalToast"
+    ],
+    "steps": [
+      { "from": "UserBrowser", "to": "PortalIcons", "action": "Open row … <details class='action-overflow'> or long-press >=450ms for SVG tooltip" },
+      { "from": "UserBrowser", "to": "RowController", "action": "Click Delete track/alarm -> open confirmModal" },
+      { "from": "RowController", "to": "PortalToast", "action": "On confirm, send DELETE and show top-right auto-expiring confirmation toast" }
+    ]
+  }
+]

@@ -1,0 +1,62 @@
+[
+  {
+    "StepNumber": 0,
+    "ModuleRef": "A2",
+    "StepType": "initial",
+    "StepAction": "HEAD_PRELOAD: Run external theme_preload.js to apply localStorage theme (auto/light/dark) and fontSize (12-24px) before first paint",
+    "LinkInputType": ["convergence_or"],
+    "LinkInputNumber": [1, 2, 3, 4],
+    "LinkOutputNumber": [1],
+    "LinkOutputType": "track",
+    "Condition": ["dom_content_loaded"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 1,
+    "ModuleRef": "A1",
+    "StepType": "normal",
+    "StepAction": "MANIFEST_MOUNT: Resolve sha12 asset URLs from data-asset-manifest and mount sidebar, top #global-playback-dock, and route controller",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [0],
+    "LinkOutputNumber": [2, 3, 4],
+    "LinkOutputType": "divergence_or",
+    "Condition": ["api_gateway_or_401", "destructive_row_action", "theme_or_font_changed"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 2,
+    "ModuleRef": "A1",
+    "StepType": "normal",
+    "StepAction": "GATEWAY_GUARD: Surface retry toast or re-login banner when apiJson receives HTML, 302 redirect, or gateway 5xx",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [1],
+    "LinkOutputNumber": [0],
+    "LinkOutputType": "track",
+    "Condition": ["retry_or_reauth_done"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 3,
+    "ModuleRef": "A3",
+    "StepType": "normal",
+    "StepAction": "DESTRUCTIVE_CONFIRM: Open confirmModal or Edit-Mode gate before deleting playlist track or alarm row",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [1],
+    "LinkOutputNumber": [0],
+    "LinkOutputType": "track",
+    "Condition": ["confirmed_or_cancelled"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 4,
+    "ModuleRef": "A2",
+    "StepType": "normal",
+    "StepAction": "THEME_FONT_APPLY: Persist theme/fontSize to localStorage, update root tokens with zero FOUC, and emit top-right toast",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [1],
+    "LinkOutputNumber": [0],
+    "LinkOutputType": "track",
+    "Condition": ["prefs_applied"],
+    "SubGrafcet": []
+  }
+]

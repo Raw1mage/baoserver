@@ -1,0 +1,32 @@
+[
+  {
+    "id": "TV-1",
+    "name": "flattened_css_no_cache_and_sha12_manifest",
+    "input": { "path": "/portal/", "static_asset": "/portal/static/style_base.css" },
+    "expected": "HTML has flattened style_tokens.css, style_base.css, style_studio.css <link> tags with ?v=<sha12>, theme_preload.js in <head>, meta[name='portal-asset-manifest'], zero ?v=33, zero @import; static assets return Cache-Control: no-cache and ETag (304 on If-None-Match)"
+  },
+  {
+    "id": "TV-2",
+    "name": "deno_bin_redacted_and_no_prompt_or_directional_copy",
+    "input": { "owner_get": ["/portal/admin?section=ytlite", "/api/portal/admin/ytlite/config", "/api/portal/admin/ytlite/status"] },
+    "expected": "No raw host path '/usr/local/bin/deno' or 'deno_bin' in HTML/JSON (deno_configured boolean present); zero window.prompt; zero #box-playback-deck; zero directional copy (右側/左側/下方/上方)"
+  },
+  {
+    "id": "TV-3",
+    "name": "zero_fouc_dual_theme_font_scale_and_api_gateway_guard",
+    "input": { "localStorage": { "bao_theme": "dark", "bao_font_px": "20" }, "api_response": "502 text/html" },
+    "expected": "data-theme='dark' and --font-size-base='20px' applied synchronously before first paint under strict CSP; apiJson surfaces retry toast instead of silent {}"
+  },
+  {
+    "id": "TV-4",
+    "name": "svg_icons_overflow_menus_and_destructive_confirm",
+    "input": { "actions": ["delete_playlist_track", "delete_alarm_row", "long_press_450ms_icon"] },
+    "expected": "Inline <svg> icons with aria-label & tooltip; row actions inside … <details class='action-overflow'>; track/alarm deletion blocked until confirmModal confirmed"
+  },
+  {
+    "id": "TV-5",
+    "name": "dual_theme_multi_viewport_cdp_gate",
+    "input": { "viewports": ["390x844@3", "375x667@2", "820x1180@2", "1280x800@1", "1440x900@1"], "themes": ["light", "dark"] },
+    "expected": "headerH <= 64, topChromeH <= 140, overflowX === 0, touch targets >= 44px, active overlays clean, zero console/network errors across all routes & both themes"
+  }
+]

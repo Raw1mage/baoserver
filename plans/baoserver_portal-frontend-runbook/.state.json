@@ -1,0 +1,44 @@
+{
+  "version": "1",
+  "plan": "baoserver_portal-frontend-runbook",
+  "state": "planned",
+  "profile": [],
+  "module_contract": {
+    "version": "1",
+    "leaf_target_lines": 450
+  },
+  "updated_at": "2026-12-06T17:52:30+08:00",
+  "history": [
+    {
+      "at": "2026-12-06T17:50:00+08:00",
+      "event": "created",
+      "to": "proposed",
+      "by": "baoserver-plan-architect"
+    },
+    {
+      "from": "proposed",
+      "to": "designed",
+      "at": "2026-12-06T09:53:07.845Z",
+      "by": "pkcs12",
+      "mode": "promote",
+      "reason": "IDEF0, GRAFCET, design.md, spec.md, sequence.json, data-schema.json, errors.md authored"
+    },
+    {
+      "from": "designed",
+      "to": "planned",
+      "at": "2026-12-06T09:53:39.046Z",
+      "by": "pkcs12",
+      "mode": "promote",
+      "reason": "Milestones 1-3 tasks, LOC budgets, handoff, observability, and test vectors defined"
+    },
+    {
+      "at": "2026-12-06T09:53:39.186Z",
+      "by": "pkcs12",
+      "mode": "sync",
+      "reason": "post-task sync, clean",
+      "result": "clean",
+      "commit": "87c8acd63e1004a38eadb0eb2414f128fa62c600"
+    }
+  ],
+  "schema_version": 1
+}

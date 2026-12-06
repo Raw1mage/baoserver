@@ -1,0 +1,25 @@
+{
+  "schema_version": 12,
+  "db_changes": "none",
+  "preserved_ia": {
+    "global_playback_dock": "#global-playback-dock sticky under .portal-topbar (topChromeH <= 140px)",
+    "sidebar_groups": ["日常使用 (4)", "設定與系統 (3)"],
+    "canonical_routes": ["/portal/", "/portal/alarms", "/portal/media", "/portal/history", "/portal/settings", "/portal/admin", "/portal/info"]
+  },
+  "static_manifest": {
+    "cache_control": "no-cache",
+    "etag_format": "\"<sha256[:12]>\"",
+    "query_token": "?v=<sha256[:12]>",
+    "meta_tag": "<meta name=\"portal-asset-manifest\" content=\"...\">"
+  },
+  "client_preferences": {
+    "localStorage_keys": {
+      "bao_theme": ["auto", "light", "dark"],
+      "bao_font_px": { "type": "integer", "min": 12, "max": 24, "default": 16 }
+    }
+  },
+  "ytlite_redaction": {
+    "removed_fields": ["deno_bin"],
+    "exposed_fields": ["deno_configured", "deno_ok", "deno_version"]
+  }
+}

@@ -1,0 +1,102 @@
+{
+  "diagram_title": "XiaoBao Portal 前端 Runbook 合規重構 (Phase 2 IDEF0)",
+  "node_reference": "A0",
+  "activities": [
+    {
+      "id": "A1",
+      "title": "衛生、快取與安全紅線修復 (Package A)",
+      "description": "Ban CSS @import, serve Cache-Control: no-cache + sha12 asset manifest, redact deno_bin host paths, replace window.prompt & directional copy, remove dead box-playback-deck, eliminate passive focus/scroll hijacks, and add apiJson gateway retry/re-auth UI.",
+      "decomposition": null,
+      "modules": [
+        {
+          "path": "baoserver/portal/views_shell.py",
+          "responsibility": "Serve flattened CSS <link>s, external head preload script, sha12 data-asset-manifest, Cache-Control: no-cache, and SVG shell controls (<= 380 LOC)"
+        },
+        {
+          "path": "baoserver/portal/static/app.js",
+          "responsibility": "Resolve sha12 versioned dynamic import() URLs from data-asset-manifest and mount global dock & route controllers (<= 180 LOC)"
+        },
+        {
+          "path": "baoserver/portal/static/portal_common.js",
+          "responsibility": "Detect HTML/302/gateway errors in apiJson with retry/re-login surface and shared confirmModal/DOM helpers (<= 420 LOC)"
+        },
+        {
+          "path": "baoserver/portal/ytlite_routes.py",
+          "responsibility": "Omit raw deno_bin host path from Portal JSON responses (expose deno_configured boolean only) while preserving require_owner RBAC (<= 310 LOC)"
+        },
+        {
+          "path": "baoserver/portal/static/ytlite.js",
+          "responsibility": "Remove #yt-deno-bin host path input/display and render opaque Deno runtime readiness status (<= 180 LOC)"
+        }
+      ]
+    },
+    {
+      "id": "A2",
+      "title": "滿版工作區、雙主題、字級與 Toast (Package B)",
+      "description": "Remove 1040px container caps for full-bleed workspace, introduce synchronous zero-FOUC theme/font preload under strict CSP, refactor CSS to semantic dark/light WCAG AA tokens, add 12-24px font scale, and build top-right auto-expiring toast stack.",
+      "decomposition": null,
+      "modules": [
+        {
+          "path": "baoserver/portal/static/theme_preload.js",
+          "responsibility": "Synchronous <head> external script reading localStorage theme (auto/light/dark) and fontSize (12-24px) before first paint (<= 60 LOC)"
+        },
+        {
+          "path": "baoserver/portal/static/style_tokens.css",
+          "responsibility": "Semantic WCAG AA light/dark CSS custom properties, font-size tokens, and zero-hardcoded-hex surface palette (<= 160 LOC)"
+        },
+        {
+          "path": "baoserver/portal/static/style_base.css",
+          "responsibility": "Full-bleed workspace (max-width: none), top sticky dock, toast stack, tooltip, and responsive table/shell rules (<= 380 LOC)"
+        },
+        {
+          "path": "baoserver/portal/static/style_studio.css",
+          "responsibility": "Token-only flush 1px compact grids, wide-table scroll affordances, and <=640px column folding (<= 200 LOC)"
+        },
+        {
+          "path": "baoserver/portal/static/portal_toast.js",
+          "responsibility": "Non-blocking top-right auto-expiring toast stack with message coalescing and retry action button (<= 110 LOC)"
+        }
+      ]
+    },
+    {
+      "id": "A3",
+      "title": "SVG 圖示、溢位選單、安全防護與 CDP 驗收 (Package C)",
+      "description": "Replace emoji/bare-text controls with inline SVG icons + aria-label + >=450ms long-press tooltips, fold row actions into … overflow menus, gate destructive deletes with confirmModal, harden wide tables, and run full dual-theme multi-viewport CDP checks.",
+      "decomposition": null,
+      "modules": [
+        {
+          "path": "baoserver/portal/static/portal_icons.js",
+          "responsibility": "Inline SVG icon factory (createElementNS), hover/focus/450ms long-press tooltips, and … overflow menu Esc/outside-click controller (<= 160 LOC)"
+        },
+        {
+          "path": "baoserver/portal/static/playback_studio.js",
+          "responsibility": "Inline SVG track actions, … row overflow menu, and confirmModal-gated track deletion (<= 400 LOC)"
+        },
+        {
+          "path": "baoserver/portal/static/agents.js",
+          "responsibility": "Accessible inline/modal agent rename (no window.prompt), … row overflow menu, and nowrap/mobile-folded agents-table (<= 440 LOC)"
+        },
+        {
+          "path": "baoserver/portal/static/box_alarms.js",
+          "responsibility": "ConfirmModal-gated alarm deletion, no passive focus, neutral copy, and mobile-folded alarm-sheet (<= 430 LOC)"
+        },
+        {
+          "path": "baoserver/portal/static/ytlite_curation_preview.js",
+          "responsibility": "Extracted browser preview & SVG action helper keeping ytlite_curation.js <= 400 LOC (<= 220 LOC)"
+        }
+      ]
+    }
+  ],
+  "arrows": [
+    { "id": "AR1", "label": "頁面與API請求", "type": "input", "source": "EXTERNAL", "target": "A1:input" },
+    { "id": "AR2", "label": "CSP與零洩漏規範", "type": "control", "source": "EXTERNAL", "target": "A1:control" },
+    { "id": "AR3", "label": "無快取資產清單", "type": "output", "source": "A1:output", "target": "A2:input" },
+    { "id": "AR4", "label": "無焦點劫持API", "type": "output", "source": "A1:output", "target": "A3:input" },
+    { "id": "AR5", "label": "主題與字級偏好", "type": "input", "source": "EXTERNAL", "target": "A2:input" },
+    { "id": "AR6", "label": "雙主題與滿版規範", "type": "control", "source": "EXTERNAL", "target": "A2:control" },
+    { "id": "AR7", "label": "雙主題滿版樣式", "type": "output", "source": "A2:output", "target": "A3:input" },
+    { "id": "AR8", "label": "清單與表格資料", "type": "input", "source": "EXTERNAL", "target": "A3:input" },
+    { "id": "AR9", "label": "頂部列與450行上限", "type": "control", "source": "EXTERNAL", "target": "A3:control" },
+    { "id": "AR10", "label": "雙主題CDP驗收", "type": "output", "source": "A3:output", "target": "EXTERNAL" }
+  ]
+}

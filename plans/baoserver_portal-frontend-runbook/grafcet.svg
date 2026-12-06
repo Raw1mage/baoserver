@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1319" height="700" viewBox="12.00 -2.00 65.94 35.00" role="img">
+<style>
+.step{fill:#fff;stroke:#111;stroke-width:.14}.step-inner{fill:none;stroke:#111;stroke-width:.08}
+.action{fill:#fff;stroke:#111;stroke-width:.14}.action-inner{fill:none;stroke:#111;stroke-width:.08}.gate{stroke:#111;stroke-width:.16}
+.edge{fill:none;stroke:#111;stroke-width:.05;stroke-linecap:round;stroke-linejoin:round}.edge-arrow{marker-end:url(#arrow)}
+.flyover-mask{stroke:#fff;stroke-width:.12;stroke-linecap:round}
+.flyover{fill:none;stroke:#111;stroke-width:.05;stroke-linecap:round}
+.junction{fill:#111;stroke:#111;stroke-width:0}.branch-junction{fill:#fff;stroke:#111;stroke-width:.08}
+.assoc{stroke:#111;stroke-width:.05}.label-leader{fill:none;stroke:#111;stroke-width:.03;stroke-linecap:round}.label{font:bold .7px 'DFKai-SB', '標楷體', 'Noto Serif CJK TC', 'Noto Sans CJK TC', 'Times New Roman', serif;text-anchor:middle;dominant-baseline:middle}
+.action-label{font:.55px 'DFKai-SB', '標楷體', 'Noto Serif CJK TC', 'Noto Sans CJK TC', 'Times New Roman', serif;text-anchor:middle;dominant-baseline:middle}.gate-label{font:italic .55px 'DFKai-SB', '標楷體', 'Noto Serif CJK TC', 'Noto Sans CJK TC', 'Times New Roman', serif;text-anchor:start;dominant-baseline:middle}.gate-label-left{font:italic .55px 'DFKai-SB', '標楷體', 'Noto Serif CJK TC', 'Noto Sans CJK TC', 'Times New Roman', serif;text-anchor:end;dominant-baseline:middle}
+.gate-id{font:.36px Arial, Helvetica, sans-serif;fill:#555;text-anchor:start;dominant-baseline:middle}.gate-id-left{text-anchor:end}
+</style>
+<defs><marker id="arrow" markerWidth="0.4" markerHeight="0.4" refX="0.36" refY="0.2" orient="auto" markerUnits="userSpaceOnUse"><path d="M 0 0 L 0.4 0.2 L 0 0.4 z" fill="#111"/></marker></defs>
+<rect x="12.00" y="-2.00" width="65.94" height="35.00" fill="white"/>
+<path class="edge edge-arrow" data-edge-id="edge:S0O1S1I1" data-segment-ids="S0O1S1I1:1S" d="M 20.00 7.00 L 20.00 11.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:S1O1G1I1" data-segment-ids="S1O1G1I1:1S" d="M 20.00 14.00 L 20.00 16.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:G1O1S2I1" data-segment-ids="G1O1S2I1:1S" d="M 20.00 16.00 L 20.00 20.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:G1O2S3I1" data-segment-ids="G1O2S3I1:1S" d="M 38.98 16.00 L 38.98 20.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:G1O3S4I1" data-segment-ids="G1O3S4I1:1S" d="M 57.96 16.00 L 57.96 20.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:S2O1G2I1" data-segment-ids="S2O1G2I1:1S" d="M 20.00 23.00 L 20.00 27.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:G2O1S0I1" data-segment-ids="G2O1S0I1:1S G2O1S0I1:2W G2O1S0I1:3N G2O1S0I1:4E G2O1S0I1:5S" d="M 20.00 27.00 L 20.00 28.50 Q 20.00 29.00 19.50 29.00 L 16.50 29.00 Q 16.00 29.00 16.00 28.50 L 16.00 2.50 Q 16.00 2.00 16.50 2.00 L 19.50 2.00 Q 20.00 2.00 20.00 2.50 L 20.00 4.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:S3O1G2I2" data-segment-ids="S3O1G2I2:1S" d="M 38.98 23.00 L 38.98 27.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:S4O1G2I3" data-segment-ids="S4O1G2I3:1S" d="M 57.96 23.00 L 57.96 27.00"/>
+<rect class="step" x="18.00" y="4.00" width="4.00" height="3.00" rx="0.35" ry="0.35"/>
+<rect class="step-inner" x="18.25" y="4.25" width="3.50" height="2.50" rx="0.22" ry="0.22"/>
+<text class="label" x="20.00" y="5.50">0</text>
+<rect class="step" x="18.00" y="11.00" width="4.00" height="3.00" rx="0.35" ry="0.35"/>
+<text class="label" x="20.00" y="12.50">1</text>
+<rect class="step" x="18.00" y="20.00" width="4.00" height="3.00" rx="0.35" ry="0.35"/>
+<text class="label" x="20.00" y="21.50">2</text>
+<rect class="step" x="36.98" y="20.00" width="4.00" height="3.00" rx="0.35" ry="0.35"/>
+<text class="label" x="38.98" y="21.50">3</text>
+<rect class="step" x="55.96" y="20.00" width="4.00" height="3.00" rx="0.35" ry="0.35"/>
+<text class="label" x="57.96" y="21.50">4</text>
+<line class="assoc" x1="22.00" y1="5.50" x2="23.00" y2="5.50"/>
+<rect class="action" x="23.00" y="4.07" width="12.98" height="2.86"/>
+<text class="action-label" x="29.49" y="4.68"><tspan x="29.49" dy="0">HEAD_PRELOAD: Run external theme_preload.</tspan><tspan x="29.49" dy="0.82">js to apply localStorage theme (auto/light/dark)</tspan><tspan x="29.49" dy="0.82">and fontSize (12-24px) before first paint</tspan></text>
+<line class="assoc" x1="22.00" y1="12.50" x2="23.00" y2="12.50"/>
+<rect class="action" x="23.00" y="11.07" width="12.98" height="2.86"/>
+<text class="action-label" x="29.49" y="11.68"><tspan x="29.49" dy="0">MANIFEST_MOUNT: Resolve sha12 asset URLs</tspan><tspan x="29.49" dy="0.82">from data-asset-manifest and mount sidebar,</tspan><tspan x="29.49" dy="0.82">top #global-playback-dock, and route controller</tspan></text>
+<line class="assoc" x1="22.00" y1="21.50" x2="23.00" y2="21.50"/>
+<rect class="action" x="23.00" y="20.07" width="12.98" height="2.86"/>
+<text class="action-label" x="29.49" y="20.68"><tspan x="29.49" dy="0">GATEWAY_GUARD: Surface retry toast</tspan><tspan x="29.49" dy="0.82">or re-login banner when apiJson receives</tspan><tspan x="29.49" dy="0.82">HTML, 302 redirect, or gateway 5xx</tspan></text>
+<line class="assoc" x1="40.98" y1="21.50" x2="41.98" y2="21.50"/>
+<rect class="action" x="41.98" y="20.07" width="12.98" height="2.86"/>
+<text class="action-label" x="48.47" y="20.68"><tspan x="48.47" dy="0">DESTRUCTIVE_CONFIRM: Open</tspan><tspan x="48.47" dy="0.82">confirmModal or Edit-Mode gate</tspan><tspan x="48.47" dy="0.82">before deleting playlist track or alarm row</tspan></text>
+<line class="assoc" x1="59.96" y1="21.50" x2="60.96" y2="21.50"/>
+<rect class="action" x="60.96" y="20.07" width="12.98" height="2.86"/>
+<text class="action-label" x="67.45" y="20.68"><tspan x="67.45" dy="0">THEME_FONT_APPLY: Persist theme/</tspan><tspan x="67.45" dy="0.82">fontSize to localStorage, update root tokens</tspan><tspan x="67.45" dy="0.82">with zero FOUC, and emit top-right toast</tspan></text>
+<line class="gate" x1="18.00" y1="16.00" x2="59.96" y2="16.00"/>
+<line class="gate" x1="18.00" y1="27.00" x2="59.96" y2="27.00"/>
+<line class="gate" x1="19.00" y1="9.00" x2="21.00" y2="9.00" data-label-kind="condition-stub" data-edge-id="edge:S0O1S1I1" data-arrow-id="condition_stub:T1" data-transition-id="T1" data-condition-stub-id="condition_stub:T1"/>
+<text class="gate-label" x="21.40" y="9.00" data-label-kind="condition-stub" data-edge-id="edge:S0O1S1I1" data-arrow-id="condition_stub:T1" data-transition-id="T1" data-condition-stub-id="condition_stub:T1"><tspan x="21.40" dy="0">dom_content_loaded</tspan></text>
+<line class="gate" x1="19.00" y1="18.00" x2="21.00" y2="18.00" data-label-kind="condition-stub" data-edge-id="edge:G1O1S2I1" data-arrow-id="condition_stub:T2" data-transition-id="T2" data-condition-stub-id="condition_stub:T2"/>
+<text class="gate-label" x="21.40" y="18.00" data-label-kind="condition-stub" data-edge-id="edge:G1O1S2I1" data-arrow-id="condition_stub:T2" data-transition-id="T2" data-condition-stub-id="condition_stub:T2"><tspan x="21.40" dy="0">api_gateway_or_401</tspan></text>
+<line class="gate" x1="37.98" y1="18.00" x2="39.98" y2="18.00" data-label-kind="condition-stub" data-edge-id="edge:G1O2S3I1" data-arrow-id="condition_stub:T3" data-transition-id="T3" data-condition-stub-id="condition_stub:T3"/>
+<text class="gate-label" x="40.38" y="18.00" data-label-kind="condition-stub" data-edge-id="edge:G1O2S3I1" data-arrow-id="condition_stub:T3" data-transition-id="T3" data-condition-stub-id="condition_stub:T3"><tspan x="40.38" dy="0">destructive_row_action</tspan></text>
+<line class="gate" x1="56.96" y1="18.00" x2="58.96" y2="18.00" data-label-kind="condition-stub" data-edge-id="edge:G1O3S4I1" data-arrow-id="condition_stub:T4" data-transition-id="T4" data-condition-stub-id="condition_stub:T4"/>
+<text class="gate-label" x="59.36" y="18.00" data-label-kind="condition-stub" data-edge-id="edge:G1O3S4I1" data-arrow-id="condition_stub:T4" data-transition-id="T4" data-condition-stub-id="condition_stub:T4"><tspan x="59.36" dy="0">theme_or_font_changed</tspan></text>
+<line class="gate" x1="19.00" y1="25.00" x2="21.00" y2="25.00" data-label-kind="condition-stub" data-edge-id="edge:S2O1G2I1" data-arrow-id="condition_stub:T5" data-transition-id="T5" data-condition-stub-id="condition_stub:T5"/>
+<text class="gate-label" x="21.40" y="25.00" data-label-kind="condition-stub" data-edge-id="edge:S2O1G2I1" data-arrow-id="condition_stub:T5" data-transition-id="T5" data-condition-stub-id="condition_stub:T5"><tspan x="21.40" dy="0">retry_or_reauth_done</tspan></text>
+<line class="gate" x1="37.98" y1="25.00" x2="39.98" y2="25.00" data-label-kind="condition-stub" data-edge-id="edge:S3O1G2I2" data-arrow-id="condition_stub:T6" data-transition-id="T6" data-condition-stub-id="condition_stub:T6"/>
+<text class="gate-label" x="40.38" y="25.00" data-label-kind="condition-stub" data-edge-id="edge:S3O1G2I2" data-arrow-id="condition_stub:T6" data-transition-id="T6" data-condition-stub-id="condition_stub:T6"><tspan x="40.38" dy="0">confirmed_or_cancelled</tspan></text>
+<line class="gate" x1="56.96" y1="25.00" x2="58.96" y2="25.00" data-label-kind="condition-stub" data-edge-id="edge:S4O1G2I3" data-arrow-id="condition_stub:T7" data-transition-id="T7" data-condition-stub-id="condition_stub:T7"/>
+<text class="gate-label" x="59.36" y="25.00" data-label-kind="condition-stub" data-edge-id="edge:S4O1G2I3" data-arrow-id="condition_stub:T7" data-transition-id="T7" data-condition-stub-id="condition_stub:T7"><tspan x="59.36" dy="0">prefs_applied</tspan></text>
+<text class="gate-id gate-id-left" x="17.80" y="16.00" data-label-kind="gate-id" data-gate-id="gate:G1" data-gate-id-side="left">G1</text>
+<text class="gate-id gate-id-left" x="17.80" y="27.00" data-label-kind="gate-id" data-gate-id="gate:G2" data-gate-id-side="left">G2</text>
+</svg>
