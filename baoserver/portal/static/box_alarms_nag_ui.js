@@ -120,8 +120,11 @@
       const item = el("div", "alarm-nag-item");
       const desc = nag.label || nag.ringtone_title || "";
       const title = desc ? `${desc}（${nag.time_hhmm || ""}）` : (nag.time_hhmm || nag.alarm_id);
-      item.appendChild(el("span", "alarm-nag-text", `🔔 催促提醒中：${title}（第 ${nag.attempt_count || 1}/${nag.nag_max_attempts || 10} 次）`));
-      const stopBtn = Object.assign(el("button", "btn btn-sm btn-danger alarm-nag-ack-btn", "⏹ 停止催促"), { type: "button" });
+      item.appendChild(el("span", "alarm-nag-text", `催促提醒中：${title}（第 ${nag.attempt_count || 1}/${nag.nag_max_attempts || 10} 次）`));
+      const stopBtn = Object.assign(el("button", "btn btn-sm btn-danger alarm-nag-ack-btn"), { type: "button" });
+      const ic = globalThis.BaoPortalIcons;
+      if (ic && typeof ic.setIconButton === "function") ic.setIconButton(stopBtn, "stop", "停止催促", 15);
+      else stopBtn.textContent = "停止催促";
       stopBtn.setAttribute("data-ack-alarm-id", String(nag.alarm_id || ""));
       stopBtn.addEventListener("click", () => runBusy(stopBtn, "停止中…", async () => {
         try {

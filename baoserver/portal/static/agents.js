@@ -331,80 +331,76 @@
       const tbl = el("table", "agents-table");
       const thead = el("thead");
       const hr = el("tr");
-      for (const col of ["名稱", "狀態", "憑證", "裝置範圍", "語音接管", "建立時間", "操作"]) hr.appendChild(el("th", null, col));
+      for (const [cls, col] of [["", "名稱"], ["col-fold", "狀態"], ["col-fold", "憑證"], ["col-fold", "裝置範圍"], ["col-fold", "語音接管"], ["col-fold col-date", "建立時間"], ["col-act", "操作"]]) hr.appendChild(el("th", cls || null, col));
       thead.appendChild(hr);
       tbl.appendChild(thead);
 
       const tbody = el("tbody");
       for (const ag of state.agents) {
         const tr = el("tr");
-        tr.appendChild(el("td", null, ag.display_name));
-        const stTd = el("td");
-        stTd.appendChild(el("span", ag.status === "active" ? "badge badge-ok" : "badge badge-off", ag.status === "active" ? "啟用中" : "已停用"));
-        tr.appendChild(stTd);
         const credTxt = ag.credential ? `${ag.credential.token_prefix}…` : "無有效權杖";
-        tr.appendChild(el("td", null, credTxt));
         const devNames = (ag.bindings || []).map((b) => b.nickname || b.devid).join("、") || (ag.device_locked ? "未指定裝置（已鎖定）" : "帳號全部裝置");
-        tr.appendChild(el("td", null, `${devNames}${ag.device_locked ? "" : "（不限裝置）"}`));
         const leaseTxt = (ag.voice_leases || []).length ? ag.voice_leases.map((l) => `${l.devid} (${l.status})`).join(", ") : "無作用中接管";
-        tr.appendChild(el("td", null, leaseTxt));
-        tr.appendChild(el("td", null, String(ag.created_at || "").slice(0, 16).replace("T", " ")));
+        const stLabel = ag.status === "active" ? "啟用中" : "已停用";
+        const nameTd = el("td");
+        nameTd.appendChild(el("strong", null, ag.display_name));
+        nameTd.appendChild(el("div", "mobile-fold-sub muted", `${stLabel} · ${credTxt} · ${devNames}`));
+        tr.appendChild(nameTd);
+        const stTd = el("td", "col-fold");
+        stTd.appendChild(el("span", ag.status === "active" ? "badge badge-ok" : "badge badge-off", stLabel));
+        tr.appendChild(stTd);
+        tr.appendChild(el("td", "col-fold", credTxt));
+        tr.appendChild(el("td", "col-fold", `${devNames}${ag.device_locked ? "" : "（不限裝置）"}`));
+        tr.appendChild(el("td", "col-fold", leaseTxt));
+        tr.appendChild(el("td", "col-fold col-date", String(ag.created_at || "").slice(0, 16).replace("T", " ")));
 
-        const actTd = el("td");
-        const acts = el("div", "actions");
-        const rotBtn = Object.assign(el("button", "btn btn-sm btn-primary", "輪替金鑰"), { type: "button" });
-        rotBtn.addEventListener("click", async () => {
+        const actTd = el("td", "col-act");
+        const togLabel = ag.status === "active" ? "停用" : "啟用";
+        const onRotate = async (btn) => {
           if (!await confirmModal("輪替 AI 代理金鑰", `確定要為「${ag.display_name}」產生新權杖嗎？舊權杖會立即失效。`)) return;
-          await runBusy(rotBtn, "輪替中…", async () => {
+          await runBusy(btn, "輪替中…", async () => {
             try {
               const res = await apiJson(`/api/portal/agents/${encodeURIComponent(ag.agent_id)}/rotate`, { method: "POST", body: {} });
-              renderReveal(res);
-              setBanner(statusEl, `已為「${ag.display_name}」產生新權杖，舊權杖已失效。`);
-              await loadAgents();
-            } catch (err) {
-              setBanner(statusEl, err.message || "輪替失敗", true);
-            }
+              renderReveal(res); setBanner(statusEl, `已為「${ag.display_name}」產生新權杖，舊權杖已失效。`); await loadAgents();
+            } catch (err) { setBanner(statusEl, err.message || "輪替失敗", true); }
           });
-        });
-
-        const renBtn = Object.assign(el("button", "btn btn-sm", "更名"), { type: "button" });
-        renBtn.addEventListener("click", () => openRenameModal(ag));
-
-        const scopeBtn = Object.assign(el("button", "btn btn-sm", "裝置範圍"), { type: "button" });
-        scopeBtn.addEventListener("click", () => openScopeModal(ag));
-
-        const togLabel = ag.status === "active" ? "停用" : "啟用";
-        const togBtn = Object.assign(el("button", "btn btn-sm", togLabel), { type: "button" });
-        togBtn.addEventListener("click", () => runBusy(togBtn, "處理中…", async () => {
+        };
+        const onToggle = (btn) => runBusy(btn, "處理中…", async () => {
           try {
-            await apiJson(`/api/portal/agents/${encodeURIComponent(ag.agent_id)}`, {
-              method: "PATCH",
-              body: { status: ag.status === "active" ? "disabled" : "active" },
-            });
-            setBanner(statusEl, `已${togLabel}「${ag.display_name}」。`);
-            await loadAgents();
-          } catch (err) {
-            setBanner(statusEl, err.message || `${togLabel}失敗`, true);
-          }
-        }));
-
-        const delBtn = Object.assign(el("button", "btn btn-sm btn-danger", "刪除"), { type: "button" });
-        delBtn.addEventListener("click", async () => {
+            await apiJson(`/api/portal/agents/${encodeURIComponent(ag.agent_id)}`, { method: "PATCH", body: { status: ag.status === "active" ? "disabled" : "active" } });
+            setBanner(statusEl, `已${togLabel}「${ag.display_name}」。`); await loadAgents();
+          } catch (err) { setBanner(statusEl, err.message || `${togLabel}失敗`, true); }
+        });
+        const onDelete = async (btn) => {
           if (!await confirmModal("刪除 AI 代理", `確定要刪除「${ag.display_name}」嗎？此操作會立即撤銷該代理的所有權杖與語音接管。`)) return;
-          await runBusy(delBtn, "刪除中…", async () => {
+          await runBusy(btn, "刪除中…", async () => {
             try {
               await apiJson(`/api/portal/agents/${encodeURIComponent(ag.agent_id)}`, { method: "DELETE", body: {} });
-              clearRevealMemory();
-              setBanner(statusEl, `已刪除「${ag.display_name}」並撤銷憑證。`);
-              await loadAgents();
-            } catch (err) {
-              setBanner(statusEl, err.message || "刪除失敗", true);
-            }
+              clearRevealMemory(); setBanner(statusEl, `已刪除「${ag.display_name}」並撤銷憑證。`); await loadAgents();
+            } catch (err) { setBanner(statusEl, err.message || "刪除失敗", true); }
           });
-        });
-
-        for (const b of [rotBtn, renBtn, scopeBtn, togBtn, delBtn]) acts.appendChild(b);
-        actTd.appendChild(acts);
+        };
+        const items = [
+          { label: "輪替金鑰", className: "btn-primary", onClick: onRotate },
+          { label: "更名", onClick: () => openRenameModal(ag) },
+          { label: "裝置範圍", onClick: () => openScopeModal(ag) },
+          { label: togLabel, onClick: onToggle },
+          { label: "刪除", className: "btn-danger", onClick: onDelete },
+        ];
+        const api = globalThis.BaoPortalIcons;
+        if (api && typeof api.makeOverflowMenu === "function") {
+          actTd.appendChild(api.makeOverflowMenu(items, `管理代理「${ag.display_name}」`));
+        } else {
+          const det = el("details", "action-overflow");
+          det.appendChild(el("summary", "action-overflow-trigger", "…"));
+          const menu = el("div", "action-overflow-menu");
+          for (const it of items) {
+            const b = Object.assign(el("button", `btn btn-sm ${it.className || ""}`.trim(), it.label), { type: "button" });
+            b.addEventListener("click", () => { det.open = false; it.onClick(b); });
+            menu.appendChild(b);
+          }
+          det.appendChild(menu); actTd.appendChild(det);
+        }
         tr.appendChild(actTd);
         tbody.appendChild(tr);
       }

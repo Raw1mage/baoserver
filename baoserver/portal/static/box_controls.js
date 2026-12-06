@@ -263,9 +263,13 @@
       moreSummary.title = "更多同步選項";
       moreSummary.appendChild(svgIcon(["M5 12h.01", "M12 12h.01", "M19 12h.01"], 16));
       const morePanel = el("div", "more-menu-panel");
-      const syncAlarmBtn = Object.assign(el("button", "btn btn-sm", "⏰ 同步鬧鐘"), { type: "button" });
+      const syncAlarmBtn = Object.assign(el("button", "btn btn-sm"), { type: "button" });
+      syncAlarmBtn.appendChild(svgIcon(["M12 22a8 8 0 1 0 0-16 8 8 0 0 0 0 16z", "M12 10v4l2.5 1.5"], 15));
+      syncAlarmBtn.appendChild(el("span", null, "同步鬧鐘"));
       syncAlarmBtn.addEventListener("click", () => { moreDetails.open = false; sendMqttControl("alarm_sync"); });
-      const syncDndBtn = Object.assign(el("button", "btn btn-sm", "🌙 同步勿擾"), { type: "button" });
+      const syncDndBtn = Object.assign(el("button", "btn btn-sm"), { type: "button" });
+      syncDndBtn.appendChild(svgIcon(["M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"], 15));
+      syncDndBtn.appendChild(el("span", null, "同步勿擾"));
       syncDndBtn.addEventListener("click", () => { moreDetails.open = false; sendMqttControl("dnd_sync"); });
       morePanel.appendChild(syncAlarmBtn);
       morePanel.appendChild(syncDndBtn);
@@ -320,7 +324,9 @@
 
       const ttsForm = el("form", "tts-broadcast-row section-gap-sm");
       const ttsInp = Object.assign(document.createElement("input"), { type: "text", id: "mqtt-tts-input", className: "tts-broadcast-input", maxLength: 200, placeholder: "廣播文字（例如：吃晚餐囉）" });
-      const ttsBtn = Object.assign(el("button", "btn btn-sm btn-primary", "📢 廣播"), { type: "submit" });
+      const ttsBtn = Object.assign(el("button", "btn btn-sm btn-primary"), { type: "submit" });
+      ttsBtn.appendChild(svgIcon(["M4.9 19.1C1 15.2 1 8.8 4.9 4.9", "M19.1 4.9C23 8.8 23 15.2 19.1 19.1", "M12 12a1 1 0 1 0 0-.01z"], 15));
+      ttsBtn.appendChild(el("span", null, "廣播"));
       ttsForm.appendChild(ttsInp);
       ttsForm.appendChild(ttsBtn);
       ttsForm.addEventListener("submit", async (ev) => {

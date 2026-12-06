@@ -11,6 +11,7 @@
     const common = globalThis.BaoPortalCommon || {};
     const apiJson = (deps && deps.apiJson) || common.apiJson;
     const setBanner = (deps && deps.setBanner) || common.setBanner;
+    const confirmModal = (deps && deps.confirmModal) || common.confirmModal;
     const withButtonBusy = (deps && deps.withButtonBusy) || common.withButtonBusy;
     const formatMqttError = (deps && deps.formatMqttError) || common.formatMqttError;
 
@@ -82,7 +83,7 @@
         });
       }
       if (typeof globalThis.initBoxAlarms === "function" && alarmsPanel) {
-        alarmsCtrl = globalThis.initBoxAlarms({ alarmsPanel, statusEl: ctrlStatusEl || statusEl, apiJson, setBanner, runBusy, mapMqttErr, formatPushNote, onReload: loadDeviceAlarms });
+        alarmsCtrl = globalThis.initBoxAlarms({ alarmsPanel, statusEl: ctrlStatusEl || statusEl, apiJson, setBanner, confirmModal, runBusy, mapMqttErr, formatPushNote, onReload: loadDeviceAlarms });
       }
       if (typeof globalThis.initBoxTimers === "function" && timersPanel) {
         timersCtrl = globalThis.initBoxTimers({ timersPanel, statusEl: ctrlStatusEl || statusEl, apiJson, setBanner, onReload: loadDeviceAlarms });

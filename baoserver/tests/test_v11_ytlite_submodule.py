@@ -422,7 +422,7 @@ globalThis.document = {
   querySelectorAll: () => [],
 };
 async function run() {
-  for (const fn of ['portal_common.js', 'ytlite_curation.js', 'playback_studio.js']) {
+  for (const fn of ['portal_common.js', 'portal_icons.js', 'ytlite_curation_preview.js', 'ytlite_curation.js', 'playback_studio.js']) {
     new Function(fs.readFileSync(path.join(staticDir, fn), 'utf8'))();
   }
   const c = globalThis.BaoPortalCommon;
@@ -490,7 +490,7 @@ async function run() {
   assert(Boolean(addBtn), 'rendered + 加入「希希歌單」');
   await addBtn.trigger('click');
   await new Promise((r) => setTimeout(r, 40));
-  assert(nodes['studio-discover-root'].textContent.includes('已加入 ✓'), 'rendered 已加入 ✓ badge');
+  assert(nodes['studio-discover-root'].textContent.includes('已加入'), 'rendered 已加入 badge');
 
   // Verify Load More appends page 2 cleanly on single discovery mount
   const moreBtn = findAll(nodes['studio-discover-root'], (n) => n.tagName === 'BUTTON' && n.textContent.includes('載入更多'))[0];

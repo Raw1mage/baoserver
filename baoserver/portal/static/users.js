@@ -73,13 +73,7 @@
         const ytBtn = makeToggleBtn("可使用 YouTube 播放", !!u.ytlite_entitled, (btn) =>
           patchUser(u, { ytlite_entitled: !u.ytlite_entitled }, btn, "更新中…")
         );
-        const disableBtn = el(
-          "button",
-          u.disabled ? "btn btn-sm" : "btn btn-sm btn-danger",
-          u.disabled ? "重新啟用" : "停用帳號"
-        );
-        disableBtn.type = "button";
-        disableBtn.addEventListener("click", async () => {
+        const onDisable = async (btn) => {
           if (!u.disabled) {
             const ok = await confirmModal(
               "停用使用者帳號",
@@ -87,11 +81,24 @@
             );
             if (!ok) return;
           }
-          await patchUser(u, { disabled: !u.disabled }, disableBtn, "處理中…");
-        });
-
+          await patchUser(u, { disabled: !u.disabled }, btn, "處理中…");
+        };
+        const dLabel = u.disabled ? "重新啟用" : "停用帳號";
+        const dCls = u.disabled ? "" : "btn-danger";
+        const api = globalThis.BaoPortalIcons;
+        let moreEl;
+        if (api && typeof api.makeOverflowMenu === "function") {
+          moreEl = api.makeOverflowMenu([{ label: dLabel, className: dCls, onClick: onDisable }], `管理成員「${u.username}」`);
+        } else {
+          moreEl = el("details", "action-overflow");
+          moreEl.appendChild(el("summary", "action-overflow-trigger", "…"));
+          const menu = el("div", "action-overflow-menu");
+          const db = el("button", `btn btn-sm ${dCls}`.trim(), dLabel);
+          db.type = "button"; db.addEventListener("click", () => { moreEl.open = false; return onDisable(db); });
+          menu.appendChild(db); moreEl.appendChild(menu);
+        }
         actions.appendChild(ytBtn);
-        actions.appendChild(disableBtn);
+        actions.appendChild(moreEl);
         head.appendChild(titleWrap);
         head.appendChild(actions);
         card.appendChild(head);

@@ -147,14 +147,15 @@
         txtWrap.appendChild(el("div", "muted", subParts.join(" · ")));
         meta.appendChild(txtWrap);
 
-        const acts = el("div", "actions");
-        const prevPlayBtn = Object.assign(el("button", "btn btn-sm", "🎧 試聽"), { type: "button" });
+        const acts = el("div", "actions"), ic = globalThis.BaoPortalIcons;
+        const setIcBtn = (b, name, lbl) => (ic && typeof ic.setIconButton === "function" ? ic.setIconButton(b, name, lbl, 15) : Object.assign(b, { textContent: lbl }));
+        const prevPlayBtn = setIcBtn(Object.assign(el("button", "btn btn-sm"), { type: "button" }), "headphones", "試聽");
         prevPlayBtn.addEventListener("click", () => {
           if (globalThis.BaoStickyPlayer && typeof globalThis.BaoStickyPlayer.playBrowserTrack === "function") {
             globalThis.BaoStickyPlayer.playBrowserTrack(tr, mappedTracks, idx);
           }
         });
-        const spkBtn = Object.assign(el("button", "btn btn-sm", "▶ 投放音箱"), { type: "button" });
+        const spkBtn = setIcBtn(Object.assign(el("button", "btn btn-sm"), { type: "button" }), "play", "投放音箱");
         spkBtn.addEventListener("click", () => withButtonBusy(spkBtn, "投放中…", async () => {
           const selEl = document.getElementById("studio-device-select");
           const devid = (typeof getActiveDevid === "function" && getActiveDevid()) || (selEl && selEl.value) || "";

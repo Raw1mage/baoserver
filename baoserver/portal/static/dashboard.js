@@ -32,15 +32,15 @@
   }
 
   function aiPillInfo(llmSource) {
-    if (!llmSource || llmSource === "zero_ai") return ["🤖 AI 對話：免費本機模式", "badge-off"];
-    if (llmSource === "blocked_byok_required") return ["🤖 AI 對話：需檢查金鑰", "badge-warn"];
-    return ["🤖 AI 對話：已啟用", "badge-byok"];
+    if (!llmSource || llmSource === "zero_ai") return ["AI 對話：免費本機模式", "badge-off"];
+    if (llmSource === "blocked_byok_required") return ["AI 對話：需檢查金鑰", "badge-warn"];
+    return ["AI 對話：已啟用", "badge-byok"];
   }
 
   function ttsPillInfo(ttsSource) {
-    if (!ttsSource || ttsSource === "sherpa_local") return ["🔊 語音：免費本機語音", "badge-ok"];
-    if (ttsSource === "blocked_byok_required") return ["🔊 語音：需設定金鑰", "badge-warn"];
-    return ["🔊 語音：雲端音色", "badge-byok"];
+    if (!ttsSource || ttsSource === "sherpa_local") return ["語音：免費本機語音", "badge-ok"];
+    if (ttsSource === "blocked_byok_required") return ["語音：需設定金鑰", "badge-warn"];
+    return ["語音：雲端音色", "badge-byok"];
   }
 
   globalThis.initDashboardPage = function initDashboardPage(deps) {
@@ -106,7 +106,7 @@
       if (!devObj) {
         if (onboardSpeakBtn) {
           onboardSpeakBtn.disabled = true;
-          onboardSpeakBtn.textContent = "🔊 讓音箱說一句話";
+          onboardSpeakBtn.textContent = "讓音箱說一句話";
         }
         setWarnBanner(onboardSpeakStatus, "配對並連上第一台音箱後，就能在這裡按按鈕測試發聲。");
         return;
@@ -121,7 +121,7 @@
       }
       if (onboardSpeakBtn) {
         onboardSpeakBtn.disabled = false;
-        onboardSpeakBtn.textContent = "🔊 讓音箱說一句話";
+        onboardSpeakBtn.textContent = "讓音箱說一句話";
       }
       if (onboardSpeakStatus && onboardSpeakStatus.className === "status-banner warn") {
         setBanner(onboardSpeakStatus, "");

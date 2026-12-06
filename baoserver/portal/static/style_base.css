@@ -20,17 +20,18 @@ html, body {
 .brand.active, .brand:hover { background: var(--primary-soft); color: var(--primary-text); }
 
 /* Collapsible Full-Screen Sidebar + Global Sticky Top Playback Dock */
-.portal-topbar { position: sticky; top: 0; z-index: 35; height: 48px; background: var(--card); border-bottom: 1px solid var(--border); padding: 0 12px; display: flex; align-items: center; gap: 10px; flex-wrap: nowrap; min-width: 0; overflow: hidden; }
+.portal-topbar { position: sticky; top: 0; z-index: 35; height: 48px; background: var(--card); border-bottom: 1px solid var(--border); padding: 0 12px; display: flex; align-items: center; gap: 10px; flex-wrap: nowrap; min-width: 0; overflow-x: clip; }
 .portal-topbar .brand { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .sidebar-toggle-btn { border: 1px solid var(--border); background: var(--card); color: var(--text); border-radius: 8px; min-width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; font-size: 1.05rem; line-height: 1; flex: 0 0 auto; }
 .sidebar-toggle-btn:hover { background: var(--primary-soft); color: var(--primary-text); }
 .global-playback-dock { position: sticky; top: 48px; z-index: 30; background: var(--card); border-bottom: 1px solid var(--border); box-shadow: var(--shadow); width: 100%; max-width: 100%; }
-.dock-compact-row { height: 52px; padding: 4px 12px; display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; min-width: 0; overflow: hidden; }
+.dock-compact-row { min-height: 52px; padding: 4px 12px; display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; min-width: 0; overflow-x: clip; }
 .dock-device-select { flex: 0 1 130px; min-width: 62px; max-width: 140px; min-height: 44px; padding: 4px 6px; border: 1px solid var(--border); border-radius: 8px; font: inherit; font-size: 0.85rem; background: var(--surface-elevated); color: var(--text); }
 .dock-summary { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 6px; overflow: hidden; }
 .dock-track-title { font-weight: 600; font-size: 0.88rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .dock-actions { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; flex-wrap: nowrap; }
 .dock-btn { min-width: 44px; min-height: 44px; flex: 0 0 auto; }
+.dock-btn.btn-primary { min-width: 52px; min-height: 46px; }
 .dock-expand-btn { min-width: 44px; min-height: 44px; padding: 0 10px; gap: 4px; flex: 0 0 auto; white-space: nowrap; }
 .dock-vol-desktop { display: flex; align-items: center; gap: 6px; margin: 0 4px; }
 .dock-vol-slider { width: 88px; }
@@ -209,9 +210,18 @@ details.nav-audience-group > summary:hover { background: var(--surface-hover); c
 .reveal-tab-btn { border: 1px solid var(--border); background: var(--card); color: var(--muted); border-radius: 8px; padding: 6px 12px; font: inherit; font-size: 0.88rem; font-weight: 600; cursor: pointer; }
 .reveal-tab-btn.active { background: var(--primary); border-color: var(--primary); color: var(--accent-fg); }
 .token-code-pre { background: var(--code-bg); color: var(--code-text); padding: 12px; border-radius: 8px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.83rem; white-space: pre-wrap; word-break: break-word; overflow-x: auto; margin: 8px 0; }
-.agents-table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+.agents-table { width: max-content; min-width: 100%; border-collapse: collapse; font-size: 0.9rem; }
 .agents-table th, .agents-table td { text-align: left; padding: 8px 10px; border: 1px solid var(--border-subtle); vertical-align: middle; }
-.agents-table th { font-size: 0.82rem; color: var(--muted); background: var(--surface-subtle); font-weight: 700; white-space: nowrap; }
+.agents-table th, .col-date, .col-dur, .col-act, .history-meta span { font-size: 0.82rem; white-space: nowrap; }
+.agents-table th { color: var(--muted); background: var(--surface-subtle); font-weight: 700; }
+.col-act { text-align: right; width: 1%; }
+.mobile-fold-sub { display: none; font-size: 0.78rem; margin-top: 2px; line-height: 1.35; }
+.icon-heading { display: inline-flex; align-items: center; gap: 6px; }
+[data-tooltip] { position: relative; }
+[data-tooltip]::after { content: attr(data-tooltip); position: absolute; top: calc(100% + 6px); left: 50%; transform: translateX(-50%); background: var(--code-bg); color: var(--code-text); padding: 4px 8px; border-radius: 6px; font-size: 0.75rem; font-weight: 600; white-space: nowrap; pointer-events: none; opacity: 0; z-index: 65; box-shadow: var(--shadow-lg); transition: opacity 120ms ease; }
+[data-tooltip][data-tooltip-align="start"]::after { left: 0; transform: none; }
+[data-tooltip][data-tooltip-align="end"]::after { left: auto; right: 0; transform: none; }
+[data-tooltip]:hover::after, [data-tooltip]:focus-visible::after, [data-tooltip][data-tooltip-open="1"]::after { opacity: 1; }
 .preview-batch-bar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-subtle); margin-top: 10px; }
 .preview-track-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-elevated); margin-top: 8px; }
 .preview-track-meta { display: flex; align-items: center; gap: 8px; flex: 1 1 260px; min-width: 0; }
@@ -241,7 +251,9 @@ details.nav-audience-group > summary:hover { background: var(--surface-hover); c
 @media (max-width: 640px) {
   .container { margin: 12px 0; padding: 0 12px 84px; }
   .card { padding: 14px 12px; margin-bottom: 12px; }
-  .btn, .btn-sm { min-height: 44px; }
-  .alarm-yt-preview-btn { min-height: 44px; min-width: 44px; padding: 0; }
+  .btn, .btn-sm, .portal-tab-btn, .sidebar-toggle-btn, .dock-btn, .dock-expand-btn, .action-overflow > summary, .alarm-del-btn, .alarm-yt-preview-btn { min-height: 44px; min-width: 44px; }
+  .agents-table { width: 100%; }
+  .col-fold { display: none; }
+  .mobile-fold-sub { display: block; }
   .portal-toast-stack { top: 106px; right: 12px; width: calc(100vw - 24px); }
 }

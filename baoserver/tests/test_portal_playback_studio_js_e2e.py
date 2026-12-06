@@ -58,12 +58,12 @@ class Wave5bPlaybackStudioJsE2ETest(unittest.TestCase):
             node = shutil.which("node")
             xss_rx = re.compile(r"(innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new\s+Function)")
             expected_js = (
-                "app.js", "agents.js", "sidebar_nav.js", "theme_preload.js", "portal_toast.js",
+                "app.js", "agents.js", "sidebar_nav.js", "theme_preload.js", "portal_icons.js", "portal_toast.js",
                 "curl_parser.js", "settings_ctrl.js", "portal_common.js", "dashboard.js",
                 "credentials.js", "settings_dirty.js", "box_controls.js", "box_alarms_nag_ui.js", "box_alarms.js", "box_timers.js",
                 "global_playback_dock.js", "alarms_ctrl.js", "admin_ctrl.js", "info_ctrl.js",
                 "media_prefs.js", "media_channels.js", "media_topics.js",
-                "playback_studio.js", "users.js", "ytlite.js", "ytlite_curation.js",
+                "playback_studio.js", "users.js", "ytlite.js", "ytlite_curation_preview.js", "ytlite_curation.js",
             )
             static_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "portal", "static")
             try:
@@ -202,7 +202,7 @@ globalThis.document = {
 };
 
 async function main() {
-  for (const fn of ['portal_common.js', 'global_playback_dock.js', 'playback_studio.js']) {
+  for (const fn of ['portal_common.js', 'portal_icons.js', 'global_playback_dock.js', 'playback_studio.js']) {
     new Function(fs.readFileSync(path.join(staticDir, fn), 'utf8'))();
   }
   const common = globalThis.BaoPortalCommon;
@@ -363,7 +363,7 @@ globalThis.document = {
   querySelectorAll: () => [],
 };
 async function main() {
-  for (const fn of ['portal_common.js', 'global_playback_dock.js', 'playback_studio.js']) new Function(fs.readFileSync(path.join(staticDir, fn), 'utf8'))();
+  for (const fn of ['portal_common.js', 'portal_icons.js', 'global_playback_dock.js', 'playback_studio.js']) new Function(fs.readFileSync(path.join(staticDir, fn), 'utf8'))();
   const c = globalThis.BaoPortalCommon;
   globalThis.initGlobalPlaybackDock({ apiJson: c.apiJson, setBanner: c.setBanner, withButtonBusy: c.withButtonBusy });
   globalThis.initPlaybackStudio({ statusEl: nodes['media-status'], apiJson: c.apiJson, setBanner: c.setBanner, confirmModal: async () => true, withButtonBusy: c.withButtonBusy, getActiveDevid: () => auth.devid });
@@ -555,7 +555,7 @@ globalThis.document = {
   querySelectorAll: () => [],
 };
 async function run() {
-  for (const fn of ['portal_common.js', 'ytlite_curation.js']) new Function(fs.readFileSync(path.join(staticDir, fn), 'utf8'))();
+  for (const fn of ['portal_common.js', 'portal_icons.js', 'ytlite_curation_preview.js', 'ytlite_curation.js']) new Function(fs.readFileSync(path.join(staticDir, fn), 'utf8'))();
   const c = globalThis.BaoPortalCommon;
   globalThis.initYtliteCuration({ rootEl: root, statusEl: st, apiJson: c.apiJson, setBanner: c.setBanner, withButtonBusy: c.withButtonBusy });
   await new Promise((r) => setTimeout(r, 30));

@@ -125,9 +125,11 @@
       const delBtn = Object.assign(el("button", "btn btn-sm btn-danger topic-del-btn", "刪除"), { type: "button" });
       actWrap.appendChild(cellStatus);
       actWrap.appendChild(delBtn);
+      const foldHint = el("div", "mobile-fold-sub muted", `${saved.min_duration_s}–${saved.max_duration_s || "不限"}s · ${saved.skip_live ? "略過直播" : "含直播"}`);
       for (const [cls, child] of [["col-pin", cbPin], ["col-tname", nameInp], ["col-tquery", queryInp], ["col-tdur", minInp], ["col-tdur", maxInp], ["col-skip", cbSkip], ["col-act", actWrap]]) {
         const td = el("td", cls);
         td.appendChild(child);
+        if (cls === "col-tname") td.appendChild(foldHint);
         tr.appendChild(td);
       }
 

@@ -98,7 +98,7 @@ def render_settings_body_html(*, select_html: str, esc_fn: Callable[[Any], str],
         '<label for="save_history">記錄對話內容（關閉後不會儲存你對音箱說過的話）</label></div>'
         "</section>"
         '<section id="panel-tts" class="card">'
-        "<h2>🗣 音箱語言與聲音</h2>"
+        "<h2>音箱語言與聲音</h2>"
         '<div class="grid-2">'
         '<div class="field"><label for="locale">音箱使用的語言</label>'
         '<select id="locale" form="settings-form"><option value="zh-TW">繁體中文（台灣）</option><option value="zh-CN">簡體中文</option><option value="en-US">English</option></select></div>'
@@ -120,7 +120,7 @@ def render_settings_body_html(*, select_html: str, esc_fn: Callable[[Any], str],
         "</div>"
         '<div class="field"><label for="tts_preview_text">試聽目前聲音效果</label><div class="tts-preview-bar">'
         '<input id="tts_preview_text" type="text" maxlength="80" placeholder="你好，我是小豹，這是目前的說話聲音。">'
-        '<button type="button" id="tts-preview-btn" class="btn btn-sm">🔊 試聽聲音</button></div>'
+        '<button type="button" id="tts-preview-btn" class="btn btn-sm">試聽聲音</button></div>'
         '<div id="tts-preview-status" class="muted"></div>'
         '<audio id="tts-preview-audio" controls class="hidden preview-audio"></audio></div>'
         "</section>"
@@ -134,7 +134,7 @@ def render_settings_body_html(*, select_html: str, esc_fn: Callable[[Any], str],
         '<details id="legacy-manual-api-details" class="legacy-details">'
         '<summary>進階手動設定（傳統 API）</summary>'
         '<section id="panel-llm" class="card section-gap-sm">'
-        "<h2>🤖 單台音箱 AI 說話人設（裝置層級）</h2>"
+        "<h2>單台音箱 AI 說話人設（裝置層級）</h2>"
         '<p id="llm-target-device-hint" class="muted">以下設定僅套用至目前選取的這台音箱。</p>'
         '<div class="field"><label for="llm_slot_id">選擇已連接的 AI 服務</label>'
         '<div class="actions"><select id="llm_slot_id" form="settings-form"><option value="none">關閉 AI 對話（僅使用免費本機功能）</option></select>'
@@ -156,7 +156,7 @@ def render_settings_body_html(*, select_html: str, esc_fn: Callable[[Any], str],
         '<input id="max_history_turns" form="settings-form" type="number" min="0" max="20" step="1" value="10"></div>'
         "</details></div></section>"
         '<section id="byok-card" class="card section-gap-sm">'
-        "<h2>🔑 帳號金鑰保管庫（BYOK · 全帳號共用）</h2>"
+        "<h2>帳號金鑰保管庫（BYOK · 全帳號共用）</h2>"
         '<p class="muted">此區金鑰屬於<strong>您的個人帳號</strong>（所有音箱皆可選用）。不用連接 AI 服務也可直接使用免費本機語音與日常控制。</p>'
         '<div id="byok-status" class="status-banner hidden"></div>'
         '<form id="byok-form">'
@@ -184,7 +184,7 @@ def render_settings_body_html(*, select_html: str, esc_fn: Callable[[Any], str],
         '<form id="settings-form" class="settings-save-bar" novalidate>'
         '<span id="settings-dirty-hint" class="muted hidden">有尚未儲存的設定變更（按下儲存後立即套用到這台音箱）。</span>'
         '<div id="box-settings-actions" class="actions hidden" hidden>'
-        '<button type="submit" id="box-settings-save-btn" class="btn btn-primary">💾 儲存此音箱設定</button>'
+        '<button type="submit" id="box-settings-save-btn" class="btn btn-primary">儲存此音箱設定</button>'
         '<button type="button" id="box-settings-cancel-btn" class="btn">取消</button>'
         "</div></form></main>"
     )

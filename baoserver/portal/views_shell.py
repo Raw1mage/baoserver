@@ -16,6 +16,7 @@ _ALLOWED_STATIC: dict[str, str] = {
     "agents.js": "application/javascript; charset=utf-8",
     "sidebar_nav.js": "application/javascript; charset=utf-8",
     "theme_preload.js": "application/javascript; charset=utf-8",
+    "portal_icons.js": "application/javascript; charset=utf-8",
     "portal_toast.js": "application/javascript; charset=utf-8",
     "app.js": "application/javascript; charset=utf-8",
     "portal_common.js": "application/javascript; charset=utf-8",
@@ -38,6 +39,7 @@ _ALLOWED_STATIC: dict[str, str] = {
     "media_channels.js": "application/javascript; charset=utf-8",
     "media_topics.js": "application/javascript; charset=utf-8",
     "playback_studio.js": "application/javascript; charset=utf-8",
+    "ytlite_curation_preview.js": "application/javascript; charset=utf-8",
     "ytlite_curation.js": "application/javascript; charset=utf-8",
     "style.css": "text/css; charset=utf-8",
     "style_tokens.css": "text/css; charset=utf-8",
@@ -232,6 +234,12 @@ def serve_portal_static(rel_name: str, req_headers: Mapping[str, str] | None = N
     return PortalHttpResponse(status=200, body=loaded[1], content_type=_ALLOWED_STATIC[rel_name], headers=hdrs)
 
 
+def svg_icon(paths: Iterable[str], size: int = 16) -> str:
+    """Render an aria-hidden inline <svg> icon without inline CSS or script sinks."""
+    pts = "".join(f'<path d="{_esc(d)}"></path>' for d in paths)
+    return f'<svg viewBox="0 0 24 24" width="{int(size)}" height="{int(size)}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{pts}</svg>'
+
+
 def _nav_leaf(key: str, href: str, label: str, active_nav: str) -> str:
     cls = ' class="nav-leaf active"' if key == active_nav else ' class="nav-leaf"'
     return f'<a href="{href}"{cls} data-nav-key="{_esc(key)}">{_esc(label)}</a>'
@@ -300,7 +308,8 @@ def render_shell(
         topbar = (
             '<header class="portal-topbar">'
             '<button type="button" id="sidebar-toggle-btn" class="sidebar-toggle-btn" '
-            'aria-expanded="false" aria-controls="portal-sidebar" aria-label="切換導航側邊欄">☰</button>'
+            'aria-expanded="false" aria-controls="portal-sidebar" aria-label="切換導航側邊欄" data-tooltip="切換導航側邊欄">'
+            f'{svg_icon(("M3 6h18", "M3 12h18", "M3 18h18"), 18)}</button>'
             f"{brand_link}"
             "</header>"
         )
@@ -325,7 +334,8 @@ def render_shell(
             '<div id="portal-sidebar-backdrop" class="sidebar-backdrop hidden" aria-hidden="true"></div>'
             '<aside id="portal-sidebar" class="sidebar-tree" aria-label="側邊導覽" aria-hidden="true">'
             '<div class="sidebar-head">'
-            '<button type="button" id="sidebar-pin-btn" class="btn btn-sm sidebar-pin-btn" aria-pressed="false" title="固定側邊欄">📌 固定側邊欄</button></div>'
+            '<button type="button" id="sidebar-pin-btn" class="btn btn-sm sidebar-pin-btn" aria-pressed="false" data-tooltip="固定側邊欄">'
+            f'{svg_icon(("M12 17v5", "M9 3h6l-1 6 3 3v2H7v-2l3-3-1-6z"), 15)}<span>固定側邊欄</span></button></div>'
             f'<nav class="nav sidebar-nav" aria-label="主導覽">{nav_sections}</nav>{sidebar_tail}'
         )
         content_html = f'{topbar}\n{global_dock}\n<div class="portal-shell">{sidebar}<div id="portal-main-region" class="portal-main flex-1 min-w-0">{body_html}</div></div>\n'
@@ -375,4 +385,5 @@ __all__ = [
     "get_asset_manifest",
     "render_shell",
     "serve_portal_static",
+    "svg_icon",
 ]

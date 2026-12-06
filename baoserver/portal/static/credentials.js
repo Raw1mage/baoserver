@@ -123,17 +123,18 @@
       if (advDetails && (isRelay || isVertex || isCompat)) {
         advDetails.open = true;
       }
-      if (apiKeyField) apiKeyField.style.display = isSimple || useBearer ? "" : "none";
+      const setVis = (el, show) => { if (el && el.classList) { if (show) el.classList.remove("hidden"); else el.classList.add("hidden"); } };
+      setVis(apiKeyField, isSimple || useBearer);
       if (apiKeyInput) apiKeyInput.required = isSimple || useBearer;
-      if (baseUrlField) baseUrlField.style.display = isVertex ? "none" : "";
-      fClientId.wrap.style.display = isRelay ? "" : "none";
-      fAccountMode.wrap.style.display = isRelay ? "" : "none";
-      fPinnedAcc.wrap.style.display = isRelay && fAccountMode.inp.value === "pinned" ? "" : "none";
-      fAuthMode.wrap.style.display = isRelay ? "" : "none";
-      fPem.wrap.style.display = isRelay && !useBearer ? "" : "none";
-      fSaJson.wrap.style.display = isVertex ? "" : "none";
-      fProj.wrap.style.display = isRelay || isVertex ? "" : "none";
-      fLoc.wrap.style.display = isRelay || isVertex ? "" : "none";
+      setVis(baseUrlField, !isVertex);
+      setVis(fClientId.wrap, isRelay);
+      setVis(fAccountMode.wrap, isRelay);
+      setVis(fPinnedAcc.wrap, isRelay && fAccountMode.inp.value === "pinned");
+      setVis(fAuthMode.wrap, isRelay);
+      setVis(fPem.wrap, isRelay && !useBearer);
+      setVis(fSaJson.wrap, isVertex);
+      setVis(fProj.wrap, isRelay || isVertex);
+      setVis(fLoc.wrap, isRelay || isVertex);
     }
 
     byokProviderEl.addEventListener("change", syncVaultFieldVisibility);

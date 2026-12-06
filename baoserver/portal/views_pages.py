@@ -101,7 +101,7 @@ def render_dashboard_body_html(ctx: SessionContext) -> str:
         '<div class="field"><label for="onboarding-speak-text">試聽問候語</label>'
         '<input id="onboarding-speak-text" type="text" maxlength="200" value="哈囉，我是小豹音箱，已經準備好為您服務！"></div>'
         '<div class="actions">'
-        '<button type="button" id="onboarding-test-speak-btn" class="btn btn-primary btn-sm">🔊 讓音箱說一句話</button>'
+        '<button type="button" id="onboarding-test-speak-btn" class="btn btn-primary btn-sm">讓音箱說一句話</button>'
         '<a id="onboarding-settings-link" class="btn btn-sm" href="/portal/alarms">前往鬧鐘與排程</a>'
         "</div>"
         '<div id="onboarding-speak-status" class="status-banner hidden section-gap-sm"></div>'

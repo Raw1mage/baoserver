@@ -46,9 +46,16 @@
     summaryWrap.appendChild(trackTitleEl);
     summaryWrap.appendChild(voiceBadge);
 
+    const ic = () => globalThis.BaoPortalIcons || null;
+    const setBtn = (btn, iconName, lbl, sz = 15) => {
+      const api = ic();
+      if (api && typeof api.setIconButton === "function") return api.setIconButton(btn, iconName, lbl, sz);
+      btn.textContent = lbl || ""; return btn;
+    };
     const mkIconBtn = (id, title, paths, extraCls = "") => {
-      const b = Object.assign(el("button", `btn btn-sm btn-icon dock-btn ${extraCls}`.trim()), { id, type: "button", title });
+      const b = Object.assign(el("button", `btn btn-sm btn-icon dock-btn ${extraCls}`.trim()), { id, type: "button" });
       b.setAttribute("aria-label", title);
+      b.setAttribute("data-tooltip", title);
       if (paths) b.appendChild(svgIcon(paths));
       return b;
     };
@@ -79,8 +86,8 @@
     const brwWrap = Object.assign(el("div", "omni-browser-player hidden"), { id: "dock-browser-audio-wrap", hidden: true });
     const brwTitle = el("div", "omni-preview-title", "");
     const brwAudio = Object.assign(el("audio"), { id: "dock-browser-audio", controls: true, preload: "metadata" });
-    const brwCastBtn = Object.assign(el("button", "btn btn-sm btn-primary", "🔊 投放到音箱"), { id: "dock-browser-cast-btn", type: "button" });
-    const brwStopBtn = Object.assign(el("button", "btn btn-sm", "⏹ 停止"), { type: "button" });
+    const brwCastBtn = setBtn(Object.assign(el("button", "btn btn-sm btn-primary"), { id: "dock-browser-cast-btn", type: "button" }), "broadcast", "投放到音箱");
+    const brwStopBtn = setBtn(Object.assign(el("button", "btn btn-sm"), { type: "button" }), "stop", "停止");
     const brwActs = el("div", "actions");
     brwActs.appendChild(brwAudio); if (entitled) brwActs.appendChild(brwCastBtn); brwActs.appendChild(brwStopBtn);
     brwWrap.appendChild(brwTitle); brwWrap.appendChild(brwActs); expPanel.appendChild(brwWrap);
@@ -103,15 +110,15 @@
       const qHead = el("div", "dock-queue-head"); qHead.appendChild(el("strong", null, "佇列與歌單快選"));
       const qActs = el("div", "actions");
       modeBtn = Object.assign(el("button", "btn btn-sm", "順序"), { id: "dock-mode-btn", type: "button" });
-      alarmBtn = Object.assign(el("button", "btn btn-sm", "⏰ 設為鬧鐘"), { id: "dock-alarm-btn", type: "button" });
-      clearQBtn = Object.assign(el("button", "btn btn-sm btn-danger", "清空佇列"), { id: "dock-clear-queue-btn", type: "button" });
+      alarmBtn = setBtn(Object.assign(el("button", "btn btn-sm"), { id: "dock-alarm-btn", type: "button" }), "alarm", "設為鬧鐘");
+      clearQBtn = setBtn(Object.assign(el("button", "btn btn-sm btn-danger"), { id: "dock-clear-queue-btn", type: "button" }), "trash", "清空佇列");
       for (const b of [modeBtn, alarmBtn, clearQBtn]) qActs.appendChild(b);
       qHead.appendChild(qActs);
       const castRow = el("div", "dock-cast-row");
       plSelect = Object.assign(el("select"), { id: "dock-playlist-select" });
       plSelect.setAttribute("aria-label", "選擇播放清單快選");
       plSelect.appendChild(new Option("選擇播放清單一鍵投放…", ""));
-      plCastBtn = Object.assign(el("button", "btn btn-sm btn-primary", "▶ 投放歌單"), { id: "dock-playlist-cast-btn", type: "button" });
+      plCastBtn = setBtn(Object.assign(el("button", "btn btn-sm btn-primary"), { id: "dock-playlist-cast-btn", type: "button" }), "play", "投放歌單");
       castRow.appendChild(plSelect); castRow.appendChild(plCastBtn);
       qListEl = Object.assign(el("div", "dock-queue-list"), { id: "dock-queue-list" });
       qPanel.appendChild(qHead); qPanel.appendChild(castRow); qPanel.appendChild(qListEl); expPanel.appendChild(qPanel);
@@ -120,7 +127,7 @@
     const ttsForm = Object.assign(el("form", "dock-sub-card tts-broadcast-row"), { id: "dock-tts-form" });
     const ttsInp = Object.assign(el("input", "tts-broadcast-input"), { id: "dock-tts-input", type: "text", maxLength: 200, placeholder: "文字廣播（例如：吃晚餐囉）" });
     ttsInp.setAttribute("aria-label", "文字廣播內容");
-    const ttsBtn = Object.assign(el("button", "btn btn-sm btn-primary", "📢 文字廣播"), { id: "dock-tts-btn", type: "submit" });
+    const ttsBtn = setBtn(Object.assign(el("button", "btn btn-sm btn-primary"), { id: "dock-tts-btn", type: "submit" }), "broadcast", "文字廣播");
     ttsForm.appendChild(ttsInp); ttsForm.appendChild(ttsBtn); expPanel.appendChild(ttsForm);
     host.appendChild(compactRow); host.appendChild(expPanel);
 
@@ -150,7 +157,8 @@
       muteBtn.className = m ? "btn btn-sm btn-danger btn-icon dock-btn" : "btn btn-sm btn-icon dock-btn";
       muteBtn.setAttribute("aria-pressed", String(m));
       muteBtn.setAttribute("aria-label", m ? "解除靜音" : "麥克風靜音");
-      expMuteBtn.textContent = m ? "🔊 解靜音" : "🔇 麥克風靜音";
+      muteBtn.setAttribute("data-tooltip", m ? "解除靜音" : "麥克風靜音");
+      setBtn(expMuteBtn, m ? "unmute" : "mute", m ? "解靜音" : "麥克風靜音");
       expMuteBtn.className = m ? "btn btn-sm btn-danger" : "btn btn-sm";
     }
 
@@ -158,7 +166,7 @@
       speakerSnap = snap || { play_state: "stopped", play_mode: "sequential", tracks: [] };
       if (activeDevid && (speakerSnap.play_state === "playing" || speakerSnap.play_state === "paused")) playMap.set(activeDevid, speakerSnap.play_state === "playing");
       const cur = speakerSnap.current_track || null;
-      trackTitleEl.textContent = !activeDevid ? "尚未配對音箱" : cur ? `🎵 ${cur.title}` : (speakerSnap.play_state === "playing" ? "正在播放" : "尚未播放");
+      trackTitleEl.textContent = !activeDevid ? "尚未配對音箱" : cur ? String(cur.title || "") : (speakerSnap.play_state === "playing" ? "正在播放" : "尚未播放");
       const vb = Boolean(speakerSnap.voice_agent_bound);
       voiceBadge.textContent = vb ? `MCP (${String(speakerSnap.voice_agent_name || "").trim() || "代理"})` : "";
       voiceBadge.className = vb ? "badge badge-agent" : "badge badge-agent hidden"; voiceBadge.hidden = !vb;
@@ -170,7 +178,7 @@
       clearQBtn.disabled = !tracks.length; qListEl.replaceChildren();
       if (!tracks.length) { qListEl.appendChild(el("p", "muted", "音箱佇列目前為空，可選擇播放清單快速投放。")); return; }
       for (const tr of tracks) {
-        const row = el("div", "cred-item"); row.appendChild(el("span", null, `${tr.is_current ? "▶ " : `${tr.index + 1}. `}${tr.title}`));
+        const row = el("div", "cred-item"); row.appendChild(el("span", null, `${tr.is_current ? "播放中 · " : `${tr.index + 1}. `}${tr.title}`));
         const acts = el("div", "actions");
         const jBtn = Object.assign(el("button", "btn btn-sm", tr.is_current ? "播放中" : "播放"), { type: "button", disabled: Boolean(tr.is_current) });
         jBtn.addEventListener("click", () => runPlayback("jump", { index: tr.index }));

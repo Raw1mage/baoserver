@@ -60,8 +60,10 @@
     const closeBtn = Object.assign(document.createElement("button"), {
       type: "button",
       className: "btn btn-sm portal-toast-close",
-      textContent: "×",
     });
+    const ic = globalThis.BaoPortalIcons;
+    if (ic && typeof ic.setIconButton === "function") ic.setIconButton(closeBtn, "close", "", 14);
+    else closeBtn.textContent = "×";
     closeBtn.setAttribute("aria-label", "關閉通知");
     closeBtn.addEventListener("click", () => dismissToast(entry.key));
     acts.appendChild(closeBtn);

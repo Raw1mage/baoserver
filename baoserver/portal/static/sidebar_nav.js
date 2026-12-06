@@ -141,7 +141,10 @@
       sidebar.setAttribute("aria-hidden", String(!isOpen));
       if (pinBtn) {
         pinBtn.setAttribute("aria-pressed", String(Boolean(state.pinned)));
-        pinBtn.textContent = state.pinned ? "📌 已固定側邊欄" : "📌 固定側邊欄";
+        const pinLbl = state.pinned ? "已固定側邊欄" : "固定側邊欄";
+        const ic = globalThis.BaoPortalIcons;
+        if (ic && typeof ic.setIconButton === "function") ic.setIconButton(pinBtn, "pin", pinLbl, 15);
+        else pinBtn.textContent = pinLbl;
       }
       if (backdrop && backdrop.classList) {
         backdrop.classList.toggle("hidden", !isOpen || effectivePin);

@@ -1,8 +1,8 @@
 /* Token-only compact Excel sheets, Playback Studio & Omni-search styles (M2.2). */
 .alarm-create-form, .excel-create-form { margin: 0; }
 .alarm-sheet-hint { margin: 4px 0 8px; font-size: 0.85rem; }
-.alarm-sheet-wrap, .excel-sheet-wrap { width: 100%; overflow-x: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--card); }
-.alarm-sheet, .excel-sheet { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+.alarm-sheet-wrap, .excel-sheet-wrap { width: 100%; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; border: 1px solid var(--border); border-radius: 8px; background: var(--card); box-shadow: inset -10px 0 10px -10px var(--border-strong); }
+.alarm-sheet, .excel-sheet { width: max-content; min-width: 100%; border-collapse: collapse; font-size: 0.88rem; }
 .alarm-sheet th, .alarm-sheet td, .excel-sheet th, .excel-sheet td { border: 1px solid var(--border-subtle); padding: 4px 6px; vertical-align: middle; }
 .alarm-sheet th, .excel-sheet th { background: var(--surface-subtle); color: var(--muted); font-weight: 600; font-size: 0.8rem; text-align: left; white-space: nowrap; }
 .alarm-sheet tbody tr:hover td, .excel-sheet tbody tr:hover td { background: var(--surface-hover); }
@@ -105,9 +105,11 @@ tr.alarm-row.is-pending td.col-yt { background: var(--warn-bg); }
 .preview-track-meta { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 210px; font-size: 0.9rem; word-break: break-word; }
 .preview-batch-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .action-overflow { position: relative; display: inline-block; }
-.action-overflow > summary { list-style: none; min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--border); border-radius: 8px; background: var(--card); color: var(--text); cursor: pointer; }
+.action-overflow > summary, .action-overflow-trigger { list-style: none; min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--border); border-radius: 8px; background: var(--card); color: var(--text); cursor: pointer; padding: 0 8px; }
 .action-overflow > summary::-webkit-details-marker { display: none; }
-.action-overflow-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 30; min-width: 152px; background: var(--card); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow-lg); padding: 4px; display: flex; flex-direction: column; gap: 2px; }
+.action-overflow-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 30; min-width: 156px; background: var(--card); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow-lg); padding: 4px; display: flex; flex-direction: column; gap: 2px; }
+details.action-overflow[open] > summary[data-tooltip]::after { display: none; }
+.excel-sheet-wrap .action-overflow-menu, .alarm-sheet-wrap .action-overflow-menu { position: static; margin-top: 6px; min-width: 140px; box-shadow: none; }
 .action-overflow-menu .btn { width: 100%; justify-content: flex-start; min-height: 44px; border: 0; background: transparent; }
 .action-overflow-menu .btn:hover { background: var(--surface-hover); }
 .studio-secondary-tools > summary { cursor: pointer; color: var(--muted); font-size: 0.86rem; font-weight: 600; min-height: 44px; display: inline-flex; align-items: center; }

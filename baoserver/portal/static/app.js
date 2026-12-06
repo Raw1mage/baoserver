@@ -113,10 +113,12 @@ async function mountGlobalDockIfPresent() {
 document.addEventListener("DOMContentLoaded", async () => {
   try {
     const commonUrl = assetUrl("portal_common.js");
+    const iconsUrl = assetUrl("portal_icons.js");
     const toastUrl = assetUrl("portal_toast.js");
     const sidebarUrl = assetUrl("sidebar_nav.js");
     await Promise.all([
       import(commonUrl),
+      import(iconsUrl).catch(() => {}),
       import(toastUrl).catch(() => {}),
       import(sidebarUrl).catch(() => {}),
     ]);
@@ -156,12 +158,13 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
     const chUrl = assetUrl("media_channels.js");
     const tpUrl = assetUrl("media_topics.js");
+    const curPrevUrl = assetUrl("ytlite_curation_preview.js");
     const curUrl = assetUrl("ytlite_curation.js");
     const psUrl = assetUrl("playback_studio.js");
     Promise.all([
       import(chUrl),
       import(tpUrl),
-      import(curUrl).catch(() => {}),
+      import(curPrevUrl).catch(() => {}).then(() => import(curUrl).catch(() => {})),
       import(psUrl),
     ])
       .then(() => mountPageScript(assetUrl("media_prefs.js"), "initMediaPage", ["media-status", "mc-inline-status"], "media_prefs.js"))

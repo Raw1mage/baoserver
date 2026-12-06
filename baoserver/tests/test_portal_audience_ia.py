@@ -536,6 +536,187 @@ console.log('M2_THEME_TOAST_OK');
         self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
         self.assertIn("M2_THEME_TOAST_OK", proc.stdout)
 
+    def test_m3_icons_tooltips_overflow_and_destructive_guards(self) -> None:
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node binary unavailable")
+        static_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "portal", "static"))
+        portal_py_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "portal"))
+
+        # Assert zero legacy UI control emojis remain in portal python modules or static JS
+        for dpath, exts in ((portal_py_dir, (".py",)), (static_dir, (".js",))):
+            for fname in sorted(os.listdir(dpath)):
+                if not any(fname.endswith(ext) for ext in exts):
+                    continue
+                with open(os.path.join(dpath, fname), encoding="utf-8") as fp:
+                    txt = fp.read()
+                for emoji in ("☰", "📌", "▶", "🎧", "▲", "⏰", "💾", "📢", "⏹", "🔊"):
+                    self.assertNotIn(emoji, txt, f"legacy emoji {emoji!r} found in {fname}")
+
+        driver = r"""
+const fs = require('fs');
+const path = require('path');
+const assert = (c, m) => { if (!c) throw new Error(m); };
+const staticDir = process.argv[1];
+
+class El {
+  constructor(t, ns = null) {
+    this.tagName = String(t).toUpperCase(); this.ns = ns; this.id = ''; this.className = '';
+    this.children = []; this._attrs = {}; this._listeners = {}; this.textContent = '';
+    this.hidden = false; this.disabled = false; this.open = false; this.type = '';
+    this.value = ''; this.checked = false; this.options = []; this.focused = false;
+    const self = this;
+    this.classList = {
+      add: (c) => { if (!self.classList.contains(c)) self.className = self.className ? self.className + ' ' + c : c; },
+      remove: (c) => { self.className = self.className.split(/\s+/).filter(x => x !== c).join(' '); },
+      toggle: (c, f) => { const h = self.classList.contains(c); const on = f === undefined ? !h : Boolean(f); if (on && !h) self.classList.add(c); else if (!on && h) self.classList.remove(c); },
+      contains: (c) => self.className.split(/\s+/).includes(c),
+    };
+  }
+  setAttribute(k, v) { this._attrs[k] = String(v); if (k === 'open') this.open = true; }
+  getAttribute(k) { return this._attrs[k] ?? null; }
+  removeAttribute(k) { delete this._attrs[k]; }
+  appendChild(c) { this.children.push(c); if (this.tagName === 'SELECT') this.options.push(c); return c; }
+  replaceChildren(...a) { this.children = []; if (this.tagName === 'SELECT') this.options = []; a.forEach(c => this.appendChild(c)); }
+  addEventListener(ev, fn) { (this._listeners[ev] = this._listeners[ev] || []).push(fn); }
+  contains(node) { if (node === this) return true; return this.children.some((c) => c === node || (c.contains && c.contains(node))); }
+  focus() { this.focused = true; }
+  querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+  querySelectorAll(sel) {
+    const out = [];
+    const walk = (n) => {
+      for (const c of n.children || []) {
+        if (sel === 'button:not(:disabled)' && c.tagName === 'BUTTON' && !c.disabled) out.push(c);
+        else if (sel === 'summary' && c.tagName === 'SUMMARY') out.push(c);
+        walk(c);
+      }
+    };
+    walk(this);
+    return out;
+  }
+  closest(sel) { return sel === '[data-tooltip]' && this._attrs['data-tooltip'] ? this : null; }
+  getBoundingClientRect() { return { left: 20, right: 80, width: 60, height: 44 }; }
+  async trigger(ev, extra = {}) {
+    if (ev === 'toggle') this.open = !this.open;
+    const fns = this._listeners[ev] || [];
+    for (const fn of fns) {
+      await fn({ target: this, preventDefault: () => {}, ...extra });
+    }
+  }
+}
+
+const docListeners = {};
+const allDetails = [];
+const byId = {};
+const reg = (t, id = '') => { const n = new El(t); n.id = id; if (id) byId[id] = n; return n; };
+const findById = (id) => {
+  if (byId[id]) return byId[id];
+  const walk = (n) => {
+    if (!n) return null;
+    if (n.id === id) return n;
+    for (const c of n.children || []) { const r = walk(c); if (r) return r; }
+    return null;
+  };
+  for (const root of Object.values(byId)) { const r = walk(root); if (r) return r; }
+  return null;
+};
+const fakeDoc = {
+  createElement: (t) => { const n = new El(t); if (t === 'details') allDetails.push(n); return n; },
+  createElementNS: (ns, t) => new El(t, ns),
+  getElementById: findById,
+  addEventListener: (ev, fn) => { (docListeners[ev] = docListeners[ev] || []).push(fn); },
+  querySelector: () => null,
+  querySelectorAll: (sel) => sel === 'details.action-overflow[open]' ? allDetails.filter((d) => d.open) : [],
+};
+const fireDoc = async (ev, evObj) => { for (const fn of docListeners[ev] || []) await fn(evObj); };
+
+(async () => {
+  globalThis.window = { innerWidth: 390, addEventListener: () => {} };
+  globalThis.document = fakeDoc;
+  globalThis.location = { pathname: '/portal/alarms', hash: '' };
+  globalThis.Option = function (t = '', v = '') { const o = new El('option'); o.textContent = String(t); o.value = String(v); return o; };
+  new Function(fs.readFileSync(path.join(staticDir, 'portal_icons.js'), 'utf8'))();
+  const icons = globalThis.BaoPortalIcons;
+  for (const name of ['menu', 'pin', 'play', 'more', 'trash', 'check', 'alarm', 'save', 'broadcast', 'stop']) {
+    const svg = icons.createIcon(name, 16);
+    assert(svg.ns === 'http://www.w3.org/2000/svg' && svg.getAttribute('data-icon') === name && svg.children.length >= 1, `svg icon ${name}`);
+  }
+
+  // Long-press 460ms opens tooltip; Escape / outside click closes overflow
+  const tipBtn = reg('button');
+  icons.attachTooltip(tipBtn, '刪除項目');
+  assert(tipBtn.getAttribute('aria-label') === '刪除項目' && tipBtn.getAttribute('data-tooltip') === '刪除項目', 'tooltip mirrors aria-label');
+  await fireDoc('touchstart', { target: tipBtn, touches: [{ clientX: 10, clientY: 10 }] });
+  await new Promise((r) => setTimeout(r, 490));
+  assert(tipBtn.getAttribute('data-tooltip-open') === '1', 'long-press >=450ms opens data-tooltip-open');
+  await fireDoc('touchend', {});
+  assert(tipBtn.getAttribute('data-tooltip-open') === null, 'touchend clears data-tooltip-open');
+
+  const m1 = icons.makeOverflowMenu([{ label: '刪除', className: 'btn-danger', onClick: () => {} }], '更多');
+  const m2 = icons.makeOverflowMenu([{ label: '上移', onClick: () => {} }], '更多2');
+  m1.open = true; m2.open = false;
+  await fireDoc('keydown', { key: 'Escape' });
+  assert(m1.open === false && m1.children[0].focused === true, 'Escape closes overflow and restores focus to summary');
+  m1.open = true;
+  await fireDoc('click', { target: tipBtn });
+  assert(m1.open === false, 'outside click closes open overflow');
+
+  // Destructive confirmModal cancel prevents DELETE in box_alarms.js
+  for (const id of ['box-alarms-panel', 'alarm-status']) reg('div', id);
+  new Function(fs.readFileSync(path.join(staticDir, 'box_alarms.js'), 'utf8'))();
+  let deleteCalls = 0;
+  let confirmCalls = 0;
+  const alarmsCtrl = globalThis.initBoxAlarms({
+    alarmsPanel: byId['box-alarms-panel'],
+    statusEl: byId['alarm-status'],
+    apiJson: async (_u, opts) => { if (opts && opts.method === 'DELETE') deleteCalls += 1; return {}; },
+    setBanner: () => {},
+    withButtonBusy: (_b, _l, fn) => fn(),
+    confirmModal: async () => { confirmCalls += 1; return false; },
+    onReload: async () => {},
+  });
+  alarmsCtrl.setDevid('dev-1');
+  alarmsCtrl.renderAlarms([{ alarm_id: 'a1', time_hhmm: '07:30', repeat_mask: 'daily', enabled: true, alarm_mode: 'nag', ringtone_type: 'default', label: '早安' }]);
+  const allBtns = [];
+  const walkBtns = (n) => { for (const c of n.children || []) { if (c.tagName === 'BUTTON') allBtns.push(c); walkBtns(c); } };
+  walkBtns(byId['box-alarms-panel']);
+  const alarmDel = allBtns.find((b) => b.getAttribute('aria-label') === '刪除鬧鐘');
+  assert(Boolean(alarmDel), 'alarm delete button has aria-label 刪除鬧鐘');
+  await alarmDel.trigger('click');
+  assert(confirmCalls === 1 && deleteCalls === 0, 'cancelled alarm delete triggers confirmModal without DELETE');
+
+  // Destructive confirmModal cancel prevents DELETE in playback_studio.js
+  for (const id of ['studio-playlists-root', 'studio-discover-root', 'media-status']) reg('div', id);
+  const plResp = { playlists: [{ playlist_id: 'p1', name: '清單1', items: [{ item_id: 'i1', video_id: 'v1', title: 'Track 1', author: 'A' }] }] };
+  new Function(fs.readFileSync(path.join(staticDir, 'playback_studio.js'), 'utf8'))();
+  confirmCalls = 0; deleteCalls = 0;
+  globalThis.initPlaybackStudio({
+    statusEl: byId['media-status'],
+    apiJson: async (url, opts) => {
+      if (opts && opts.method === 'DELETE') deleteCalls += 1;
+      if (url === '/api/portal/playlists') return plResp;
+      if (url.startsWith('/api/portal/playlists/')) return { playlist: plResp.playlists[0] };
+      return { items: [] };
+    },
+    setBanner: () => {},
+    confirmModal: async () => { confirmCalls += 1; return false; },
+    withButtonBusy: (_b, _l, fn) => fn(),
+    getActiveDevid: () => 'dev-1',
+  });
+  await new Promise((r) => setTimeout(r, 30));
+  allBtns.length = 0;
+  walkBtns(byId['studio-playlists-root']);
+  const trDel = allBtns.find((b) => b.textContent === '移除曲目');
+  assert(Boolean(trDel), 'track remove item rendered in studio overflow');
+  await trDel.trigger('click');
+  assert(confirmCalls === 1 && deleteCalls === 0, 'cancelled track delete triggers confirmModal without DELETE');
+  console.log('M3_ICONS_DESTRUCTIVE_GUARDS_OK');
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+        proc = subprocess.run([node, "-e", driver, static_dir], capture_output=True, text=True, check=False)
+        self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+        self.assertIn("M3_ICONS_DESTRUCTIVE_GUARDS_OK", proc.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

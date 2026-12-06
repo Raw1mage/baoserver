@@ -652,7 +652,7 @@ assert(!revealMount.classList.contains('hidden'), 'step 3 reveal shown');
 assert(document.getElementById('agent-reveal-prompt').textContent.includes('bao_'), 'prompt contains bao_ token');
 assert(document.getElementById('agent-reveal-json').textContent.includes('mcpServers'), 'json tab contains mcpServers');
 assert(byId['agents-list-mount'].textContent.includes('Node E2E Agent'), 'agent listed in management table');
-const renameBtn = findAll(byId['agents-list-mount'], (n) => n.tagName === 'BUTTON' && n.textContent === '更名')[0];
+const renameBtn = findAll(byId['agents-list-mount'], (n) => n.tagName === 'BUTTON' && n.textContent.trim() === '更名')[0];
 assert(Boolean(renameBtn), 'rename button present in agent list');
 await renameBtn.trigger('click');
 const renameInp = document.getElementById('agent-rename-input');

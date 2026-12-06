@@ -12,21 +12,13 @@
   }
 
   function svgIcon(paths, size = 14, strokeMode = false) {
+    const api = globalThis.BaoPortalIcons;
+    if (api && typeof api.createIcon === "function" && strokeMode && paths.length >= 4) return api.createIcon("trash", size);
     const svg = document.createElementNS(SVG_NS, "svg");
-    svg.setAttribute("viewBox", "0 0 24 24");
-    svg.setAttribute("width", String(size));
-    svg.setAttribute("height", String(size));
-    svg.setAttribute("aria-hidden", "true");
-    if (strokeMode) {
-      for (const [k, v] of [["fill", "none"], ["stroke", "currentColor"], ["stroke-width", "2"], ["stroke-linecap", "round"], ["stroke-linejoin", "round"]]) svg.setAttribute(k, v);
-    } else {
-      svg.setAttribute("fill", "currentColor");
-    }
-    for (const d of paths) {
-      const p = document.createElementNS(SVG_NS, "path");
-      p.setAttribute("d", d);
-      svg.appendChild(p);
-    }
+    svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("width", String(size)); svg.setAttribute("height", String(size)); svg.setAttribute("aria-hidden", "true");
+    if (strokeMode) for (const [k, v] of [["fill", "none"], ["stroke", "currentColor"], ["stroke-width", "2"], ["stroke-linecap", "round"], ["stroke-linejoin", "round"]]) svg.setAttribute(k, v);
+    else svg.setAttribute("fill", "currentColor");
+    for (const d of paths) { const p = document.createElementNS(SVG_NS, "path"); p.setAttribute("d", d); svg.appendChild(p); }
     return svg;
   }
 
@@ -76,6 +68,7 @@
 
   globalThis.initBoxAlarms = function initBoxAlarms(ctx) {
     const { alarmsPanel, statusEl, apiJson, setBanner, runBusy, mapMqttErr, formatPushNote, onReload } = ctx;
+    const askConfirm = (ctx && ctx.confirmModal) || (globalThis.BaoPortalCommon && globalThis.BaoPortalCommon.confirmModal);
     let currentDevid = "";
     let activePreview = null;
     let previewSeq = 0;
@@ -208,6 +201,8 @@
       const tdEn = el("td", "col-en"), cbEn = mkCtrl("input", "alarm-cell-check", `啟用 ${saved.hh}:${saved.mm} 鬧鐘`, "", "", { type: "checkbox", checked: saved.enabled });
       tdEn.appendChild(cbEn);
       const { tdTime, hourSel, minSel } = buildTimeCell(saved.hh, saved.mm, "", "", "", "鬧鐘小時", "鬧鐘分鐘");
+      const repLbl = (REPEAT_PRESETS.find((r) => r[0] === saved.repeat_mask) || [])[1] || saved.repeat_mask || "單次";
+      tdTime.appendChild(el("div", "mobile-fold-sub muted", `${repLbl} · ${saved.alarm_mode === "nag" ? "催促" : "一般"}`));
       const tdRep = el("td", "col-rep"), repSel = buildRepeatSelect("重複週期", saved.repeat_mask, "", "");
       tdRep.appendChild(repSel);
       const modeCell = mkModeCell({ initial: saved, onCommit: (vals) => patchRow(vals, () => modeCell.applyValues(saved)) });
@@ -231,8 +226,8 @@
       const ytGroup = buildYtCellGroup(ytInp, () => rtypeSel.value, () => (rtypeSel.value === "youtube" ? saved.ringtone_title : ""), setRowState, { isAddRow: false });
       tdYt.appendChild(ytGroup.rowWrap); tdYt.appendChild(ytSub); tdYt.appendChild(cachedBadge);
       const tdAct = el("td", "col-act"), actWrap = el("div", "alarm-cell-actions");
-      const delBtn = Object.assign(el("button", "btn btn-danger btn-sm alarm-del-btn"), { type: "button", title: "刪除鬧鐘" });
-      delBtn.setAttribute("aria-label", "刪除鬧鐘");
+      const delBtn = Object.assign(el("button", "btn btn-danger btn-sm alarm-del-btn"), { type: "button" });
+      delBtn.setAttribute("aria-label", "刪除鬧鐘"); delBtn.setAttribute("data-tooltip", "刪除鬧鐘");
       delBtn.appendChild(svgIcon(["M3 6h18", "M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2", "M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6", "M10 11v6", "M14 11v6"], 16, true));
       actWrap.appendChild(cellStatus); actWrap.appendChild(delBtn); tdAct.appendChild(actWrap);
       for (const td of [tdEn, tdTime, tdRep, modeCell.td, tdRtype, tdYt, tdAct]) tr.appendChild(td);
@@ -340,16 +335,20 @@
         }
         return undefined;
       });
-      delBtn.addEventListener("click", () => runBusy(delBtn, null, async () => {
-        try {
-          if (activePreview && activePreview.btn === ytGroup.toggleBtn) {
-            await stopActivePreview({ sendPause: true, notify: false });
-          }
-          const res = await apiJson(`/api/portal/devices/${encodeURIComponent(currentDevid)}/alarms/${encodeURIComponent(al.alarm_id)}`, { method: "DELETE" });
-          setBanner(statusEl, "已刪除鬧鐘" + formatPushNote(res));
-          if (typeof onReload === "function") await onReload(currentDevid);
-        } catch (err) { setBanner(statusEl, err.message || "刪除鬧鐘失敗", true); }
-      }));
+      delBtn.addEventListener("click", async () => {
+        if (typeof askConfirm === "function") {
+          const ok = await askConfirm("刪除鬧鐘", `確定要刪除 ${saved.hh}:${saved.mm} 鬧鐘嗎？此動作無法復原。`);
+          if (!ok) return;
+        }
+        return runBusy(delBtn, null, async () => {
+          try {
+            if (activePreview && activePreview.btn === ytGroup.toggleBtn) await stopActivePreview({ sendPause: true, notify: false });
+            const res = await apiJson(`/api/portal/devices/${encodeURIComponent(currentDevid)}/alarms/${encodeURIComponent(al.alarm_id)}`, { method: "DELETE" });
+            setBanner(statusEl, "已刪除鬧鐘" + formatPushNote(res));
+            if (typeof onReload === "function") await onReload(currentDevid);
+          } catch (err) { setBanner(statusEl, err.message || "刪除鬧鐘失敗", true); }
+        });
+      });
       return tr;
     }
 
