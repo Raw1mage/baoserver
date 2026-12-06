@@ -24,6 +24,7 @@ from baoserver.portal.views_shell import (
     _json_response,
     _parse_json_body,
     _redirect,
+    build_csp_header,
     render_shell,
     serve_portal_static,
 )
@@ -115,16 +116,17 @@ def serve_portal(
 
         def _write_response(self, resp: PortalHttpResponse, *, head_only: bool = False) -> None:
             is_stream = resp.stream is not None
+            extra = dict(resp.headers or {})
+            csp_header = extra.pop("Content-Security-Policy", None) or build_csp_header(getattr(getattr(runtime, "cfg", None), "portal", None))
             self.send_response(resp.status)
             self.send_header("Content-Type", resp.content_type)
             if not is_stream and resp.status not in (204, 304):
                 self.send_header("Content-Length", str(len(resp.body)))
-            self.send_header("Content-Security-Policy", _CSP_HEADER)
+            self.send_header("Content-Security-Policy", csp_header)
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("X-Frame-Options", "DENY")
             self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
-            extra = dict(resp.headers or {})
             if is_stream:
                 extra.setdefault("Cache-Control", "no-cache")
                 extra.setdefault("X-Accel-Buffering", "no")
@@ -211,6 +213,7 @@ __all__ = [
     "_parse_json_body",
     "_redirect",
     "_render_shell",
+    "build_csp_header",
     "render_shell",
     "serve_portal",
     "serve_portal_static",

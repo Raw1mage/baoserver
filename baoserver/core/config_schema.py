@@ -3,9 +3,42 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import os
+import re
 from typing import Any
+import urllib.parse
 
 from baoserver.core.config_secrets import ConfigError
+
+VALID_UXBR_POSITIONS = frozenset({"bottom-right", "bottom-left", "top-right", "top-left"})
+_UXBR_ORIGIN_FORBID_RX = re.compile(r"[\s;\"'<>\x00-\x1f\x7f,@\\]")
+
+
+def normalize_uxbr_origin(raw: Any) -> str:
+    """Validate an HTTP/HTTPS UXBR origin (scheme://host[:port]) cleanly; reject malformed input to ''."""
+    s = str(raw or "").strip()
+    if not s or _UXBR_ORIGIN_FORBID_RX.search(s):
+        return ""
+    try:
+        parsed = urllib.parse.urlsplit(s)
+    except ValueError:
+        return ""
+    scheme = (parsed.scheme or "").lower()
+    if scheme not in ("http", "https") or parsed.username or parsed.password or parsed.query or parsed.fragment:
+        return ""
+    if parsed.path not in ("", "/") or not parsed.netloc or not parsed.hostname:
+        return ""
+    try:
+        port = parsed.port
+    except ValueError:
+        return ""
+    if port is not None and not (1 <= port <= 65535):
+        return ""
+    return f"{scheme}://{parsed.netloc}"
+
+
+def normalize_uxbr_position(raw: Any) -> str:
+    pos = str(raw or "").strip().lower()
+    return pos if pos in VALID_UXBR_POSITIONS else "bottom-right"
 
 DEFAULT_CONFIG_PATH = "/etc/baoserver/baoserver.toml"
 PACKAGE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -197,6 +230,13 @@ class PortalConfig:
     public_origin: str = ""
     default_ytlite_entitled: bool = True
     strict_multi_tenant: bool = False
+    uxbr_enabled: bool = False
+    uxbr_origin: str = ""
+    uxbr_project: str = "/home/user/projects/baobao"
+    uxbr_notify_default: bool = True
+    uxbr_position: str = "bottom-right"
+    uxbr_hotkey: str = "Alt+Shift+F"
+    uxbr_daemon: str = ""
 
 
 @dataclass

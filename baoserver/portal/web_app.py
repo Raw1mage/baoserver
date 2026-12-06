@@ -51,7 +51,6 @@ from baoserver.portal.views_shell import (
     MAX_JSON_BODY_BYTES,
     PortalHttpResponse,
     _ALLOWED_STATIC,
-    _CSP_HEADER,
     _STATIC_DIR,
     _error_response,
     _esc,
@@ -59,6 +58,7 @@ from baoserver.portal.views_shell import (
     _json_response,
     _parse_json_body,
     _redirect,
+    build_csp_header,
     render_shell,
     serve_portal_static,
 )
@@ -125,9 +125,11 @@ class PortalRouter:
     ) -> PortalHttpResponse:
         sec = origin.cookie_secure
         pre_csrf = resolve_pre_csrf_token(headers, secure=sec)
+        p_cfg = self.runtime.cfg.portal
         return _html_response(
             200,
-            render_shell(title=title, page=page, body_html=body_html, csrf_token=pre_csrf),
+            render_shell(title=title, page=page, body_html=body_html, csrf_token=pre_csrf, portal_cfg=p_cfg),
+            headers={"Content-Security-Policy": build_csp_header(p_cfg)},
             cookies=[format_pre_csrf_cookie(pre_csrf, secure=sec)],
         )
 
@@ -138,19 +140,12 @@ class PortalRouter:
         return device_select_html(select_id=select_id, devices=devices, selected_devid=selected)
 
     def _page_resp(self, ctx: SessionContext, *, title: str, page: str, body_html: str, active_nav: str = "") -> PortalHttpResponse:
-        return _html_response(
-            200,
-            render_shell(
-                title=title,
-                page=page,
-                body_html=body_html,
-                csrf_token=ctx.csrf_token,
-                username=ctx.username,
-                active_nav=active_nav or page,
-                role=ctx.role,
-                ytlite_entitled=ctx.ytlite_entitled,
-            ),
+        p_cfg = self.runtime.cfg.portal
+        html_txt = render_shell(
+            title=title, page=page, body_html=body_html, csrf_token=ctx.csrf_token, username=ctx.username,
+            active_nav=active_nav or page, role=ctx.role, ytlite_entitled=ctx.ytlite_entitled, portal_cfg=p_cfg,
         )
+        return _html_response(200, html_txt, headers={"Content-Security-Policy": build_csp_header(p_cfg)})
 
     def handle(
         self,
@@ -261,7 +256,13 @@ class PortalRouter:
                 sel = self._selected_device_select(ctx, qparams, "history-device-select")
                 return self._page_resp(ctx, title="對話紀錄 · 小豹音箱管理", page="history", body_html=render_history_body_html(select_html=sel))
             if path == "/portal/media":
-                return handle_media_page(self, ctx, render_shell_fn=render_shell, html_resp_fn=_html_response, query_params=qparams)
+                p_cfg = self.runtime.cfg.portal
+                return handle_media_page(
+                    self, ctx,
+                    render_shell_fn=lambda **kw: render_shell(portal_cfg=p_cfg, **kw),
+                    html_resp_fn=lambda st, txt, **kw: _html_response(st, txt, headers={**kw.pop("headers", {}), "Content-Security-Policy": build_csp_header(p_cfg)}, **kw),
+                    query_params=qparams,
+                )
             if path == "/portal/admin":
                 require_owner(ctx)
                 sec = (qparams.get("section") or ["users"])[0].strip().lower()

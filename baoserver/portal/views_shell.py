@@ -6,8 +6,10 @@ import hashlib
 import html
 import json
 import os
+import re
 from typing import Any, Iterable, Mapping
 
+from baoserver.core.config_schema import normalize_uxbr_origin, normalize_uxbr_position
 from baoserver.portal.db import PortalError, PortalValidationError
 
 MAX_JSON_BODY_BYTES = 65536
@@ -61,6 +63,55 @@ _CSP_HEADER = (
     "form-action 'self'; "
     "frame-ancestors 'none'"
 )
+_CTRL_STRIP_RX = re.compile(r"[\x00-\x1f\x7f]+")
+
+
+def _uxbr_effective_origins(portal_cfg: Any = None) -> tuple[str, str]:
+    if portal_cfg is None or not bool(getattr(portal_cfg, "uxbr_enabled", False)):
+        return "", ""
+    eff_origin = normalize_uxbr_origin(getattr(portal_cfg, "uxbr_origin", ""))
+    if not eff_origin:
+        return "", ""
+    eff_daemon = normalize_uxbr_origin(getattr(portal_cfg, "uxbr_daemon", ""))
+    return eff_origin, eff_daemon
+
+
+def build_csp_header(portal_cfg: Any = None) -> str:
+    """Return strict default CSP, or minimal UXBR-scoped CSP when dev UXBR is explicitly enabled."""
+    eff_origin, eff_daemon = _uxbr_effective_origins(portal_cfg)
+    if not eff_origin:
+        return _CSP_HEADER
+    connect_origins = [eff_origin] + ([eff_daemon] if eff_daemon and eff_daemon != eff_origin else [])
+    return (
+        "default-src 'self'; "
+        f"script-src 'self' {eff_origin}; "
+        "style-src 'self' 'unsafe-inline'; "
+        "style-src-elem 'self'; "
+        "img-src 'self' https://i.ytimg.com https://yt3.ggpht.com https://yt3.googleusercontent.com data: blob:; "
+        "media-src 'self' blob:; "
+        f"connect-src 'self' {' '.join(connect_origins)}; "
+        "object-src 'none'; "
+        "base-uri 'self'; "
+        "form-action 'self'; "
+        "frame-ancestors 'none'"
+    )
+
+
+def render_uxbr_script_tag(portal_cfg: Any = None) -> str:
+    """Render external UXBR overlay <script> tag when enabled and origin validates."""
+    eff_origin, eff_daemon = _uxbr_effective_origins(portal_cfg)
+    if not eff_origin:
+        return ""
+    proj = _CTRL_STRIP_RX.sub("", str(getattr(portal_cfg, "uxbr_project", "") or "")).strip() or "/home/user/projects/baobao"
+    notify_val = "true" if bool(getattr(portal_cfg, "uxbr_notify_default", True)) else "false"
+    pos = normalize_uxbr_position(getattr(portal_cfg, "uxbr_position", "bottom-right"))
+    hotkey = _CTRL_STRIP_RX.sub("", str(getattr(portal_cfg, "uxbr_hotkey", "Alt+Shift+F") or "")).strip()
+    attrs = [f'src="{_esc(eff_origin)}/feedback/overlay.js"', f'data-project="{_esc(proj)}"', f'data-notify-default="{notify_val}"', 'data-token-storage="session"', f'data-position="{_esc(pos)}"']
+    if hotkey:
+        attrs.append(f'data-hotkey="{_esc(hotkey)}"')
+    if eff_daemon:
+        attrs.append(f'data-daemon="{_esc(eff_daemon)}"')
+    return f'<script {" ".join(attrs)} async></script>\n'
 
 
 @dataclass
@@ -271,6 +322,7 @@ def render_shell(
     active_nav: str = "",
     role: str = "",
     ytlite_entitled: bool = True,
+    portal_cfg: Any = None,
 ) -> str:
     """Render shared HTML chrome with 2-group 7-item sidebar (日常使用 / 設定與系統) & global top dock."""
     is_owner = (role or "").strip().lower() == "owner"
@@ -351,21 +403,14 @@ def render_shell(
     preload_src = f"/portal/static/theme_preload.js?v={_esc(preload_v)}" if preload_v else "/portal/static/theme_preload.js"
     app_v = manifest.get("app.js", "")
     app_src = f"/portal/static/app.js?v={_esc(app_v)}" if app_v else "/portal/static/app.js"
+    uxbr_script = render_uxbr_script_tag(portal_cfg)
     return (
-        "<!doctype html>\n"
-        '<html lang="zh-Hant">\n<head>\n'
-        '  <meta charset="utf-8">\n'
-        '  <meta name="viewport" content="width=device-width, initial-scale=1">\n'
+        f'<!doctype html>\n<html lang="zh-Hant">\n<head>\n  <meta charset="utf-8">\n'
+        f'  <meta name="viewport" content="width=device-width, initial-scale=1">\n'
         f'  <meta name="csrf-token" content="{_esc(csrf_token)}">\n'
         f'  <meta name="portal-asset-manifest" content="{_esc(manifest_json)}">\n'
-        f"  <title>{_esc(title)}</title>\n"
-        f'  <script src="{preload_src}"></script>\n'
-        f"{css_links}"
-        "</head>\n"
-        f'<body data-page="{_esc(page)}">\n'
-        f"{content_html}"
-        f'<script type="module" src="{app_src}"></script>\n'
-        "</body>\n</html>\n"
+        f"  <title>{_esc(title)}</title>\n  <script src=\"{preload_src}\"></script>\n{css_links}</head>\n"
+        f'<body data-page="{_esc(page)}">\n{content_html}<script type="module" src="{app_src}"></script>\n{uxbr_script}</body>\n</html>\n'
     )
 
 
@@ -382,8 +427,10 @@ __all__ = [
     "_json_response",
     "_parse_json_body",
     "_redirect",
+    "build_csp_header",
     "get_asset_manifest",
     "render_shell",
+    "render_uxbr_script_tag",
     "serve_portal_static",
     "svg_icon",
 ]

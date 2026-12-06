@@ -9,3 +9,4 @@ androguard.log
 .specbase/events.sqlite-wal
 .specbase/events.sqlite-shm
 .specbase/events.sqlite-journal
+issues/assets/

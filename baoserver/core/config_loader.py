@@ -6,7 +6,12 @@ import os
 import tomllib
 from typing import Any, Mapping, Sequence
 
-from baoserver.core.config_schema import BaoConfig, DEFAULT_CONFIG_PATH
+from baoserver.core.config_schema import (
+    BaoConfig,
+    DEFAULT_CONFIG_PATH,
+    normalize_uxbr_origin,
+    normalize_uxbr_position,
+)
 from baoserver.core.config_secrets import ConfigError, resolve_config_path, validate_runtime_secrets
 
 
@@ -251,6 +256,38 @@ def _populate_portal_mqtt_ytlite(cfg: BaoConfig, data: dict[str, Any], base_dir:
         if pub_origin and not (pub_origin.startswith("https://") or pub_origin.startswith("http://")):
             raise ConfigError(f"invalid portal.public_origin: {pub_origin!r}")
         cfg.portal.public_origin = pub_origin
+
+    usec = data.get("uxbr") or {}
+    if isinstance(usec, dict):
+        if "enabled" in usec and usec["enabled"] is not None:
+            cfg.portal.uxbr_enabled = bool(usec["enabled"])
+        for uk, pk in (("origin", "uxbr_origin"), ("project", "uxbr_project"), ("position", "uxbr_position"), ("hotkey", "uxbr_hotkey"), ("daemon", "uxbr_daemon")):
+            if uk in usec and usec[uk] is not None:
+                setattr(cfg.portal, pk, str(usec[uk]).strip())
+        if "notify_default" in usec and usec["notify_default"] is not None:
+            cfg.portal.uxbr_notify_default = bool(usec["notify_default"])
+    _apply_section(
+        psec, cfg.portal, base_dir,
+        strip_strs=("uxbr_origin", "uxbr_project", "uxbr_position", "uxbr_hotkey", "uxbr_daemon"),
+        bools=("uxbr_enabled", "uxbr_notify_default"),
+    )
+    if (env_en := os.environ.get("BAOSERVER_UXBR_ENABLED")) is not None and env_en.strip():
+        cfg.portal.uxbr_enabled = env_en.strip().lower() in ("1", "true", "yes", "on")
+    if (env_or := os.environ.get("BAOSERVER_UXBR_ORIGIN")) is not None:
+        cfg.portal.uxbr_origin = env_or.strip()
+    if (env_pr := os.environ.get("BAOSERVER_UXBR_PROJECT")) is not None:
+        cfg.portal.uxbr_project = env_pr.strip()
+    if (env_nd := os.environ.get("BAOSERVER_UXBR_NOTIFY_DEFAULT")) is not None and env_nd.strip():
+        cfg.portal.uxbr_notify_default = env_nd.strip().lower() in ("1", "true", "yes", "on")
+    if (env_po := os.environ.get("BAOSERVER_UXBR_POSITION")) is not None and env_po.strip():
+        cfg.portal.uxbr_position = env_po.strip()
+    if (env_hk := os.environ.get("BAOSERVER_UXBR_HOTKEY")) is not None:
+        cfg.portal.uxbr_hotkey = env_hk.strip()
+    if (env_dm := os.environ.get("BAOSERVER_UXBR_DAEMON")) is not None:
+        cfg.portal.uxbr_daemon = env_dm.strip()
+    cfg.portal.uxbr_origin = normalize_uxbr_origin(cfg.portal.uxbr_origin)
+    cfg.portal.uxbr_daemon = normalize_uxbr_origin(cfg.portal.uxbr_daemon)
+    cfg.portal.uxbr_position = normalize_uxbr_position(cfg.portal.uxbr_position)
 
     _apply_section(
         data.get("mqtt_broker") or {}, cfg.mqtt_broker, base_dir,
