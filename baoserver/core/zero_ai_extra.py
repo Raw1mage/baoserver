@@ -12,9 +12,17 @@ _CN_DIGIT_MAP = {
 _BT_SWITCH_RX = re.compile(r"^(?:切换|切換)[到至]?[蓝藍][牙芽](?:设备|設備|模式|连接|連接)?$")
 _BT_PLAY_RX = re.compile(r"^(?:播放|放)[蓝藍][牙芽](?:音乐|音樂|音频|音訊)?$")
 
-_PLAY_MODE_SINGLE_RX = re.compile(r"(?:单曲|單曲)(?:循环|循環|重复|重複)")
-_PLAY_MODE_RANDOM_RX = re.compile(r"(?:随机|隨機)播放")
-_PLAY_MODE_LOOP_RX = re.compile(r"(?:列表|全部|顺序|順序)?(?:循环|循環)播放|(?:顺序|順序)播放")
+_MODE_PREFIX = (
+    r"^(?:請|请|幫我|帮我|麻煩|麻烦)?\s*(?:把播放模式|播放模式)?\s*"
+    r"(?:切換(?:成|為|到)?|切换(?:成|为|到)?|改(?:成|為)?|設(?:成|為)?|设(?:成|为)?|開啟|开启|用)?"
+)
+_MODE_SUFFIX = r"\s*(?:模式)?$"
+_PLAY_MODE_SINGLE_RX = re.compile(rf"{_MODE_PREFIX}\s*(?:单曲|單曲)(?:循环|循環|重复|重複){_MODE_SUFFIX}")
+_PLAY_MODE_RANDOM_RX = re.compile(rf"{_MODE_PREFIX}\s*(?:随机|隨機)播放{_MODE_SUFFIX}")
+_PLAY_MODE_SEQ_RX = re.compile(rf"{_MODE_PREFIX}\s*(?:顺序|順序)播放{_MODE_SUFFIX}")
+_PLAY_MODE_LOOP_RX = re.compile(
+    rf"{_MODE_PREFIX}\s*(?:(?:列表|全部|顺序|順序)?(?:循环|循環)播放|(?:列表|全部)(?:循环|循環)){_MODE_SUFFIX}"
+)
 _WHAT_PLAYING_RX = re.compile(r"^(?:[现現]在|[这這]首)?(?:在|正在)?播(?:放)?(?:的是)?(?:什么|什麼)(?:歌|曲|[内內]容)?[?？]?$")
 
 _SLEEP_OFF_RX = re.compile(
@@ -91,11 +99,13 @@ def match_zero_ai_extra(core: str, raw: str) -> dict[str, Any] | None:
     if _BT_PLAY_RX.match(core) or _BT_PLAY_RX.match(raw):
         return _carrier("general_command", "play_bluetooth", "bluetooth", "正在播放藍牙音訊")
 
-    if _PLAY_MODE_SINGLE_RX.search(raw):
+    if _PLAY_MODE_SINGLE_RX.match(core) or _PLAY_MODE_SINGLE_RX.match(raw):
         return _carrier("general_command", "set_play_mode", "playback", "已切換為單曲循環", {"play_mode": "single"})
-    if _PLAY_MODE_RANDOM_RX.search(raw):
+    if _PLAY_MODE_RANDOM_RX.match(core) or _PLAY_MODE_RANDOM_RX.match(raw):
         return _carrier("general_command", "set_play_mode", "playback", "已切換為隨機播放", {"play_mode": "random"})
-    if _PLAY_MODE_LOOP_RX.search(raw):
+    if _PLAY_MODE_SEQ_RX.match(core) or _PLAY_MODE_SEQ_RX.match(raw):
+        return _carrier("general_command", "set_play_mode", "playback", "已切換為順序播放", {"play_mode": "sequential"})
+    if _PLAY_MODE_LOOP_RX.match(core) or _PLAY_MODE_LOOP_RX.match(raw):
         return _carrier("general_command", "set_play_mode", "playback", "已切換為列表循環", {"play_mode": "loop"})
     if _WHAT_PLAYING_RX.match(core) or _WHAT_PLAYING_RX.match(raw):
         return _carrier("general_command", "what_are_playing", "playback", "目前沒有在播放音樂")

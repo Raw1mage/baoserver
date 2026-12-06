@@ -9,7 +9,15 @@ from zoneinfo import ZoneInfo
 from baoserver.core.mapper import FREEFORM_DOMAIN, FREEFORM_INTENT, legacy_dict_to_turn_reply
 from baoserver.core.rules import parse_device_command
 from baoserver.core.turns import TurnReply
+from baoserver.edge.nlu_transport import ensure_hydrated_queue
 from baoserver.edge.ports import parse_utc_iso
+
+_ZERO_AI_PLAY_MODE_MAP: dict[str, str] = {
+    "single": "repeat_one",
+    "random": "shuffle",
+    "loop": "repeat_all",
+    "sequential": "sequential",
+}
 
 _TAIPEI_TZ = ZoneInfo("Asia/Taipei")
 _WEEKDAY_ZH = ("星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日")
@@ -123,8 +131,96 @@ def _sync_voice_alarm_timer(carrier: dict[str, Any], *, portal: Any, user_id: st
         pass
 
 
+def _sync_voice_playback(
+    carrier: dict[str, Any], *, device_id: str, policy: Any, portal: Any, media_queue: Any
+) -> TurnReply | None:
+    mq = media_queue if media_queue is not None else getattr(portal, "media_queue", None)
+    intent = str(carrier.get("intent") or "")
+    slots = carrier.get("slots") if isinstance(carrier.get("slots"), dict) else {}
+    if mq is not None:
+        ensure_hydrated_queue(mq, device_id, portal)
+    has_q = bool(mq is not None and mq.has_active_queue(device_id))
+
+    if intent in ("pause", "stop"):
+        next_state = "paused" if intent == "pause" else "stopped"
+        if has_q:
+            mq.set_play_state(device_id, next_state)
+        elif portal is not None and callable(getattr(portal, "sync_playback_status", None)):
+            portal.sync_playback_status(device_id, {"play_state": next_state})
+        return None
+
+    if intent == "set_play_mode":
+        eff_mode = _ZERO_AI_PLAY_MODE_MAP.get(str(slots.get("play_mode") or "").strip().lower())
+        if eff_mode:
+            if has_q:
+                mq.set_play_mode(device_id, eff_mode)
+            if portal is not None and callable(getattr(portal, "set_device_play_mode", None)):
+                if getattr(portal, "media_queue", None) is not mq or not has_q:
+                    portal.set_device_play_mode(device_id, eff_mode)
+        return None
+
+    if intent == "what_are_playing" and has_q:
+        snap = mq.snapshot(device_id, hydrate=False)
+        cur_tr = snap.get("current_track") if isinstance(snap, dict) else None
+        cur_state = snap.get("play_state") if isinstance(snap, dict) else ""
+        if cur_tr and cur_state in ("playing", "paused"):
+            verb = "正在播放" if cur_state == "playing" else "已暫停"
+            carrier["text"] = f"目前{verb}「{cur_tr.get('title') or ''}」。"
+        return None
+
+    if intent == "play" and mq is not None:
+        if not has_q:
+            return TurnReply(
+                speak_text="目前沒有可播放的音樂，請告訴我想聽的歌曲或播放清單。",
+                commands=[], session="end_session", domain=FREEFORM_DOMAIN, intent=FREEFORM_INTENT,
+            )
+        snap = mq.snapshot(device_id, hydrate=False)
+        cur_state = snap.get("play_state") if isinstance(snap, dict) else "stopped"
+        if cur_state == "paused":
+            mq.set_play_state(device_id, "playing")
+            return None
+        coord = getattr(portal, "ytlite_coordinator", None) if portal is not None else None
+        pub_base, announce_title = "http://192.168.50.12", False
+        if coord is not None:
+            pol = coord.evaluate_device_policy(device_id, for_auto_next=False)
+            if not pol.is_permitted:
+                coord.record_denial(pol.denial_reason or "disabled")
+                return TurnReply(
+                    speak_text=pol.refusal_text or "抱歉，此音箱目前未開放媒體串流功能，請聯絡管理員。",
+                    commands=[], session="end_session", domain=FREEFORM_DOMAIN, intent=FREEFORM_INTENT,
+                )
+            pub_base = (pol.public_base_url or pub_base).strip().rstrip("/")
+            announce_title = bool(pol.announce_track_title)
+        try:
+            track, token, has_next = mq.jump_to(device_id, int(snap.get("current_index") or 0))
+        except Exception:
+            return None
+        owner_uid = str(getattr(policy, "owner_user_id", "") or "").strip()
+        pl_store = getattr(portal, "playlists", None) if portal is not None else None
+        if owner_uid and pl_store is not None and callable(getattr(pl_store, "record_history", None)):
+            try:
+                pl_store.record_history(
+                    owner_uid, video_id=track.video_id, title=track.title, devid=device_id,
+                    channel_title=track.author, duration_sec=track.length_seconds, source="speaker",
+                )
+            except Exception:
+                pass
+        spoken = f"為您播放{track.title}" if announce_title else ""
+        return TurnReply(
+            speak_text=spoken, commands=[], session="end_session",
+            audio_url=f"{pub_base}/ainirobot/yt/{token}.m4a", domain="music", intent="play_audio", has_next=has_next,
+        )
+    return None
+
+
 def try_zero_ai_turn(
-    clean_text: str, *, device_id: str, policy: Any = None, portal: Any = None, now_dt: datetime | None = None,
+    clean_text: str,
+    *,
+    device_id: str,
+    policy: Any = None,
+    portal: Any = None,
+    media_queue: Any = None,
+    now_dt: datetime | None = None,
 ) -> TurnReply | None:
     """Resolve deterministic Zero-AI rules gated by per-box zero_ai_controls before LLM quota."""
     txt = (clean_text or "").strip()
@@ -139,9 +235,13 @@ def try_zero_ai_turn(
         if (clock_reply := _match_clock_fast_path(txt, now_dt or _taipei_now(), clock_24h=c24)) is not None:
             return clock_reply
     carrier = parse_device_command(txt)
-    if carrier is None or not controls.get(str(carrier.get("category") or "volume"), True):
+    cat = str(carrier.get("category") or "volume") if carrier is not None else ""
+    if carrier is None or not controls.get(cat, True):
         return None
-    if str(carrier.get("category") or "volume") == "alarms_timers" and portal is not None and policy is not None:
+    if cat == "playback":
+        if (pb_reply := _sync_voice_playback(carrier, device_id=device_id, policy=policy, portal=portal, media_queue=media_queue)) is not None:
+            return pb_reply
+    elif cat == "alarms_timers" and portal is not None and policy is not None:
         if owner_uid := str(getattr(policy, "owner_user_id", "") or "").strip():
             _sync_voice_alarm_timer(carrier, portal=portal, user_id=owner_uid, devid=device_id)
     return legacy_dict_to_turn_reply(carrier)

@@ -131,6 +131,7 @@ class LlmDirectAgent(BaseAgent):
         ytlite_play_mode_fn: Callable[[str, str], Any] | None = None,
         ytlite_search_telemetry_fn: Callable[..., None] | None = None,
         ytlite_denial_telemetry_fn: Callable[[str], None] | None = None,
+        ytlite_record_history_fn: Callable[..., Any] | None = None,
         ytlite_log_fn: Callable[[dict[str, Any]], None] | None = None,
         strict_multi_tenant: bool = False,
         voice_bridge: Any = None,
@@ -213,6 +214,7 @@ class LlmDirectAgent(BaseAgent):
         self._ytlite_playlist_provider_fn = ytlite_playlist_provider_fn
         self._ytlite_play_mode_fn = ytlite_play_mode_fn
         self._ytlite_denial_telemetry_fn, self._ytlite_log_fn = ytlite_denial_telemetry_fn, ytlite_log_fn
+        self._ytlite_record_history_fn = ytlite_record_history_fn
         self.strict_multi_tenant = bool(strict_multi_tenant)
         self._voice_bridge = voice_bridge
 
@@ -229,6 +231,7 @@ class LlmDirectAgent(BaseAgent):
         play_mode_fn: Callable[[str, str], Any] | None = None,
         search_telemetry_fn: Callable[..., None] | None = None,
         denial_telemetry_fn: Callable[[str], None] | None = None,
+        record_history_fn: Callable[..., Any] | None = None,
         log_fn: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
         self._ytlite_policy_fn = policy_fn
@@ -240,6 +243,8 @@ class LlmDirectAgent(BaseAgent):
             self._ytlite_play_mode_fn = play_mode_fn
         self._ytlite_search_telemetry_fn = search_telemetry_fn
         self._ytlite_denial_telemetry_fn = denial_telemetry_fn
+        if record_history_fn is not None:
+            self._ytlite_record_history_fn = record_history_fn
         if log_fn is not None:
             self._ytlite_log_fn = log_fn
 
@@ -286,6 +291,7 @@ class LlmDirectAgent(BaseAgent):
         )
 
     def _execute_play_audio_program(self, args: dict[str, Any], *, device_id: str, request: TurnRequest | None = None) -> TurnReply:
+        cancel_ev = getattr(request, "_cancel_event", None) if request is not None else None
         return execute_play_audio_program(
             args, device_id=device_id, policy=self._turn_ytlite_policy(request),
             ytlite_client=self._ytlite_client, media_queue=self._media_queue,
@@ -293,6 +299,8 @@ class LlmDirectAgent(BaseAgent):
             playlist_provider_fn=self._ytlite_playlist_provider_fn,
             play_mode_fn=self._ytlite_play_mode_fn,
             record_search_fn=self._ytlite_search_telemetry_fn, record_denial_fn=self._ytlite_denial_telemetry_fn,
+            record_history_fn=self._ytlite_record_history_fn,
+            is_cancelled_fn=(lambda: bool(cancel_ev.is_set())) if cancel_ev is not None else None,
             clean_spoken_fn=_clean_spoken_text, log_fn=self._ytlite_log_fn,
         )
 

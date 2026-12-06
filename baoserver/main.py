@@ -216,6 +216,7 @@ def _wire_portal_and_mqtt(cfg: BaoConfig, log: JsonlLog, tracker: HealthTracker,
             play_mode_fn=portal_runtime.set_device_play_mode,
             search_telemetry_fn=portal_runtime.ytlite_coordinator.record_search,
             denial_telemetry_fn=portal_runtime.ytlite_coordinator.record_denial,
+            record_history_fn=portal_runtime.playlists.record_history,
             log_fn=log.write,
         )
     if hasattr(agent, "set_voice_bridge"):

@@ -129,6 +129,19 @@ def _nav_result_to_reply(state: Any, device_id: str, action: str, *, allow_empty
         msg = "" if allow_empty_boundary else ("已經是最後一首了" if action == "next" else "已經是第一首了")
         return TurnReply(speak_text=msg, commands=[], session="end_session", domain=FREEFORM_DOMAIN, intent=FREEFORM_INTENT)
     track, token, has_next = res
+    if state.PORTAL is not None:
+        pl_store = getattr(state.PORTAL, "playlists", None)
+        resolve_ctx = getattr(state.PORTAL, "resolve_device_owner_media_context", None)
+        if pl_store is not None and callable(getattr(pl_store, "record_history", None)) and callable(resolve_ctx):
+            try:
+                owner_uid = str((resolve_ctx(device_id) or {}).get("owner_user_id") or "").strip()
+                if owner_uid:
+                    pl_store.record_history(
+                        owner_uid, video_id=track.video_id, title=track.title, devid=device_id,
+                        channel_title=track.author, duration_sec=track.length_seconds, source="speaker",
+                    )
+            except Exception:
+                pass
     spoken = f"為您播放{track.title}" if announce_title else ""
     return TurnReply(
         speak_text=spoken, commands=[], session="end_session",

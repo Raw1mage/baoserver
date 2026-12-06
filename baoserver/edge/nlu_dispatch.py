@@ -1,6 +1,7 @@
 """NLU turn orchestration, Zero-AI fast path, quota gating, and agent dispatch (A22)."""
 from __future__ import annotations
 
+import threading
 import time
 from typing import Any
 
@@ -135,6 +136,8 @@ def _dispatch_agent_turn(
         setattr(turn_req, "_runtime_policy", policy)
     if llm_target is not None:
         setattr(turn_req, "_llm_execution_target", llm_target)
+    cancel_ev = threading.Event()
+    setattr(turn_req, "_cancel_event", cancel_ev)
     turn_id = agent.submit(turn_req, store)
 
     if conv is not None:
@@ -154,12 +157,15 @@ def _dispatch_agent_turn(
             outcome = conv.execute_turn(
                 device_id=eff_device_id, user_text=clean_text, handler=_await_agent,
                 session_id=sid, turn_id=turn_id, elapsed_ms=elapsed_ms, deadline_ms=eff_deadline_ms,
+                cancel_event=cancel_ev,
             )
         except Exception as exc:
+            cancel_ev.set()
             if is_agent_error(exc):
                 _record_portal_turn(state.PORTAL, policy, None, turn_id=turn_id, sid=sid, clean_text=clean_text, t_start=t_turn_start, stt_ms=stt_ms, is_error=True, error_code=str(getattr(exc, "code", "")), reply_text_override="")
             raise
         if outcome.status == "deadline_filler":
+            cancel_ev.set()
             store.mark_timed_out(turn_id)
             hold = TurnReply(speak_text=str(outcome.answer), commands=[], session="continue", domain=FREEFORM_DOMAIN, intent=FREEFORM_INTENT)
             mapped = state.MAPPER.map_with_meta(hold, sid=sid, transcript=clean_text)
@@ -179,6 +185,7 @@ def _dispatch_agent_turn(
         _record_portal_turn(state.PORTAL, policy, None, turn_id=turn_id, sid=sid, clean_text=clean_text, t_start=t_turn_start, stt_ms=stt_ms, is_error=True, error_code=code, reply_text_override="")
         raise make_agent_error(code, msg, adapter=agent.name)
     if rec.status == "pending" or rec.reply is None:
+        cancel_ev.set()
         store.mark_timed_out(turn_id)
         hold = TurnReply(speak_text=state.HOLD_LINE_TEXT, commands=[], session="continue", domain=FREEFORM_DOMAIN, intent=FREEFORM_INTENT)
         mapped = state.MAPPER.map_with_meta(hold, sid=sid, transcript=clean_text)
@@ -227,7 +234,11 @@ def dispatch_turn_with_state(
         return _dispatch_pairing(state, sid=sid, clean_text=clean_text, eff_device_id=eff_device_id)
 
     policy = state.PORTAL.before_turn(device_id=eff_device_id, sid=sid) if state.PORTAL is not None else None
-    local_reply = try_zero_ai_turn(clean_text, device_id=eff_device_id, policy=policy, portal=state.PORTAL) if state.PORTAL is not None else None
+    local_reply = (
+        try_zero_ai_turn(clean_text, device_id=eff_device_id, policy=policy, portal=state.PORTAL, media_queue=state.MEDIA_QUEUE)
+        if (state.PORTAL is not None or state.MEDIA_QUEUE is not None)
+        else None
+    )
     if local_reply is not None:
         mapped = state.MAPPER.map_with_meta(local_reply, sid=sid, transcript=clean_text)
         _record_portal_turn(state.PORTAL, policy, mapped, turn_id=None, sid=sid, clean_text=clean_text, t_start=t_turn_start, stt_ms=stt_ms, cmds=local_reply.commands)

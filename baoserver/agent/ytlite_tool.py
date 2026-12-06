@@ -220,7 +220,9 @@ def _match_named_entry(
             raw = str(entry.get(k) or "")
             cand = raw.lstrip("@") if strip_at else raw
             c_clean, c_compact = _norm_query_variants(cand)
-            if len(c_compact) >= 2 and (c_clean in q_clean or c_compact in q_compact):
+            if (len(c_compact) >= 4 or (len(c_compact) >= 2 and len(c_compact) * 2 >= len(q_compact))) and (
+                c_clean in q_clean or c_compact in q_compact
+            ):
                 sub_matches.append((pin_rank, -len(c_compact), entry))
                 break
     if sub_matches:
@@ -383,10 +385,29 @@ def execute_play_audio_program(
     play_mode_fn: Callable[[str, str], Any] | None = None,
     record_search_fn: Callable[..., None] | None = None,
     record_denial_fn: Callable[[str], None] | None = None,
+    record_history_fn: Callable[..., Any] | None = None,
+    is_cancelled_fn: Callable[[], bool] | None = None,
     clean_spoken_fn: Callable[[str], str] | None = None,
     log_fn: Callable[[dict[str, Any]], None] | None = None,
 ) -> TurnReply:
     """Execute play_audio_program with playlist/play-mode synergy, RSS/topic routing, and blocklist port."""
+    def _cancelled() -> bool:
+        return bool(is_cancelled_fn is not None and is_cancelled_fn())
+
+    def _timeout_abort_reply() -> TurnReply:
+        if log_fn is not None:
+            try:
+                log_fn({"kind": "ytlite.voice.cancelled_on_timeout", "device_id": device_id})
+            except Exception:
+                pass
+        return TurnReply(
+            speak_text="剛才點播已逾時，請再說一次想聽的內容。",
+            commands=[],
+            session="end_session",
+            domain=FREEFORM_DOMAIN,
+            intent=FREEFORM_INTENT,
+        )
+
     cleaner = clean_spoken_fn or _default_clean_spoken
     if not policy.enabled or ytlite_client is None or media_queue is None:
         if record_denial_fn is not None:
@@ -396,6 +417,8 @@ def execute_play_audio_program(
         if record_denial_fn is not None:
             record_denial_fn(policy.denial_reason or "member_owner_only")
         return TurnReply(speak_text=policy.refusal_text or YTLITE_MEMBER_DENIED_SPOKEN, commands=[], session="end_session", domain=FREEFORM_DOMAIN, intent=FREEFORM_INTENT)
+    if _cancelled():
+        return _timeout_abort_reply()
 
     raw_mode = str(args.get("play_mode") or "").strip()
     eff_mode = normalize_play_mode(raw_mode) if raw_mode else None
@@ -473,12 +496,36 @@ def execute_play_audio_program(
     if not filtered_tracks:
         return TurnReply(speak_text=f"抱歉，找不到「{query}」相關的歌曲或節目。", commands=[], session="end_session", domain=FREEFORM_DOMAIN, intent=FREEFORM_INTENT)
 
+    if _cancelled():
+        return _timeout_abort_reply()
+
+    queue_play_mode = eff_mode
+    if queue_play_mode is None:
+        if route_kind == "saved_playlist" and matched_pl is not None:
+            queue_play_mode = normalize_play_mode(str(matched_pl.get("play_mode") or "")) or "sequential"
+        else:
+            queue_play_mode = "sequential"
+
     track, token, has_next = _call_with_supported_kwargs(
         media_queue.set_queue, device_id, filtered_tracks,
-        playlist_id=playlist_id or None, playlist_title=playlist_title or None, play_mode=eff_mode,
+        playlist_id=playlist_id or None, playlist_title=playlist_title or None, play_mode=queue_play_mode,
     )
     if eff_mode is not None and play_mode_fn is not None:
         play_mode_fn(device_id, eff_mode)
+    if record_history_fn is not None and policy.owner_user_id:
+        try:
+            _call_with_supported_kwargs(
+                record_history_fn,
+                policy.owner_user_id,
+                video_id=track.video_id,
+                title=track.title,
+                devid=device_id,
+                channel_title=track.author,
+                duration_sec=track.length_seconds,
+                source="speaker",
+            )
+        except Exception:
+            pass
     pub_base = (policy.public_base_url or "http://192.168.50.12").strip().rstrip("/")
     audio_url = f"{pub_base}/ainirobot/yt/{token}.m4a"
     if policy.announce_track_title:

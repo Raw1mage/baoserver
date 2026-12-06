@@ -202,8 +202,7 @@ class MediaQueueManager:
         expires_at = now + self.ttl_s
         with self._lock:
             self._evict_locked(now)
-            prev_q = self._queues.get(dev)
-            eff_mode = _clean_choice(play_mode, VALID_PLAY_MODES, "sequential", "play_mode") if play_mode is not None else (prev_q.play_mode if prev_q else "sequential")
+            eff_mode = _clean_choice(play_mode, VALID_PLAY_MODES, "sequential", "play_mode") if play_mode is not None else "sequential"
             items = self._mint_items_locked(track_list, expires_at)
             idx = max(0, min(int(current_index), len(items) - 1))
             shuf = [int(i) for i in (shuffle_order or [])]

@@ -438,34 +438,30 @@ class RangeAudioProxy:
                 method="HEAD",
             )
 
+        def _check_seg_ok(seg: UpstreamSegmentResponse, start_offset: int) -> None:
+            if seg.status not in (200, 206):
+                raise YtliteError("upstream_http_error", f"upstream GET returned HTTP {seg.status}", http_status=502)
+            if start_offset > 0 and seg.status == 200:
+                raise YtliteError("bad_upstream_range", f"upstream GET returned HTTP 200 for non-zero offset {start_offset}", http_status=502)
+            if seg.status == 206:
+                cr_start = _parse_content_range_start(seg.headers.get("content-range"))
+                if cr_start is not None and cr_start != start_offset:
+                    raise YtliteError("bad_upstream_range", f"upstream Content-Range start {cr_start} != requested {start_offset}", http_status=502)
+
         # Pre-header open of the FIRST segment so CDN failures emit clean 502/504 before headers flush.
         first_end = min(req_end, req_start + UPSTREAM_CHUNK - 1)
         info, first_seg = self._open_segment_with_retry(video_id, info, req_start, first_end, "GET")
-        if first_seg.status not in (200, 206):
-            st = first_seg.status
+        try:
+            _check_seg_ok(first_seg, req_start)
+        except Exception:
             first_seg.close()
-            raise YtliteError("upstream_http_error", f"upstream GET returned HTTP {st}", http_status=502)
-        if first_seg.status == 206:
-            cr_start = _parse_content_range_start(first_seg.headers.get("content-range"))
-            if cr_start is not None and cr_start != req_start:
-                first_seg.close()
-                raise YtliteError(
-                    "bad_upstream_range",
-                    f"upstream Content-Range start {cr_start} != requested {req_start}",
-                    http_status=502,
-                )
+            raise
 
-        self._emit(
-            {
-                "kind": "ytlite.standalone.extract",
-                "video_id": video_id,
-                "cold_resolve": not cache_hit,
-                "coalesced_waiters": self.cache.stats()["coalesced_waiters"],
-                "latency_ms": self.cache.last_resolve_latency_ms,
-                "cache_ttl_s": int(eff_ttl),
-                "ok": True,
-            }
-        )
+        self._emit({
+            "kind": "ytlite.standalone.extract", "video_id": video_id, "cold_resolve": not cache_hit,
+            "coalesced_waiters": self.cache.stats()["coalesced_waiters"],
+            "latency_ms": self.cache.last_resolve_latency_ms, "cache_ttl_s": int(eff_ttl), "ok": True,
+        })
 
         active_seg_box: list[UpstreamSegmentResponse | None] = [first_seg]
 
@@ -484,44 +480,36 @@ class RangeAudioProxy:
             seg_end = first_end
             seg_cur: UpstreamSegmentResponse | None = active_seg_box[0]
             try:
+                short_read_retries = 0
                 while seg_start <= req_end:
                     if seg_cur is None:
                         seg_end = min(req_end, seg_start + UPSTREAM_CHUNK - 1)
                         info, seg_cur = self._open_segment_with_retry(video_id, info, seg_start, seg_end, "GET")
                         active_seg_box[0] = seg_cur
-                        if seg_cur.status not in (200, 206):
-                            raise YtliteError(
-                                "upstream_http_error",
-                                f"upstream segment GET returned HTTP {seg_cur.status}",
-                                http_status=502,
-                            )
-                        if seg_cur.status == 206:
-                            cr_start = _parse_content_range_start(seg_cur.headers.get("content-range"))
-                            if cr_start is not None and cr_start != seg_start:
-                                raise YtliteError(
-                                    "bad_upstream_range",
-                                    f"upstream segment Content-Range start {cr_start} != {seg_start}",
-                                    http_status=502,
-                                )
+                        _check_seg_ok(seg_cur, seg_start)
                     expected = seg_end - seg_start + 1
-                    delivered = 0
-                    step = max(4096, min(chunk_size or READ_CHUNK, READ_CHUNK * 4))
+                    delivered, step, short_read_hit = 0, max(4096, min(chunk_size or READ_CHUNK, READ_CHUNK * 4)), False
                     while delivered < expected:
-                        to_read = min(step, expected - delivered)
-                        data = seg_cur.read(to_read)
+                        data = seg_cur.read(min(step, expected - delivered))
                         if not data:
-                            self._inc_short_read()
-                            raise YtliteError(
-                                "upstream_short_read",
-                                f"upstream closed early after {delivered}/{expected} bytes",
-                                http_status=502,
-                            )
+                            short_read_hit = True
+                            break
                         if len(data) > expected - delivered:
                             data = data[: expected - delivered]
                         delivered += len(data)
                         yield data
                     _close_active()
                     seg_cur = None
+                    if short_read_hit:
+                        if short_read_retries < 2:
+                            short_read_retries += 1
+                            self._inc_retry()
+                            seg_start += delivered
+                            self._emit({"kind": "ytlite.standalone.short_read_retry", "video_id": video_id, "offset": seg_start, "attempt": short_read_retries})
+                            continue
+                        self._inc_short_read()
+                        raise YtliteError("upstream_short_read", f"upstream closed early after {delivered}/{expected} bytes", http_status=502)
+                    short_read_retries = 0
                     seg_start = seg_end + 1
             finally:
                 _close_active()

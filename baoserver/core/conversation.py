@@ -416,6 +416,7 @@ class ConversationManager:
         turn_id: str | None = None,
         elapsed_ms: int = 0,
         deadline_ms: int | None = None,
+        cancel_event: threading.Event | None = None,
     ) -> TurnOutcome:
         """Run a conversation turn bounded by D-2 deadline, handling replay triggers."""
         tid = turn_id or str(uuid.uuid4())
@@ -500,7 +501,9 @@ class ConversationManager:
                 elapsed_ms=dt_ms,
             )
 
-        # Deadline missed: store pending entry, return filler immediately, capture late reply in background
+        # Deadline missed: signal cancellation, store pending entry, return filler immediately, capture late reply in background
+        if cancel_event is not None:
+            cancel_event.set()
         now = self._clock()
         entry = PendingLateReply(
             turn_id=tid,
