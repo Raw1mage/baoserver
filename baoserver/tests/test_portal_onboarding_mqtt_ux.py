@@ -53,32 +53,26 @@ class PortalOnboardingPairAndMqttUxTest(unittest.TestCase):
                     html.index("</details>", onboard_idx),
                 )
 
-                # 2) Cache-buster v=32 across HTML + Excel inline alarm & topic sheet assets in style_studio.css
-                self.assertIn("style.css?v=32", html)
-                self.assertIn("app.js?v=32", html)
-                self.assertNotIn("?v=14", html)
-                self.assertNotIn("?v=15", html)
-                self.assertNotIn("?v=16", html)
-                self.assertNotIn("?v=17", html)
-                self.assertNotIn("?v=18", html)
+                # 2) Cache-buster v=33 across HTML + Excel inline alarm & topic sheet assets in style_studio.css
+                self.assertIn("style.css?v=33", html)
+                self.assertIn("app.js?v=33", html)
+                self.assertNotIn("?v=32", html)
                 r_app = router.handle("GET", "/portal/static/app.js")
                 self.assertEqual(r_app.status, 200)
                 app_txt = r_app.body.decode("utf-8")
-                self.assertNotIn("?v=14", app_txt)
-                self.assertNotIn("?v=15", app_txt)
-                self.assertNotIn("?v=16", app_txt)
-                for mod in ("portal_common.js?v=32", "sidebar_nav.js?v=32", "agents.js?v=32", "dashboard.js?v=32", "remote_ctrl.js?v=32", "settings_ctrl.js?v=32", "info_ctrl.js?v=32", "media_channels.js?v=32", "media_topics.js?v=32", "playback_studio.js?v=32", "playback_player.js?v=32", "media_prefs.js?v=32"):
+                self.assertNotIn("?v=32", app_txt)
+                for mod in ("portal_common.js?v=33", "sidebar_nav.js?v=33", "global_playback_dock.js?v=33", "dashboard.js?v=33", "alarms_ctrl.js?v=33", "settings_ctrl.js?v=33", "admin_ctrl.js?v=33", "info_ctrl.js?v=33", "media_channels.js?v=33", "media_topics.js?v=33", "playback_studio.js?v=33", "media_prefs.js?v=33"):
                     self.assertIn(mod, app_txt)
                 r_sctrl = router.handle("GET", "/portal/static/settings_ctrl.js")
                 self.assertEqual(r_sctrl.status, 200)
                 sctrl_txt = r_sctrl.body.decode("utf-8")
-                for mod in ("curl_parser.js?v=32", "credentials.js?v=32", "settings_dirty.js?v=32"):
+                for mod in ("curl_parser.js?v=33", "credentials.js?v=33", "settings_dirty.js?v=33", "agents.js?v=33"):
                     self.assertIn(mod, sctrl_txt)
-                r_rctrl = router.handle("GET", "/portal/static/remote_ctrl.js")
-                self.assertEqual(r_rctrl.status, 200)
-                rctrl_txt = r_rctrl.body.decode("utf-8")
-                for mod in ("box_alarms_nag_ui.js?v=32", "box_alarms.js?v=32", "box_timers.js?v=32", "box_playback_deck.js?v=32", "box_controls.js?v=32", "settings_dirty.js?v=32"):
-                    self.assertIn(mod, rctrl_txt)
+                r_actrl = router.handle("GET", "/portal/static/alarms_ctrl.js")
+                self.assertEqual(r_actrl.status, 200)
+                actrl_txt = r_actrl.body.decode("utf-8")
+                for mod in ("box_alarms_nag_ui.js?v=33", "box_alarms.js?v=33", "box_timers.js?v=33", "settings_dirty.js?v=33"):
+                    self.assertIn(mod, actrl_txt)
                 r_set = router.handle("GET", "/portal/settings", {"Cookie": f"bao_sid={tok}"})
                 self.assertEqual(r_set.status, 200)
                 set_html = r_set.body.decode("utf-8")
@@ -99,7 +93,7 @@ class PortalOnboardingPairAndMqttUxTest(unittest.TestCase):
                 r_studio = router.handle("GET", "/portal/static/style_studio.css")
                 self.assertEqual(r_css.status, 200)
                 self.assertEqual(r_studio.status, 200)
-                self.assertIn("style_studio.css?v=32", r_css.body.decode("utf-8"))
+                self.assertIn("style_studio.css?v=33", r_css.body.decode("utf-8"))
                 css_txt = r_studio.body.decode("utf-8")
                 for cls_rule in (".alarm-create-form", ".alarm-sheet-wrap", ".alarm-sheet", ".alarm-cell-input", ".alarm-cell-select", ".alarm-add-row"):
                     self.assertIn(cls_rule, css_txt)
@@ -207,7 +201,6 @@ const commonSrc = fs.readFileSync(path.join(staticDir, 'portal_common.js'), 'utf
 const dashSrc = fs.readFileSync(path.join(staticDir, 'dashboard.js'), 'utf8');
 const boxAlarmsSrc = fs.readFileSync(path.join(staticDir, 'box_alarms.js'), 'utf8');
 const boxTimersSrc = fs.readFileSync(path.join(staticDir, 'box_timers.js'), 'utf8');
-const boxDeckSrc = fs.readFileSync(path.join(staticDir, 'box_playback_deck.js'), 'utf8');
 const boxSrc = fs.readFileSync(path.join(staticDir, 'box_controls.js'), 'utf8');
 const dirtySrc = fs.readFileSync(path.join(staticDir, 'settings_dirty.js'), 'utf8');
 const settingsCtrlSrc = fs.readFileSync(path.join(staticDir, 'settings_ctrl.js'), 'utf8');
@@ -317,7 +310,6 @@ async function runBoxControls(devid) {
     'box-controls-status': new MockEl('div', 'box-controls-status'),
     'box-alarms-panel': new MockEl('div', 'box-alarms-panel'),
     'box-timers-panel': new MockEl('div', 'box-timers-panel'),
-    'box-playback-deck': new MockEl('div', 'box-playback-deck'),
     'mqtt-remote-panel': new MockEl('div', 'mqtt-remote-panel'),
     'mqtt-offline-notice': new MockEl('div', 'mqtt-offline-notice'),
     'mqtt-refresh-btn': new MockEl('button', 'mqtt-refresh-btn'),
@@ -332,7 +324,6 @@ async function runBoxControls(devid) {
   new Function(commonSrc)();
   new Function(boxAlarmsSrc)();
   new Function(boxTimersSrc)();
-  new Function(boxDeckSrc)();
   new Function(boxSrc)();
   const ctrl = globalThis.initBoxControls({
     apiJson: globalThis.BaoPortalCommon.apiJson,
@@ -645,14 +636,14 @@ async function main() {
       assert(micBtn.getAttribute('aria-pressed') === startMuted && res.statusEl.classList.contains('err'), 'error restores mic toggle state');
     }
 
-    // Unified single control panel invariant across #mqtt-remote-panel + #box-playback-deck
-    const deckAndRemoteBtns = walkNodes(res.bn['mqtt-remote-panel']).concat(walkNodes(res.bn['box-playback-deck'])).filter((n) => n.tagName === 'BUTTON');
+    // Unified single control panel invariant in box_controls.js
+    const deckAndRemoteBtns = walkNodes(res.bn['mqtt-remote-panel']).filter((n) => n.tagName === 'BUTTON');
     const prevCount = deckAndRemoteBtns.filter((b) => (b.getAttribute('aria-label') || '').includes('上一首') || (b.textContent || '').includes('上一首')).length;
     const nextCount = deckAndRemoteBtns.filter((b) => (b.getAttribute('aria-label') || '').includes('下一首') || (b.textContent || '').includes('下一首')).length;
     const playPauseCount = deckAndRemoteBtns.filter((b) => b.id === 'mqtt-play-toggle-btn' || (b.textContent || '').includes('暫停') || (b.textContent || '').includes('繼續')).length;
-    assert(prevCount === 1, 'exactly one 上一首 button across remote+deck, got ' + prevCount);
-    assert(nextCount === 1, 'exactly one 下一首 button across remote+deck, got ' + nextCount);
-    assert(playPauseCount === 1, 'exactly one unified play/pause toggle across remote+deck, got ' + playPauseCount);
+    assert(prevCount === 1, 'exactly one 上一首 button across remote panel, got ' + prevCount);
+    assert(nextCount === 1, 'exactly one 下一首 button across remote panel, got ' + nextCount);
+    assert(playPauseCount === 1, 'exactly one unified play/pause toggle across remote panel, got ' + playPauseCount);
   }
   console.log('ONBOARDING_MQTT_E2E_OK:' + mode);
 }

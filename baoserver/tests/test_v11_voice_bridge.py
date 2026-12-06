@@ -188,41 +188,48 @@ class V11VoiceBridgeTests(unittest.TestCase):
         finally:
             shutil.rmtree(td, ignore_errors=True)
 
-    def test_deck_js_voice_agent_bound_badge_e2e(self) -> None:
+    def test_dock_js_voice_agent_bound_badge_e2e(self) -> None:
         node = shutil.which("node")
         if node is None:
             self.skipTest("node required for JS E2E")
-        deck_js = os.path.abspath("baoserver/portal/static/box_playback_deck.js")
+        dock_js = os.path.abspath("baoserver/portal/static/global_playback_dock.js")
         script = f"""
 const fs = require("fs");
 class El {{
-  constructor(tag) {{ this.tagName = tag.toUpperCase(); this.children = []; this.className = ""; this.textContent = ""; this.hidden = false; this.disabled = false; this.attrs = {{}}; this.listeners = {{}}; this.id = ""; this.value = ""; }}
+  constructor(tag) {{
+    this.tagName = tag.toUpperCase(); this.children = []; this.className = ""; this.textContent = ""; this.hidden = false; this.disabled = false; this.attrs = {{}}; this.listeners = {{}}; this.id = ""; this.value = "";
+    this.classList = {{ _s: this, add: (c) => {{ if (!this.contains(c)) this._s.className += " " + c; }}, remove: (c) => {{ this._s.className = this._s.className.replace(c, ""); }}, toggle: (c, f) => {{}}, contains: (c) => this._s.className.split(/\\s+/).includes(c) }};
+  }}
   setAttribute(k, v) {{ this.attrs[k] = String(v); }}
-  appendChild(c) {{ this.children.push(c); return c; }}
-  replaceChildren(...items) {{ this.children = [...items]; }}
+  getAttribute(k) {{ return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; }}
+  appendChild(c) {{ this.children.push(c); (this.options ||= []).push(c); return c; }}
+  replaceChildren(...items) {{ this.children = []; this.options = []; items.forEach((x) => this.appendChild(x)); }}
   addEventListener(t, fn) {{ (this.listeners[t] ||= []).push(fn); }}
 }}
+const dockHost = new El("section");
+dockHost.attrs["data-ytlite-entitled"] = "1";
 globalThis.document = {{
   createElement: (tag) => new El(tag),
+  createElementNS: (_ns, tag) => new El(tag),
+  getElementById: (id) => (id === "global-playback-dock" ? dockHost : null),
 }};
 globalThis.Option = function(t, v) {{ const o = new El("option"); o.textContent = t; o.value = v; return o; }};
-const code = fs.readFileSync({json.dumps(deck_js)}, "utf8");
+const code = fs.readFileSync({json.dumps(dock_js)}, "utf8");
 new Function(code)();
-const deckEl = new El("div");
-const ctrl = globalThis.initBoxPlaybackDeck({{ deckEl, apiJson: async () => ({{}}), setBanner: () => {{}} }});
+const dock = globalThis.initGlobalPlaybackDock({{ apiJson: async () => ({{ devices: [] }}), setBanner: () => {{}} }});
 function findById(node, id) {{
   if (node.id === id) return node;
   for (const c of node.children || []) {{ const r = findById(c, id); if (r) return r; }}
   return null;
 }}
-const badge = findById(deckEl, "deck-voice-agent-badge");
+const badge = findById(dockHost, "dock-voice-agent-badge");
 if (!badge || badge.hidden !== true) throw new Error("expected hidden voice badge initially");
-ctrl.renderSnapshot({{ play_state: "stopped", play_mode: "sequential", tracks: [], voice_agent_bound: true, voice_agent_name: "Alice OpenCode" }});
+dock.renderSnapshot({{ play_state: "stopped", play_mode: "sequential", tracks: [], voice_agent_bound: true, voice_agent_name: "Alice OpenCode" }});
 if (badge.hidden !== false || !badge.textContent.includes("Alice OpenCode")) throw new Error("expected visible voice badge with agent name: " + badge.textContent);
-ctrl.renderSnapshot({{ play_state: "stopped", play_mode: "sequential", tracks: [], voice_agent_bound: false, voice_agent_name: "" }});
+dock.renderSnapshot({{ play_state: "stopped", play_mode: "sequential", tracks: [], voice_agent_bound: false, voice_agent_name: "" }});
 if (badge.hidden !== true || badge.textContent !== "") throw new Error("expected hidden badge when unbound");
-console.log("DECK_VOICE_BADGE_OK");
+console.log("DOCK_VOICE_BADGE_OK");
 """
         proc = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
         self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
-        self.assertIn("DECK_VOICE_BADGE_OK", proc.stdout)
+        self.assertIn("DOCK_VOICE_BADGE_OK", proc.stdout)

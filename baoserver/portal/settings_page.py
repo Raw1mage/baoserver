@@ -5,6 +5,7 @@ from typing import Any, Callable
 
 from baoserver.agent.llm_direct import ALLOWED_VERTEX_LLM_MODELS
 from baoserver.agent.tools.weather import CANONICAL_LOCATIONS
+from baoserver.portal.agent_routes import render_agents_panel_html
 from baoserver.portal.crypto import ALLOWED_PROVIDER_KINDS
 from baoserver.portal.settings import ALLOWED_TTS_PROVIDERS, GEMINI_TTS_VOICES
 
@@ -34,11 +35,12 @@ _BYOK_PROVIDER_LABELS: dict[str, str] = {
 
 
 def render_settings_body_html(*, select_html: str, esc_fn: Callable[[Any], str], section: str = "box") -> str:
-    """Render focused single-view Box Settings vs AI Connection settings (A62 / DD-6)."""
-    is_ai = (section or "box").strip().lower() == "ai"
-    box_cls = ' class="hidden" hidden' if is_ai else ""
-    ai_cls = "" if is_ai else ' class="hidden" hidden'
-    page_heading = "AI 人設與金鑰連線" if is_ai else "音箱能力與語音引擎"
+    """Render consolidated 3-tab settings view (音箱能力與語音 / AI 模型與金鑰 / AI 代理 (MCP))."""
+    sec = (section or "box").strip().lower()
+    sec = sec if sec in ("box", "ai", "agents") else "box"
+    box_cls = "" if sec == "box" else ' class="hidden" hidden'
+    ai_cls = "" if sec == "ai" else ' class="hidden" hidden'
+    ag_cls = "" if sec == "agents" else ' class="hidden" hidden'
     county_opts = "".join(f'<option value="{esc_fn(c)}">{esc_fn(c)}</option>' for c in CANONICAL_LOCATIONS)
     model_opts = "".join(f'<option value="{esc_fn(m)}"></option>' for m in ALLOWED_VERTEX_LLM_MODELS)
     tts_provider_opts = "".join(
@@ -55,12 +57,17 @@ def render_settings_body_html(*, select_html: str, esc_fn: Callable[[Any], str],
     )
     return (
         '<main class="container">'
-        f"<h1>{esc_fn(page_heading)}</h1>"
+        "<h1>音箱與 AI 設定</h1>"
+        '<div id="settings-tabs" class="portal-tabs" role="tablist" aria-label="設定分頁">'
+        f'<button type="button" id="settings-tab-box" class="portal-tab-btn" role="tab" data-settings-tab="box" aria-controls="settings-section-box" aria-selected="{"true" if sec == "box" else "false"}">音箱能力與語音</button>'
+        f'<button type="button" id="settings-tab-ai" class="portal-tab-btn" role="tab" data-settings-tab="ai" aria-controls="settings-section-ai" aria-selected="{"true" if sec == "ai" else "false"}">AI 模型與金鑰</button>'
+        f'<button type="button" id="settings-tab-agents" class="portal-tab-btn" role="tab" data-settings-tab="agents" aria-controls="settings-section-agents" aria-selected="{"true" if sec == "agents" else "false"}">AI 代理 (MCP)</button>'
+        "</div>"
         '<div id="settings-status" class="status-banner hidden"></div>'
         f'<div id="settings-section-box"{box_cls}>'
         '<section id="box-identity-card" class="card">'
         '<div class="card-head"><h2>音箱識別與裝置生命週期</h2>'
-        '<span class="muted">系統設定頁（日常遙控與鬧鐘請至「遙控與鬧鐘」）</span></div>'
+        '<span class="muted">系統設定頁（鬧鐘與排程請至「鬧鐘與排程」）</span></div>'
         '<div class="grid-2">'
         f'<div class="field"><label for="device-select">選擇音箱</label>{select_html}</div>'
         '<div class="field"><label for="nickname">音箱暱稱（例如：客廳小豹）</label>'
@@ -122,7 +129,7 @@ def render_settings_body_html(*, select_html: str, esc_fn: Callable[[Any], str],
         '<section id="mcp-onboarding-promo-card" class="card mcp-promo-card">'
         '<div class="card-head"><div><h2>使用 MCP 代理連線（推薦）</h2>'
         '<p class="muted">只要 3 步驟產生一次性授權，即可將小豹音箱直接交給您的 OpenCode／Claude Code／Cursor 助理控制，免手動填寫繁瑣 API 金鑰與 cURL。</p>'
-        '</div><a class="btn btn-primary" href="/portal/agents">前往 AI 代理連線精靈 →</a></div>'
+        '</div><a class="btn btn-primary" href="/portal/settings?section=agents">前往 AI 代理 (MCP) 分頁 →</a></div>'
         "</section>"
         '<details id="legacy-manual-api-details" class="legacy-details">'
         '<summary>進階手動設定（傳統 API）</summary>'
@@ -173,6 +180,7 @@ def render_settings_body_html(*, select_html: str, esc_fn: Callable[[Any], str],
         '<button type="submit" id="byok-save-btn" class="btn btn-primary">測試並儲存</button>'
         '<button type="button" id="byok-test-btn" class="btn">僅測試連線</button>'
         '</div></form><div id="byok-list" class="section-gap"></div></section></details></div>'
+        f'<div id="settings-section-agents"{ag_cls}>{render_agents_panel_html()}</div>'
         '<form id="settings-form" class="settings-save-bar" novalidate>'
         '<span id="settings-dirty-hint" class="muted hidden">有尚未儲存的設定變更（按下儲存後立即套用到這台音箱）。</span>'
         '<div id="box-settings-actions" class="actions hidden" hidden>'

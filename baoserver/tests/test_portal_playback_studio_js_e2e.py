@@ -60,8 +60,9 @@ class Wave5bPlaybackStudioJsE2ETest(unittest.TestCase):
             expected_js = (
                 "app.js", "agents.js", "sidebar_nav.js", "curl_parser.js", "settings_ctrl.js", "portal_common.js", "dashboard.js",
                 "credentials.js", "settings_dirty.js", "box_controls.js", "box_alarms_nag_ui.js", "box_alarms.js", "box_timers.js",
-                "box_playback_deck.js", "media_prefs.js", "media_channels.js", "media_topics.js",
-                "playback_studio.js", "playback_player.js", "users.js", "ytlite.js", "ytlite_curation.js",
+                "global_playback_dock.js", "alarms_ctrl.js", "admin_ctrl.js", "info_ctrl.js",
+                "media_prefs.js", "media_channels.js", "media_topics.js",
+                "playback_studio.js", "users.js", "ytlite.js", "ytlite_curation.js",
             )
             static_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "portal", "static")
             try:
@@ -181,12 +182,13 @@ const findAll = (r, pred) => { const out = []; (function w(n) { if (!n || typeof
 const nodes = {};
 for (const [id, tag] of [
   ['media-status', 'div'], ['studio-device-select', 'select'], ['studio-playlists-root', 'div'],
-  ['studio-discover-root', 'div'], ['studio-history-root', 'div'], ['playback-mini-player', 'div'],
-  ['box-playback-deck', 'div'], ['mqtt-remote-status', 'div'], ['box-controls-status', 'div'],
-  ['box-alarms-panel', 'div'], ['box-timers-panel', 'div'], ['mqtt-remote-panel', 'div'],
+  ['studio-discover-root', 'div'], ['studio-history-root', 'div'], ['global-playback-dock', 'section'],
+  ['mqtt-remote-status', 'div'], ['box-controls-status', 'div'],
+  ['box-alarms-panel', 'div'], ['box-timers-panel', 'div'],
 ]) nodes[id] = new MockNode(tag, id);
 nodes['studio-device-select'].value = auth.devid;
-nodes['playback-mini-player'].classList.add('hidden');
+nodes['global-playback-dock'].setAttribute('data-ytlite-entitled', '1');
+globalThis.Option = function(t, v) { const o = new MockNode('option'); o.textContent = t; o.value = v; return o; };
 globalThis.document = {
   body: new MockNode('body'),
   activeElement: null,
@@ -199,11 +201,11 @@ globalThis.document = {
 };
 
 async function main() {
-  for (const fn of ['portal_common.js', 'playback_player.js', 'playback_studio.js', 'box_playback_deck.js']) {
+  for (const fn of ['portal_common.js', 'global_playback_dock.js', 'playback_studio.js']) {
     new Function(fs.readFileSync(path.join(staticDir, fn), 'utf8'))();
   }
   const common = globalThis.BaoPortalCommon;
-  const player = globalThis.initStickyPlayer({ apiJson: common.apiJson, setBanner: common.setBanner, withButtonBusy: common.withButtonBusy });
+  const dock = globalThis.initGlobalPlaybackDock({ apiJson: common.apiJson, setBanner: common.setBanner, withButtonBusy: common.withButtonBusy });
   const studio = globalThis.initPlaybackStudio({
     statusEl: nodes['media-status'], apiJson: common.apiJson, setBanner: common.setBanner,
     confirmModal: async () => true, withButtonBusy: common.withButtonBusy, getActiveDevid: () => auth.devid,
@@ -237,28 +239,22 @@ async function main() {
   assert(Boolean(alarmBatchBtn), 'batch bar rendered alarm button');
   await alarmBatchBtn.trigger('click');
 
-  // Sticky Player browser preview + Box Deck sync
-  player.playBrowserTrack({ video_id: 'dQw4w9WgXcQ', title: 'Track One', author: 'ChA' });
-  const audioEl = findAll(nodes['playback-mini-player'], (n) => n.tagName === 'AUDIO')[0];
-  assert(!nodes['playback-mini-player'].classList.contains('hidden'), 'mini player unhidden');
+  // Global dock browser preview + expanded playlist cast & queue sync
+  const expPanel = findAll(nodes['global-playback-dock'], (n) => n.id === 'dock-expanded-panel')[0];
+  assert(expPanel.classList.contains('hidden'), 'dock expanded panel starts collapsed by default');
+  dock.playBrowserTrack({ video_id: 'dQw4w9WgXcQ', title: 'Track One', author: 'ChA' });
+  const audioEl = findAll(nodes['global-playback-dock'], (n) => n.tagName === 'AUDIO')[0];
+  assert(!expPanel.classList.contains('hidden'), 'browser preview opens dock expanded panel');
   assert(audioEl.src.includes('/api/portal/media/preview/dQw4w9WgXcQ.m4a'), 'audio preview url wired');
 
-  let alarmReloaded = false;
-  const deck = globalThis.initBoxPlaybackDeck({
-    deckEl: nodes['box-playback-deck'], statusEl: nodes['mqtt-remote-status'],
-    apiJson: common.apiJson, setBanner: common.setBanner, withButtonBusy: common.withButtonBusy,
-    onAlarmBound: async () => { alarmReloaded = true; },
-  });
-  await deck.loadForDevice(auth.devid);
-  const deckSelect = findAll(nodes['box-playback-deck'], (n) => n.tagName === 'SELECT')[0];
-  assert(deckSelect.children.length >= 2, 'deck playlist picker populated');
-  deckSelect.value = deckSelect.children[1].value;
-  const launchBtn = findAll(nodes['box-playback-deck'], (n) => n.tagName === 'BUTTON' && n.textContent.includes('投放清單'))[0];
-  await launchBtn.trigger('click');
-  assert(nodes['box-playback-deck'].textContent.includes('Track One'), 'deck displays launched track');
-  const deckAlarmBtn = findAll(nodes['box-playback-deck'], (n) => n.tagName === 'BUTTON' && n.textContent.includes('設為鬧鐘鈴聲'))[0];
-  await deckAlarmBtn.trigger('click');
-  assert(alarmReloaded, 'deck triggered alarm refresh callback');
+  await dock.loadPlaylists();
+  const dockPlSel = findAll(nodes['global-playback-dock'], (n) => n.id === 'dock-playlist-select')[0];
+  assert(dockPlSel.children.length >= 2, 'dock playlist picker populated');
+  dockPlSel.value = dockPlSel.children[1].value;
+  const castPlBtn = findAll(nodes['global-playback-dock'], (n) => n.id === 'dock-playlist-cast-btn')[0];
+  await castPlBtn.trigger('click');
+  await new Promise((r) => setTimeout(r, 30));
+  assert(nodes['global-playback-dock'].textContent.includes('Track One'), 'dock displays launched track');
   console.log('WAVE5B_STUDIO_PLAYER_DECK_OK');
 }
 main().catch((e) => { console.error(e); process.exit(1); });
@@ -342,8 +338,8 @@ class MockNode {
   set textContent(v) { this._text = String(v ?? ''); }
   setAttribute(k, v) { this._attrs[k] = String(v); }
   getAttribute(k) { return Object.prototype.hasOwnProperty.call(this._attrs, k) ? this._attrs[k] : null; }
-  appendChild(c) { if (c && typeof c === 'object') this.children.push(c); return c; }
-  replaceChildren(...ns) { this.children = []; this._text = ''; ns.forEach((n) => this.appendChild(n)); }
+  appendChild(c) { if (c && typeof c === 'object') { this.children.push(c); (this.options ||= []).push(c); } return c; }
+  replaceChildren(...ns) { this.children = []; this.options = []; this._text = ''; ns.forEach((n) => this.appendChild(n)); }
   addEventListener(t, fn) { (this._l[t] ||= []).push(fn); }
   play() { return Promise.resolve(); }
   async trigger(t, ev = { preventDefault() {} }) { for (const fn of (this._l[t] || [])) await fn(ev); }
@@ -352,21 +348,23 @@ const findAll = (r, pred) => { const out = []; (function w(n) { if (!n || typeof
 const nodes = {
   'media-status': new MockNode('div', 'media-status'), 'studio-device-select': new MockNode('select', 'studio-device-select'),
   'studio-playlists-root': new MockNode('div', 'studio-playlists-root'), 'studio-discover-root': new MockNode('div', 'studio-discover-root'),
-  'studio-history-root': new MockNode('div', 'studio-history-root'), 'playback-mini-player': new MockNode('div', 'playback-mini-player'),
+  'studio-history-root': new MockNode('div', 'studio-history-root'), 'global-playback-dock': new MockNode('section', 'global-playback-dock'),
 };
 nodes['studio-device-select'].value = auth.devid;
+nodes['global-playback-dock'].setAttribute('data-ytlite-entitled', '1');
+globalThis.Option = function(t, v) { const o = new MockNode('option'); o.textContent = t; o.value = v; return o; };
 globalThis.document = {
   body: new MockNode('body'), createElement: (t) => new MockNode(t),
   createElementNS: (_ns, t) => new MockNode(t),
   createTextNode: (t) => { const n = new MockNode('#text'); n.textContent = t; return n; },
-  getElementById: (id) => nodes[id] || findAll(nodes['playback-mini-player'], (x) => x.id === id)[0] || null,
+  getElementById: (id) => nodes[id] || findAll(nodes['global-playback-dock'], (x) => x.id === id)[0] || null,
   querySelector: (s) => s === 'meta[name="csrf-token"]' ? { getAttribute: () => auth.csrf } : null,
   querySelectorAll: () => [],
 };
 async function main() {
-  for (const fn of ['portal_common.js', 'playback_player.js', 'playback_studio.js']) new Function(fs.readFileSync(path.join(staticDir, fn), 'utf8'))();
+  for (const fn of ['portal_common.js', 'global_playback_dock.js', 'playback_studio.js']) new Function(fs.readFileSync(path.join(staticDir, fn), 'utf8'))();
   const c = globalThis.BaoPortalCommon;
-  globalThis.initStickyPlayer({ apiJson: c.apiJson, setBanner: c.setBanner, withButtonBusy: c.withButtonBusy });
+  globalThis.initGlobalPlaybackDock({ apiJson: c.apiJson, setBanner: c.setBanner, withButtonBusy: c.withButtonBusy });
   globalThis.initPlaybackStudio({ statusEl: nodes['media-status'], apiJson: c.apiJson, setBanner: c.setBanner, confirmModal: async () => true, withButtonBusy: c.withButtonBusy, getActiveDevid: () => auth.devid });
   await new Promise((r) => setTimeout(r, 40));
   assert(nodes['studio-history-root'].textContent.includes('Prior Hit'), 'history loaded Prior Hit');
@@ -378,9 +376,9 @@ async function main() {
   const playAllBtn = findAll(nodes['studio-discover-root'], (n) => n.tagName === 'BUTTON' && n.textContent.includes('全部連播'))[0];
   await playAllBtn.trigger('click');
   assert(nodes['media-status'].textContent.includes('jazz Hit'), 'dynamic queue played on speaker');
-  const drawerBtn = findAll(nodes['playback-mini-player'], (n) => n.tagName === 'BUTTON' && n.textContent.includes('佇列'))[0];
-  await drawerBtn.trigger('click');
-  assert(!nodes['playback-mini-player'].children.find((x) => x.id === 'speaker-queue-drawer').classList.contains('hidden'), 'drawer toggled open');
+  const expandBtn = findAll(nodes['global-playback-dock'], (n) => n.id === 'dock-expand-btn')[0];
+  await expandBtn.trigger('click');
+  assert(!nodes['global-playback-dock'].children.find((x) => x.id === 'dock-expanded-panel').classList.contains('hidden'), 'dock expanded panel toggled open');
   console.log('WAVE5B_DISCOVERY_DRAWER_OK');
 }
 main().catch((e) => { console.error(e); process.exit(1); });

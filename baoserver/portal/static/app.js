@@ -68,42 +68,39 @@ function syncFlatSidebarActive(page) {
     globalThis.syncSidebarActive(page);
     return;
   }
-  const hash = (typeof window !== "undefined" && window.location && window.location.hash) || "";
-  const search = (typeof window !== "undefined" && window.location && window.location.search) || "";
-  let targetKey = page;
-  if (page === "settings" && (search.includes("section=ai") || hash === "#byok-card" || hash === "#panel-llm")) targetKey = "settings_ai";
-  else if (page === "info") targetKey = (hash === "#media" || search.includes("section=media")) ? "info_media" : "info_devices";
-  else if (page === "media") {
-    if (hash === "#discover" || search.includes("section=discover")) targetKey = "media_discover";
-    else if (hash === "#play-history" || search.includes("section=play-history")) targetKey = "media_history";
-    else if (hash === "#prefs" || search.includes("section=prefs")) targetKey = "media_prefs";
-  }
+  const targetKey = page || "";
   document.querySelectorAll(".sidebar-nav .nav-leaf").forEach((link) => {
     const isMatch = link.getAttribute("data-nav-key") === targetKey;
     link.classList.toggle("active", isMatch);
   });
 }
 
-async function mountStickyPlayerIfPresent() {
-  if (!document.getElementById("playback-mini-player")) return;
+async function mountGlobalDockIfPresent() {
+  if (!document.getElementById("global-playback-dock")) return;
   try {
-    await import("/portal/static/playback_player.js?v=32");
-    if (typeof globalThis.initStickyPlayer === "function") {
-      globalThis.initStickyPlayer({ apiJson, setBanner, withButtonBusy });
+    await import("/portal/static/global_playback_dock.js?v=33");
+    if (typeof globalThis.initGlobalPlaybackDock === "function") {
+      const common = globalThis.BaoPortalCommon || {};
+      globalThis.initGlobalPlaybackDock({
+        apiJson,
+        setBanner,
+        withButtonBusy,
+        formatMqttError: common.formatMqttError,
+      });
     }
   } catch (err) {
-    surfaceImportError(["media-status", "remote-status", "settings-status", "dashboard-status"], "playback_player.js", err);
+    surfaceImportError(["alarms-status", "media-status", "settings-status", "admin-status", "info-status", "dashboard-status"], "global_playback_dock.js", err);
   }
 }
 
 document.addEventListener("DOMContentLoaded", async () => {
   try {
     await Promise.all([
-      import("/portal/static/portal_common.js?v=32"),
-      import("/portal/static/sidebar_nav.js?v=32").catch(() => {}),
+      import("/portal/static/portal_common.js?v=33"),
+      import("/portal/static/sidebar_nav.js?v=33").catch(() => {}),
     ]);
   } catch (err) {
-    surfaceImportError(["remote-status", "settings-status", "info-status", "media-status", "users-status", "ytlite-status", "dashboard-status", "agents-status"], "portal_common.js", err);
+    surfaceImportError(["alarms-status", "settings-status", "admin-status", "info-status", "media-status", "dashboard-status"], "portal_common.js", err);
     return;
   }
   const common = globalThis.BaoPortalCommon;
@@ -118,34 +115,31 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
   }
 
-  mountStickyPlayerIfPresent();
+  mountGlobalDockIfPresent();
 
   const pageScripts = {
-    dashboard: ["/portal/static/dashboard.js?v=32", "initDashboardPage", ["dashboard-status"], "dashboard.js"],
-    remote: ["/portal/static/remote_ctrl.js?v=32", "initRemotePage", ["remote-status", "box-controls-status"], "remote_ctrl.js"],
-    settings: ["/portal/static/settings_ctrl.js?v=32", "initSettingsPage", ["settings-status", "byok-status"], "settings_ctrl.js"],
-    info: ["/portal/static/info_ctrl.js?v=32", "initInfoPage", ["info-status"], "info_ctrl.js"],
-    agents: ["/portal/static/agents.js?v=32", "initAgentsPage", ["agents-status"], "agents.js"],
-    users: ["/portal/static/users.js?v=32", "initUsersPage", ["users-status"], "users.js"],
+    dashboard: ["/portal/static/dashboard.js?v=33", "initDashboardPage", ["dashboard-status"], "dashboard.js"],
+    alarms: ["/portal/static/alarms_ctrl.js?v=33", "initAlarmsPage", ["alarms-status", "box-controls-status"], "alarms_ctrl.js"],
+    settings: ["/portal/static/settings_ctrl.js?v=33", "initSettingsPage", ["settings-status", "byok-status"], "settings_ctrl.js"],
+    admin: ["/portal/static/admin_ctrl.js?v=33", "initAdminPage", ["admin-status", "users-status", "ytlite-status"], "admin_ctrl.js"],
+    info: ["/portal/static/info_ctrl.js?v=33", "initInfoPage", ["info-status"], "info_ctrl.js"],
   };
   if (page === "login") common.initLoginPage();
   else if (page === "register") common.initRegisterPage();
   else if (page === "history") common.initHistoryPage();
-  else if (page === "ytlite") {
-    mountPageScript("/portal/static/ytlite.js?v=32", "initYtlitePage", ["ytlite-status"], "ytlite.js");
-  } else if (page === "media") {
+  else if (page === "media") {
     if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
       window.addEventListener("hashchange", () => {
         if (typeof globalThis.syncMediaHashSection === "function") globalThis.syncMediaHashSection();
       });
     }
     Promise.all([
-      import("/portal/static/media_channels.js?v=32"),
-      import("/portal/static/media_topics.js?v=32"),
-      import("/portal/static/ytlite_curation.js?v=32").catch(() => {}),
-      import("/portal/static/playback_studio.js?v=32"),
+      import("/portal/static/media_channels.js?v=33"),
+      import("/portal/static/media_topics.js?v=33"),
+      import("/portal/static/ytlite_curation.js?v=33").catch(() => {}),
+      import("/portal/static/playback_studio.js?v=33"),
     ])
-      .then(() => mountPageScript("/portal/static/media_prefs.js?v=32", "initMediaPage", ["media-status", "mc-inline-status"], "media_prefs.js"))
+      .then(() => mountPageScript("/portal/static/media_prefs.js?v=33", "initMediaPage", ["media-status", "mc-inline-status"], "media_prefs.js"))
       .catch((err) => surfaceImportError(["media-status", "mc-inline-status"], "media modules", err));
   } else if (pageScripts[page]) {
     mountPageScript(...pageScripts[page]);

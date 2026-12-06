@@ -80,7 +80,7 @@ def render_dashboard_body_html(ctx: SessionContext) -> str:
         '<div class="onboarding-step">'
         '<div class="step-title"><strong>步驟 1｜選用方式</strong></div>'
         '<p class="muted">可直接使用「免費本機功能」（音量、報時、藍牙、音樂、鬧鐘與免費本機語音），或使用 1→2→3 AI 代理連線。</p>'
-        '<div class="actions"><a class="btn btn-sm btn-primary" href="/portal/agents">AI 代理連線（MCP 推薦）</a>'
+        '<div class="actions"><a class="btn btn-sm btn-primary" href="/portal/settings?section=agents">AI 代理連線（MCP 推薦）</a>'
         '<a class="btn btn-sm" href="/portal/settings?section=ai">手動 API 設定</a></div>'
         "</div>"
         '<div class="onboarding-step" id="onboarding-step-pair">'
@@ -102,14 +102,14 @@ def render_dashboard_body_html(ctx: SessionContext) -> str:
         '<input id="onboarding-speak-text" type="text" maxlength="200" value="哈囉，我是小豹音箱，已經準備好為您服務！"></div>'
         '<div class="actions">'
         '<button type="button" id="onboarding-test-speak-btn" class="btn btn-primary btn-sm">🔊 讓音箱說一句話</button>'
-        '<a id="onboarding-settings-link" class="btn btn-sm" href="/portal/remote">前往遙控與鬧鐘</a>'
+        '<a id="onboarding-settings-link" class="btn btn-sm" href="/portal/alarms">前往鬧鐘與排程</a>'
         "</div>"
         '<div id="onboarding-speak-status" class="status-banner hidden section-gap-sm"></div>'
         "</div>"
         '<div class="onboarding-step">'
         '<div class="step-title"><strong>步驟 4｜開啟 AI 對話（選配）</strong></div>'
         '<p class="muted">讓您的 OpenCode／Claude Code 透過 MCP 連接音箱，或於手動進階區貼上 Gemini／OpenAI 金鑰。</p>'
-        '<div class="actions"><a class="btn btn-sm" href="/portal/agents">前往 AI 代理連線 →</a></div>'
+        '<div class="actions"><a class="btn btn-sm" href="/portal/settings?section=agents">前往 AI 代理連線 →</a></div>'
         "</div>"
         "</div>"
         "</details>"
@@ -194,9 +194,15 @@ def render_media_body_html(
         f"{warn_html}"
         '<div id="media-status" class="status-banner hidden"></div>'
         '<div class="media-page-head">'
-        "<h1>Playback Studio · 播放清單與媒體探索</h1>"
-        '<p class="muted">管理播放清單、搜尋 YouTube 曲目／頻道、檢視播放紀錄與設定過濾規則。</p>'
+        "<h1>音樂與歌單</h1>"
+        '<p class="muted">管理播放清單、搜尋 YouTube 曲目／頻道、檢視播放紀錄與設定過濾規則（播放操控請使用頂部播放列）。</p>'
         f"{dev_picker}"
+        "</div>"
+        '<div id="media-tabs" class="portal-tabs" role="tablist" aria-label="音樂與歌單分頁">'
+        f'<button type="button" id="media-tab-playlists" class="portal-tab-btn" role="tab" data-media-tab="playlists" aria-controls="playlists" aria-selected="{"true" if sec == "playlists" else "false"}">歌單</button>'
+        f'<button type="button" id="media-tab-discover" class="portal-tab-btn" role="tab" data-media-tab="discover" aria-controls="discover" aria-selected="{"true" if sec == "discover" else "false"}">探索</button>'
+        f'<button type="button" id="media-tab-prefs" class="portal-tab-btn" role="tab" data-media-tab="prefs" aria-controls="prefs" aria-selected="{"true" if sec == "prefs" else "false"}">頻道過濾</button>'
+        f'<button type="button" id="media-tab-history" class="portal-tab-btn" role="tab" data-media-tab="play-history" aria-controls="play-history" aria-selected="{"true" if sec == "play-history" else "false"}">紀錄</button>'
         "</div>"
         f'<section id="playlists" class="{cls_pl}"{hid_pl}><div id="studio-playlists-root"><h2>我的播放清單</h2></div></section>'
         f'<section id="discover" class="{cls_di}"{hid_di}><div id="studio-discover-root"><h2>探索與搜尋</h2></div></section>'

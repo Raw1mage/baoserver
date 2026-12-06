@@ -43,26 +43,13 @@
   function computeActiveNavKey(page) {
     if (typeof window === "undefined" || !window.location) return page || "";
     const path = String(window.location.pathname || "");
-    const search = String(window.location.search || "");
-    const hash = String(window.location.hash || "");
     if (path === "/portal" || path === "/portal/") return "dashboard";
-    if (path.startsWith("/portal/remote")) return "remote";
-    if (path.startsWith("/portal/info")) {
-      return (hash === "#media" || search.includes("section=media")) ? "info_media" : "info_devices";
-    }
-    if (path.startsWith("/portal/agents")) return "agents";
-    if (path.startsWith("/portal/settings")) {
-      return (search.includes("section=ai") || hash === "#byok-card" || hash === "#panel-llm") ? "settings_ai" : "settings";
-    }
-    if (path.startsWith("/portal/media")) {
-      if (hash === "#discover" || search.includes("section=discover")) return "media_discover";
-      if (hash === "#play-history" || search.includes("section=play-history")) return "media_history";
-      if (hash === "#prefs" || search.includes("section=prefs")) return "media_prefs";
-      return "media";
-    }
+    if (path.startsWith("/portal/alarms") || path.startsWith("/portal/remote")) return "alarms";
+    if (path.startsWith("/portal/media")) return "media";
     if (path.startsWith("/portal/history")) return "history";
-    if (path.startsWith("/portal/users")) return "users";
-    if (path.startsWith("/portal/ytlite")) return "ytlite";
+    if (path.startsWith("/portal/settings") || path.startsWith("/portal/agents")) return "settings";
+    if (path.startsWith("/portal/admin") || path.startsWith("/portal/users") || path.startsWith("/portal/ytlite")) return "admin";
+    if (path.startsWith("/portal/info")) return "info";
     return page || "";
   }
 

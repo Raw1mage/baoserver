@@ -17,7 +17,9 @@ _ALLOWED_STATIC: dict[str, str] = {
     "app.js": "application/javascript; charset=utf-8",
     "portal_common.js": "application/javascript; charset=utf-8",
     "dashboard.js": "application/javascript; charset=utf-8",
-    "remote_ctrl.js": "application/javascript; charset=utf-8",
+    "global_playback_dock.js": "application/javascript; charset=utf-8",
+    "alarms_ctrl.js": "application/javascript; charset=utf-8",
+    "admin_ctrl.js": "application/javascript; charset=utf-8",
     "info_ctrl.js": "application/javascript; charset=utf-8",
     "credentials.js": "application/javascript; charset=utf-8",
     "curl_parser.js": "application/javascript; charset=utf-8",
@@ -26,7 +28,6 @@ _ALLOWED_STATIC: dict[str, str] = {
     "box_alarms_nag_ui.js": "application/javascript; charset=utf-8",
     "box_alarms.js": "application/javascript; charset=utf-8",
     "box_timers.js": "application/javascript; charset=utf-8",
-    "box_playback_deck.js": "application/javascript; charset=utf-8",
     "settings_dirty.js": "application/javascript; charset=utf-8",
     "ytlite.js": "application/javascript; charset=utf-8",
     "users.js": "application/javascript; charset=utf-8",
@@ -34,7 +35,6 @@ _ALLOWED_STATIC: dict[str, str] = {
     "media_channels.js": "application/javascript; charset=utf-8",
     "media_topics.js": "application/javascript; charset=utf-8",
     "playback_studio.js": "application/javascript; charset=utf-8",
-    "playback_player.js": "application/javascript; charset=utf-8",
     "ytlite_curation.js": "application/javascript; charset=utf-8",
     "style.css": "text/css; charset=utf-8",
     "style_base.css": "text/css; charset=utf-8",
@@ -207,60 +207,37 @@ def render_shell(
     role: str = "",
     ytlite_entitled: bool = True,
 ) -> str:
-    """Render shared HTML chrome with 3-audience grouped collapsible sidebar (使用者功能 / 系統設定 / 系統資訊)."""
+    """Render shared HTML chrome with 2-group 7-item sidebar (日常使用 / 設定與系統) & global top dock."""
     is_owner = (role or "").strip().lower() == "owner"
+    entitled_flag = "1" if (ytlite_entitled or is_owner) else "0"
     brand_cls = "brand active" if active_nav == "dashboard" else "brand"
     brand_link = f'<a class="{brand_cls}" href="/portal/">小豹音箱管理</a>'
-    mini_player = ""
     if not username:
         content_html = f'<header class="topbar"><div class="topbar-inner">{brand_link}</div></header>\n{body_html}\n'
     else:
         primary_items: list[str] = [
-            _nav_leaf("dashboard", "/portal/", "我的音箱總覽", active_nav),
-            _nav_leaf("remote", "/portal/remote", "遙控與鬧鐘", active_nav),
+            _nav_leaf("dashboard", "/portal/", "我的音箱", active_nav),
+            _nav_leaf("alarms", "/portal/alarms", "鬧鐘與排程", active_nav),
         ]
         if ytlite_entitled or is_owner:
-            primary_items.extend([
-                _nav_leaf("media", "/portal/media#playlists", "播放清單", active_nav),
-                _nav_leaf("media_discover", "/portal/media#discover", "音樂與節目探索", active_nav),
-                _nav_leaf("media_prefs", "/portal/media#prefs", "常聽頻道與過濾", active_nav),
-                _nav_leaf("media_history", "/portal/media#play-history", "播放紀錄", active_nav),
-            ])
-            mini_player = '<div id="playback-mini-player" class="mini-player hidden" aria-live="polite"></div>\n'
+            primary_items.append(_nav_leaf("media", "/portal/media", "音樂與歌單", active_nav))
         primary_items.append(_nav_leaf("history", "/portal/history", "對話紀錄", active_nav))
 
-        settings_items: list[str] = [
-            _nav_leaf("settings", "/portal/settings", "音箱能力與語音引擎", active_nav),
-            _nav_leaf("settings_ai", "/portal/settings?section=ai", "AI 人設與金鑰連線", active_nav),
-            _nav_leaf("agents", "/portal/agents", "AI 代理連線", active_nav),
+        system_items: list[str] = [
+            _nav_leaf("settings", "/portal/settings", "音箱與 AI 設定", active_nav),
         ]
         if is_owner:
-            settings_items.extend([
-                _nav_leaf("users", "/portal/users", "家庭成員與權限", active_nav),
-                _nav_leaf("ytlite", "/portal/ytlite#config", "媒體引擎參數與金鑰", active_nav),
-            ])
-
-        info_items: list[str] = [
-            _nav_leaf("info_devices", "/portal/info#devices", "裝置連線與效能統計", active_nav),
-        ]
-        if is_owner:
-            info_items.append(_nav_leaf("info_media", "/portal/info#media", "媒體服務健康與佇列監控", active_nav))
+            system_items.append(_nav_leaf("admin", "/portal/admin", "系統管理", active_nav))
+        system_items.append(_nav_leaf("info", "/portal/info", "系統資訊", active_nav))
 
         nav_sections = "".join([
-            _nav_group("nav-group-primary", "使用者功能", primary_items, collapsible=False),
+            _nav_group("nav-group-primary", "日常使用", primary_items, collapsible=False),
             _nav_group(
                 "nav-group-settings",
-                "系統設定",
-                settings_items,
+                "設定與系統",
+                system_items,
                 collapsible=True,
-                open_default=active_nav in ("settings", "settings_ai", "agents", "users", "ytlite"),
-            ),
-            _nav_group(
-                "nav-group-info",
-                "系統資訊",
-                info_items,
-                collapsible=True,
-                open_default=active_nav in ("info_devices", "info_media"),
+                open_default=active_nav in ("settings", "admin", "info"),
             ),
         ])
         topbar = (
@@ -269,6 +246,10 @@ def render_shell(
             'aria-expanded="false" aria-controls="portal-sidebar" aria-label="切換導航側邊欄">☰</button>'
             f"{brand_link}"
             "</header>"
+        )
+        global_dock = (
+            f'<section id="global-playback-dock" class="global-playback-dock" '
+            f'data-ytlite-entitled="{entitled_flag}" aria-label="全域播放控制"></section>'
         )
         sidebar = (
             '<div id="portal-sidebar-backdrop" class="sidebar-backdrop hidden" aria-hidden="true"></div>'
@@ -282,7 +263,7 @@ def render_shell(
             '<button type="button" id="logout-btn" class="btn btn-sm">登出</button>'
             "</div></aside>"
         )
-        content_html = f'{topbar}\n<div class="portal-shell">{sidebar}<div id="portal-main-region" class="portal-main flex-1 min-w-0">{body_html}</div></div>\n{mini_player}'
+        content_html = f'{topbar}\n{global_dock}\n<div class="portal-shell">{sidebar}<div id="portal-main-region" class="portal-main flex-1 min-w-0">{body_html}</div></div>\n'
 
     return (
         "<!doctype html>\n"
@@ -291,11 +272,11 @@ def render_shell(
         '  <meta name="viewport" content="width=device-width, initial-scale=1">\n'
         f'  <meta name="csrf-token" content="{_esc(csrf_token)}">\n'
         f"  <title>{_esc(title)}</title>\n"
-        '  <link rel="stylesheet" href="/portal/static/style.css?v=32">\n'
+        '  <link rel="stylesheet" href="/portal/static/style.css?v=33">\n'
         "</head>\n"
         f'<body data-page="{_esc(page)}">\n'
         f"{content_html}"
-        '<script type="module" src="/portal/static/app.js?v=32"></script>\n'
+        '<script type="module" src="/portal/static/app.js?v=33"></script>\n'
         "</body>\n</html>\n"
     )
 

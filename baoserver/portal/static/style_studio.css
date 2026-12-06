@@ -78,7 +78,7 @@ tr.alarm-row.is-pending td.col-yt { background: #fffcf0; }
 .mc-res-meta { flex: 1 1 auto; min-width: 0; }
 .mc-res-snippet { font-size: 0.86rem; color: var(--muted); margin-top: 4px; word-break: break-word; }
 
-/* Playback Studio, Batch Selection Bar, Box Remote Deck & Sticky Mini-Player */
+/* Playback Studio, Batch Selection Bar (A63). */
 .studio-split { display: grid; grid-template-columns: minmax(220px, 260px) 1fr; gap: 14px; align-items: start; }
 @media (max-width: 760px) { .studio-split { grid-template-columns: 1fr; } }
 .playlist-list-panel { display: flex; flex-direction: column; gap: 6px; }
@@ -91,10 +91,6 @@ tr.alarm-row.is-pending td.col-yt { background: #fffcf0; }
 .deck-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; min-width: 0; }
 .deck-controls select { flex: 1 1 180px; min-width: 0; max-width: 100%; min-height: 44px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; font: inherit; background: #fff; color: var(--text); }
 .deck-controls .btn, .transport-row .btn { min-height: 44px; }
-.mini-player { position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; background: var(--card); border-top: 1px solid var(--border); box-shadow: 0 -4px 16px rgba(15, 23, 42, 0.08); padding: 8px 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.mini-player-meta { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1 1 200px; }
-.mini-player-title { font-weight: 600; font-size: 0.9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mini-player-audio { max-width: 320px; width: 100%; height: 32px; }
 
 /* Unified Omni-Search, Expandable Public Playlists & Progressive Action Overflow */
 .omni-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

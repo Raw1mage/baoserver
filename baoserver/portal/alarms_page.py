@@ -1,27 +1,15 @@
-"""SSR HTML body builder for /portal/remote (daily remote control, deck, alarms, timers & DND)."""
+"""SSR HTML body builder for /portal/alarms (alarms, countdown timers & DND schedule ONLY)."""
 from __future__ import annotations
 
 
-def render_remote_body_html(*, select_html: str) -> str:
-    """Render everyday user remote control & scheduling workspace without system/diagnostic clutter."""
+def render_alarms_body_html(*, select_html: str) -> str:
+    """Render purified alarms, timers & DND workspace with zero duplicate playback controls."""
     return (
         '<main class="container">'
-        "<h1>遙控與鬧鐘</h1>"
-        '<div id="remote-status" class="status-banner hidden"></div>'
+        "<h1>鬧鐘與排程</h1>"
+        '<div id="alarms-status" class="status-banner hidden"></div>'
         '<section class="card card-compact">'
         f'<div class="field"><label for="device-select">選擇音箱</label>{select_html}</div>'
-        "</section>"
-        '<section id="box-mqtt-remote-card" class="card card-compact">'
-        '<div class="card-head"><h2>遠端遙控音箱 &amp; 播放遙控台</h2><div class="actions">'
-        '<span id="mqtt-online-badge" class="badge badge-off">尚未上線</span>'
-        '<button type="button" id="mqtt-refresh-btn" class="btn btn-sm">重新檢查連線</button>'
-        "</div></div>"
-        '<div id="mqtt-remote-status" class="status-banner hidden"></div>'
-        '<div id="mqtt-offline-notice" class="causal-notice">'
-        "<span>音箱目前離線，上線後即可遙控音量、播放與廣播。下方鬧鐘與勿擾仍可編輯並儲存。</span>"
-        "</div>"
-        '<div id="mqtt-remote-panel" class="section-gap-sm hidden"></div>'
-        '<div id="box-playback-deck" class="section-gap-sm"></div>'
         "</section>"
         '<section id="panel-mqtt" class="card">'
         "<h2>⏰ 鬧鐘與勿擾</h2>"
@@ -46,4 +34,4 @@ def render_remote_body_html(*, select_html: str) -> str:
     )
 
 
-__all__ = ["render_remote_body_html"]
+__all__ = ["render_alarms_body_html"]

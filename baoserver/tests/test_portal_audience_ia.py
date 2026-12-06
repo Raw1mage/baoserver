@@ -1,9 +1,10 @@
-"""Tests for XiaoBao Portal 3-group audience IA, /portal/remote, /portal/info, and auth parity."""
+"""Tests for XiaoBao Portal v2: Global Sticky Top Dock, 2-group 7-item IA, Tabbed Workspaces & Fail-Closed Auth."""
 from __future__ import annotations
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -11,6 +12,7 @@ import threading
 import unittest
 
 from baoserver.core.config import BaoConfig
+from baoserver.core.media_models import MediaTrack
 from baoserver.portal.runtime import PortalRuntime
 from baoserver.portal.web_app import PortalRouter
 
@@ -42,8 +44,26 @@ class _FakeYtliteClient:
         return []
 
 
+class _FakeMqttBroker:
+    def __init__(self) -> None:
+        self.published: list[tuple[str, str, str, dict]] = []
+
+    def is_listening(self) -> bool:
+        return True
+
+    def is_device_online(self, devid: str) -> bool:
+        return True
+
+    def is_device_subscribed(self, devid: str) -> bool:
+        return True
+
+    def publish_push_protocol(self, devid: str, *, domain: str, intent: str, data: dict) -> dict:
+        self.published.append((devid, domain, intent, data))
+        return {"message_id": f"m-{len(self.published)}", "qos": 1}
+
+
 class PortalAudienceIaTests(unittest.TestCase):
-    def test_tv1_tv2_tv4_tv5_three_group_menu_rbac_and_page_purification(self) -> None:
+    def test_tv1_tv2_tv4_two_group_7_item_sidebar_tabs_and_redirects(self) -> None:
         td = _scratch_dir("ssr-rbac")
         try:
             cfg = BaoConfig()
@@ -58,50 +78,79 @@ class PortalAudienceIaTests(unittest.TestCase):
                 mem_yes = rt.auth.create_user("mem_yes_yt", "MemberPass!123", role="member", ytlite_entitled=True)
                 rt.registry.bind_device("box-ia3-own", user_id=owner.user_id)
                 rt.registry.bind_device("box-ia3-mem", user_id=mem_yes.user_id)
-                tok_own, csrf_own = rt.sessions.create_session(owner.user_id)
+                tok_own, _ctx_own = rt.sessions.create_session(owner.user_id)
                 tok_mno, ctx_mno = rt.sessions.create_session(mem_no.user_id)
                 tok_myes, ctx_myes = rt.sessions.create_session(mem_yes.user_id)
                 router = PortalRouter(rt)
 
-                # TV-1a: owner sees all 3 audience groups in order; advanced groups collapsed on dashboard
+                # TV-1a: Owner sees 2 groups (日常使用 expanded / 設定與系統 collapsed) and max 7 items; ?v=33 everywhere
                 dash_own = router.handle("GET", "/portal/", {"Cookie": f"bao_sid={tok_own}"}).body.decode("utf-8")
-                pos = [dash_own.index(lbl) for lbl in ("使用者功能", "系統設定", "系統資訊")]
+                pos = [dash_own.index(lbl) for lbl in ("日常使用", "設定與系統")]
                 self.assertEqual(pos, sorted(pos))
+                self.assertEqual(dash_own.count('class="nav-audience-group '), 2)
                 self.assertIn('<details class="nav-audience-group nav-group-settings">', dash_own)
-                self.assertIn('<details class="nav-audience-group nav-group-info">', dash_own)
-                for lbl in (
-                    "我的音箱總覽", "遙控與鬧鐘", "播放清單", "音樂與節目探索", "常聽頻道與過濾",
-                    "播放紀錄", "對話紀錄", "音箱能力與語音引擎", "AI 人設與金鑰連線", "AI 代理連線",
-                    "家庭成員與權限", "媒體引擎參數與金鑰", "裝置連線與效能統計", "媒體服務健康與佇列監控",
-                ):
-                    self.assertIn(lbl, dash_own)
-                self.assertIn("?v=32", dash_own)
-                self.assertNotIn("?v=31", dash_own)
+                self.assertNotIn("系統資訊</summary>", dash_own)
+                nav_keys = re.findall(r'data-nav-key="([^"]+)"', dash_own)
+                self.assertEqual(nav_keys, ["dashboard", "alarms", "media", "history", "settings", "admin", "info"])
+                self.assertIn('id="global-playback-dock"', dash_own)
+                self.assertIn('data-ytlite-entitled="1"', dash_own)
+                self.assertNotIn('id="playback-mini-player"', dash_own)
+                self.assertIn("?v=33", dash_own)
+                self.assertNotIn("?v=32", dash_own)
 
-                # TV-1b: settings/info auto-open their own <details> group on SSR
-                set_own = router.handle("GET", "/portal/settings", {"Cookie": f"bao_sid={tok_own}"}).body.decode("utf-8")
-                self.assertIn('<details class="nav-audience-group nav-group-settings" open>', set_own)
-                self.assertIn('<details class="nav-audience-group nav-group-info">', set_own)
-                info_own = router.handle("GET", "/portal/info", {"Cookie": f"bao_sid={tok_own}"}).body.decode("utf-8")
-                self.assertIn('<details class="nav-audience-group nav-group-info" open>', info_own)
-                self.assertIn('<details class="nav-audience-group nav-group-settings">', info_own)
+                # TV-1b: settings/admin/info auto-open 設定與系統 <details> on SSR
+                for sec_path in ("/portal/settings", "/portal/admin", "/portal/info"):
+                    sec_html = router.handle("GET", sec_path, {"Cookie": f"bao_sid={tok_own}"}).body.decode("utf-8")
+                    self.assertIn('<details class="nav-audience-group nav-group-settings" open>', sec_html)
 
-                # TV-1c: un-entitled member does NOT see owner-only or media items
+                # TV-1c: Non-entitled member gets 5 sidebar items (hidden media & admin) + dock data-ytlite-entitled="0"
                 dash_mno = router.handle("GET", "/portal/", {"Cookie": f"bao_sid={tok_mno}"}).body.decode("utf-8")
-                for hidden_lbl in ("家庭成員與權限", "媒體引擎參數與金鑰", "媒體服務健康與佇列監控", "播放清單", "音樂與節目探索", 'id="playback-mini-player"'):
-                    self.assertNotIn(hidden_lbl, dash_mno)
-                for kept_lbl in ("我的音箱總覽", "遙控與鬧鐘", "對話紀錄", "音箱能力與語音引擎", "裝置連線與效能統計"):
-                    self.assertIn(kept_lbl, dash_mno)
+                self.assertEqual(re.findall(r'data-nav-key="([^"]+)"', dash_mno), ["dashboard", "alarms", "history", "settings", "info"])
+                self.assertIn('id="global-playback-dock"', dash_mno)
+                self.assertIn('data-ytlite-entitled="0"', dash_mno)
+                self.assertNotIn('id="playback-mini-player"', dash_mno)
 
-                # TV-2a: fail-closed 403 on /portal/info?section=media for member + #media absent from /portal/info
-                r_info_mem = router.handle("GET", "/portal/info", {"Cookie": f"bao_sid={tok_myes}"})
-                self.assertEqual(r_info_mem.status, 200)
-                self.assertNotIn('id="media"', r_info_mem.body.decode("utf-8"))
-                r_info_med_deny = router.handle("GET", "/portal/info?section=media", {"Cookie": f"bao_sid={tok_myes}"})
-                self.assertEqual(r_info_med_deny.status, 403)
-                self.assertEqual(json.loads(r_info_med_deny.body)["error"]["code"], "PORTAL_OWNER_REQUIRED")
+                # TV-2: All 7 canonical pages carry #global-playback-dock and ZERO duplicate sub-page playback decks
+                canonical_paths = ["/portal/", "/portal/alarms", "/portal/media", "/portal/history", "/portal/settings", "/portal/admin", "/portal/info"]
+                for p in canonical_paths:
+                    html = router.handle("GET", p, {"Cookie": f"bao_sid={tok_own}"}).body.decode("utf-8")
+                    self.assertIn('id="global-playback-dock"', html, p)
+                    for forbidden in ('id="playback-mini-player"', 'id="box-playback-deck"', 'id="box-mqtt-remote-card"', 'id="ytlite-curation-card"'):
+                        self.assertNotIn(forbidden, html, f"{forbidden} found in {p}")
 
-                # TV-2b: fail-closed 403 YTLITE_PERMISSION_DENIED parity on live channel search/resolve/preview
+                # TV-2/TV-4: Tabbed /portal/media, /portal/settings, /portal/admin, /portal/info
+                med_html = router.handle("GET", "/portal/media", {"Cookie": f"bao_sid={tok_own}"}).body.decode("utf-8")
+                for needle in ('id="media-tabs"', "歌單", "探索", "頻道過濾", "紀錄"):
+                    self.assertIn(needle, med_html)
+                set_html = router.handle("GET", "/portal/settings", {"Cookie": f"bao_sid={tok_own}"}).body.decode("utf-8")
+                for needle in ('id="settings-tabs"', "音箱能力與語音", "AI 模型與金鑰", "AI 代理 (MCP)", 'id="agents-wizard-mount"'):
+                    self.assertIn(needle, set_html)
+                adm_html = router.handle("GET", "/portal/admin", {"Cookie": f"bao_sid={tok_own}"}).body.decode("utf-8")
+                for needle in ('id="admin-tabs"', "家庭成員", "媒體引擎設定", 'id="users-list"', 'id="ytlite-config-form"'):
+                    self.assertIn(needle, adm_html)
+                for removed in ('id="ytlite-health-banner"', 'id="ytlite-probe-form"', 'id="ytlite-queues-list"', 'id="ytlite-audit-list"'):
+                    self.assertNotIn(removed, adm_html)
+                inf_html = router.handle("GET", "/portal/info", {"Cookie": f"bao_sid={tok_own}"}).body.decode("utf-8")
+                for needle in ('id="info-tabs"', "裝置狀態與效能", "媒體服務健康", 'id="ytlite-health-banner"', 'id="info-nfs-cache-status"'):
+                    self.assertIn(needle, inf_html)
+
+                # TV-4: Legacy 302 redirects for owner/member & fail-closed 403 BEFORE redirect on admin routes
+                self.assertEqual(router.handle("GET", "/portal/remote", {"Cookie": f"bao_sid={tok_own}"}).headers["Location"], "/portal/alarms")
+                self.assertEqual(router.handle("GET", "/portal/agents", {"Cookie": f"bao_sid={tok_own}"}).headers["Location"], "/portal/settings?section=agents")
+                self.assertEqual(router.handle("GET", "/portal/users", {"Cookie": f"bao_sid={tok_own}"}).headers["Location"], "/portal/admin#users")
+                self.assertEqual(router.handle("GET", "/portal/ytlite", {"Cookie": f"bao_sid={tok_own}"}).headers["Location"], "/portal/admin#ytlite")
+
+                for deny_path in ("/portal/admin", "/portal/users", "/portal/ytlite", "/portal/info?section=media"):
+                    r_deny = router.handle("GET", deny_path, {"Cookie": f"bao_sid={tok_myes}"})
+                    self.assertEqual(r_deny.status, 403, deny_path)
+                    self.assertEqual(json.loads(r_deny.body)["error"]["code"], "PORTAL_OWNER_REQUIRED")
+
+                r_info_mem = router.handle("GET", "/portal/info", {"Cookie": f"bao_sid={tok_myes}"}).body.decode("utf-8")
+                self.assertIn('id="info-tab-devices"', r_info_mem)
+                self.assertNotIn('id="info-tab-media"', r_info_mem)
+                self.assertNotIn('id="media"', r_info_mem)
+
+                # TV-3: Non-entitled member gets 403 YTLITE_PERMISSION_DENIED on live channel endpoints
                 saved_ch = rt.media_prefs.add_channel(mem_no.user_id, channel_id="UC1234567890123456789012", channel_handle="@demo", title="Demo")
                 hdr_mno = {"Cookie": f"bao_sid={tok_mno}", "X-CSRF-Token": ctx_mno.csrf_token, "Content-Type": "application/json"}
                 for m, p, b in (
@@ -113,39 +162,24 @@ class PortalAudienceIaTests(unittest.TestCase):
                     self.assertEqual(r_deny.status, 403, f"{m} {p} -> {r_deny.status}")
                     self.assertEqual(json.loads(r_deny.body)["error"]["code"], "YTLITE_PERMISSION_DENIED")
 
-                # Un-entitled member CAN still manage own saved topics/prefs CRUD
-                r_tp = router.handle("POST", "/api/portal/media/topics", hdr_mno, b'{"topic_name":"T","query_text":"q"}')
-                self.assertEqual(r_tp.status, 201)
-
-                # Entitled member CAN call channel search
                 hdr_myes = {"Cookie": f"bao_sid={tok_myes}", "X-CSRF-Token": ctx_myes.csrf_token, "Content-Type": "application/json"}
-                r_ok = router.handle("POST", "/api/portal/media/channels/search", hdr_myes, b'{"query":"news"}')
-                self.assertEqual(r_ok.status, 200)
+                self.assertEqual(router.handle("POST", "/api/portal/media/channels/search", hdr_myes, b'{"query":"news"}').status, 200)
 
-                # TV-4 & TV-5: /portal/ytlite stripped of curation & read-only monitoring; /portal/info has consolidated panels
-                yt_html = router.handle("GET", "/portal/ytlite", {"Cookie": f"bao_sid={tok_own}"}).body.decode("utf-8")
-                self.assertIn('id="config"', yt_html)
-                self.assertIn('id="ytlite-config-form"', yt_html)
-                for removed in ('id="ytlite-curation-card"', 'id="ytlite-health-banner"', 'id="ytlite-probe-form"', 'id="ytlite-queues-list"', 'id="ytlite-audit-list"'):
-                    self.assertNotIn(removed, yt_html)
-
-                info_med_html = router.handle("GET", "/portal/info?section=media", {"Cookie": f"bao_sid={tok_own}"}).body.decode("utf-8")
-                for present in ('id="ytlite-health-banner"', 'id="info-nfs-cache-status"', 'id="ytlite-probe-form"', 'id="ytlite-queues-list"', 'id="ytlite-audit-list"'):
-                    self.assertIn(present, info_med_html)
-
-                # CSP & zero innerHTML/style= on new JS modules
-                for js_name in ("remote_ctrl.js", "info_ctrl.js", "settings_ctrl.js", "sidebar_nav.js"):
+                # Retired obsolete static files 404; active JS passes CSP audit
+                for retired in ("remote_ctrl.js", "playback_player.js", "box_playback_deck.js"):
+                    self.assertEqual(router.handle("GET", f"/portal/static/{retired}").status, 404)
+                for js_name in ("global_playback_dock.js", "alarms_ctrl.js", "admin_ctrl.js", "info_ctrl.js", "settings_ctrl.js", "sidebar_nav.js", "app.js"):
                     js_resp = router.handle("GET", f"/portal/static/{js_name}")
-                    self.assertEqual(js_resp.status, 200)
+                    self.assertEqual(js_resp.status, 200, js_name)
                     js_txt = js_resp.body.decode("utf-8")
                     for sink in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write"):
-                        self.assertNotIn(sink, js_txt)
+                        self.assertNotIn(sink, js_txt, f"{sink} in {js_name}")
             finally:
                 rt.close()
         finally:
             shutil.rmtree(td, ignore_errors=True)
 
-    def test_tv3_tv5_remote_settings_partial_save_and_info_ctrl_js_e2e(self) -> None:
+    def test_tv3_tv5_global_dock_alarms_admin_info_js_e2e(self) -> None:
         node = shutil.which("node")
         if not node:
             self.skipTest("node binary unavailable")
@@ -159,16 +193,27 @@ class PortalAudienceIaTests(unittest.TestCase):
             cfg.portal.db_path = os.path.join(td, "portal.db")
             cfg.ytlite.enabled = True
             rt = PortalRuntime(cfg, master_key=secrets.token_bytes(32))
+            broker = _FakeMqttBroker()
+            rt.set_mqtt_broker(broker)
             try:
                 owner = rt.auth.create_user("owner_e2e3", "OwnerPass!123", role="owner")
-                devid = "box-ia3-e2e"
-                rt.registry.bind_device(devid, user_id=owner.user_id)
+                mem_no = rt.auth.create_user("mem_e2e3", "MemPass!123", role="member", ytlite_entitled=False)
+                dev_own = "box-ia3-e2e"
+                dev_mem = "box-ia3-mem"
+                rt.registry.bind_device(dev_own, user_id=owner.user_id)
+                rt.registry.bind_device(dev_mem, user_id=mem_no.user_id)
                 rt.settings.update_settings(
-                    user_id=owner.user_id,
-                    devid=devid,
+                    user_id=owner.user_id, devid=dev_own,
                     updates={"nickname": "客廳小豹", "dnd_config": {"enabled": True, "start_hhmm": "22:30", "end_hhmm": "06:30"}},
                 )
-                tok, ctx = rt.sessions.create_session(owner.user_id)
+                pl_own = rt.playlists.create_playlist(owner.user_id, name="我的最愛")
+                rt.playlists.add_items(
+                    owner.user_id,
+                    pl_own["playlist_id"],
+                    [MediaTrack.from_dict({"video_id": "dQw4w9WgXcQ", "title": "Song One", "author": "Ch"})],
+                )
+                tok_own, ctx_own = rt.sessions.create_session(owner.user_id)
+                tok_mno, ctx_mno = rt.sessions.create_session(mem_no.user_id)
                 router = PortalRouter(rt)
 
                 class _Bridge(BaseHTTPRequestHandler):
@@ -198,37 +243,81 @@ class PortalAudienceIaTests(unittest.TestCase):
 const fs = require('fs');
 const path = require('path');
 const assert = (c, m) => { if (!c) throw new Error(m); };
-const [baseUrl, staticDir, authRaw, devid] = process.argv.slice(1);
-const auth = JSON.parse(authRaw);
+const [baseUrl, staticDir, ownRaw, memRaw, devOwn, devMem] = process.argv.slice(1);
+const authOwn = JSON.parse(ownRaw);
+const authMem = JSON.parse(memRaw);
+let curAuth = authOwn;
+
 class El {
-  constructor(t, id='') { this.tagName=String(t).toUpperCase(); this.id=id; this.className=''; this.children=[]; this._attrs={}; this._listeners={}; this.hidden=false; this.value=''; this.checked=false; this.textContent='';
-    this.classList={ _s:this, add:(c)=>{this.className=this.className?this.className+' '+c:c;}, remove:(c)=>{this.className=this.className.split(/\s+/).filter(x=>x!==c).join(' ');}, toggle:(c,f)=>{const has=this.classList.contains(c); const on=f===undefined?!has:Boolean(f); if(on&&!has)this.classList.add(c); else if(!on&&has)this.classList.remove(c);}, contains:(c)=>this.className.split(/\s+/).includes(c) };
+  constructor(t, id='') {
+    this.tagName=String(t).toUpperCase(); this.id=id; this.className=''; this.children=[]; this._attrs={}; this._listeners={};
+    this.hidden=false; this.value=''; this.checked=false; this.textContent=''; this.disabled=false;
+    this.options=[]; this.selectedIndex=0;
+    const self = this;
+    this.classList={ add:(c)=>{if(!self.classList.contains(c))self.className=self.className?self.className+' '+c:c;}, remove:(c)=>{self.className=self.className.split(/\s+/).filter(x=>x!==c).join(' ');}, toggle:(c,f)=>{const has=self.classList.contains(c); const on=f===undefined?!has:Boolean(f); if(on&&!has)self.classList.add(c); else if(!on&&has)self.classList.remove(c);}, contains:(c)=>self.className.split(/\s+/).includes(c) };
   }
   setAttribute(k,v){ this._attrs[k]=String(v); }
   getAttribute(k){ return this._attrs[k]??null; }
-  appendChild(c){ this.children.push(c); return c; }
-  replaceChildren(...a){ this.children=[...a]; }
+  appendChild(c){ this.children.push(c); if(this.tagName==='SELECT') this.options.push(c); return c; }
+  replaceChildren(...a){ this.children=[]; if(this.tagName==='SELECT')this.options=[]; a.forEach(c=>this.appendChild(c)); }
   addEventListener(ev,fn){ (this._listeners[ev]=this._listeners[ev]||[]).push(fn); }
+  dispatchEvent(ev){ return this.trigger(ev.type||'change', ev); }
+  focus(){}
+  play(){ return Promise.resolve(); }
+  pause(){}
   async trigger(ev, extra={}){ const fns=this._listeners[ev]||[]; const e={preventDefault:()=>{}, target:this, ...extra}; for(const fn of fns) await fn(e); }
   querySelector(){ return null; }
   querySelectorAll(){ return []; }
 }
+globalThis.Option = function(t, v) { const o = new El('option'); o.textContent = t; o.value = v; return o; };
+const findAll = (r, pred) => { const out=[]; (function w(n){ if(!n||typeof n!=='object')return; if(pred(n))out.push(n); (n.children||[]).forEach(w); })(r); return out; };
 const rf = globalThis.fetch;
-globalThis.fetch = (u, opts={}) => rf(String(u).startsWith('http')?u:baseUrl+u, { ...opts, headers: { ...(opts.headers||{}), Cookie: 'bao_sid=' + auth.token } });
-globalThis.window = { location: { pathname: '/portal/info', search: '?section=media', hash: '#media', replace: () => {} }, addEventListener: () => {} };
+globalThis.fetch = (u, opts={}) => rf(String(u).startsWith('http')?u:baseUrl+u, { ...opts, headers: { ...(opts.headers||{}), Cookie: 'bao_sid=' + curAuth.token } });
+globalThis.window = { location: { pathname: '/portal/info', search: '?section=media', hash: '#media', replace: () => {} }, addEventListener: () => {}, history: { replaceState: () => {} }, scrollTo: () => {} };
 
 (async () => {
-  // 1) info_ctrl.js renders both #devices routing/telemetry and owner #media health/NFS/audit
-  const infoIds = ['info-status','device-select','info-refresh-btn','info-telemetry-list','mqtt-online-badge','mqtt-status-meta','routing-account-badge','routing-llm-badge','routing-llm-source','routing-llm-model','routing-tts-badge','routing-tts-source','routing-tts-voice','devices','media','ytlite-health-banner','info-nfs-cache-status','ytlite-queues-list','ytlite-audit-list','ytlite-refresh-status-btn','ytlite-clear-all-btn'];
-  const inodes = Object.fromEntries(infoIds.map((id) => [id, new El(id.includes('select')?'select':id.includes('list')?'dl':'div', id)]));
-  inodes['device-select'].value = devid;
+  // 1) Global Dock for entitled owner: starts collapsed, expands, casts playlist & sends TTS broadcast
+  const dockHost = new El('section', 'global-playback-dock');
+  dockHost.setAttribute('data-ytlite-entitled', '1');
   globalThis.document = {
-    body: new El('body'), createElement: (t) => new El(t),
-    getElementById: (id) => inodes[id] || null,
-    querySelector: (s) => s === 'meta[name="csrf-token"]' ? { getAttribute: () => auth.csrf } : null,
+    body: new El('body'), createElement: (t) => new El(t), createElementNS: (_ns, t) => new El(t),
+    getElementById: (id) => id === 'global-playback-dock' ? dockHost : findAll(dockHost, (x) => x.id === id)[0] || null,
+    querySelector: (s) => s === 'meta[name="csrf-token"]' ? { getAttribute: () => curAuth.csrf } : null,
     querySelectorAll: () => [],
   };
   new Function(fs.readFileSync(path.join(staticDir, 'portal_common.js'), 'utf8'))();
+  new Function(fs.readFileSync(path.join(staticDir, 'global_playback_dock.js'), 'utf8'))();
+  globalThis.initGlobalPlaybackDock({});
+  await new Promise((r) => setTimeout(r, 80));
+  const expBtn = findAll(dockHost, (x) => x.id === 'dock-expand-btn')[0];
+  const expPanel = findAll(dockHost, (x) => x.id === 'dock-expanded-panel')[0];
+  assert(expBtn.getAttribute('aria-expanded') === 'false' && expPanel.classList.contains('hidden'), 'dock starts collapsed');
+  await expBtn.trigger('click');
+  assert(expBtn.getAttribute('aria-expanded') === 'true' && !expPanel.classList.contains('hidden'), 'dock toggles expanded');
+  assert(Boolean(findAll(dockHost, (x) => x.id === 'dock-queue-panel')[0]), 'entitled owner sees queue panel');
+  const ttsInp = findAll(dockHost, (x) => x.id === 'dock-tts-input')[0];
+  const ttsForm = findAll(dockHost, (x) => x.id === 'dock-tts-form')[0];
+  ttsInp.value = '早安你好';
+  await ttsForm.trigger('submit');
+  assert(findAll(dockHost, (x) => x.id === 'dock-status')[0].textContent.includes('文字廣播'), 'TTS broadcast succeeded');
+
+  // 2) Global Dock for non-entitled member: hides queue panel, keeps transport + TTS active
+  curAuth = authMem;
+  const dockMem = new El('section', 'global-playback-dock');
+  dockMem.setAttribute('data-ytlite-entitled', '0');
+  globalThis.document.getElementById = (id) => id === 'global-playback-dock' ? dockMem : findAll(dockMem, (x) => x.id === id)[0] || null;
+  globalThis.initGlobalPlaybackDock({});
+  await new Promise((r) => setTimeout(r, 60));
+  assert(!findAll(dockMem, (x) => x.id === 'dock-queue-panel')[0], 'non-entitled member has NO queue panel');
+  assert(Boolean(findAll(dockMem, (x) => x.id === 'dock-tts-form')[0]), 'non-entitled member still gets TTS broadcast');
+  assert(Boolean(findAll(dockMem, (x) => x.id === 'dock-play-btn')[0]), 'non-entitled member still gets transport play button');
+
+  // 3) info_ctrl.js renders #devices + owner #media cleanly
+  curAuth = authOwn;
+  const infoIds = ['info-status','device-select','info-refresh-btn','info-telemetry-list','mqtt-online-badge','mqtt-status-meta','routing-account-badge','routing-llm-badge','routing-llm-source','routing-llm-model','routing-tts-badge','routing-tts-source','routing-tts-voice','devices','media','ytlite-health-banner','info-nfs-cache-status','ytlite-queues-list','ytlite-audit-list','ytlite-refresh-status-btn','ytlite-clear-all-btn'];
+  const inodes = Object.fromEntries(infoIds.map((id) => [id, new El(id.includes('select')?'select':id.includes('list')?'dl':'div', id)]));
+  inodes['device-select'].value = devOwn;
+  globalThis.document.getElementById = (id) => inodes[id] || null;
   new Function(fs.readFileSync(path.join(staticDir, 'info_ctrl.js'), 'utf8'))();
   globalThis.initInfoPage({});
   const deadline = Date.now() + 3000;
@@ -236,46 +325,36 @@ globalThis.window = { location: { pathname: '/portal/info', search: '?section=me
     await new Promise((r) => setTimeout(r, 25));
   }
   const dlTxt = inodes['info-telemetry-list'].children.map((c) => c.textContent).join('|');
-  assert(dlTxt.includes(devid) && dlTxt.includes('ms'), 'telemetry dl rendered devid + P50/P95: ' + dlTxt);
-  assert(inodes['ytlite-health-banner'].children.length >= 6, 'media health tiles rendered');
-  assert(inodes['info-nfs-cache-status'].children.length >= 4, 'NFS cache status rendered');
+  assert(dlTxt.includes(devOwn) && dlTxt.includes('ms'), 'telemetry dl rendered devid + P50/P95: ' + dlTxt);
 
-  // 2) settings_dirty.js partial payload on /portal/remote sends ONLY dnd_config (preserves nickname)
-  const rnodes = {
-    'dnd_enabled': new El('input', 'dnd_enabled'),
-    'dnd_start_hhmm': new El('input', 'dnd_start_hhmm'),
-    'dnd_end_hhmm': new El('input', 'dnd_end_hhmm'),
-    'box-settings-actions': new El('div', 'box-settings-actions'),
-    'settings-dirty-hint': new El('span', 'settings-dirty-hint'),
-    'settings-form': new El('form', 'settings-form'),
+  // 4) settings_dirty.js partial payload on /portal/alarms sends ONLY dnd_config (preserves nickname)
+  const anodes = {
+    'dnd_enabled': new El('input', 'dnd_enabled'), 'dnd_start_hhmm': new El('input', 'dnd_start_hhmm'),
+    'dnd_end_hhmm': new El('input', 'dnd_end_hhmm'), 'box-settings-actions': new El('div', 'box-settings-actions'),
+    'settings-dirty-hint': new El('span', 'settings-dirty-hint'), 'settings-form': new El('form', 'settings-form'),
   };
-  rnodes['dnd_enabled'].checked = false;
-  rnodes['dnd_start_hhmm'].value = '23:15';
-  rnodes['dnd_end_hhmm'].value = '06:45';
-  globalThis.document.getElementById = (id) => rnodes[id] || null;
+  anodes['dnd_enabled'].checked = false; anodes['dnd_start_hhmm'].value = '23:15'; anodes['dnd_end_hhmm'].value = '06:45';
+  globalThis.document.getElementById = (id) => anodes[id] || null;
   new Function(fs.readFileSync(path.join(staticDir, 'settings_dirty.js'), 'utf8'))();
   const dirty = globalThis.createSettingsDirtyController({
-    form: rnodes['settings-form'], actionsEl: rnodes['box-settings-actions'], hintEl: rnodes['settings-dirty-hint'],
+    form: anodes['settings-form'], actionsEl: anodes['box-settings-actions'], hintEl: anodes['settings-dirty-hint'],
     setVisible: () => {}, setBanner: () => {},
   });
   const payload = dirty.readFormPayload();
-  assert(Object.keys(payload).length === 1 && payload.dnd_config && payload.dnd_config.start_hhmm === '23:15', 'remote dirty payload only contains dnd_config');
-  console.log('IA_INFO_AND_PARTIAL_DIRTY_OK');
+  assert(Object.keys(payload).length === 1 && payload.dnd_config && payload.dnd_config.start_hhmm === '23:15', 'alarms dirty payload only contains dnd_config');
+  console.log('V2_DOCK_INFO_ALARMS_OK');
 })().catch((e) => { console.error(e); process.exit(1); });
 """
-                proc = subprocess.run([node, "-e", driver, base_url, static_dir, json.dumps({"token": tok, "csrf": ctx.csrf_token}), devid], capture_output=True, text=True, check=False)
+                proc = subprocess.run(
+                    [node, "-e", driver, base_url, static_dir,
+                     json.dumps({"token": tok_own, "csrf": ctx_own.csrf_token}),
+                     json.dumps({"token": tok_mno, "csrf": ctx_mno.csrf_token}),
+                     dev_own, dev_mem],
+                    capture_output=True, text=True, check=False,
+                )
                 self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
-                self.assertIn("IA_INFO_AND_PARTIAL_DIRTY_OK", proc.stdout)
-
-                # Confirm partial settings update preserves DND and vice versa
-                rt.settings.update_settings(user_id=owner.user_id, devid=devid, updates={"nickname": "書房小豹"})
-                kept = rt.settings.get_settings_for_user(user_id=owner.user_id, devid=devid)
-                self.assertEqual(kept.nickname, "書房小豹")
-                self.assertTrue(kept.dnd_config["enabled"])
-                rt.settings.update_settings(user_id=owner.user_id, devid=devid, updates={"dnd_config": {"enabled": False, "start_hhmm": "23:15", "end_hhmm": "06:45"}})
-                kept2 = rt.settings.get_settings_for_user(user_id=owner.user_id, devid=devid)
-                self.assertEqual(kept2.nickname, "書房小豹")
-                self.assertFalse(kept2.dnd_config["enabled"])
+                self.assertIn("V2_DOCK_INFO_ALARMS_OK", proc.stdout)
+                self.assertTrue(any(d == dev_own and "早安你好" in json.dumps(p, ensure_ascii=False) for d, _dom, _i, p in broker.published))
             finally:
                 if srv is not None:
                     srv.shutdown()

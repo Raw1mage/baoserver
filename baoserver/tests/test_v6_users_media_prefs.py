@@ -95,10 +95,14 @@ class V6UsersAndMediaPrefsTest(unittest.TestCase):
                 ctx_own_real = rt.sessions.validate_session(tok_owner)
                 assert ctx_own_real is not None
 
-                # TV-3: Member denied 403 PORTAL_OWNER_REQUIRED on /portal/users and API
-                r_m_page = router.handle("GET", "/portal/users", headers={"Cookie": c_mem1})
-                self.assertEqual(r_m_page.status, 403)
-                self.assertEqual(json.loads(r_m_page.body)["error"]["code"], "PORTAL_OWNER_REQUIRED")
+                # TV-3: Member denied 403 PORTAL_OWNER_REQUIRED on /portal/users, /portal/admin and API; owner gets 302 -> /portal/admin#users
+                for adm_path in ("/portal/users", "/portal/admin"):
+                    r_m_page = router.handle("GET", adm_path, headers={"Cookie": c_mem1})
+                    self.assertEqual(r_m_page.status, 403)
+                    self.assertEqual(json.loads(r_m_page.body)["error"]["code"], "PORTAL_OWNER_REQUIRED")
+                r_o_redir = router.handle("GET", "/portal/users", headers={"Cookie": c_owner})
+                self.assertEqual(r_o_redir.status, 302)
+                self.assertEqual(r_o_redir.headers["Location"], "/portal/admin#users")
 
                 r_m_patch = router.handle(
                     "PATCH",
@@ -247,10 +251,10 @@ class V6UsersAndMediaPrefsTest(unittest.TestCase):
         unsafe_rx = re.compile(r"(innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\()")
         for fname in (
             "app.js", "agents.js", "sidebar_nav.js", "curl_parser.js", "settings_ctrl.js", "ytlite.js", "users.js",
+            "admin_ctrl.js", "alarms_ctrl.js", "info_ctrl.js", "global_playback_dock.js",
             "media_prefs.js", "media_channels.js", "media_topics.js",
-            "playback_studio.js", "playback_player.js",
-            "portal_common.js", "dashboard.js", "credentials.js",
-            "box_controls.js", "box_alarms.js", "box_timers.js", "box_playback_deck.js",
+            "playback_studio.js", "portal_common.js", "dashboard.js", "credentials.js",
+            "box_controls.js", "box_alarms.js", "box_timers.js",
             "settings_dirty.js",
         ):
             p = os.path.join(static_dir, fname)

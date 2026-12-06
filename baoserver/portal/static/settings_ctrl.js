@@ -38,36 +38,19 @@ function initSettingsPage() {
   function setVisible(node, visible) {
     if (!node) return;
     node.hidden = !visible;
-    if (visible) node.classList.remove("hidden");
-    else node.classList.add("hidden");
+    if (visible) node.classList.remove("hidden"); else node.classList.add("hidden");
   }
-
-  function isPresetVoice(val) {
-    if (!voiceSelect || !val) return false;
-    return Array.from(voiceSelect.options).some((opt) => opt.value !== "__custom__" && opt.value === val);
-  }
-
+  function isPresetVoice(val) { return Boolean(voiceSelect && val && Array.from(voiceSelect.options).some((o) => o.value !== "__custom__" && o.value === val)); }
   function syncVoiceControls(voiceValue) {
     if (!voiceSelect || !voiceCustom) return;
     const clean = String(voiceValue || "Kore").trim() || "Kore";
     if (isPresetVoice(clean)) {
-      voiceSelect.value = clean;
-      voiceCustom.value = "";
-      voiceCustom.className = "hidden section-gap-sm";
-      voiceCustom.required = false;
+      voiceSelect.value = clean; voiceCustom.value = ""; voiceCustom.className = "hidden section-gap-sm"; voiceCustom.required = false;
     } else {
-      voiceSelect.value = "__custom__";
-      voiceCustom.value = clean;
-      voiceCustom.className = "section-gap-sm";
-      voiceCustom.required = true;
+      voiceSelect.value = "__custom__"; voiceCustom.value = clean; voiceCustom.className = "section-gap-sm"; voiceCustom.required = true;
     }
   }
-
-  function getSelectedVoice() {
-    if (!voiceSelect) return "";
-    return voiceSelect.value === "__custom__" ? (voiceCustom ? voiceCustom.value.trim() : "") : voiceSelect.value;
-  }
-
+  const getSelectedVoice = () => (!voiceSelect ? "" : voiceSelect.value === "__custom__" ? (voiceCustom ? voiceCustom.value.trim() : "") : voiceSelect.value);
   if (voiceSelect && voiceCustom) {
     voiceSelect.addEventListener("change", () => {
       const isCustom = voiceSelect.value === "__custom__";
@@ -172,56 +155,29 @@ function initSettingsPage() {
     }
   }
 
-  function findSlotById(slotId) {
-    if (!slotId || slotId === "none") return null;
-    return loadedSlots.find((s) => s.slot_id === slotId) || null;
-  }
-
+  function findSlotById(slotId) { return (!slotId || slotId === "none" ? null : loadedSlots.find((s) => s.slot_id === slotId) || null); }
   function updateByokModelHint() {
     if (!byokModelRow || !byokModelHint) return;
-    const selectedSlot = findSlotById(llmSlotEl ? llmSlotEl.value : "none");
-    if (selectedSlot && selectedSlot.default_model) {
-      byokModelHint.textContent = `${selectedSlot.label || selectedSlot.provider_kind || "AI"} 已設定預設模型：${selectedSlot.default_model}（模型欄留空時也會自動使用此模型）`;
-      setVisible(byokModelRow, true);
-    } else {
-      byokModelHint.textContent = "";
-      setVisible(byokModelRow, false);
-    }
+    const slot = findSlotById(llmSlotEl ? llmSlotEl.value : "none");
+    byokModelHint.textContent = slot && slot.default_model ? `${slot.label || slot.provider_kind || "AI"} 已設定預設模型：${slot.default_model}（模型欄留空時也會自動使用此模型）` : "";
+    setVisible(byokModelRow, Boolean(slot && slot.default_model));
   }
-
-  function syncZeroAiCausalVisibility() {
-    if (clock24hWrap && clockCheckbox) setVisible(clock24hWrap, Boolean(clockCheckbox.checked));
-  }
-
+  const syncZeroAiCausalVisibility = () => { if (clock24hWrap && clockCheckbox) setVisible(clock24hWrap, Boolean(clockCheckbox.checked)); };
   function syncLlmCausalVisibility() {
     const active = Boolean(findSlotById(llmSlotEl ? llmSlotEl.value : "none"));
-    setVisible(llmDependentFields, active);
-    setVisible(llmDisabledNotice, !active);
-    updateByokModelHint();
+    setVisible(llmDependentFields, active); setVisible(llmDisabledNotice, !active); updateByokModelHint();
   }
-
   function syncTtsCausalVisibility() {
     const prov = ttsProvEl ? ttsProvEl.value : "sherpa_local";
-    const isLocal = prov === "sherpa_local" || prov === "auto";
-    if (isLocal) {
-      setVisible(ttsLocalNotice, true);
-      setVisible(ttsSlotGroup, false);
-      setVisible(ttsSlotRequiredNotice, false);
-      setVisible(ttsCloudVoiceGroup, false);
+    if (prov === "sherpa_local" || prov === "auto") {
+      setVisible(ttsLocalNotice, true); setVisible(ttsSlotGroup, false); setVisible(ttsSlotRequiredNotice, false); setVisible(ttsCloudVoiceGroup, false);
       return;
     }
-    setVisible(ttsLocalNotice, false);
-    setVisible(ttsSlotGroup, true);
-    const slotValid = Boolean(findSlotById(ttsSlotEl ? ttsSlotEl.value : "none"));
-    setVisible(ttsCloudVoiceGroup, slotValid);
-    setVisible(ttsSlotRequiredNotice, !slotValid);
+    setVisible(ttsLocalNotice, false); setVisible(ttsSlotGroup, true);
+    const valid = Boolean(findSlotById(ttsSlotEl ? ttsSlotEl.value : "none"));
+    setVisible(ttsCloudVoiceGroup, valid); setVisible(ttsSlotRequiredNotice, !valid);
   }
-
-  function syncAllCausalVisibility() {
-    syncZeroAiCausalVisibility();
-    syncLlmCausalVisibility();
-    syncTtsCausalVisibility();
-  }
+  const syncAllCausalVisibility = () => { syncZeroAiCausalVisibility(); syncLlmCausalVisibility(); syncTtsCausalVisibility(); };
 
   if (clockCheckbox) clockCheckbox.addEventListener("change", syncZeroAiCausalVisibility);
   if (llmSlotEl) llmSlotEl.addEventListener("change", syncLlmCausalVisibility);
@@ -240,9 +196,9 @@ function initSettingsPage() {
   async function initModularPanels() {
     try {
       await Promise.all([
-        import("/portal/static/curl_parser.js?v=32"),
-        import("/portal/static/credentials.js?v=32"),
-        import("/portal/static/settings_dirty.js?v=32"),
+        import("/portal/static/curl_parser.js?v=33"),
+        import("/portal/static/credentials.js?v=33"),
+        import("/portal/static/settings_dirty.js?v=33"),
       ]);
     } catch (err) {
       const msg = `載入設定模組失敗：${(err && err.message) || String(err || "未知錯誤")}`;
@@ -380,25 +336,75 @@ function initSettingsPage() {
     });
   });
 
+  let agentsLoaded = false;
+  async function ensureAgentsMounted() {
+    if (agentsLoaded) return;
+    agentsLoaded = true;
+    try {
+      await import("/portal/static/agents.js?v=33");
+      if (typeof globalThis.initAgentsPage === "function") {
+        globalThis.initAgentsPage({ apiJson, setBanner, confirmModal, withButtonBusy });
+      }
+    } catch (err) {
+      agentsLoaded = false;
+      setBanner(statusEl, `載入 AI 代理模組失敗：${(err && err.message) || "未知錯誤"}`, true);
+    }
+  }
+
+  function applySettingsTab(sec, pushUrl = false) {
+    const clean = sec === "ai" || sec === "agents" ? sec : "box";
+    const boxSec = document.getElementById("settings-section-box");
+    const aiSec = document.getElementById("settings-section-ai");
+    const agSec = document.getElementById("settings-section-agents");
+    if (boxSec) setVisible(boxSec, clean === "box");
+    if (aiSec) setVisible(aiSec, clean === "ai");
+    if (agSec) setVisible(agSec, clean === "agents");
+    if (form) setVisible(form, clean !== "agents");
+    if (typeof document.querySelectorAll === "function") {
+      document.querySelectorAll("#settings-tabs .portal-tab-btn").forEach((btn) => {
+        const active = btn.getAttribute("data-settings-tab") === clean;
+        btn.setAttribute("aria-selected", active ? "true" : "false");
+        btn.setAttribute("tabindex", active ? "0" : "-1");
+      });
+    }
+    if (pushUrl && typeof window !== "undefined" && window.history && typeof window.history.replaceState === "function") {
+      window.history.replaceState(null, "", clean === "box" ? "/portal/settings" : `/portal/settings?section=${clean}`);
+    }
+    if (clean === "agents") ensureAgentsMounted();
+    if (typeof window !== "undefined" && typeof window.scrollTo === "function") {
+      window.scrollTo(0, 0);
+      if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => window.scrollTo(0, 0));
+      if (typeof setTimeout === "function") setTimeout(() => window.scrollTo(0, 0), 0);
+    }
+  }
+
   function syncSettingsSection() {
     const hash = (typeof window !== "undefined" && window.location && window.location.hash) || "";
     if ((hash === "#box-mqtt-remote-card" || hash === "#panel-mqtt" || hash === "#box-alarms-timers-card") && typeof window !== "undefined" && window.location && typeof window.location.replace === "function") {
-      window.location.replace("/portal/remote");
+      window.location.replace("/portal/alarms");
       return;
     }
-    const boxSec = document.getElementById("settings-section-box");
-    const aiSec = document.getElementById("settings-section-ai");
-    if (!boxSec || !aiSec) return;
     const search = (typeof window !== "undefined" && window.location && window.location.search) || "";
-    const isAi = search.includes("section=ai") || hash === "#byok-card" || hash === "#panel-llm";
-    setVisible(boxSec, !isAi);
-    setVisible(aiSec, isAi);
+    let target = "box";
+    if (search.includes("section=agents") || hash === "#agents") target = "agents";
+    else if (search.includes("section=ai") || hash === "#ai" || hash === "#byok-card" || hash === "#panel-llm") target = "ai";
+    applySettingsTab(target, false);
     if (hash === "#byok-card" || hash === "#panel-llm") {
       const det = document.getElementById("legacy-manual-api-details");
       if (det) det.open = true;
     }
   }
 
+  if (typeof document.querySelectorAll === "function") {
+    const tabs = Array.from(document.querySelectorAll("#settings-tabs .portal-tab-btn") || []);
+    tabs.forEach((btn, idx) => {
+      btn.addEventListener("click", () => applySettingsTab(btn.getAttribute("data-settings-tab") || "box", true));
+      btn.addEventListener("keydown", (ev) => {
+        const next = ev.key === "ArrowRight" ? (idx + 1) % tabs.length : ev.key === "ArrowLeft" ? (idx - 1 + tabs.length) % tabs.length : -1;
+        if (next >= 0) { ev.preventDefault(); tabs[next].click(); if (typeof tabs[next].focus === "function") tabs[next].focus(); }
+      });
+    });
+  }
   if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
     window.addEventListener("hashchange", syncSettingsSection);
   }

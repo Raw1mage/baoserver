@@ -19,22 +19,37 @@
     else if (node.classList) node.classList.add("hidden");
   }
 
-  function syncInfoHashSection() {
+  function applyInfoTab(sec, pushUrl = false) {
     const devWrap = document.getElementById("devices");
     const medWrap = document.getElementById("media");
     if (!devWrap) return;
-    const hash = (typeof window !== "undefined" && window.location && window.location.hash) || "";
-    const search = (typeof window !== "undefined" && window.location && window.location.search) || "";
-    const wantMedia = Boolean(medWrap) && (hash === "#media" || search.includes("section=media"));
+    const wantMedia = Boolean(medWrap) && sec === "media";
     setVisible(devWrap, !wantMedia);
     if (medWrap) setVisible(medWrap, wantMedia);
+    if (typeof document.querySelectorAll === "function") {
+      document.querySelectorAll("#info-tabs .portal-tab-btn").forEach((btn) => {
+        const active = btn.getAttribute("data-info-tab") === (wantMedia ? "media" : "devices");
+        btn.setAttribute("aria-selected", active ? "true" : "false");
+        btn.setAttribute("tabindex", active ? "0" : "-1");
+      });
+    }
     const h1 = typeof document.querySelector === "function" ? document.querySelector("main.container > h1") : null;
     if (h1) h1.textContent = wantMedia ? "媒體服務健康與佇列監控" : "裝置連線與效能統計";
+    if (pushUrl && typeof window !== "undefined" && window.history && typeof window.history.replaceState === "function") {
+      window.history.replaceState(null, "", `/portal/info#${wantMedia ? "media" : "devices"}`);
+    }
     if (typeof window !== "undefined" && typeof window.scrollTo === "function") {
       window.scrollTo(0, 0);
       if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => window.scrollTo(0, 0));
       if (typeof setTimeout === "function") setTimeout(() => window.scrollTo(0, 0), 0);
     }
+  }
+
+  function syncInfoHashSection() {
+    const hash = (typeof window !== "undefined" && window.location && window.location.hash) || "";
+    const search = (typeof window !== "undefined" && window.location && window.location.search) || "";
+    const target = (hash === "#media" || search.includes("section=media")) ? "media" : "devices";
+    applyInfoTab(target, false);
   }
 
   globalThis.syncInfoHashSection = syncInfoHashSection;
@@ -58,6 +73,16 @@
     const refreshMedBtn = document.getElementById("ytlite-refresh-status-btn"), clearAllBtn = document.getElementById("ytlite-clear-all-btn");
 
     syncInfoHashSection();
+    if (typeof document.querySelectorAll === "function") {
+      const tabs = Array.from(document.querySelectorAll("#info-tabs .portal-tab-btn") || []);
+      tabs.forEach((btn, idx) => {
+        btn.addEventListener("click", () => applyInfoTab(btn.getAttribute("data-info-tab") || "devices", true));
+        btn.addEventListener("keydown", (ev) => {
+          const next = ev.key === "ArrowRight" ? (idx + 1) % tabs.length : ev.key === "ArrowLeft" ? (idx - 1 + tabs.length) % tabs.length : -1;
+          if (next >= 0) { ev.preventDefault(); tabs[next].click(); if (typeof tabs[next].focus === "function") tabs[next].focus(); }
+        });
+      });
+    }
     if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
       window.addEventListener("hashchange", syncInfoHashSection);
     }

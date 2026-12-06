@@ -406,16 +406,19 @@ class T8T9MqttBrokerAndRemoteControlTest(unittest.TestCase):
                     self.assertEqual(env_dnd["data"]["config"]["from"], {"hour": 22, "minute": 30})
                     self.assertEqual(env_dnd["data"]["config"]["to"], {"hour": 6, "minute": 45})
 
-                    # 8. Remote SSR page & box_controls.js render remote UI elements safely
-                    r_page = router.handle("GET", "/portal/remote", {"Cookie": ck_a})
+                    # 8. Legacy /portal/remote redirects -> /portal/alarms; /portal/alarms & global_playback_dock.js render cleanly
+                    r_rem = router.handle("GET", "/portal/remote", {"Cookie": ck_a})
+                    self.assertEqual(r_rem.status, 302)
+                    self.assertEqual(r_rem.headers["Location"], "/portal/alarms")
+                    r_page = router.handle("GET", "/portal/alarms", {"Cookie": ck_a})
                     self.assertEqual(r_page.status, 200)
                     html_txt = r_page.body.decode("utf-8")
-                    self.assertIn('id="box-mqtt-remote-card"', html_txt)
-                    self.assertIn('id="mqtt-online-badge"', html_txt)
-                    self.assertIn('id="mqtt-remote-panel"', html_txt)
-                    r_js = router.handle("GET", "/portal/static/box_controls.js")
+                    self.assertIn('id="global-playback-dock"', html_txt)
+                    self.assertIn('id="box-alarms-panel"', html_txt)
+                    self.assertNotIn('id="box-mqtt-remote-card"', html_txt)
+                    r_js = router.handle("GET", "/portal/static/global_playback_dock.js")
                     self.assertEqual(r_js.status, 200)
-                    self.assertIn(b"mqtt-vol-slider", r_js.body)
+                    self.assertIn(b"dock-vol-slider", r_js.body)
 
                     # Disconnect cleanly -> status reverts to offline
                     tls_ok.sendall(b"\xe0\x00")  # DISCONNECT

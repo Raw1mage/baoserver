@@ -8,7 +8,7 @@
   }
 
   const MQTT_UNREADY_GUIDANCE =
-    "這台音箱尚未連上遠端發聲服務，無法從網頁直接遙控說話；您可以先對著音箱說「小豹小豹，今天幾點」測試基本功能，或前往「遙控與鬧鐘」確認連線。";
+    "這台音箱尚未連上遠端發聲服務，無法從網頁直接遙控說話；您可以先對著音箱說「小豹小豹，今天幾點」測試基本功能，或前往「鬧鐘與排程」確認連線。";
 
   function setWarnBanner(target, msg) {
     if (!target) return;
@@ -24,7 +24,7 @@
       return MQTT_UNREADY_GUIDANCE;
     }
     if (rawMsg && /[\u4e00-\u9fff]/.test(rawMsg)) return rawMsg;
-    return "音箱目前無法從遠端播放語音，請確認音箱已開機並連網，或前往「遙控與鬧鐘」檢查連線狀態。";
+    return "音箱目前無法從遠端播放語音，請確認音箱已開機並連網，或前往「鬧鐘與排程」檢查連線狀態。";
   }
 
   function makePill(text, clsName) {
@@ -99,8 +99,8 @@
       const devid = onboardSelect.value;
       if (onboardSettingsLink) {
         onboardSettingsLink.href = devid
-          ? `/portal/remote?devid=${encodeURIComponent(devid)}`
-          : "/portal/remote";
+          ? `/portal/alarms?devid=${encodeURIComponent(devid)}`
+          : "/portal/alarms";
       }
       const devObj = cachedDevices.find((d) => d.devid === devid) || null;
       const mqttReady = Boolean(devObj && devObj.mqtt_online);
@@ -227,13 +227,13 @@
           card.appendChild(pills);
 
           const actions = el("div", "actions section-gap-sm");
-          const remoteLink = el("a", "btn btn-primary btn-sm", "遙控與鬧鐘");
-          remoteLink.href = `/portal/remote?devid=${encodeURIComponent(dev.devid)}`;
+          const alarmsLink = el("a", "btn btn-primary btn-sm", "鬧鐘與排程");
+          alarmsLink.href = `/portal/alarms?devid=${encodeURIComponent(dev.devid)}`;
           const histLink = el("a", "btn btn-sm", "對話紀錄");
           histLink.href = `/portal/history?devid=${encodeURIComponent(dev.devid)}`;
           const setLink = el("a", "btn btn-sm", "音箱設定");
           setLink.href = `/portal/settings?devid=${encodeURIComponent(dev.devid)}`;
-          actions.appendChild(remoteLink);
+          actions.appendChild(alarmsLink);
           actions.appendChild(histLink);
           actions.appendChild(setLink);
           card.appendChild(actions);

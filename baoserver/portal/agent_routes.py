@@ -70,14 +70,13 @@ def _build_onboarding_bundle(
     return prompt_text, mcp_config
 
 
-def render_agents_body_html(*, reauth_fresh: bool = False) -> str:
-    """Render pure-DOM mount containers for /portal/agents 1->2->3 onboarding wizard & table."""
-    reauth_attr = "true" if reauth_fresh else "false"
+def render_agents_panel_html() -> str:
+    """Render shared pure-DOM mount containers for MCP agent onboarding & table."""
     return (
-        f'<main class="container" data-reauth-fresh="{_esc(reauth_attr)}">'
-        '<div class="card-head"><div><h1>AI 代理連線（MCP Onboarding）</h1>'
+        '<section class="card card-compact">'
+        '<div class="card-head"><div><h2>AI 代理連線（MCP Onboarding）</h2>'
         '<p class="muted">透過 1→2→3 精靈產生一次性權杖，貼給 OpenCode／Claude Code／Cursor 即可遠端控制音箱、管理播放清單或接管語音對話。</p>'
-        "</div></div>"
+        "</div></div></section>"
         '<div id="agents-status" class="status-banner hidden" role="status" aria-live="polite"></div>'
         '<section id="agents-wizard-mount" class="card"></section>'
         '<div id="agents-reveal-mount" class="hidden" hidden></div>'
@@ -85,8 +84,14 @@ def render_agents_body_html(*, reauth_fresh: bool = False) -> str:
         '<div class="card-head"><h2>已連線的 AI 代理</h2>'
         '<button type="button" id="agents-refresh-btn" class="btn btn-sm">重新整理</button></div>'
         '<div id="agents-list-mount"></div>'
-        "</section></main>"
+        "</section>"
     )
+
+
+def render_agents_body_html(*, reauth_fresh: bool = False) -> str:
+    """Render pure-DOM mount containers for /portal/agents 1->2->3 onboarding wizard & table."""
+    reauth_attr = "true" if reauth_fresh else "false"
+    return f'<main class="container" data-reauth-fresh="{_esc(reauth_attr)}">{render_agents_panel_html()}</main>'
 
 
 def handle_agents_page(
@@ -229,4 +234,4 @@ def handle_agents_api(
     return None
 
 
-__all__ = ["handle_agents_api", "handle_agents_page", "render_agents_body_html"]
+__all__ = ["handle_agents_api", "handle_agents_page", "render_agents_body_html", "render_agents_panel_html"]

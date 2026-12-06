@@ -418,7 +418,10 @@ class PersonalizedVoiceMediaTests(unittest.TestCase):
                 for banned in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "localStorage", "sessionStorage"):
                     self.assertNotIn(banned, common_txt)
 
-                r_page = router.handle("GET", "/portal/ytlite", headers={"Cookie": ck_owner})
+                r_yt_redir = router.handle("GET", "/portal/ytlite", headers={"Cookie": ck_owner})
+                self.assertEqual(r_yt_redir.status, 302)
+                self.assertEqual(r_yt_redir.headers["Location"], "/portal/admin#ytlite")
+                r_page = router.handle("GET", "/portal/admin?section=ytlite", headers={"Cookie": ck_owner})
                 self.assertEqual(r_page.status, 200)
                 page_txt = r_page.body.decode("utf-8")
                 self.assertIn("yt-engine-mode", page_txt)

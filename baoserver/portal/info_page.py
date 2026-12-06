@@ -17,8 +17,13 @@ def render_info_body_html(
     med_cls = "" if sec == "media" else ' class="hidden" hidden'
     page_heading = "媒體服務健康與佇列監控" if sec == "media" else "裝置連線與效能統計"
 
+    tab_media = ""
     media_html = ""
     if is_owner:
+        tab_media = (
+            f'<button type="button" id="info-tab-media" class="portal-tab-btn" role="tab" data-info-tab="media" '
+            f'aria-controls="media" aria-selected="{"true" if sec == "media" else "false"}">媒體服務健康</button>'
+        )
         media_html = (
             f'<div id="media"{med_cls}>'
             '<section class="card ytlite-health-card">'
@@ -26,7 +31,7 @@ def render_info_body_html(
             '<p class="muted">即時檢視 yt-dlp / Deno 版本、快取命中率與串流計數（僅管理員可見）。</p></div>'
             '<div class="actions">'
             '<button type="button" id="ytlite-refresh-status-btn" class="btn btn-sm">重新整理</button>'
-            '<a class="btn btn-sm" href="/portal/ytlite#config">前往引擎參數設定 →</a>'
+            '<a class="btn btn-sm" href="/portal/admin#ytlite">前往媒體引擎設定 →</a>'
             "</div></div>"
             '<div id="ytlite-health-banner" class="ytlite-metrics-grid"></div>'
             "</section>"
@@ -50,11 +55,15 @@ def render_info_body_html(
     return (
         '<main class="container">'
         f"<h1>{esc_fn(page_heading)}</h1>"
+        '<div id="info-tabs" class="portal-tabs" role="tablist" aria-label="系統資訊分頁">'
+        f'<button type="button" id="info-tab-devices" class="portal-tab-btn" role="tab" data-info-tab="devices" aria-controls="devices" aria-selected="{"true" if sec == "devices" else "false"}">裝置狀態與效能</button>'
+        f"{tab_media}"
+        "</div>"
         '<div id="info-status" class="status-banner hidden"></div>'
         f'<div id="devices"{dev_cls}>'
         '<section class="card card-compact">'
         '<div class="card-head"><div><h2>選擇檢視音箱</h2>'
-        '<p class="muted">此頁僅呈現唯讀連線狀態、路由摘要與延遲統計；若要修改設定或遙控請前往「遙控與鬧鐘」或「系統設定」。</p></div>'
+        '<p class="muted">此頁僅呈現唯讀連線狀態、路由摘要與延遲統計；日常操作請用頂部播放列，修改設定請至「設定與系統」。</p></div>'
         '<button type="button" id="info-refresh-btn" class="btn btn-sm">重新整理</button></div>'
         f'<div class="field"><label for="device-select">音箱</label>{select_html}</div>'
         "</section>"

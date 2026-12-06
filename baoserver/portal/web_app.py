@@ -8,7 +8,9 @@ import urllib.parse
 from baoserver.agent.llm_direct import ALLOWED_VERTEX_LLM_MODELS
 from baoserver.agent.tools.weather import CANONICAL_LOCATIONS
 from baoserver.portal.auth import SlidingWindowRateLimiter
-from baoserver.portal.agent_routes import _resolve_origin_url, handle_agents_api, handle_agents_page
+from baoserver.portal.agent_routes import _resolve_origin_url, handle_agents_api
+from baoserver.portal.admin_page import render_admin_body_html
+from baoserver.portal.alarms_page import render_alarms_body_html
 from baoserver.portal.box_controls_routes import handle_box_controls_api
 from baoserver.portal.mcp_auth import is_mcp_route, reject_bearer_on_web_route
 from baoserver.portal.credentials_routes import (
@@ -47,9 +49,8 @@ from baoserver.portal.settings import (
     ZERO_AI_CONTROL_KEYS,
 )
 from baoserver.portal.info_page import render_info_body_html
-from baoserver.portal.remote_page import render_remote_body_html
 from baoserver.portal.settings_page import render_settings_body_html
-from baoserver.portal.users_routes import handle_users_api, handle_users_page
+from baoserver.portal.users_routes import handle_users_api
 from baoserver.portal.views_pages import (
     LOGIN_BODY_HTML,
     REGISTER_BODY_HTML,
@@ -72,13 +73,13 @@ from baoserver.portal.views_shell import (
     render_shell,
     serve_portal_static,
 )
-from baoserver.portal.ytlite_routes import handle_ytlite_api, handle_ytlite_page, require_owner
+from baoserver.portal.ytlite_routes import handle_ytlite_api, require_owner
 
 _PROTECTED_HTML_PATHS = frozenset(
     {
-        "/portal", "/portal/", "/portal/remote", "/portal/settings",
+        "/portal", "/portal/", "/portal/alarms", "/portal/remote", "/portal/settings",
         "/portal/info", "/portal/agents", "/portal/history", "/portal/media",
-        "/portal/users", "/portal/ytlite",
+        "/portal/admin", "/portal/users", "/portal/ytlite",
     }
 )
 _ALLOWED_METHODS = frozenset({"GET", "HEAD", "POST", "PATCH", "DELETE"})
@@ -229,24 +230,26 @@ class PortalRouter:
                 return _redirect("/portal/login")
             if path in ("/portal", "/portal/"):
                 return self._page_resp(ctx, title="我的小豹音箱 · 小豹音箱管理", page="dashboard", body_html=render_dashboard_body_html(ctx))
-            if path == "/portal/remote":
+            if path == "/portal/alarms":
                 sel = self._selected_device_select(ctx, qparams, "device-select")
                 return self._page_resp(
                     ctx,
-                    title="遙控與鬧鐘 · 小豹音箱管理",
-                    page="remote",
-                    active_nav="remote",
-                    body_html=render_remote_body_html(select_html=sel),
+                    title="鬧鐘與排程 · 小豹音箱管理",
+                    page="alarms",
+                    active_nav="alarms",
+                    body_html=render_alarms_body_html(select_html=sel),
                 )
+            if path == "/portal/remote":
+                return _redirect("/portal/alarms")
             if path == "/portal/settings":
                 sel = self._selected_device_select(ctx, qparams, "device-select")
                 sec = (qparams.get("section") or ["box"])[0].strip().lower()
-                eff_sec = "ai" if sec == "ai" else "box"
+                eff_sec = sec if sec in ("box", "ai", "agents") else "box"
                 return self._page_resp(
                     ctx,
-                    title="AI 人設與金鑰連線 · 小豹音箱管理" if eff_sec == "ai" else "音箱能力與語音引擎 · 小豹音箱管理",
+                    title="音箱與 AI 設定 · 小豹音箱管理",
                     page="settings",
-                    active_nav="settings_ai" if eff_sec == "ai" else "settings",
+                    active_nav="settings",
                     body_html=render_settings_body_html(select_html=sel, esc_fn=_esc, section=eff_sec),
                 )
             if path == "/portal/info":
@@ -260,20 +263,33 @@ class PortalRouter:
                     ctx,
                     title="媒體服務健康與佇列監控 · 小豹音箱管理" if eff_sec == "media" else "裝置連線與效能統計 · 小豹音箱管理",
                     page="info",
-                    active_nav="info_media" if eff_sec == "media" else "info_devices",
+                    active_nav="info",
                     body_html=render_info_body_html(select_html=sel, is_owner=is_owner, esc_fn=_esc, section=eff_sec),
                 )
             if path == "/portal/agents":
-                return handle_agents_page(self, ctx, render_shell_fn=render_shell, html_resp_fn=_html_response)
+                return _redirect("/portal/settings?section=agents")
             if path == "/portal/history":
                 sel = self._selected_device_select(ctx, qparams, "history-device-select")
                 return self._page_resp(ctx, title="對話紀錄 · 小豹音箱管理", page="history", body_html=render_history_body_html(select_html=sel))
             if path == "/portal/media":
                 return handle_media_page(self, ctx, render_shell_fn=render_shell, html_resp_fn=_html_response, query_params=qparams)
+            if path == "/portal/admin":
+                require_owner(ctx)
+                sec = (qparams.get("section") or ["users"])[0].strip().lower()
+                eff_sec = "ytlite" if sec == "ytlite" else "users"
+                return self._page_resp(
+                    ctx,
+                    title="系統管理 · 小豹音箱管理",
+                    page="admin",
+                    active_nav="admin",
+                    body_html=render_admin_body_html(section=eff_sec),
+                )
             if path == "/portal/users":
-                return handle_users_page(self, ctx, render_shell_fn=render_shell, html_resp_fn=_html_response)
+                require_owner(ctx)
+                return _redirect("/portal/admin#users")
             if path == "/portal/ytlite":
-                return handle_ytlite_page(self, ctx, render_shell_fn=render_shell, html_resp_fn=_html_response)
+                require_owner(ctx)
+                return _redirect("/portal/admin#ytlite")
             raise PortalNotFoundError("PORTAL_NOT_FOUND", "page not found")
         except PortalError as exc:
             return _error_response(exc)

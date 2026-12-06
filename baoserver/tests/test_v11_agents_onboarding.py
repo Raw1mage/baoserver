@@ -230,8 +230,11 @@ class V11AgentsOnboardingTests(unittest.TestCase):
                 r_unauth = router.handle("GET", "/portal/agents")
                 self.assertEqual(r_unauth.status, 302)
 
-                # Authenticated SSR mounts cleanly
-                r_page = router.handle("GET", "/portal/agents", {"Cookie": f"bao_sid={tok_a}"})
+                # Authenticated /portal/agents redirects 302 -> /portal/settings?section=agents which renders 200 with mounts
+                r_redir = router.handle("GET", "/portal/agents", {"Cookie": f"bao_sid={tok_a}"})
+                self.assertEqual(r_redir.status, 302)
+                self.assertEqual(r_redir.headers["Location"], "/portal/settings?section=agents")
+                r_page = router.handle("GET", "/portal/settings?section=agents", {"Cookie": f"bao_sid={tok_a}"})
                 self.assertEqual(r_page.status, 200)
                 html = r_page.body.decode("utf-8")
                 self.assertIn('id="agents-wizard-mount"', html)
@@ -371,19 +374,20 @@ class V11AgentsOnboardingTests(unittest.TestCase):
                 tok, ctx = rt.sessions.create_session(owner.user_id)
                 hdr = {"Cookie": f"bao_sid={tok}"}
 
-                # TV-7 SSR checks across /, /portal/settings, /portal/settings?section=ai, /portal/media?section=prefs
+                # TV-7 SSR checks across /, /portal/settings, /portal/settings?section=ai, /portal/settings?section=agents, /portal/media?section=prefs
                 r_dash = router.handle("GET", "/portal/", hdr)
                 dash_html = r_dash.body.decode("utf-8")
                 self.assertNotIn("nav-group-title", dash_html)
-                for sec_hdr in ("使用者功能", "系統設定", "系統資訊", "nav-audience-group"):
+                for sec_hdr in ("日常使用", "設定與系統", "nav-audience-group"):
                     self.assertIn(sec_hdr, dash_html)
-                self.assertIn("AI 代理連線", dash_html)
+                self.assertIn("音箱與 AI 設定", dash_html)
+                self.assertIn('id="global-playback-dock"', dash_html)
                 self.assertIn('id="sidebar-toggle-btn"', dash_html)
                 self.assertIn('id="portal-sidebar"', dash_html)
                 self.assertIn('id="sidebar-pin-btn"', dash_html)
                 self.assertIn('id="portal-sidebar-backdrop"', dash_html)
                 self.assertIn('id="onboarding-details" class="onboarding-details">', dash_html)
-                self.assertIn("?v=32", dash_html)
+                self.assertIn("?v=33", dash_html)
 
                 r_box = router.handle("GET", "/portal/settings", hdr)
                 box_html = r_box.body.decode("utf-8")
@@ -395,7 +399,7 @@ class V11AgentsOnboardingTests(unittest.TestCase):
                 self.assertIn('<div id="settings-section-box" class="hidden" hidden>', ai_html)
                 self.assertIn('<div id="settings-section-ai">', ai_html)
                 self.assertIn("使用 MCP 代理連線（推薦）", ai_html)
-                self.assertIn('href="/portal/agents"', ai_html)
+                self.assertIn('href="/portal/settings?section=agents"', ai_html)
                 self.assertIn('<details id="legacy-manual-api-details" class="legacy-details">', ai_html)
 
                 r_prefs = router.handle("GET", "/portal/media?section=prefs", hdr)
@@ -549,7 +553,7 @@ const pinBtn = reg('button', 'sidebar-pin-btn');
 const sidebar = reg('aside', 'portal-sidebar');
 const backdrop = reg('div', 'portal-sidebar-backdrop'); backdrop.className = 'sidebar-backdrop hidden';
 const mainRegion = reg('div', 'portal-main-region');
-const leafMedia = new MockNode('a'); leafMedia.className = 'nav-leaf'; leafMedia.setAttribute('data-nav-key', 'media_prefs');
+const leafMedia = new MockNode('a'); leafMedia.className = 'nav-leaf'; leafMedia.setAttribute('data-nav-key', 'media');
 const navLeaves = [leafMedia];
 sidebar.appendChild(leafMedia);
 

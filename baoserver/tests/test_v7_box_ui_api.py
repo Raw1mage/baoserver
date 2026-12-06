@@ -193,12 +193,18 @@ class T6PerBoxSettingsAndControlsTest(unittest.TestCase):
                 for moved_out in ('id="routing-card"', 'id="box-mqtt-remote-card"', 'id="panel-mqtt"', 'id="box-alarms-timers-card"'):
                     self.assertNotIn(moved_out, html_txt)
 
-                # Remote page hosts remote control, playback deck, alarms/timers & DND cleanly
+                # Legacy /portal/remote redirects -> /portal/alarms; /portal/alarms hosts ONLY alarms/timers/DND (no playback deck)
                 r_rem = router.handle("GET", "/portal/remote", {"Cookie": f"bao_sid={tok_a}"})
-                self.assertEqual(r_rem.status, 200)
-                rem_txt = r_rem.body.decode("utf-8")
-                pos = [rem_txt.index(tok) for tok in ('id="box-mqtt-remote-card"', 'id="box-playback-deck"', 'id="panel-mqtt"', 'id="box-alarms-timers-card"', 'id="dnd_enabled"')]
+                self.assertEqual(r_rem.status, 302)
+                self.assertEqual(r_rem.headers["Location"], "/portal/alarms")
+                r_alm = router.handle("GET", "/portal/alarms", {"Cookie": f"bao_sid={tok_a}"})
+                self.assertEqual(r_alm.status, 200)
+                alm_txt = r_alm.body.decode("utf-8")
+                self.assertIn('id="global-playback-dock"', alm_txt)
+                pos = [alm_txt.index(tok) for tok in ('id="panel-mqtt"', 'id="box-alarms-timers-card"', 'id="dnd_enabled"')]
                 self.assertEqual(pos, sorted(pos))
+                self.assertNotIn('id="box-playback-deck"', alm_txt)
+                self.assertNotIn('id="box-mqtt-remote-card"', alm_txt)
 
                 # Device routing summary consolidated under /portal/info#devices
                 r_inf = router.handle("GET", "/portal/info", {"Cookie": f"bao_sid={tok_a}"})
@@ -365,27 +371,31 @@ console.log(api);
                     txt = resp.body.decode("utf-8")
                     self.assertIn("不用 API 金鑰也可直接使用音量、報時、藍牙、音樂控制、鬧鐘與免費本機語音", txt)
                     self.assertNotIn("請綁定您的自備 API 金鑰（BYOK）", txt)
-                    self.assertIn("?v=32", txt)
+                    self.assertIn("?v=33", txt)
 
-                # 2) 3-Audience Grouped Sidebar Tree & Brand Logo Home link + admin maintenance nav leaf
+                # 2) 2-Group 7-item Sidebar Tree & global dock + consolidated /portal/admin
                 r_dash = router.handle("GET", "/portal/", {"Cookie": f"bao_sid={tok_owner}"})
                 self.assertEqual(r_dash.status, 200)
                 dash_html = r_dash.body.decode("utf-8")
                 self.assertIn('<a class="brand active" href="/portal/">小豹音箱管理</a>', dash_html)
                 self.assertNotIn(">首頁<", dash_html)
                 self.assertNotIn("邀請家人一起使用（管理員專屬）", dash_html)
-                for nav_label in ("使用者功能", "系統設定", "系統資訊", "遙控與鬧鐘", "播放清單", "對話紀錄", "家庭成員與權限", "媒體引擎參數與金鑰", "媒體服務健康與佇列監控"):
+                self.assertIn('id="global-playback-dock"', dash_html)
+                for nav_label in ("日常使用", "設定與系統", "我的音箱", "鬧鐘與排程", "音樂與歌單", "對話紀錄", "音箱與 AI 設定", "系統管理", "系統資訊"):
                     self.assertIn(nav_label, dash_html)
                 self.assertNotIn(">ytlite 媒體<", dash_html)
                 self.assertIn('id="onboarding-card"', dash_html)
                 self.assertIn('id="onboarding-test-speak-btn"', dash_html)
 
                 r_mem_dash = router.handle("GET", "/portal/", {"Cookie": f"bao_sid={tok_mem}"})
-                self.assertNotIn("媒體引擎參數與金鑰", r_mem_dash.body.decode("utf-8"))
-                self.assertNotIn("/portal/ytlite", r_mem_dash.body.decode("utf-8"))
+                self.assertNotIn("系統管理", r_mem_dash.body.decode("utf-8"))
+                self.assertNotIn("/portal/admin", r_mem_dash.body.decode("utf-8"))
                 self.assertNotIn("/portal/info#media", r_mem_dash.body.decode("utf-8"))
 
-                r_yt = router.handle("GET", "/portal/ytlite", {"Cookie": f"bao_sid={tok_owner}"})
+                r_yt_redir = router.handle("GET", "/portal/ytlite", {"Cookie": f"bao_sid={tok_owner}"})
+                self.assertEqual(r_yt_redir.status, 302)
+                self.assertEqual(r_yt_redir.headers["Location"], "/portal/admin#ytlite")
+                r_yt = router.handle("GET", "/portal/admin?section=ytlite", {"Cookie": f"bao_sid={tok_owner}"})
                 self.assertEqual(r_yt.status, 200)
                 self.assertIn("進階系統設定：", r_yt.body.decode("utf-8"))
                 self.assertIn("此頁供機房部署與工程設定使用，一般家庭成員不需調整", r_yt.body.decode("utf-8"))
@@ -597,7 +607,7 @@ async function main() {
   const gridTxt = dashNodes['device-grid'].textContent;
   assert(gridTxt.includes('已連線') && gridTxt.includes('免費本機模式') && gridTxt.includes('免費本機語音'), 'task-first pills rendered');
   assert(!gridTxt.includes('進階技術資訊與重新配對') && !gridTxt.includes('延遲 P50'), 'dashboard card omits P50/P95 bloat');
-  assert(gridTxt.includes('遙控與鬧鐘') && gridTxt.includes('音箱設定'), 'dashboard card links to remote and settings');
+  assert(gridTxt.includes('鬧鐘與排程') && gridTxt.includes('音箱設定'), 'dashboard card links to alarms and settings');
   await dashNodes['onboarding-test-speak-btn'].trigger('click');
   assert(spokeUrl === '/api/portal/devices/box1/mqtt/speak' && spokeBody.text === '早安測試', 'onboarding speak invoked /mqtt/speak');
   assert(dashNodes['onboarding-speak-status'].classList.contains('ok'), 'onboarding speak feedback ok');

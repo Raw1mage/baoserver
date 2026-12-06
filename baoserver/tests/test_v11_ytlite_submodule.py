@@ -411,7 +411,7 @@ const nodes = {
   'studio-discover-root': new El('div', 'studio-discover-root'),
   'studio-history-root': new El('div', 'studio-history-root'),
   'ytlite-curation-root': new El('div', 'ytlite-curation-root'),
-  'playback-mini-player': new El('div', 'playback-mini-player'),
+  'global-playback-dock': new El('div', 'global-playback-dock'),
 };
 globalThis.document = {
   body: new El('body'),

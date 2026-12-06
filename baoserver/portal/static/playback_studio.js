@@ -27,8 +27,9 @@
     let omniHost = null, plBody = null;
 
     const previewInBrowser = (tr, list = null, idx = 0) => {
-      if (globalThis.BaoStickyPlayer && typeof globalThis.BaoStickyPlayer.playBrowserTrack === "function") {
-        globalThis.BaoStickyPlayer.playBrowserTrack(tr, list, idx);
+      const dock = globalThis.BaoGlobalDock || globalThis.BaoStickyPlayer;
+      if (dock && typeof dock.playBrowserTrack === "function") {
+        dock.playBrowserTrack(tr, list, idx);
       }
     };
 
@@ -37,6 +38,11 @@
       if (!devid) { setBanner(statusEl, "請先配對並選擇要投放的音箱。", true); return; }
       try {
         const res = await apiJson(`/api/portal/devices/${encodeURIComponent(devid)}/playback/play`, { method: "POST", body: JSON.stringify(payload) });
+        if (typeof window !== "undefined" && typeof window.dispatchEvent === "function" && typeof globalThis.CustomEvent === "function") {
+          window.dispatchEvent(new globalThis.CustomEvent("bao:playback-updated", { detail: { devid, playback: res && res.playback } }));
+        } else if (globalThis.BaoGlobalDock && res && res.playback) {
+          globalThis.BaoGlobalDock.renderSnapshot(res.playback);
+        }
         setBanner(statusEl, `已投放「${(res.track && res.track.title) || ""}」至音箱。`);
       } catch (err) {
         setBanner(statusEl, err.message || "投放音箱失敗", true);

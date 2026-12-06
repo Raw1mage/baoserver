@@ -99,23 +99,32 @@ class Wave5aPlaylistRoutesAndFlatIaTest(unittest.TestCase):
                 self.assertIn('<a class="brand active" href="/portal/">小豹音箱管理</a>', dash_html)
                 self.assertNotIn(">首頁<", dash_html)
                 self.assertNotIn("邀請家人一起使用（管理員專屬）", dash_html)
-                self.assertIn('id="playback-mini-player"', dash_html)
-                for leaf in ("使用者功能", "系統設定", "系統資訊", "我的音箱總覽", "遙控與鬧鐘", "播放清單", "音樂與節目探索", "常聽頻道與過濾", "播放紀錄", "對話紀錄", "家庭成員與權限", "媒體引擎參數與金鑰", "裝置連線與效能統計", "媒體服務健康與佇列監控"):
+                self.assertIn('id="global-playback-dock"', dash_html)
+                self.assertIn('data-ytlite-entitled="1"', dash_html)
+                self.assertNotIn('id="playback-mini-player"', dash_html)
+                for leaf in ("日常使用", "設定與系統", "我的音箱", "鬧鐘與排程", "音樂與歌單", "對話紀錄", "音箱與 AI 設定", "系統管理", "系統資訊"):
                     self.assertIn(leaf, dash_html)
 
                 mem_html = router.handle("GET", "/portal/", {"Cookie": f"bao_sid={tok_mem}"}).body.decode("utf-8")
+                self.assertIn('id="global-playback-dock"', mem_html)
+                self.assertIn('data-ytlite-entitled="0"', mem_html)
                 self.assertNotIn('id="playback-mini-player"', mem_html)
-                self.assertNotIn("/portal/ytlite", mem_html)
-                self.assertNotIn("/portal/info#media", mem_html)
+                self.assertNotIn("/portal/admin", mem_html)
+                self.assertNotIn("/portal/media", mem_html)
 
                 set_html = router.handle("GET", "/portal/settings", {"Cookie": f"bao_sid={tok_own}"}).body.decode("utf-8")
                 for forbidden in ('id="portal-main-views"', 'id="portal-settings-tabs"', 'class="js-open-vault"', 'id="llm_provider"', 'id="box-playback-deck"', 'id="routing-card"'):
                     self.assertNotIn(forbidden, set_html)
-                rem_html = router.handle("GET", "/portal/remote", {"Cookie": f"bao_sid={tok_own}"}).body.decode("utf-8")
-                self.assertIn('id="box-playback-deck"', rem_html)
+                r_rem = router.handle("GET", "/portal/remote", {"Cookie": f"bao_sid={tok_own}"})
+                self.assertEqual(r_rem.status, 302)
+                self.assertEqual(r_rem.headers["Location"], "/portal/alarms")
+                alm_html = router.handle("GET", "/portal/alarms", {"Cookie": f"bao_sid={tok_own}"}).body.decode("utf-8")
+                self.assertIn('id="box-alarms-panel"', alm_html)
+                self.assertNotIn('id="box-playback-deck"', alm_html)
+                self.assertNotIn('id="box-mqtt-remote-card"', alm_html)
 
                 media_html = router.handle("GET", "/portal/media", {"Cookie": f"bao_sid={tok_own}"}).body.decode("utf-8")
-                for sec in ('id="playlists"', 'id="discover"', 'id="play-history"', 'id="prefs"', 'id="studio-device-select"'):
+                for sec in ('id="playlists"', 'id="discover"', 'id="play-history"', 'id="prefs"', 'id="studio-device-select"', 'id="media-tabs"'):
                     self.assertIn(sec, media_html)
 
                 for asset in ("style.css", "style_base.css", "style_studio.css"):
@@ -124,7 +133,7 @@ class Wave5aPlaylistRoutesAndFlatIaTest(unittest.TestCase):
                 base_css = router.handle("GET", "/portal/static/style_base.css").body.decode("utf-8")
                 studio_css = router.handle("GET", "/portal/static/style_studio.css").body.decode("utf-8")
                 self.assertIn(".sidebar-tree", base_css)
-                self.assertIn(".mini-player", studio_css)
+                self.assertIn(".global-playback-dock", base_css)
                 self.assertIn(".batch-action-bar", studio_css)
             finally:
                 rt.close()

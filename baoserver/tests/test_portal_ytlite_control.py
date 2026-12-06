@@ -265,19 +265,22 @@ class PortalYtliteControlTest(unittest.TestCase):
                 c_owner, csrf_owner = _login(router, "owner1", "strong-owner-password")
                 c_mem, csrf_mem = _login(router, "rawmember", "strong-member-password")
 
-                # TV-1: owner sees /portal/ytlite in flat sidebar tree; member denied 403 PORTAL_OWNER_REQUIRED
+                # TV-1: owner sees 2-group 7-item sidebar; member denied 403 PORTAL_OWNER_REQUIRED on /portal/admin & /portal/ytlite
                 r_dash_owner = router.handle("GET", "/portal/", headers={"Cookie": c_owner})
                 owner_dash_html = r_dash_owner.body.decode("utf-8")
-                self.assertIn("/portal/ytlite#config", owner_dash_html)
-                self.assertIn("媒體引擎參數與金鑰", owner_dash_html)
-                self.assertIn("媒體服務健康與佇列監控", owner_dash_html)
+                self.assertIn("/portal/admin", owner_dash_html)
+                self.assertIn("系統管理", owner_dash_html)
+                self.assertIn("系統資訊", owner_dash_html)
                 self.assertNotIn(">ytlite 媒體<", owner_dash_html)
                 r_dash_mem = router.handle("GET", "/portal/", headers={"Cookie": c_mem})
-                self.assertNotIn("/portal/ytlite", r_dash_mem.body.decode("utf-8"))
-                self.assertNotIn("媒體引擎參數與金鑰", r_dash_mem.body.decode("utf-8"))
-                self.assertNotIn("媒體服務健康與佇列監控", r_dash_mem.body.decode("utf-8"))
+                self.assertNotIn("/portal/admin", r_dash_mem.body.decode("utf-8"))
+                self.assertNotIn("系統管理", r_dash_mem.body.decode("utf-8"))
+                r_yt_own = router.handle("GET", "/portal/ytlite", headers={"Cookie": c_owner})
+                self.assertEqual(r_yt_own.status, 302)
+                self.assertEqual(r_yt_own.headers["Location"], "/portal/admin#ytlite")
 
                 for method, path in (
+                    ("GET", "/portal/admin"),
                     ("GET", "/portal/ytlite"),
                     ("GET", "/api/portal/admin/ytlite/config"),
                     ("POST", "/api/portal/admin/ytlite/test"),
@@ -605,9 +608,12 @@ class PortalYtliteControlTest(unittest.TestCase):
                 txt = r_js.body.decode("utf-8")
                 for unsafe in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "localStorage", "sessionStorage"):
                     self.assertNotIn(unsafe, txt)
+                r_admin = router.handle("GET", "/portal/static/admin_ctrl.js")
+                self.assertEqual(r_admin.status, 200)
+                self.assertIn("ytlite.js?v=33", r_admin.body.decode("utf-8"))
                 r_app = router.handle("GET", "/portal/static/app.js")
                 self.assertEqual(r_app.status, 200)
-                self.assertIn("ytlite.js?v=32", r_app.body.decode("utf-8"))
+                self.assertIn("admin_ctrl.js?v=33", r_app.body.decode("utf-8"))
             finally:
                 rt.close()
 
