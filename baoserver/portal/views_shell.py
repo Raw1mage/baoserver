@@ -17,6 +17,8 @@ _ALLOWED_STATIC: dict[str, str] = {
     "app.js": "application/javascript; charset=utf-8",
     "portal_common.js": "application/javascript; charset=utf-8",
     "dashboard.js": "application/javascript; charset=utf-8",
+    "remote_ctrl.js": "application/javascript; charset=utf-8",
+    "info_ctrl.js": "application/javascript; charset=utf-8",
     "credentials.js": "application/javascript; charset=utf-8",
     "curl_parser.js": "application/javascript; charset=utf-8",
     "settings_ctrl.js": "application/javascript; charset=utf-8",
@@ -178,6 +180,22 @@ def _nav_leaf(key: str, href: str, label: str, active_nav: str) -> str:
     return f'<a href="{href}"{cls} data-nav-key="{_esc(key)}">{_esc(label)}</a>'
 
 
+def _nav_group(cls_name: str, label: str, items: list[str], *, collapsible: bool, open_default: bool = False) -> str:
+    body = f'<div class="nav-group-items">{"".join(items)}</div>'
+    if not collapsible:
+        return (
+            f'<section class="nav-audience-group {_esc(cls_name)}" aria-label="{_esc(label)}">'
+            f'<div class="nav-group-summary nav-group-primary-head">{_esc(label)}</div>'
+            f"{body}</section>"
+        )
+    open_attr = " open" if open_default else ""
+    return (
+        f'<details class="nav-audience-group {_esc(cls_name)}"{open_attr}>'
+        f'<summary class="nav-group-summary">{_esc(label)}</summary>'
+        f"{body}</details>"
+    )
+
+
 def render_shell(
     *,
     title: str,
@@ -189,7 +207,7 @@ def render_shell(
     role: str = "",
     ytlite_entitled: bool = True,
 ) -> str:
-    """Render shared HTML chrome with CMSAI-aligned collapsible flat clickable sidebar (DD-6, DD-7)."""
+    """Render shared HTML chrome with 3-audience grouped collapsible sidebar (使用者功能 / 系統設定 / 系統資訊)."""
     is_owner = (role or "").strip().lower() == "owner"
     brand_cls = "brand active" if active_nav == "dashboard" else "brand"
     brand_link = f'<a class="{brand_cls}" href="/portal/">小豹音箱管理</a>'
@@ -197,23 +215,54 @@ def render_shell(
     if not username:
         content_html = f'<header class="topbar"><div class="topbar-inner">{brand_link}</div></header>\n{body_html}\n'
     else:
-        nav_items: list[str] = [
-            _nav_leaf("settings", "/portal/settings", "音箱設定 & 遠端遙控", active_nav),
-            _nav_leaf("agents", "/portal/agents", "AI 代理連線", active_nav),
-            _nav_leaf("settings_ai", "/portal/settings?section=ai", "AI 對話與金鑰連線", active_nav),
+        primary_items: list[str] = [
+            _nav_leaf("dashboard", "/portal/", "我的音箱總覽", active_nav),
+            _nav_leaf("remote", "/portal/remote", "遙控與鬧鐘", active_nav),
         ]
         if ytlite_entitled or is_owner:
-            nav_items.extend([
+            primary_items.extend([
                 _nav_leaf("media", "/portal/media#playlists", "播放清單", active_nav),
-                _nav_leaf("media_discover", "/portal/media#discover", "探索與搜尋", active_nav),
+                _nav_leaf("media_discover", "/portal/media#discover", "音樂與節目探索", active_nav),
+                _nav_leaf("media_prefs", "/portal/media#prefs", "常聽頻道與過濾", active_nav),
                 _nav_leaf("media_history", "/portal/media#play-history", "播放紀錄", active_nav),
-                _nav_leaf("media_prefs", "/portal/media#prefs", "頻道與過濾", active_nav),
             ])
             mini_player = '<div id="playback-mini-player" class="mini-player hidden" aria-live="polite"></div>\n'
-        nav_items.append(_nav_leaf("history", "/portal/history", "對話紀錄", active_nav))
+        primary_items.append(_nav_leaf("history", "/portal/history", "對話紀錄", active_nav))
+
+        settings_items: list[str] = [
+            _nav_leaf("settings", "/portal/settings", "音箱能力與語音引擎", active_nav),
+            _nav_leaf("settings_ai", "/portal/settings?section=ai", "AI 人設與金鑰連線", active_nav),
+            _nav_leaf("agents", "/portal/agents", "AI 代理連線", active_nav),
+        ]
         if is_owner:
-            nav_items.append(_nav_leaf("users", "/portal/users", "家庭成員", active_nav))
-            nav_items.append(_nav_leaf("ytlite", "/portal/ytlite", "媒體服務維護", active_nav))
+            settings_items.extend([
+                _nav_leaf("users", "/portal/users", "家庭成員與權限", active_nav),
+                _nav_leaf("ytlite", "/portal/ytlite#config", "媒體引擎參數與金鑰", active_nav),
+            ])
+
+        info_items: list[str] = [
+            _nav_leaf("info_devices", "/portal/info#devices", "裝置連線與效能統計", active_nav),
+        ]
+        if is_owner:
+            info_items.append(_nav_leaf("info_media", "/portal/info#media", "媒體服務健康與佇列監控", active_nav))
+
+        nav_sections = "".join([
+            _nav_group("nav-group-primary", "使用者功能", primary_items, collapsible=False),
+            _nav_group(
+                "nav-group-settings",
+                "系統設定",
+                settings_items,
+                collapsible=True,
+                open_default=active_nav in ("settings", "settings_ai", "agents", "users", "ytlite"),
+            ),
+            _nav_group(
+                "nav-group-info",
+                "系統資訊",
+                info_items,
+                collapsible=True,
+                open_default=active_nav in ("info_devices", "info_media"),
+            ),
+        ])
         topbar = (
             '<header class="portal-topbar">'
             '<button type="button" id="sidebar-toggle-btn" class="sidebar-toggle-btn" '
@@ -227,7 +276,7 @@ def render_shell(
             '<div class="sidebar-head">'
             '<button type="button" id="sidebar-pin-btn" class="btn btn-sm sidebar-pin-btn" aria-pressed="false" title="固定側邊欄">📌 固定側邊欄</button>'
             "</div>"
-            f'<nav class="nav sidebar-nav" aria-label="主導覽">{"".join(nav_items)}</nav>'
+            f'<nav class="nav sidebar-nav" aria-label="主導覽">{nav_sections}</nav>'
             '<div class="sidebar-user">'
             f'<span class="muted">{_esc(username)}</span>'
             '<button type="button" id="logout-btn" class="btn btn-sm">登出</button>'
@@ -242,11 +291,11 @@ def render_shell(
         '  <meta name="viewport" content="width=device-width, initial-scale=1">\n'
         f'  <meta name="csrf-token" content="{_esc(csrf_token)}">\n'
         f"  <title>{_esc(title)}</title>\n"
-        '  <link rel="stylesheet" href="/portal/static/style.css?v=31">\n'
+        '  <link rel="stylesheet" href="/portal/static/style.css?v=32">\n'
         "</head>\n"
         f'<body data-page="{_esc(page)}">\n'
         f"{content_html}"
-        '<script type="module" src="/portal/static/app.js?v=31"></script>\n'
+        '<script type="module" src="/portal/static/app.js?v=32"></script>\n'
         "</body>\n</html>\n"
     )
 

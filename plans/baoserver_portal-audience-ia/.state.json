@@ -1,0 +1,48 @@
+{
+  "version": "1",
+  "plan": "baoserver_portal-audience-ia",
+  "state": "planned",
+  "profile": [],
+  "module_contract": {
+    "version": "1",
+    "leaf_target_lines": 800
+  },
+  "updated_at": "2026-12-06T16:33:00+08:00",
+  "history": [
+    {
+      "from": "proposed",
+      "to": "designed",
+      "at": "2026-12-06T08:34:00.496Z",
+      "by": "pkcs12",
+      "mode": "promote",
+      "reason": "IDEF0 and GRAFCET validated and design.md authored"
+    },
+    {
+      "from": "designed",
+      "to": "planned",
+      "at": "2026-12-06T08:34:00.950Z",
+      "by": "pkcs12",
+      "mode": "promote",
+      "reason": "Full 3-audience Portal IA plan package authored"
+    },
+    {
+      "at": "2026-12-06T08:34:01.214Z",
+      "by": "pkcs12",
+      "mode": "sync",
+      "reason": "drift detected: baoserver/portal/static/box_alarms.js, baoserver/portal/static/box_alarms_nag_ui.js, baoserver/tests/test_alarm_modes.py, baoserver/tests/test_alarm_ringtone_and_silent_yt.py, baoserver/tests/test_alarm_tts_reminder.py, baoserver/tests/test_portal_media_channel_search.py, baoserver/tests/test_portal_media_topics_excel.py, baoserver/tests/test_portal_ytlite_control.py",
+      "result": "warned",
+      "drift": [
+        "baoserver/portal/static/box_alarms.js",
+        "baoserver/portal/static/box_alarms_nag_ui.js",
+        "baoserver/tests/test_alarm_modes.py",
+        "baoserver/tests/test_alarm_ringtone_and_silent_yt.py",
+        "baoserver/tests/test_alarm_tts_reminder.py",
+        "baoserver/tests/test_portal_media_channel_search.py",
+        "baoserver/tests/test_portal_media_topics_excel.py",
+        "baoserver/tests/test_portal_ytlite_control.py"
+      ],
+      "commit": "d7e90f41f6d2d2920342b555682e580fed1bea16"
+    }
+  ],
+  "schema_version": 1
+}

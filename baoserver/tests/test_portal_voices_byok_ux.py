@@ -312,7 +312,10 @@ class VoicesPreviewAndRoutingHttpTest(unittest.TestCase):
                 self.assertIn('id="tts_voice_custom"', html_txt)
                 self.assertIn('id="tts-preview-btn"', html_txt)
                 self.assertIn('id="tts-preview-audio"', html_txt)
-                self.assertIn('id="routing-card"', html_txt)
+                r_info = router.handle("GET", "/portal/info", {"Cookie": ck_own})
+                self.assertEqual(r_info.status, 200)
+                self.assertIn('id="routing-card"', r_info.body.decode("utf-8"))
+                self.assertNotIn('id="routing-card"', html_txt)
                 self.assertIn('id="byok_curl_input"', html_txt)
                 for voice_id in expected_30:
                     self.assertIn(f'value="{voice_id}"', html_txt)

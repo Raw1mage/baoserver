@@ -100,17 +100,19 @@ class Wave5aPlaylistRoutesAndFlatIaTest(unittest.TestCase):
                 self.assertNotIn(">首頁<", dash_html)
                 self.assertNotIn("邀請家人一起使用（管理員專屬）", dash_html)
                 self.assertIn('id="playback-mini-player"', dash_html)
-                for leaf in ("播放清單", "探索與搜尋", "播放紀錄", "頻道與過濾", "對話紀錄", "家庭成員", "媒體服務維護"):
+                for leaf in ("使用者功能", "系統設定", "系統資訊", "我的音箱總覽", "遙控與鬧鐘", "播放清單", "音樂與節目探索", "常聽頻道與過濾", "播放紀錄", "對話紀錄", "家庭成員與權限", "媒體引擎參數與金鑰", "裝置連線與效能統計", "媒體服務健康與佇列監控"):
                     self.assertIn(leaf, dash_html)
 
                 mem_html = router.handle("GET", "/portal/", {"Cookie": f"bao_sid={tok_mem}"}).body.decode("utf-8")
                 self.assertNotIn('id="playback-mini-player"', mem_html)
                 self.assertNotIn("/portal/ytlite", mem_html)
+                self.assertNotIn("/portal/info#media", mem_html)
 
                 set_html = router.handle("GET", "/portal/settings", {"Cookie": f"bao_sid={tok_own}"}).body.decode("utf-8")
-                for forbidden in ('id="portal-main-views"', 'id="portal-settings-tabs"', 'class="js-open-vault"', 'id="llm_provider"'):
+                for forbidden in ('id="portal-main-views"', 'id="portal-settings-tabs"', 'class="js-open-vault"', 'id="llm_provider"', 'id="box-playback-deck"', 'id="routing-card"'):
                     self.assertNotIn(forbidden, set_html)
-                self.assertIn('id="box-playback-deck"', set_html)
+                rem_html = router.handle("GET", "/portal/remote", {"Cookie": f"bao_sid={tok_own}"}).body.decode("utf-8")
+                self.assertIn('id="box-playback-deck"', rem_html)
 
                 media_html = router.handle("GET", "/portal/media", {"Cookie": f"bao_sid={tok_own}"}).body.decode("utf-8")
                 for sec in ('id="playlists"', 'id="discover"', 'id="play-history"', 'id="prefs"', 'id="studio-device-select"'):

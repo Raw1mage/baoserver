@@ -23,6 +23,11 @@
       node.hidden = !show;
       if (node.classList) node.classList.toggle("hidden", !show);
     }
+    if (typeof window !== "undefined" && typeof window.scrollTo === "function") {
+      window.scrollTo(0, 0);
+      if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => window.scrollTo(0, 0));
+      if (typeof setTimeout === "function") setTimeout(() => window.scrollTo(0, 0), 0);
+    }
   }
 
   globalThis.syncMediaHashSection = syncMediaHashSection;

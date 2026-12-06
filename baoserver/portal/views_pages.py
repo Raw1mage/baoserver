@@ -102,7 +102,7 @@ def render_dashboard_body_html(ctx: SessionContext) -> str:
         '<input id="onboarding-speak-text" type="text" maxlength="200" value="哈囉，我是小豹音箱，已經準備好為您服務！"></div>'
         '<div class="actions">'
         '<button type="button" id="onboarding-test-speak-btn" class="btn btn-primary btn-sm">🔊 讓音箱說一句話</button>'
-        '<a id="onboarding-settings-link" class="btn btn-sm" href="/portal/settings">前往音箱設定與遙控</a>'
+        '<a id="onboarding-settings-link" class="btn btn-sm" href="/portal/remote">前往遙控與鬧鐘</a>'
         "</div>"
         '<div id="onboarding-speak-status" class="status-banner hidden section-gap-sm"></div>'
         "</div>"
@@ -249,19 +249,18 @@ def render_media_body_html(
 
 def render_ytlite_body_html() -> str:
     return (
-        '<main class="container">'
+        '<main class="container" id="config">'
         '<div id="ytlite-admin-warning" class="status-banner warn" role="alert">'
-        "<strong>進階系統維護：</strong>此頁供機房部署與工程偵錯使用，一般家庭成員不需調整。</div>"
+        "<strong>進階系統設定：</strong>此頁供機房部署與工程設定使用，一般家庭成員不需調整。健康指標、探測與佇列監控請至「系統資訊 → 媒體服務健康與佇列監控」。</div>"
         '<div id="ytlite-status" class="status-banner hidden"></div>'
-        '<section id="ytlite-curation-card" class="card"><div id="ytlite-curation-root"></div></section>'
         '<section class="card ytlite-health-card"><div class="card-head">'
-        '<div><h1>媒體服務維護（ytlite 引擎）</h1>'
-        '<p class="muted">系統層級 LAN 音訊服務、即時熱重載開關、金鑰管理與播放佇列監控（僅管理員可見）。</p></div>'
+        '<div><h1>媒體引擎參數與金鑰（ytlite）</h1>'
+        '<p class="muted">系統層級 LAN 音訊服務開關、熱重載設定與 Service Bearer Token 安全管理（僅管理員可見）。</p></div>'
         '<div class="ytlite-quick-actions">'
         '<label class="toggle-pill"><input id="ytlite-enabled" type="checkbox"><span>啟用 ytlite 媒體</span></label>'
         '<button type="button" id="ytlite-save-btn" class="btn btn-primary">儲存並套用</button>'
         '<button type="button" id="ytlite-reset-btn" class="btn btn-warn">還原 TOML 預設</button>'
-        '</div></div><div id="ytlite-health-banner" class="ytlite-metrics-grid"></div></section>'
+        "</div></div></section>"
         '<section class="card"><h2>連線、過濾與成員權限設定</h2><form id="ytlite-config-form"><div class="grid-2">'
         '<div class="field"><label for="yt-engine-mode">媒體引擎模式 (engine_mode)</label><select id="yt-engine-mode">'
         '<option value="standalone">standalone · 本機純 Python 核心 (yt-dlp + deno + Atom RSS，預設)</option>'
@@ -298,18 +297,7 @@ def render_ytlite_body_html() -> str:
         '<input id="yt-token-input" type="password" autocomplete="off" placeholder="輸入 CT 105 ytlite Bearer Token"></div>'
         '<button type="button" id="yt-token-save-btn" class="btn btn-primary">加密儲存金鑰</button>'
         '<button type="button" id="yt-token-revert-btn" class="btn">切回本機檔案模式</button></div></section>'
-        '<section class="card"><h2>yt-dlp / Deno / Atom RSS 與串流即時探測</h2>'
-        '<form id="ytlite-probe-form" class="toolbar">'
-        '<div class="field"><label for="yt-probe-query">測試搜尋關鍵字</label><input id="yt-probe-query" type="text" value="理財達人秀"></div>'
-        '<div class="field"><label for="yt-probe-rss-cid">測試頻道 RSS ID（選填 UC...）</label><input id="yt-probe-rss-cid" type="text" placeholder="選填 UC... 頻道 ID"></div>'
-        '<label class="toggle-pill"><input id="yt-probe-check-stream" type="checkbox" checked><span>同時驗證 itag 140 HEAD 串流</span></label>'
-        '<button type="submit" id="yt-probe-btn" class="btn btn-primary">執行即時探測</button></form>'
-        '<div id="ytlite-probe-result" class="section-gap-sm"></div></section>'
-        '<section class="card"><div class="card-head"><h2>音箱播放佇列與即時監控</h2><div class="actions">'
-        '<button type="button" id="ytlite-refresh-status-btn" class="btn btn-sm">重新整理</button>'
-        '<button type="button" id="ytlite-clear-all-btn" class="btn btn-sm btn-danger">清除全部佇列</button></div></div>'
-        '<div id="ytlite-queues-list" class="section-gap-sm"></div></section>'
-        '<section class="card"><h2>管理操作稽核紀錄</h2><div id="ytlite-audit-list" class="section-gap-sm"></div></section></main>'
+        "</main>"
     )
 
 

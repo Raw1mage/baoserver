@@ -79,25 +79,21 @@
     }
 
     function ensureStudioContainers() {
-      if (!plRoot || (omniHost && plBody)) return;
+      if (!plRoot || plBody) return;
       plRoot.replaceChildren();
       const top = el("div", "card-head");
       top.appendChild(el("h2", null, "我的播放清單"));
+      const topActs = el("div", "actions");
+      const discoverLink = el("a", "btn btn-sm btn-primary", "＋ 前往音樂與節目探索找歌");
+      discoverLink.setAttribute("href", "#discover");
       const selBtn = Object.assign(el("button", selectModeActive ? "btn btn-sm btn-primary" : "btn btn-sm", selectModeActive ? "完成多選" : "多選操作"), { id: "select-mode-btn", type: "button" });
       selBtn.addEventListener("click", () => { selectModeActive = !selectModeActive; if (!selectModeActive) selectedIndices.clear(); renderStudioPlaylists(); });
-      top.appendChild(selBtn);
-      omniHost = Object.assign(el("div", "studio-omni-host"), { id: "studio-omni-mount" });
+      topActs.appendChild(discoverLink);
+      topActs.appendChild(selBtn);
+      top.appendChild(topActs);
       plBody = Object.assign(el("div"), { id: "studio-playlists-body" });
       plRoot.appendChild(top);
-      plRoot.appendChild(omniHost);
       plRoot.appendChild(plBody);
-      if (typeof globalThis.initYtliteCuration === "function") {
-        omniCtrl = globalThis.initYtliteCuration({
-          rootEl: omniHost, compact: true, searchInputId: "studio-omni-query", searchBtnId: "studio-omni-btn",
-          statusEl, apiJson, setBanner, withButtonBusy, getActiveDevid,
-          onPlaylistMutated: (pid) => reloadPlaylists(pid), onSpeakerPlay: speakerPlay, onSetAlarm: setTrackAsAlarm,
-        });
-      }
     }
 
     function renderStudioPlaylists() {
@@ -250,32 +246,12 @@
             await apiJson(`/api/portal/playlists/${encodeURIComponent(activePlaylist.playlist_id)}/items/reorder`, { method: "POST", body: JSON.stringify({ ordered_item_ids: ids }) });
             await reloadPlaylists(activePlaylist.playlist_id);
           });
-          const pinBtn = Object.assign(el("button", "btn btn-sm", "📌"), {
-            type: "button",
-            disabled: Boolean(it.cached_offline),
-            title: it.cached_offline ? "已快取至共用媒體庫" : "預先快取至離線媒體庫",
-          });
-          pinBtn.addEventListener("click", async () => {
-            await runBusy(pinBtn, "…", async () => {
-              const res = await apiJson("/api/portal/media/cache/pin", {
-                method: "POST",
-                body: JSON.stringify({
-                  video_id: it.video_id,
-                  title: it.title || "",
-                  channel_title: it.channel_title || "",
-                  duration_sec: it.duration_sec || 0,
-                }),
-              });
-              setBanner(statusEl, res && res.status === "ready" ? "曲目已可供離線播放。" : "已排入離線媒體庫快取背景作業。");
-              await reloadPlaylists(activePlaylist.playlist_id);
-            });
-          });
           const remBtn = Object.assign(el("button", "btn btn-sm btn-danger", "刪"), { type: "button" });
           remBtn.addEventListener("click", async () => {
             await apiJson(`/api/portal/playlists/${encodeURIComponent(activePlaylist.playlist_id)}/items/${encodeURIComponent(it.item_id)}`, { method: "DELETE" });
             await reloadPlaylists(activePlaylist.playlist_id);
           });
-          for (const b of [pSpk, pBrw, pinBtn, upBtn, remBtn]) acts.appendChild(b);
+          for (const b of [pSpk, pBrw, upBtn, remBtn]) acts.appendChild(b);
           tdAct.appendChild(acts); tr.appendChild(tdAct);
           tbody.appendChild(tr);
         });

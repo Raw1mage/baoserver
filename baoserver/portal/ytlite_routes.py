@@ -203,7 +203,7 @@ def handle_ytlite_page(
     return html_resp_fn(
         200,
         render_shell_fn(
-            title="媒體服務維護 · 小豹音箱管理",
+            title="媒體引擎參數與金鑰 · 小豹音箱管理",
             page="ytlite",
             body_html=render_ytlite_body_html(),
             csrf_token=ctx.csrf_token,

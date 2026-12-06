@@ -406,8 +406,8 @@ class T8T9MqttBrokerAndRemoteControlTest(unittest.TestCase):
                     self.assertEqual(env_dnd["data"]["config"]["from"], {"hour": 22, "minute": 30})
                     self.assertEqual(env_dnd["data"]["config"]["to"], {"hour": 6, "minute": 45})
 
-                    # 8. Settings SSR page & box_controls.js render remote UI elements safely
-                    r_page = router.handle("GET", "/portal/settings", {"Cookie": ck_a})
+                    # 8. Remote SSR page & box_controls.js render remote UI elements safely
+                    r_page = router.handle("GET", "/portal/remote", {"Cookie": ck_a})
                     self.assertEqual(r_page.status, 200)
                     html_txt = r_page.body.decode("utf-8")
                     self.assertIn('id="box-mqtt-remote-card"', html_txt)

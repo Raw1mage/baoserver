@@ -287,7 +287,7 @@ class AlarmModesTests(unittest.TestCase):
                 r_set_page = router.handle("GET", "/portal/settings?section=box", {"Cookie": f"bao_sid={tok_o}"})
                 self.assertEqual(r_set_page.status, 200)
                 set_html = r_set_page.body.decode("utf-8")
-                tts_card = set_html[set_html.index('id="panel-tts"'):set_html.index('id="panel-mqtt"')]
+                tts_card = set_html[set_html.index('id="panel-tts"'):set_html.index('id="settings-section-ai"')]
                 for forbidden_tok in ("管理 AI 金鑰", "前往新增 AI 連線", "#byok-card"):
                     self.assertNotIn(forbidden_tok, tts_card)
 

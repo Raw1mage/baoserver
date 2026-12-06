@@ -76,7 +76,7 @@
       titleEl.textContent = cur ? `🎵 ${cur.title}` : "目前尚未播放曲目";
       subEl.textContent = cur
         ? `${cur.author || "YouTube"}${currentSnap.playlist_title ? ` · 清單：${currentSnap.playlist_title}` : ""}`
-        : "選擇下方播放清單一鍵投放，或前往 Playback Studio 搜尋曲目。";
+        : "選擇下方播放清單一鍵投放，或前往「音樂與節目探索」搜尋曲目。";
       stateBadge.textContent = st === "playing" ? "播放中" : st === "paused" ? "已暫停" : "已停止";
       stateBadge.className = st === "playing" ? "badge badge-ok" : "badge badge-off";
       const vb = Boolean(currentSnap.voice_agent_bound);

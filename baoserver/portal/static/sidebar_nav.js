@@ -46,6 +46,10 @@
     const search = String(window.location.search || "");
     const hash = String(window.location.hash || "");
     if (path === "/portal" || path === "/portal/") return "dashboard";
+    if (path.startsWith("/portal/remote")) return "remote";
+    if (path.startsWith("/portal/info")) {
+      return (hash === "#media" || search.includes("section=media")) ? "info_media" : "info_devices";
+    }
     if (path.startsWith("/portal/agents")) return "agents";
     if (path.startsWith("/portal/settings")) {
       return (search.includes("section=ai") || hash === "#byok-card" || hash === "#panel-llm") ? "settings_ai" : "settings";
@@ -68,6 +72,14 @@
       const match = link.getAttribute("data-nav-key") === targetKey;
       link.classList.toggle("active", match);
     });
+    if (typeof document.querySelectorAll === "function") {
+      document.querySelectorAll("details.nav-audience-group").forEach((grp) => {
+        if (!grp || typeof grp.querySelectorAll !== "function") return;
+        const leaves = Array.from(grp.querySelectorAll(".nav-leaf") || []);
+        const hasActive = leaves.some((l) => l.getAttribute("data-nav-key") === targetKey);
+        if (hasActive) grp.open = true;
+      });
+    }
     const brand = document.querySelector(".portal-topbar .brand");
     if (brand) brand.classList.toggle("active", targetKey === "dashboard");
   }

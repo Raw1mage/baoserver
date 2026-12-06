@@ -437,10 +437,10 @@ async function run() {
   await newBtn.trigger('click');
   await new Promise((r) => setTimeout(r, 40));
 
-  // Verify compact mode #studio-playlists-root also exposes target playlist selector + __new__ option
-  const compactSel = findAll(nodes['studio-playlists-root'], (n) => n.id === 'studio-target-playlist')[0];
-  assert(Boolean(compactSel), 'compact mode renders #studio-target-playlist');
-  assert(compactSel.children.some((o) => o.value === '__new__'), 'compact target selector includes __new__ option');
+  // Verify #studio-playlists-root does NOT duplicate omni-search or 📌 cache-pin; guides to #discover
+  assert(!findAll(nodes['studio-playlists-root'], (n) => n.id === 'studio-omni-query').length, 'playlists page has no duplicate omni search');
+  assert(!nodes['studio-playlists-root'].textContent.includes('📌'), 'playlists page has no shared cache pin button');
+  assert(findAll(nodes['studio-playlists-root'], (n) => n.tagName === 'A' && (n.href === '#discover' || n.getAttribute('href') === '#discover')).length === 1, 'playlists renders CTA link to #discover');
 
   // Search via #disc-search-query + #disc-search-btn -> renders public playlists + tracks, expand & 1-click import, then add track
   const qInp = findAll(nodes['studio-discover-root'], (n) => n.id === 'disc-search-query')[0];
@@ -469,42 +469,35 @@ async function run() {
   await new Promise((r) => setTimeout(r, 40));
   assert(nodes['studio-discover-root'].textContent.includes('Song Alpha'), 'rendered expanded playlist tracks');
 
-  // Omni-search mounted at top of #studio-playlists-root also resolves keyword + public playlists
-  const omniInp = findAll(nodes['studio-playlists-root'], (n) => n.id === 'studio-omni-query')[0];
-  const omniForm = findAll(nodes['studio-playlists-root'], (n) => n.tagName === 'FORM')[0];
-  assert(Boolean(omniInp && omniForm), 'omni input mounted inside #studio-playlists-root');
-  omniInp.value = '睡前故事';
-  await omniForm.trigger('submit');
-  await new Promise((r) => setTimeout(r, 40));
-  assert(nodes['studio-playlists-root'].textContent.includes('睡前故事 熱門合輯'), 'omni search renders public playlist card');
-
   // Verify choosing __new__ without a name refuses silent auto-creation and preserves playlist count
+  const discSel = findAll(nodes['studio-discover-root'], (n) => n.id === 'cur-target-playlist')[0];
+  assert(Boolean(discSel) && discSel.children.some((o) => o.value === '__new__'), 'discovery selector includes __new__ option');
   const beforePls = await c.apiJson('/api/portal/playlists');
-  compactSel.value = '__new__';
-  await compactSel.trigger('change');
-  const addNewEmpty = findAll(nodes['studio-playlists-root'], (n) => n.tagName === 'BUTTON' && n.textContent.includes('建立並加入'))[0];
+  discSel.value = '__new__';
+  await discSel.trigger('change');
+  const addNewEmpty = findAll(nodes['studio-discover-root'], (n) => n.tagName === 'BUTTON' && n.textContent.includes('建立並加入'))[0];
   assert(Boolean(addNewEmpty), 'selecting __new__ shows ＋ 建立並加入 button');
   await addNewEmpty.trigger('click');
   const afterPls = await c.apiJson('/api/portal/playlists');
   assert(afterPls.playlists.length === beforePls.playlists.length, 'must not auto-create playlist when __new__ name is blank');
   assert(nodes['media-status'].textContent.includes('請先輸入新播放清單名稱'), 'empty __new__ warns user cleanly');
 
+  const xixiOpt = discSel.children.find((o) => o.textContent.includes('希希歌單'));
+  assert(Boolean(xixiOpt), 'target playlist option 希希歌單 exists');
+  discSel.value = xixiOpt.value;
+  await discSel.trigger('change');
   const addBtn = findAll(nodes['studio-discover-root'], (n) => n.tagName === 'BUTTON' && n.textContent.includes('加入「希希歌單」'))[0];
   assert(Boolean(addBtn), 'rendered + 加入「希希歌單」');
   await addBtn.trigger('click');
   await new Promise((r) => setTimeout(r, 40));
   assert(nodes['studio-discover-root'].textContent.includes('已加入 ✓'), 'rendered 已加入 ✓ badge');
 
-  // Verify Load More appends page 2 + dual-mount on #ytlite-curation-root works too
+  // Verify Load More appends page 2 cleanly on single discovery mount
   const moreBtn = findAll(nodes['studio-discover-root'], (n) => n.tagName === 'BUTTON' && n.textContent.includes('載入更多'))[0];
   assert(Boolean(moreBtn), 'rendered Load More button');
   await moreBtn.trigger('click');
   await new Promise((r) => setTimeout(r, 40));
   assert(nodes['studio-discover-root'].textContent.includes('兒歌 One p2'), 'appended page 2');
-
-  globalThis.initYtliteCuration({ rootEl: nodes['ytlite-curation-root'], statusEl: nodes['media-status'], apiJson: c.apiJson, setBanner: c.setBanner, withButtonBusy: c.withButtonBusy });
-  await new Promise((r) => setTimeout(r, 30));
-  assert(nodes['ytlite-curation-root'].textContent.includes('希希歌單'), 'dual-mounted on ytlite root');
   console.log('TV5_CURATION_DUAL_MOUNT_OK');
 }
 run().catch((e) => { console.error(e); process.exit(1); });

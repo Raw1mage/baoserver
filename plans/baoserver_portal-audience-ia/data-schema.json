@@ -1,0 +1,31 @@
+{
+  "schema_version": 11,
+  "db_changes": "none",
+  "routes": {
+    "user_features": [
+      { "nav_key": "dashboard", "path": "/portal/", "role": "authenticated", "notes": "Device cards without P50/P95/error <details>" },
+      { "nav_key": "remote", "path": "/portal/remote", "role": "authenticated", "notes": "Remote control, TTS broadcast, playback deck, alarms, timers, DND" },
+      { "nav_key": "media", "path": "/portal/media#playlists", "role": "ytlite_entitled|owner", "notes": "Playlists only; no #studio-omni-mount, no shared cache pin" },
+      { "nav_key": "media_discover", "path": "/portal/media#discover", "role": "ytlite_entitled|owner", "notes": "Sole music & playlist discovery/curation entry" },
+      { "nav_key": "media_prefs", "path": "/portal/media#prefs", "role": "ytlite_entitled|owner", "notes": "Channels, topics, block rules" },
+      { "nav_key": "media_history", "path": "/portal/media#play-history", "role": "ytlite_entitled|owner", "notes": "Playback history" },
+      { "nav_key": "history", "path": "/portal/history", "role": "authenticated", "notes": "Voice conversation history" }
+    ],
+    "system_settings": [
+      { "nav_key": "settings", "path": "/portal/settings", "role": "authenticated", "notes": "Zero-AI, TTS engine, nickname, re-pair/unbind" },
+      { "nav_key": "settings_ai", "path": "/portal/settings?section=ai", "role": "authenticated", "notes": "Device AI prompt (#panel-llm) vs Account BYOK (#byok-card)" },
+      { "nav_key": "agents", "path": "/portal/agents", "role": "authenticated", "notes": "MCP agent onboarding & voice leases" },
+      { "nav_key": "users", "path": "/portal/users", "role": "owner", "notes": "Family members & ytlite_entitled toggles" },
+      { "nav_key": "ytlite", "path": "/portal/ytlite#config", "role": "owner", "notes": "Media engine config, Bearer token & shared cache policy" }
+    ],
+    "system_info": [
+      { "nav_key": "info_devices", "path": "/portal/info#devices", "role": "authenticated (user-scoped)", "notes": "MQTT/voice status, routing summary, P50/P95 latency, errors" },
+      { "nav_key": "info_media", "path": "/portal/info#media", "role": "owner", "notes": "yt-dlp/deno health, probe, queues, NFS cache status & audit" }
+    ]
+  },
+  "entitlement_parity": {
+    "POST /api/portal/media/channels/search": "require_ytlite_entitled(ctx)",
+    "POST /api/portal/media/channels/resolve": "require_ytlite_entitled(ctx)",
+    "GET /api/portal/media/channels/{id}/preview": "require_ytlite_entitled(ctx)"
+  }
+}

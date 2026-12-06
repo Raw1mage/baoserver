@@ -38,7 +38,7 @@ def render_settings_body_html(*, select_html: str, esc_fn: Callable[[Any], str],
     is_ai = (section or "box").strip().lower() == "ai"
     box_cls = ' class="hidden" hidden' if is_ai else ""
     ai_cls = "" if is_ai else ' class="hidden" hidden'
-    page_heading = "AI 對話與金鑰連線" if is_ai else "音箱設定與遠端遙控"
+    page_heading = "AI 人設與金鑰連線" if is_ai else "音箱能力與語音引擎"
     county_opts = "".join(f'<option value="{esc_fn(c)}">{esc_fn(c)}</option>' for c in CANONICAL_LOCATIONS)
     model_opts = "".join(f'<option value="{esc_fn(m)}"></option>' for m in ALLOWED_VERTEX_LLM_MODELS)
     tts_provider_opts = "".join(
@@ -58,38 +58,19 @@ def render_settings_body_html(*, select_html: str, esc_fn: Callable[[Any], str],
         f"<h1>{esc_fn(page_heading)}</h1>"
         '<div id="settings-status" class="status-banner hidden"></div>'
         f'<div id="settings-section-box"{box_cls}>'
-        '<section id="routing-card" class="card">'
-        '<div class="card-head"><h2>目前音箱狀態</h2><div class="actions">'
-        '<span id="routing-account-badge" class="badge badge-off">載入中</span>'
-        '<span id="mqtt-online-badge" class="badge badge-off">尚未上線</span>'
-        "</div></div>"
+        '<section id="box-identity-card" class="card">'
+        '<div class="card-head"><h2>音箱識別與裝置生命週期</h2>'
+        '<span class="muted">系統設定頁（日常遙控與鬧鐘請至「遙控與鬧鐘」）</span></div>'
         '<div class="grid-2">'
         f'<div class="field"><label for="device-select">選擇音箱</label>{select_html}</div>'
         '<div class="field"><label for="nickname">音箱暱稱（例如：客廳小豹）</label>'
         '<input id="nickname" form="settings-form" type="text" maxlength="64" placeholder="例如：客廳小豹"></div>'
         "</div>"
-        '<div id="routing-summary" class="routing-grid">'
-        '<div class="routing-box"><div class="routing-head"><strong>AI 智慧對話</strong>'
-        '<span id="routing-llm-badge" class="badge badge-off">-</span></div>'
-        '<div id="routing-llm-source" class="muted">請選擇音箱以檢視狀態</div>'
-        '<div id="routing-llm-model" class="routing-detail"></div></div>'
-        '<div class="routing-box"><div class="routing-head"><strong>音箱說話聲音</strong>'
-        '<span id="routing-tts-badge" class="badge badge-off">-</span></div>'
-        '<div id="routing-tts-source" class="muted">請選擇音箱以檢視狀態</div>'
-        '<div id="routing-tts-voice" class="routing-detail"></div></div>'
-        "</div></section>"
-        '<section id="box-mqtt-remote-card" class="card card-compact">'
-        '<div class="card-head"><h2>遠端遙控音箱 &amp; 播放遙控台</h2>'
-        '<button type="button" id="mqtt-refresh-btn" class="btn btn-sm">重新檢查連線</button></div>'
-        '<div id="mqtt-remote-status" class="status-banner hidden"></div>'
-        '<div id="mqtt-offline-notice" class="causal-notice">'
-        "<span>音箱目前離線，上線後即可遙控音量、播放與廣播。下方設定仍可編輯並儲存。</span>"
-        "</div>"
-        '<div id="mqtt-remote-panel" class="section-gap-sm hidden"></div>'
-        '<div id="box-playback-deck" class="section-gap-sm"></div>'
-        '<details class="legacy-details section-gap-sm"><summary>進階連線狀態</summary>'
-        '<div id="mqtt-status-meta" class="muted section-gap-sm">等待載入裝置連線狀態…</div></details>'
-        "</section>"
+        '<details id="box-lifecycle-details" class="legacy-details section-gap-sm">'
+        "<summary>重新配對／移轉與解除綁定</summary>"
+        '<div id="box-lifecycle-status" class="status-banner hidden section-gap-sm"></div>'
+        '<div id="box-lifecycle-actions" class="section-gap-sm"></div>'
+        "</details></section>"
         '<section id="panel-zero-ai" class="card">'
         "<h2>⚡ 免 AI 日常控制</h2>"
         '<p class="muted">這些日常功能全部在音箱本機運作，不需要連接 AI 金鑰就永遠可以使用。</p>'
@@ -124,7 +105,7 @@ def render_settings_body_html(*, select_html: str, esc_fn: Callable[[Any], str],
         '<div id="tts-slot-group" class="field hidden"><label for="tts_slot_id">選擇用來發聲的雲端 AI 連線</label>'
         '<select id="tts_slot_id" form="settings-form"><option value="none">不使用（改用免費本機語音）</option></select></div>'
         '<div id="tts-slot-required-notice" class="causal-notice hidden">'
-        "<span>目前尚未設定支援語音的雲端 AI 連線；未設定前仍可使用免費本機語音，或於「AI 與對話設定」新增支援語音的連線後再挑選雲端音色。</span></div>"
+        "<span>目前尚未設定支援語音的雲端 AI 連線；未設定前仍可使用免費本機語音，或於「AI 人設與金鑰連線」新增支援語音的連線後再挑選雲端音色。</span></div>"
         '<div id="tts-cloud-voice-group" class="field hidden">'
         '<label for="tts_voice_select">雲端語音音色（多種自然人聲或自訂名稱）</label>'
         f'<select id="tts_voice_select" form="settings-form">{voice_opts}</select>'
@@ -136,20 +117,6 @@ def render_settings_body_html(*, select_html: str, esc_fn: Callable[[Any], str],
         '<div id="tts-preview-status" class="muted"></div>'
         '<audio id="tts-preview-audio" controls class="hidden preview-audio"></audio></div>'
         "</section>"
-        '<section id="panel-mqtt" class="card">'
-        "<h2>⏰ 鬧鐘與勿擾</h2>"
-        '<section id="box-alarms-timers-card">'
-        "<h3>鬧鐘與倒數計時器</h3>"
-        '<div id="box-controls-status" class="status-banner hidden"></div>'
-        '<div id="box-alarms-panel"></div>'
-        '<div id="box-timers-panel" class="section-gap-sm"></div>'
-        "</section>"
-        '<fieldset class="field section-gap"><legend>勿擾時段（休息時間自動小聲或靜音通知）</legend>'
-        '<div class="checkbox-row"><input id="dnd_enabled" form="settings-form" type="checkbox"><label for="dnd_enabled">開啟勿擾時段</label></div>'
-        '<div class="actions"><input id="dnd_start_hhmm" form="settings-form" type="text" value="23:00" placeholder="23:00">'
-        '<input id="dnd_end_hhmm" form="settings-form" type="text" value="07:00" placeholder="07:00"></div>'
-        '<p id="dnd-sync-hint" class="muted section-gap-sm">音箱在線時儲存將立即同步；離線時會先記下來，等上線後套用。</p>'
-        "</fieldset></section>"
         "</div>"
         f'<div id="settings-section-ai"{ai_cls}>'
         '<section id="mcp-onboarding-promo-card" class="card mcp-promo-card">'
@@ -160,13 +127,14 @@ def render_settings_body_html(*, select_html: str, esc_fn: Callable[[Any], str],
         '<details id="legacy-manual-api-details" class="legacy-details">'
         '<summary>進階手動設定（傳統 API）</summary>'
         '<section id="panel-llm" class="card section-gap-sm">'
-        "<h2>🤖 AI 智慧對話（選配）</h2>"
+        "<h2>🤖 單台音箱 AI 說話人設（裝置層級）</h2>"
+        '<p id="llm-target-device-hint" class="muted">以下設定僅套用至目前選取的這台音箱。</p>'
         '<div class="field"><label for="llm_slot_id">選擇已連接的 AI 服務</label>'
         '<div class="actions"><select id="llm_slot_id" form="settings-form"><option value="none">關閉 AI 對話（僅使用免費本機功能）</option></select>'
-        '<a class="btn btn-sm" href="#byok-card">管理金鑰連線 →</a></div></div>'
+        '<a class="btn btn-sm" href="#byok-card">管理帳號金鑰連線 →</a></div></div>'
         '<div id="llm-disabled-notice" class="causal-notice">'
-        "<span>目前為<strong>免費本機模式</strong>（音量、報時、鬧鐘與本機語音皆正常運作）。若想讓音箱回答各種問題或聊天，請於下方「AI 服務連線」新增一組 Gemini 或 OpenAI 金鑰並選取。</span>"
-        '<a class="btn btn-sm btn-primary" href="#byok-card">新增 AI 連線</a></div>'
+        "<span>目前為<strong>免費本機模式</strong>（音量、報時、鬧鐘與本機語音皆正常運作）。若想讓音箱回答各種問題或聊天，請於下方「帳號金鑰保管庫」新增一組 Gemini 或 OpenAI 金鑰並選取。</span>"
+        '<a class="btn btn-sm btn-primary" href="#byok-card">新增帳號 AI 連線</a></div>'
         '<div id="llm-dependent-fields" class="hidden">'
         '<div class="field"><label for="system_prompt">說話個性設定（自訂系統提示詞，選填）</label>'
         '<textarea id="system_prompt" form="settings-form" maxlength="4000" placeholder="例如：請用親切溫暖的口吻回答長輩的問題，簡短明瞭。"></textarea></div>'
@@ -181,8 +149,8 @@ def render_settings_body_html(*, select_html: str, esc_fn: Callable[[Any], str],
         '<input id="max_history_turns" form="settings-form" type="number" min="0" max="20" step="1" value="10"></div>'
         "</details></div></section>"
         '<section id="byok-card" class="card section-gap-sm">'
-        "<h2>🔑 AI 服務連線（選配）</h2>"
-        '<p class="muted">不用連接 AI 服務也可直接使用音箱的報時、鬧鐘、音量與免費本機語音。若想開啟自由 AI 對話或使用雲端音色，請貼上您的 Google Gemini 或 OpenAI 金鑰（以加密方式安全保存在您的帳號下）。</p>'
+        "<h2>🔑 帳號金鑰保管庫（BYOK · 全帳號共用）</h2>"
+        '<p class="muted">此區金鑰屬於<strong>您的個人帳號</strong>（所有音箱皆可選用）。不用連接 AI 服務也可直接使用免費本機語音與日常控制。</p>'
         '<div id="byok-status" class="status-banner hidden"></div>'
         '<form id="byok-form">'
         '<div class="field"><label for="byok_provider">選擇 AI 服務</label>'

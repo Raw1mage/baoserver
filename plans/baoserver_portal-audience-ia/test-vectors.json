@@ -1,0 +1,38 @@
+[
+  {
+    "id": "TV-1",
+    "name": "sidebar_three_audience_groups_order",
+    "input": { "role": "owner", "ytlite_entitled": true, "path": "/portal/" },
+    "expected": "Sidebar renders 使用者功能 (expanded) -> 系統設定 (collapsed <details>) -> 系統資訊 (collapsed <details>)"
+  },
+  {
+    "id": "TV-2",
+    "name": "remote_page_and_settings_split",
+    "input": { "paths": ["/portal/remote", "/portal/settings", "/portal/settings?section=ai"] },
+    "expected": "/portal/remote hosts remote/deck/alarms/timers/DND; /portal/settings has Zero-AI/TTS/unpair and NO #routing-card; ?section=ai separates #panel-llm vs #byok-card"
+  },
+  {
+    "id": "TV-3",
+    "name": "media_and_ytlite_dedup_cleanup",
+    "input": { "paths": ["/portal/media#playlists", "/portal/ytlite"] },
+    "expected": "/portal/media#playlists omits #studio-omni-mount and shared cache pin button; /portal/ytlite omits #ytlite-curation-card and moves health/queues/audit to /portal/info#media"
+  },
+  {
+    "id": "TV-4",
+    "name": "info_page_tenant_and_owner_isolation",
+    "input": { "member_get": "/portal/info?section=media", "member_devices": "/portal/info#devices" },
+    "expected": "Member gets 403 on ?section=media; #devices only lists devices owned by ctx.user_id"
+  },
+  {
+    "id": "TV-5",
+    "name": "media_prefs_entitlement_parity",
+    "input": { "role": "member", "ytlite_entitled": false, "post": "/api/portal/media/channels/search" },
+    "expected": "403 YTLITE_PERMISSION_DENIED on live search/resolve/preview; saved prefs CRUD still allowed"
+  },
+  {
+    "id": "TV-6",
+    "name": "playwright_mobile_desktop_layout_and_drawer",
+    "input": { "viewports": ["390x844", "1280x800"] },
+    "expected": "overflowX === 0, headerH <= 64, mobile drawer opens/closes cleanly, desktop pin persists across 3 audience groups"
+  }
+]

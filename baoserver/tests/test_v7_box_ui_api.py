@@ -183,19 +183,27 @@ class T6PerBoxSettingsAndControlsTest(unittest.TestCase):
                 for forbidden in ('id="portal-main-views"', 'id="portal-settings-tabs"', 'class="js-open-vault"', 'id="llm_provider"'):
                     self.assertNotIn(forbidden, html_txt)
                 for needle in (
-                    'id="panel-zero-ai"', 'id="panel-llm"', 'id="panel-tts"', 'id="panel-mqtt"',
+                    'id="box-identity-card"', 'id="panel-zero-ai"', 'id="panel-llm"', 'id="panel-tts"',
                     'id="clock-24h-wrap"', 'id="llm-disabled-notice"', 'id="llm-dependent-fields" class="hidden"',
                     'id="tts-local-notice"', 'id="tts-slot-group" class="field hidden"',
-                    'id="tts-cloud-voice-group" class="field hidden"', 'id="mqtt-offline-notice"',
-                    'id="mqtt-remote-panel" class="section-gap-sm hidden"', 'id="box-mqtt-remote-card"',
-                    'id="box-playback-deck"', 'id="box-alarms-timers-card"', '⏰ 鬧鐘與勿擾', 'form="settings-form"',
+                    'id="tts-cloud-voice-group" class="field hidden"',
                     '<form id="settings-form" class="settings-save-bar" novalidate>',
                 ):
                     self.assertIn(needle, html_txt)
+                for moved_out in ('id="routing-card"', 'id="box-mqtt-remote-card"', 'id="panel-mqtt"', 'id="box-alarms-timers-card"'):
+                    self.assertNotIn(moved_out, html_txt)
 
-                # Hoisted remote control & playback deck sit before sections; alarms/timers + DND live cleanly in #panel-mqtt
-                pos = [html_txt.index(tok) for tok in ('id="routing-card"', 'id="box-mqtt-remote-card"', 'id="box-playback-deck"', 'id="panel-mqtt"', 'id="box-alarms-timers-card"', 'id="dnd_enabled"', 'id="byok-card"')]
+                # Remote page hosts remote control, playback deck, alarms/timers & DND cleanly
+                r_rem = router.handle("GET", "/portal/remote", {"Cookie": f"bao_sid={tok_a}"})
+                self.assertEqual(r_rem.status, 200)
+                rem_txt = r_rem.body.decode("utf-8")
+                pos = [rem_txt.index(tok) for tok in ('id="box-mqtt-remote-card"', 'id="box-playback-deck"', 'id="panel-mqtt"', 'id="box-alarms-timers-card"', 'id="dnd_enabled"')]
                 self.assertEqual(pos, sorted(pos))
+
+                # Device routing summary consolidated under /portal/info#devices
+                r_inf = router.handle("GET", "/portal/info", {"Cookie": f"bao_sid={tok_a}"})
+                self.assertEqual(r_inf.status, 200)
+                self.assertIn('id="routing-card"', r_inf.body.decode("utf-8"))
 
                 # 2. Verify zero nested <form> tags in SSR settings page HTML
                 class _FormDepthParser(HTMLParser):
@@ -357,45 +365,48 @@ console.log(api);
                     txt = resp.body.decode("utf-8")
                     self.assertIn("不用 API 金鑰也可直接使用音量、報時、藍牙、音樂控制、鬧鐘與免費本機語音", txt)
                     self.assertNotIn("請綁定您的自備 API 金鑰（BYOK）", txt)
-                    self.assertIn("?v=31", txt)
+                    self.assertIn("?v=32", txt)
 
-                # 2) 1-Level Flat Sidebar Tree & Brand Logo Home link + admin maintenance nav leaf
+                # 2) 3-Audience Grouped Sidebar Tree & Brand Logo Home link + admin maintenance nav leaf
                 r_dash = router.handle("GET", "/portal/", {"Cookie": f"bao_sid={tok_owner}"})
                 self.assertEqual(r_dash.status, 200)
                 dash_html = r_dash.body.decode("utf-8")
                 self.assertIn('<a class="brand active" href="/portal/">小豹音箱管理</a>', dash_html)
                 self.assertNotIn(">首頁<", dash_html)
                 self.assertNotIn("邀請家人一起使用（管理員專屬）", dash_html)
-                for nav_label in ("音箱設定 &amp; 遠端遙控", "播放清單", "對話紀錄", "家庭成員", "媒體服務維護"):
+                for nav_label in ("使用者功能", "系統設定", "系統資訊", "遙控與鬧鐘", "播放清單", "對話紀錄", "家庭成員與權限", "媒體引擎參數與金鑰", "媒體服務健康與佇列監控"):
                     self.assertIn(nav_label, dash_html)
                 self.assertNotIn(">ytlite 媒體<", dash_html)
                 self.assertIn('id="onboarding-card"', dash_html)
                 self.assertIn('id="onboarding-test-speak-btn"', dash_html)
 
                 r_mem_dash = router.handle("GET", "/portal/", {"Cookie": f"bao_sid={tok_mem}"})
-                self.assertNotIn("媒體服務維護", r_mem_dash.body.decode("utf-8"))
+                self.assertNotIn("媒體引擎參數與金鑰", r_mem_dash.body.decode("utf-8"))
                 self.assertNotIn("/portal/ytlite", r_mem_dash.body.decode("utf-8"))
+                self.assertNotIn("/portal/info#media", r_mem_dash.body.decode("utf-8"))
 
                 r_yt = router.handle("GET", "/portal/ytlite", {"Cookie": f"bao_sid={tok_owner}"})
                 self.assertEqual(r_yt.status, 200)
-                self.assertIn("進階系統維護：", r_yt.body.decode("utf-8"))
-                self.assertIn("此頁供機房部署與工程偵錯使用，一般家庭成員不需調整", r_yt.body.decode("utf-8"))
+                self.assertIn("進階系統設定：", r_yt.body.decode("utf-8"))
+                self.assertIn("此頁供機房部署與工程設定使用，一般家庭成員不需調整", r_yt.body.decode("utf-8"))
 
-                # 3) Progressive disclosure in /portal/settings
+                # 3) Progressive disclosure in /portal/settings & read-only diagnostics in /portal/info
                 r_set = router.handle("GET", "/portal/settings", {"Cookie": f"bao_sid={tok_owner}"})
                 self.assertEqual(r_set.status, 200)
                 set_html = r_set.body.decode("utf-8")
                 for needle in (
-                    "AI 服務連線",
+                    "帳號金鑰保管庫",
                     "選擇 AI 服務",
                     "進階／開發者自架與企業連線選項",
                     "進階：微調 AI 模型與記憶設定",
-                    "進階連線狀態",
                     'id="vault-advanced-details"',
                     'id="byok-save-btn"',
                     "測試並儲存",
                 ):
                     self.assertIn(needle, set_html)
+                r_info = router.handle("GET", "/portal/info", {"Cookie": f"bao_sid={tok_owner}"})
+                self.assertEqual(r_info.status, 200)
+                self.assertIn('id="mqtt-status-meta"', r_info.body.decode("utf-8"))
                 # Ensure gemini_ai_studio appears BEFORE cmsgw_relay in select options
                 self.assertLess(
                     set_html.index('value="gemini_ai_studio"'),
@@ -585,7 +596,8 @@ async function main() {
   await new Promise((r) => setTimeout(r, 20));
   const gridTxt = dashNodes['device-grid'].textContent;
   assert(gridTxt.includes('已連線') && gridTxt.includes('免費本機模式') && gridTxt.includes('免費本機語音'), 'task-first pills rendered');
-  assert(gridTxt.includes('進階技術資訊與重新配對'), 'tech info collapsed under details');
+  assert(!gridTxt.includes('進階技術資訊與重新配對') && !gridTxt.includes('延遲 P50'), 'dashboard card omits P50/P95 bloat');
+  assert(gridTxt.includes('遙控與鬧鐘') && gridTxt.includes('音箱設定'), 'dashboard card links to remote and settings');
   await dashNodes['onboarding-test-speak-btn'].trigger('click');
   assert(spokeUrl === '/api/portal/devices/box1/mqtt/speak' && spokeBody.text === '早安測試', 'onboarding speak invoked /mqtt/speak');
   assert(dashNodes['onboarding-speak-status'].classList.contains('ok'), 'onboarding speak feedback ok');

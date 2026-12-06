@@ -375,15 +375,15 @@ class V11AgentsOnboardingTests(unittest.TestCase):
                 r_dash = router.handle("GET", "/portal/", hdr)
                 dash_html = r_dash.body.decode("utf-8")
                 self.assertNotIn("nav-group-title", dash_html)
-                for bad_heading in ("音箱與 AI", "系統與紀錄"):
-                    self.assertNotIn(bad_heading, dash_html)
+                for sec_hdr in ("使用者功能", "系統設定", "系統資訊", "nav-audience-group"):
+                    self.assertIn(sec_hdr, dash_html)
                 self.assertIn("AI 代理連線", dash_html)
                 self.assertIn('id="sidebar-toggle-btn"', dash_html)
                 self.assertIn('id="portal-sidebar"', dash_html)
                 self.assertIn('id="sidebar-pin-btn"', dash_html)
                 self.assertIn('id="portal-sidebar-backdrop"', dash_html)
                 self.assertIn('id="onboarding-details" class="onboarding-details">', dash_html)
-                self.assertIn("?v=31", dash_html)
+                self.assertIn("?v=32", dash_html)
 
                 r_box = router.handle("GET", "/portal/settings", hdr)
                 box_html = r_box.body.decode("utf-8")
@@ -405,6 +405,7 @@ class V11AgentsOnboardingTests(unittest.TestCase):
 
                 base_css = router.handle("GET", "/portal/static/style_base.css").body.decode("utf-8")
                 self.assertNotIn(".nav-group-title", base_css)
+                self.assertIn(".nav-audience-group", base_css)
                 self.assertIn("transform: translateX(-100%)", base_css)
                 self.assertIn("@media (min-width: 768px)", base_css)
 

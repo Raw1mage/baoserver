@@ -60,56 +60,79 @@
       return out;
     }
 
+    function hasNode(id) {
+      return typeof document.getElementById === "function" && Boolean(document.getElementById(id));
+    }
+
+    function hasZeroAiControls() {
+      return typeof document.querySelectorAll === "function" && document.querySelectorAll("[data-zai-key]").length > 0;
+    }
+
     function collectSnapshot() {
       const voiceSel = document.getElementById("tts_voice_select");
       const voiceCustom = document.getElementById("tts_voice_custom");
-      const dndEnabled = getCheckboxValue("dnd_enabled", false);
-      return {
-        nickname: getControlValue("nickname", ""),
-        llm_slot_id: getControlValue("llm_slot_id", "none") || "none",
-        tts_provider: getControlValue("tts_provider", "sherpa_local") || "sherpa_local",
-        tts_slot_id: getControlValue("tts_slot_id", "none") || "none",
-        tts_voice: typeof getSelectedVoice === "function" ? String(getSelectedVoice() || "") : "",
-        tts_voice_select: voiceSel ? String(voiceSel.value || "") : "",
-        tts_voice_custom: voiceCustom ? String(voiceCustom.value || "") : "",
-        tts_speed: String(getControlValue("tts_speed", "1") || "1"),
-        llm_provider: getControlValue("llm_provider", "auto") || "auto",
-        llm_model: getControlValue("llm_model", ""),
-        default_county: getControlValue("default_county", "臺北市") || "臺北市",
-        system_prompt: getControlValue("system_prompt", ""),
-        save_history: getCheckboxValue("save_history", false),
-        max_history_turns: String(getControlValue("max_history_turns", "10") || "10"),
-        locale: getControlValue("locale", "zh-TW") || "zh-TW",
-        clock_24h: getCheckboxValue("clock_24h", true),
-        zero_ai_controls: collectZeroAiMap(),
-        dnd_config: {
-          enabled: dndEnabled,
+      const snap = {};
+      if (hasNode("nickname")) snap.nickname = getControlValue("nickname", "");
+      if (hasNode("llm_slot_id")) {
+        snap.llm_slot_id = getControlValue("llm_slot_id", "none") || "none";
+        snap.llm_model = getControlValue("llm_model", "");
+        snap.default_county = getControlValue("default_county", "臺北市") || "臺北市";
+        snap.system_prompt = getControlValue("system_prompt", "");
+        snap.max_history_turns = String(getControlValue("max_history_turns", "10") || "10");
+      }
+      if (hasNode("llm_provider")) {
+        snap.llm_provider = getControlValue("llm_provider", "auto") || "auto";
+      }
+      if (hasNode("tts_provider")) {
+        snap.tts_provider = getControlValue("tts_provider", "sherpa_local") || "sherpa_local";
+        snap.tts_slot_id = getControlValue("tts_slot_id", "none") || "none";
+        snap.tts_voice = typeof getSelectedVoice === "function" ? String(getSelectedVoice() || "") : "";
+        snap.tts_voice_select = voiceSel ? String(voiceSel.value || "") : "";
+        snap.tts_voice_custom = voiceCustom ? String(voiceCustom.value || "") : "";
+        snap.tts_speed = String(getControlValue("tts_speed", "1") || "1");
+        snap.locale = getControlValue("locale", "zh-TW") || "zh-TW";
+      }
+      if (hasZeroAiControls() || hasNode("clock_24h") || hasNode("save_history")) {
+        snap.save_history = getCheckboxValue("save_history", false);
+        snap.clock_24h = getCheckboxValue("clock_24h", true);
+        snap.zero_ai_controls = collectZeroAiMap();
+      }
+      if (hasNode("dnd_enabled")) {
+        snap.dnd_config = {
+          enabled: getCheckboxValue("dnd_enabled", false),
           start_hhmm: getControlValue("dnd_start_hhmm", "23:00"),
           end_hhmm: getControlValue("dnd_end_hhmm", "07:00"),
-        },
-      };
+        };
+      }
+      return snap;
     }
 
     function readFormPayload() {
       const s = collectSnapshot();
-      return {
-        nickname: s.nickname,
-        llm_slot_id: s.llm_slot_id,
-        tts_provider: s.tts_provider,
-        tts_slot_id: s.tts_slot_id,
-        tts_voice: s.tts_voice || "Kore",
-        tts_speed: Number(s.tts_speed),
-        llm_provider: s.llm_provider,
-        llm_model: s.llm_model,
-        default_county: s.default_county,
-        system_prompt: s.system_prompt,
-        save_history: s.save_history,
-        max_history_turns: Number(s.max_history_turns),
-        locale: s.locale,
-        clock_24h: s.clock_24h,
-        zero_ai_controls: s.zero_ai_controls,
-        dnd_config: s.dnd_config,
-      };
+      const out = {};
+      if (Object.prototype.hasOwnProperty.call(s, "nickname")) out.nickname = s.nickname;
+      if (Object.prototype.hasOwnProperty.call(s, "llm_slot_id")) {
+        out.llm_slot_id = s.llm_slot_id;
+        out.llm_model = s.llm_model;
+        out.default_county = s.default_county;
+        out.system_prompt = s.system_prompt;
+        out.max_history_turns = Number(s.max_history_turns);
+      }
+      if (Object.prototype.hasOwnProperty.call(s, "llm_provider")) out.llm_provider = s.llm_provider;
+      if (Object.prototype.hasOwnProperty.call(s, "tts_provider")) {
+        out.tts_provider = s.tts_provider;
+        out.tts_slot_id = s.tts_slot_id;
+        out.tts_voice = s.tts_voice || "Kore";
+        out.tts_speed = Number(s.tts_speed);
+        out.locale = s.locale;
+      }
+      if (Object.prototype.hasOwnProperty.call(s, "zero_ai_controls")) {
+        out.save_history = s.save_history;
+        out.clock_24h = s.clock_24h;
+        out.zero_ai_controls = s.zero_ai_controls;
+      }
+      if (Object.prototype.hasOwnProperty.call(s, "dnd_config")) out.dnd_config = s.dnd_config;
+      return out;
     }
 
     function applySettingsToDom(s) {

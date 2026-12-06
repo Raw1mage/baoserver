@@ -25,31 +25,15 @@ function initSettingsPage() {
   const curlInput = document.getElementById("byok_curl_input");
   const curlParseBtn = document.getElementById("byok-curl-parse-btn");
 
-  const routingAccountBadge = document.getElementById("routing-account-badge");
-  const routingLlmBadge = document.getElementById("routing-llm-badge");
-  const routingLlmSource = document.getElementById("routing-llm-source");
-  const routingLlmModel = document.getElementById("routing-llm-model");
-  const routingTtsBadge = document.getElementById("routing-tts-badge");
-  const routingTtsSource = document.getElementById("routing-tts-source");
-  const routingTtsVoice = document.getElementById("routing-tts-voice");
-
-  const llmSlotEl = document.getElementById("llm_slot_id");
-  const ttsProvEl = document.getElementById("tts_provider");
-  const ttsSlotEl = document.getElementById("tts_slot_id");
-  const clockCheckbox = document.querySelector('[data-zai-key="clock"]');
-  const clock24hWrap = document.getElementById("clock-24h-wrap");
-  const llmDisabledNotice = document.getElementById("llm-disabled-notice");
-  const llmDependentFields = document.getElementById("llm-dependent-fields");
-  const ttsLocalNotice = document.getElementById("tts-local-notice");
-  const ttsSlotGroup = document.getElementById("tts-slot-group");
-  const ttsSlotRequiredNotice = document.getElementById("tts-slot-required-notice");
-  const ttsCloudVoiceGroup = document.getElementById("tts-cloud-voice-group");
+  const llmTargetHint = document.getElementById("llm-target-device-hint");
+  const lifecycleStatusEl = document.getElementById("box-lifecycle-status");
+  const lifecycleActionsEl = document.getElementById("box-lifecycle-actions");
 
   let loadedSlots = [];
   let lastPreviewObjectUrl = "";
   let vaultCtrl = null;
-  let boxControlsCtrl = null;
   let dirtyCtrl = null;
+  const activeTransferCodes = new Map();
 
   function setVisible(node, visible) {
     if (!node) return;
@@ -93,47 +77,99 @@ function initSettingsPage() {
     });
   }
 
-  function applyRoutingBadge(badgeEl, source) {
-    if (!badgeEl) return;
-    const map = {
-      zero_ai: ["badge badge-off", "Zero-AI 純本機"],
-      sherpa_local: ["badge badge-ok", "Sherpa 離線 TTS"],
-      host_cmsgw: ["badge badge-ok", "Host cmsgw"],
-      blocked_byok_required: ["badge badge-warn", "未設定金鑰（已阻斷）"],
-    };
-    const byok = source === "byok" || source === "byok_gemini_ai_studio" || source === "slot";
-    const [cls, txt] = byok ? ["badge badge-byok", "Vault 自備槽位"] : (map[source] || ["badge badge-off", source || "未知"]);
-    badgeEl.className = cls;
-    badgeEl.textContent = txt;
+  const llmSlotEl = document.getElementById("llm_slot_id");
+  const ttsProvEl = document.getElementById("tts_provider");
+  const ttsSlotEl = document.getElementById("tts_slot_id");
+  const clockCheckbox = document.querySelector('[data-zai-key="clock"]');
+  const clock24hWrap = document.getElementById("clock-24h-wrap");
+  const llmDisabledNotice = document.getElementById("llm-disabled-notice");
+  const llmDependentFields = document.getElementById("llm-dependent-fields");
+  const ttsLocalNotice = document.getElementById("tts-local-notice");
+  const ttsSlotGroup = document.getElementById("tts-slot-group");
+  const ttsSlotRequiredNotice = document.getElementById("tts-slot-required-notice");
+  const ttsCloudVoiceGroup = document.getElementById("tts-cloud-voice-group");
+
+  function updateTargetDeviceHint() {
+    if (!llmTargetHint || !selectEl) return;
+    const opt = selectEl.options && selectEl.selectedIndex >= 0 ? selectEl.options[selectEl.selectedIndex] : null;
+    const lbl = (opt && opt.textContent) || selectEl.value || "尚未選擇";
+    llmTargetHint.textContent = `以下設定僅套用至目前選取的音箱：${lbl}`;
   }
 
-  function renderRoutingSummary(routing) {
-    const r = routing || {};
-    const llm = r.llm || {};
-    const tts = r.tts || {};
-    if (routingAccountBadge) {
-      if (llm.source === "blocked_byok_required" || tts.source === "blocked_byok_required") {
-        routingAccountBadge.className = "badge badge-warn";
-        routingAccountBadge.textContent = "需設定憑證槽位";
-      } else if (llm.source === "zero_ai") {
-        routingAccountBadge.className = "badge badge-off";
-        routingAccountBadge.textContent = "Zero-AI 純本機模式";
-      } else if (llm.source === "byok" || tts.source === "byok_gemini_ai_studio" || tts.source === "slot") {
-        routingAccountBadge.className = "badge badge-byok";
-        routingAccountBadge.textContent = "Vault 槽位路由啟用中";
-      } else {
-        routingAccountBadge.className = "badge badge-ok";
-        routingAccountBadge.textContent = "本地語音 / 預設就緒";
+  function mkBtn(cls, label, onClick) {
+    const b = Object.assign(document.createElement("button"), { type: "button", className: cls, textContent: label });
+    b.addEventListener("click", onClick);
+    return b;
+  }
+
+  function renderLifecyclePanel(dev) {
+    if (!lifecycleActionsEl) return;
+    lifecycleActionsEl.replaceChildren();
+    if (!dev || !dev.devid) return;
+    if (dev.transfer_active) {
+      const box = Object.assign(document.createElement("div"), { className: "transfer-banner" });
+      const cached = activeTransferCodes.get(dev.devid);
+      const msg = Object.assign(document.createElement("span"), {
+        textContent: cached && cached.code
+          ? `原地移轉配對碼：${cached.code}（10 分鐘內有效），可於目標帳號輸入或對音箱說「進行配對」。`
+          : `原地移轉視窗開放中（有效至 ${dev.transfer_allowed_until || "10 分鐘內"}），對音箱說「進行配對」仍可使用。`,
+      });
+      box.appendChild(msg);
+      if (cached && cached.code) {
+        const copyBtn = mkBtn("btn btn-sm", "複製配對碼", async () => {
+          if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+            await navigator.clipboard.writeText(cached.code).catch(() => {});
+            copyBtn.textContent = "已複製";
+          }
+        });
+        box.appendChild(copyBtn);
       }
+      const cancelBtn = mkBtn("btn btn-warn btn-sm", "取消移轉", () => withButtonBusy(cancelBtn, "取消中…", async () => {
+        await apiJson(`/api/portal/devices/${encodeURIComponent(dev.devid)}/transfer-window`, { method: "DELETE" });
+        activeTransferCodes.delete(dev.devid);
+        setBanner(lifecycleStatusEl, `已取消裝置 ${dev.devid} 原地移轉視窗。`);
+        await refreshDeviceStatus(dev.devid);
+      }));
+      box.appendChild(cancelBtn);
+      lifecycleActionsEl.appendChild(box);
     }
-    applyRoutingBadge(routingLlmBadge, llm.source);
-    if (routingLlmSource) routingLlmSource.textContent = llm.account_label || "尚未讀取 LLM 路由資訊";
-    if (routingLlmModel) {
-      routingLlmModel.textContent = llm.model ? `目前模型：${llm.model}（Provider: ${llm.provider_id || "-"}）` : `Provider: ${llm.provider_id || "-"}`;
+    const row = Object.assign(document.createElement("div"), { className: "actions section-gap-sm" });
+    const txBtn = mkBtn("btn btn-sm", "開放原地重新配對（10 分鐘）", () => withButtonBusy(txBtn, "開放中…", async () => {
+      try {
+        const res = await apiJson(`/api/portal/devices/${encodeURIComponent(dev.devid)}/transfer-window`, { method: "POST", body: { ttl_s: 600 } });
+        if (res.transfer_code) activeTransferCodes.set(dev.devid, { code: String(res.transfer_code) });
+        setBanner(lifecycleStatusEl, res.transfer_code ? `已開放原地移轉（配對碼：${res.transfer_code}）。` : "已開放原地移轉視窗。");
+        await refreshDeviceStatus(dev.devid);
+      } catch (err) {
+        setBanner(lifecycleStatusEl, (err && err.message) || "開放原地移轉失敗", true);
+      }
+    }));
+    const unbindBtn = mkBtn("btn btn-danger btn-sm", "解除綁定", async () => {
+      if (!await confirmModal("解除綁定音箱", `確定要解除綁定這台音箱（${dev.nickname || dev.devid}）嗎？解除後可重新透過語音配對綁定至其他帳號。`)) return;
+      await withButtonBusy(unbindBtn, "解除中…", async () => {
+        try {
+          await apiJson(`/api/portal/devices/${encodeURIComponent(dev.devid)}/unbind`, { method: "POST", body: {} });
+          activeTransferCodes.delete(dev.devid);
+          setBanner(statusEl, `已解除綁定 ${dev.nickname || dev.devid}。`);
+          if (typeof window !== "undefined" && window.location && typeof window.location.reload === "function") window.location.reload();
+        } catch (err) {
+          setBanner(lifecycleStatusEl, (err && err.message) || "解除綁定失敗", true);
+        }
+      });
+    });
+    row.appendChild(txBtn);
+    row.appendChild(unbindBtn);
+    lifecycleActionsEl.appendChild(row);
+  }
+
+  async function refreshDeviceStatus(devid) {
+    if (!devid || !lifecycleActionsEl) return;
+    try {
+      const res = await apiJson(`/api/portal/devices/${encodeURIComponent(devid)}/status`);
+      renderLifecyclePanel(res && res.device);
+    } catch (_) {
+      renderLifecyclePanel({ devid });
     }
-    applyRoutingBadge(routingTtsBadge, tts.source);
-    if (routingTtsSource) routingTtsSource.textContent = tts.account_label || "尚未讀取 TTS 路由資訊";
-    if (routingTtsVoice) routingTtsVoice.textContent = `音色：${tts.voice || "Kore"} · 語速：${tts.speed ?? 1.0} · 模型：${tts.model || "-"}`;
   }
 
   function findSlotById(slotId) {
@@ -204,14 +240,9 @@ function initSettingsPage() {
   async function initModularPanels() {
     try {
       await Promise.all([
-        import("/portal/static/curl_parser.js?v=31"),
-        import("/portal/static/credentials.js?v=31"),
-        import("/portal/static/box_alarms_nag_ui.js?v=31"),
-        import("/portal/static/box_alarms.js?v=31"),
-        import("/portal/static/box_timers.js?v=31"),
-        import("/portal/static/box_playback_deck.js?v=31"),
-        import("/portal/static/box_controls.js?v=31"),
-        import("/portal/static/settings_dirty.js?v=31"),
+        import("/portal/static/curl_parser.js?v=32"),
+        import("/portal/static/credentials.js?v=32"),
+        import("/portal/static/settings_dirty.js?v=32"),
       ]);
     } catch (err) {
       const msg = `載入設定模組失敗：${(err && err.message) || String(err || "未知錯誤")}`;
@@ -232,11 +263,6 @@ function initSettingsPage() {
         onSlotsChanged: (slots) => { loadedSlots = Array.isArray(slots) ? slots : []; syncAllCausalVisibility(); },
       });
       if (vaultCtrl) await vaultCtrl.loadSlots();
-    }
-    if (typeof globalThis.initBoxControls === "function") {
-      boxControlsCtrl = globalThis.initBoxControls({
-        apiJson, setBanner, withButtonBusy, formatMqttError: common && common.formatMqttError,
-      });
     }
     if (selectEl && selectEl.value) await loadDeviceSettings(selectEl.value);
   }
@@ -317,15 +343,15 @@ function initSettingsPage() {
   async function loadDeviceSettings(devid) {
     if (!devid) return;
     setBanner(statusEl, "");
+    updateTargetDeviceHint();
     try {
       const data = await apiJson(`/api/portal/devices/${encodeURIComponent(devid)}/settings`);
       const s = data.settings || {};
       if (dirtyCtrl) dirtyCtrl.applySettingsToDom(s);
       else syncVoiceControls(s.tts_voice || "Kore");
-      if (data.routing) renderRoutingSummary(data.routing);
       syncAllCausalVisibility();
       if (dirtyCtrl) dirtyCtrl.captureBaseline();
-      if (boxControlsCtrl) await boxControlsCtrl.loadForDevice(devid);
+      await refreshDeviceStatus(devid);
     } catch (err) {
       setBanner(statusEl, err.message || "讀取設定失敗", true);
     }
@@ -339,17 +365,14 @@ function initSettingsPage() {
     if (!devid || !dirtyCtrl) return;
     setBanner(statusEl, "");
     const payload = dirtyCtrl.readFormPayload();
-    if (!Number.isFinite(payload.tts_speed) || payload.tts_speed < 0.5 || payload.tts_speed > 2.0) {
+    if (Object.prototype.hasOwnProperty.call(payload, "tts_speed") && (!Number.isFinite(payload.tts_speed) || payload.tts_speed < 0.5 || payload.tts_speed > 2.0)) {
       setBanner(statusEl, "語速倍率須介於 0.5 與 2.0 之間。", true);
       return;
     }
     await withButtonBusy(saveBtn, "儲存中…", async () => {
       try {
-        const res = await apiJson(`/api/portal/devices/${encodeURIComponent(devid)}/settings`, { method: "PATCH", body: JSON.stringify(payload) });
-        if (res.routing) renderRoutingSummary(res.routing);
-        let msg = "設定已儲存並即時生效（無需重啟服務）。";
-        if (res.mqtt_push) msg += res.mqtt_push.pushed ? "勿擾設定已同步推播至音箱。" : "勿擾設定已儲存（音箱目前 MQTT 離線）。";
-        setBanner(statusEl, msg);
+        await apiJson(`/api/portal/devices/${encodeURIComponent(devid)}/settings`, { method: "PATCH", body: JSON.stringify(payload) });
+        setBanner(statusEl, "設定已儲存並即時生效（無需重啟服務）。");
         dirtyCtrl.captureBaseline();
       } catch (err) {
         setBanner(statusEl, err.message || "儲存設定失敗", true);
@@ -358,11 +381,15 @@ function initSettingsPage() {
   });
 
   function syncSettingsSection() {
+    const hash = (typeof window !== "undefined" && window.location && window.location.hash) || "";
+    if ((hash === "#box-mqtt-remote-card" || hash === "#panel-mqtt" || hash === "#box-alarms-timers-card") && typeof window !== "undefined" && window.location && typeof window.location.replace === "function") {
+      window.location.replace("/portal/remote");
+      return;
+    }
     const boxSec = document.getElementById("settings-section-box");
     const aiSec = document.getElementById("settings-section-ai");
     if (!boxSec || !aiSec) return;
     const search = (typeof window !== "undefined" && window.location && window.location.search) || "";
-    const hash = (typeof window !== "undefined" && window.location && window.location.hash) || "";
     const isAi = search.includes("section=ai") || hash === "#byok-card" || hash === "#panel-llm";
     setVisible(boxSec, !isAi);
     setVisible(aiSec, isAi);

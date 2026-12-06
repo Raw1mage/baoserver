@@ -1,0 +1,68 @@
+<svg width="1110.9" height="1007.0" viewBox="-184.0 -161.4 1110.9 1007.0" xmlns="http://www.w3.org/2000/svg">
+<defs>
+<marker id="arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="black" /></marker>
+<marker id="call_arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 M 0 2 L 6 5 L 0 8" fill="none" stroke="black" stroke-width="1" /></marker>
+</defs>
+<rect x="-184.0" y="-161.4" width="1110.9" height="1007.0" fill="white" />
+<rect x="130.0" y="207.8" width="200.0" height="160.0" stroke="black" fill="white" stroke-width="1.5" data-id="A1" />
+<text x="230.0" y="262.2" text-anchor="middle" font-size="22" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A1" >A1</text>
+<text x="230.0" y="303.7" text-anchor="middle" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A1" >三層受眾側邊</text>
+<text x="230.0" y="333.7" text-anchor="middle" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A1" >欄與路由導覽</text>
+<rect x="452.9" y="207.8" width="200.0" height="160.0" stroke="black" fill="white" stroke-width="1.5" data-id="A2" />
+<text x="552.9" y="262.2" text-anchor="middle" font-size="22" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A2" >A2</text>
+<text x="552.9" y="303.7" text-anchor="middle" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A2" >日常操作頁與</text>
+<text x="552.9" y="333.7" text-anchor="middle" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A2" >媒體探索拆解</text>
+<rect x="130.0" y="635.6" width="200.0" height="160.0" stroke="black" fill="white" stroke-width="1.5" data-id="A3" />
+<text x="230.0" y="690.0" text-anchor="middle" font-size="22" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A3" >A3</text>
+<text x="230.0" y="731.5" text-anchor="middle" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A3" >唯讀系統資訊</text>
+<text x="230.0" y="761.5" text-anchor="middle" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A3" >與監控集中化</text>
+<rect x="452.9" y="635.6" width="200.0" height="160.0" stroke="black" fill="white" stroke-width="1.5" data-id="A4" />
+<text x="552.9" y="690.0" text-anchor="middle" font-size="22" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A4" >A4</text>
+<text x="552.9" y="731.5" text-anchor="middle" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A4" >權限隔離對齊</text>
+<text x="552.9" y="761.5" text-anchor="middle" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A4" >與測試鎖更新</text>
+<rect x="0.0" y="60.0" width="742.9" height="775.6" stroke="black" fill="none" stroke-width="2" />
+<rect x="153.4" y="-151.4" width="436.0" height="121.4" stroke="black" fill="white" stroke-width="1.5" data-id="A0" />
+<text x="371.4" y="-116.3" text-anchor="middle" font-size="22" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A0" >A0</text>
+<text x="371.4" y="-74.9" text-anchor="middle" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A0" >BAOSERVER PORTAL 三層受</text>
+<text x="371.4" y="-44.9" text-anchor="middle" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A0" >眾導向資訊架構重構 (IDEF0)</text>
+<line x1="153.4" y1="-151.4" x2="0.0" y2="60.0" stroke="red" stroke-dasharray="5,5" stroke-width="1.0" opacity="0.6" />
+<line x1="589.4" y1="-151.4" x2="742.9" y2="60.0" stroke="red" stroke-dasharray="5,5" stroke-width="1.0" opacity="0.6" />
+<path d="M 330.0 287.8 L 452.9 287.8" stroke="black" stroke-width="1.2" data-arrow-id="AR3" data-waypoints="330.0,287.8 452.9,287.8" marker-end="url(#arrow)" fill="none" />
+<path d="M 652.9 314.5 L 682.9 314.5 Q 692.9 314.5 692.9 324.5 L 692.9 437.8 Q 692.9 447.8 682.9 447.8 L 100.0 447.8 Q 90.0 447.8 90.0 457.8 L 90.0 665.6 Q 90.0 675.6 100.0 675.6 L 130.0 675.6" stroke="black" stroke-width="1.2" data-arrow-id="AR8" data-waypoints="652.9,314.5 692.9,314.5 692.9,447.8 90.0,447.8 90.0,675.6 130.0,675.6" marker-end="url(#arrow)" fill="none" />
+<path d="M 330.0 327.8 L 361.0 327.8 Q 371.0 327.8 371.0 337.8 L 371.0 397.8 Q 371.0 407.8 361.0 407.8 L 60.0 407.8 Q 50.0 407.8 50.0 417.8 L 50.0 705.6 Q 50.0 715.6 60.0 715.6 L 130.0 715.6" stroke="black" stroke-width="1.2" data-arrow-id="AR4" data-waypoints="330.0,327.8 371.0,327.8 371.0,407.8 50.0,407.8 50.0,715.6 130.0,715.6" marker-end="url(#arrow)" fill="none" />
+<path d="M -50.0 287.8 L 130.0 287.8" stroke="black" stroke-width="1.2" data-arrow-id="AR1" data-waypoints="-50.0,287.8 130.0,287.8" marker-end="url(#arrow)" fill="none" />
+<path d="M 230.0 172.0 L 230.0 207.8" stroke="black" stroke-width="1.2" data-arrow-id="AR2" data-waypoints="230.0,172.0 230.0,207.8" marker-end="url(#arrow)" fill="none" />
+<path d="M -50.0 100.0 L 401.9 100.0 Q 411.9 100.0 411.9 110.0 L 411.9 237.8 Q 411.9 247.8 421.9 247.8 L 452.9 247.8" stroke="black" stroke-width="1.2" data-arrow-id="AR5" data-waypoints="-50.0,100.0 411.9,100.0 411.9,247.8 452.9,247.8" marker-end="url(#arrow)" fill="none" />
+<path d="M 552.9 172.0 L 552.9 207.8" stroke="black" stroke-width="1.2" data-arrow-id="AR6" data-waypoints="552.9,172.0 552.9,207.8" marker-end="url(#arrow)" fill="none" />
+<path d="M 652.9 261.1 L 792.9 261.1" stroke="black" stroke-width="1.2" data-arrow-id="AR7" data-waypoints="652.9,261.1 792.9,261.1" marker-end="url(#arrow)" fill="none" />
+<path d="M -50.0 755.6 L 130.0 755.6" stroke="black" stroke-width="1.2" data-arrow-id="AR9" data-waypoints="-50.0,755.6 130.0,755.6" marker-end="url(#arrow)" fill="none" />
+<path d="M 230.0 599.8 L 230.0 635.6" stroke="black" stroke-width="1.2" data-arrow-id="AR10" data-waypoints="230.0,599.8 230.0,635.6" marker-end="url(#arrow)" fill="none" />
+<path d="M 330.0 715.6 L 361.0 715.6 Q 371.0 715.6 371.0 705.6 L 371.0 537.8 Q 371.0 527.8 381.0 527.8 L 792.9 527.8" stroke="black" stroke-width="1.2" data-arrow-id="AR11" data-waypoints="330.0,715.6 371.0,715.6 371.0,527.8 792.9,527.8" marker-end="url(#arrow)" fill="none" />
+<path d="M -50.0 487.8 L 401.9 487.8 Q 411.9 487.8 411.9 497.8 L 411.9 705.6 Q 411.9 715.6 421.9 715.6 L 452.9 715.6" stroke="black" stroke-width="1.2" data-arrow-id="AR12" data-waypoints="-50.0,487.8 411.9,487.8 411.9,715.6 452.9,715.6" marker-end="url(#arrow)" fill="none" />
+<path d="M 552.9 599.8 L 552.9 635.6" stroke="black" stroke-width="1.2" data-arrow-id="AR13" data-waypoints="552.9,599.8 552.9,635.6" marker-end="url(#arrow)" fill="none" />
+<path d="M 652.9 715.6 L 792.9 715.6" stroke="black" stroke-width="1.2" data-arrow-id="AR14" data-waypoints="652.9,715.6 792.9,715.6" marker-end="url(#arrow)" fill="none" />
+<text x="230.0" y="128.3" font-size="24" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR2">受眾分層與</text>
+<text x="230.0" y="159.1" font-size="24" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR2">RBAC規則</text>
+<text x="552.9" y="159.1" font-size="24" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR6">CSP與LOC上限</text>
+<text x="230.0" y="556.1" font-size="24" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR10">租戶與管</text>
+<text x="230.0" y="586.9" font-size="24" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR10">理員隔離</text>
+<text x="552.9" y="586.9" font-size="24" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR13">零洩漏安全規範</text>
+<text x="391.4" y="279.2" font-size="24" font-weight="bold" fill="black" text-anchor="middle" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR3">路由與</text>
+<text x="391.4" y="312.3" font-size="24" font-weight="bold" fill="black" text-anchor="middle" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR3">側欄狀態</text>
+<text x="596.9" y="435.9" font-size="24" font-weight="bold" fill="black" text-anchor="middle" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR8">移除的診斷卡片</text>
+<text x="140.0" y="394.9" font-size="24" font-weight="bold" fill="black" text-anchor="middle" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR4">資訊頁路由分派</text>
+<text x="-54.0" y="277.6" font-size="24" text-anchor="end" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR1">使用者</text>
+<text x="-54.0" y="307.6" font-size="24" text-anchor="end" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR1">頁面請求</text>
+<text x="-54.0" y="89.8" font-size="24" text-anchor="end" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR5">音箱與</text>
+<text x="-54.0" y="119.8" font-size="24" text-anchor="end" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR5">媒體操作</text>
+<text x="796.9" y="250.9" font-size="24" text-anchor="start" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR7">精簡操</text>
+<text x="796.9" y="280.9" font-size="24" text-anchor="start" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR7">作畫面</text>
+<text x="-54.0" y="745.4" font-size="24" text-anchor="end" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR9">遙測與</text>
+<text x="-54.0" y="775.4" font-size="24" text-anchor="end" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR9">快取狀態</text>
+<text x="796.9" y="517.6" font-size="24" text-anchor="start" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR11">唯讀系</text>
+<text x="796.9" y="547.6" font-size="24" text-anchor="start" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR11">統資訊頁</text>
+<text x="-54.0" y="477.6" font-size="24" text-anchor="end" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR12">權限與</text>
+<text x="-54.0" y="507.6" font-size="24" text-anchor="end" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR12">測試檢查</text>
+<text x="796.9" y="705.4" font-size="24" text-anchor="start" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR14">合規守門</text>
+<text x="796.9" y="735.4" font-size="24" text-anchor="start" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR14">與測試套件</text>
+</svg>

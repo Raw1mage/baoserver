@@ -46,6 +46,8 @@ from baoserver.portal.settings import (
     GEMINI_TTS_VOICES,
     ZERO_AI_CONTROL_KEYS,
 )
+from baoserver.portal.info_page import render_info_body_html
+from baoserver.portal.remote_page import render_remote_body_html
 from baoserver.portal.settings_page import render_settings_body_html
 from baoserver.portal.users_routes import handle_users_api, handle_users_page
 from baoserver.portal.views_pages import (
@@ -70,10 +72,14 @@ from baoserver.portal.views_shell import (
     render_shell,
     serve_portal_static,
 )
-from baoserver.portal.ytlite_routes import handle_ytlite_api, handle_ytlite_page
+from baoserver.portal.ytlite_routes import handle_ytlite_api, handle_ytlite_page, require_owner
 
 _PROTECTED_HTML_PATHS = frozenset(
-    {"/portal", "/portal/", "/portal/settings", "/portal/agents", "/portal/history", "/portal/media", "/portal/users", "/portal/ytlite"}
+    {
+        "/portal", "/portal/", "/portal/remote", "/portal/settings",
+        "/portal/info", "/portal/agents", "/portal/history", "/portal/media",
+        "/portal/users", "/portal/ytlite",
+    }
 )
 _ALLOWED_METHODS = frozenset({"GET", "HEAD", "POST", "PATCH", "DELETE"})
 
@@ -223,16 +229,39 @@ class PortalRouter:
                 return _redirect("/portal/login")
             if path in ("/portal", "/portal/"):
                 return self._page_resp(ctx, title="我的小豹音箱 · 小豹音箱管理", page="dashboard", body_html=render_dashboard_body_html(ctx))
+            if path == "/portal/remote":
+                sel = self._selected_device_select(ctx, qparams, "device-select")
+                return self._page_resp(
+                    ctx,
+                    title="遙控與鬧鐘 · 小豹音箱管理",
+                    page="remote",
+                    active_nav="remote",
+                    body_html=render_remote_body_html(select_html=sel),
+                )
             if path == "/portal/settings":
                 sel = self._selected_device_select(ctx, qparams, "device-select")
                 sec = (qparams.get("section") or ["box"])[0].strip().lower()
                 eff_sec = "ai" if sec == "ai" else "box"
                 return self._page_resp(
                     ctx,
-                    title="AI 對話與金鑰連線 · 小豹音箱管理" if eff_sec == "ai" else "音箱設定與遙控 · 小豹音箱管理",
+                    title="AI 人設與金鑰連線 · 小豹音箱管理" if eff_sec == "ai" else "音箱能力與語音引擎 · 小豹音箱管理",
                     page="settings",
                     active_nav="settings_ai" if eff_sec == "ai" else "settings",
                     body_html=render_settings_body_html(select_html=sel, esc_fn=_esc, section=eff_sec),
+                )
+            if path == "/portal/info":
+                sec = (qparams.get("section") or ["devices"])[0].strip().lower()
+                if sec == "media":
+                    require_owner(ctx)
+                eff_sec = "media" if sec == "media" else "devices"
+                is_owner = (ctx.role or "").strip().lower() == "owner"
+                sel = self._selected_device_select(ctx, qparams, "device-select")
+                return self._page_resp(
+                    ctx,
+                    title="媒體服務健康與佇列監控 · 小豹音箱管理" if eff_sec == "media" else "裝置連線與效能統計 · 小豹音箱管理",
+                    page="info",
+                    active_nav="info_media" if eff_sec == "media" else "info_devices",
+                    body_html=render_info_body_html(select_html=sel, is_owner=is_owner, esc_fn=_esc, section=eff_sec),
                 )
             if path == "/portal/agents":
                 return handle_agents_page(self, ctx, render_shell_fn=render_shell, html_resp_fn=_html_response)

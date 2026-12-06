@@ -10,6 +10,7 @@ from baoserver.portal.media_prefs import CHANNEL_ID_RX, validate_uc_channel_id
 from baoserver.portal.sessions import SessionContext
 from baoserver.portal.views_pages import device_select_html, render_media_body_html
 from baoserver.portal.views_shell import _esc
+from baoserver.portal.ytlite_routes import require_ytlite_entitled
 from baoserver.providers.media.ytlite import YtliteError
 
 _CH_ITEM_RX = re.compile(r"^/api/portal/media/channels/([^/]+)$")
@@ -129,6 +130,7 @@ def handle_media_api(
         return json_resp_fn(200, {"ok": True, **prefs})
 
     if path == "/api/portal/media/channels/search" and method == "POST":
+        require_ytlite_entitled(ctx)
         router.media_resolve_limiter.consume(f"media-resolve:{ctx.user_id}")
         payload = parse_json_fn(body, headers, required=True)
         raw_query = payload.get("query")
@@ -163,6 +165,7 @@ def handle_media_api(
         )
 
     if path == "/api/portal/media/channels/resolve" and method == "POST":
+        require_ytlite_entitled(ctx)
         router.media_resolve_limiter.consume(f"media-resolve:{ctx.user_id}")
         payload = parse_json_fn(body, headers, required=True)
         raw_input = str(payload.get("input") or payload.get("channel_id") or "").strip()
@@ -217,6 +220,7 @@ def handle_media_api(
 
     m_prev = _CH_PREVIEW_RX.match(path)
     if m_prev and method == "GET":
+        require_ytlite_entitled(ctx)
         row_id = urllib.parse.unquote(m_prev.group(1))
         ch = store.get_channel(ctx.user_id, row_id)
         client = router.runtime.ytlite_client

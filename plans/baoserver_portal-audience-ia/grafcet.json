@@ -1,0 +1,62 @@
+[
+  {
+    "StepNumber": 0,
+    "ModuleRef": "A1",
+    "StepType": "initial",
+    "StepAction": "SHELL_RENDER: Render 3-section sidebar (使用者功能 / 系統設定 / 系統資訊) gated by role & ytlite_entitled",
+    "LinkInputType": ["convergence_or"],
+    "LinkInputNumber": [1, 2, 3],
+    "LinkOutputNumber": [1, 2, 3],
+    "LinkOutputType": "divergence_or",
+    "Condition": ["route_user_feature", "route_system_settings", "route_system_info"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 1,
+    "ModuleRef": "A2",
+    "StepType": "normal",
+    "StepAction": "USER_FEATURE_PAGE: Serve /portal/, /portal/remote, /portal/media, /portal/history without telemetry bloat",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [0],
+    "LinkOutputNumber": [0],
+    "LinkOutputType": "track",
+    "Condition": ["user_page_rendered"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 2,
+    "ModuleRef": "A2",
+    "StepType": "normal",
+    "StepAction": "SYSTEM_SETTINGS_PAGE: Serve /portal/settings, ?section=ai, /portal/agents, and owner-only /portal/users & /portal/ytlite",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [0],
+    "LinkOutputNumber": [0],
+    "LinkOutputType": "track",
+    "Condition": ["settings_page_rendered"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 3,
+    "ModuleRef": "A4",
+    "StepType": "normal",
+    "StepAction": "SYSTEM_INFO_GUARD: Enforce user-scoped /portal/info#devices and owner-only /portal/info#media (403 on member)",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [0],
+    "LinkOutputNumber": [4],
+    "LinkOutputType": "track",
+    "Condition": ["info_authorized"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 4,
+    "ModuleRef": "A3",
+    "StepType": "normal",
+    "StepAction": "SYSTEM_INFO_RENDER: Load MQTT/routing/P50-P95 or ytlite health/queues/NFS cache audit read-only",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [3],
+    "LinkOutputNumber": [0],
+    "LinkOutputType": "track",
+    "Condition": ["info_rendered"],
+    "SubGrafcet": []
+  }
+]
