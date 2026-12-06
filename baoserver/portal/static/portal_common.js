@@ -24,6 +24,12 @@ function assetUrl(name) {
   return ver ? `/portal/static/${clean}?v=${encodeURIComponent(String(ver))}` : `/portal/static/${clean}`;
 }
 
+function emitToast(opts) {
+  const t = globalThis.BaoPortalToast;
+  if (t && typeof t.showToast === "function") return t.showToast(opts);
+  return null;
+}
+
 function setBanner(el, msg, isError = false) {
   if (!el) return;
   if (!msg) {
@@ -33,6 +39,9 @@ function setBanner(el, msg, isError = false) {
   }
   el.textContent = msg;
   el.className = isError ? "status-banner err" : "status-banner ok";
+  if (!isError && (!el.dataset || el.dataset.noToast !== "1")) {
+    emitToast({ key: el.id ? `banner:${el.id}` : "", message: String(msg), kind: "ok", durationMs: 4000 });
+  }
 }
 
 function isRawBodyPayload(body) {
@@ -148,6 +157,16 @@ function formatMqttError(err, opts = {}) {
 }
 
 function showApiRecoveryBanner(kind, message, retryFn) {
+  const isAuth = kind === "auth";
+  emitToast({
+    key: `api-guard:${isAuth ? "auth" : "gateway"}`,
+    kind: "err",
+    message: String(message || "連線異常"),
+    durationMs: 8000,
+    actionLabel: isAuth ? "重新登入" : "重試",
+    actionHref: isAuth ? "/portal/login" : "",
+    onAction: !isAuth ? (() => (typeof retryFn === "function" ? retryFn() : window.location && window.location.reload && window.location.reload())) : null,
+  });
   if (typeof document === "undefined" || typeof document.createElement !== "function") return;
   const existing = typeof document.getElementById === "function" ? document.getElementById("portal-api-guard-banner") : null;
   if (existing && typeof existing.remove === "function") existing.remove();
@@ -225,6 +244,7 @@ async function apiJson(url, options = {}) {
     const code = (payload && payload.error && payload.error.code) || (isGw ? "PORTAL_GATEWAY_HTML" : "");
     const err = Object.assign(new Error(errMsg), { status: st, code });
     if (isGw) showApiRecoveryBanner("gateway", errMsg, () => apiJson(url, options));
+    else if (st === 429) emitToast({ key: "portal-rate-limit", message: errMsg, kind: "warn", durationMs: 30000 });
     throw err;
   }
   return payload;
@@ -366,69 +386,25 @@ function initHistoryPage() {
     }
   }
 
-  selectEl.addEventListener("change", () => {
-    offset = 0;
-    loadHistory();
-  });
-  if (searchForm) {
-    searchForm.addEventListener("submit", (ev) => {
-      ev.preventDefault();
-      offset = 0;
-      loadHistory();
-    });
-  }
-  if (prevBtn) {
-    prevBtn.addEventListener("click", () => {
-      offset = Math.max(0, offset - limit);
-      loadHistory();
-    });
-  }
-  if (nextBtn) {
-    nextBtn.addEventListener("click", () => {
-      offset += limit;
-      loadHistory();
-    });
-  }
+  selectEl.addEventListener("change", () => { offset = 0; loadHistory(); });
+  if (searchForm) searchForm.addEventListener("submit", (ev) => { ev.preventDefault(); offset = 0; loadHistory(); });
+  if (prevBtn) prevBtn.addEventListener("click", () => { offset = Math.max(0, offset - limit); loadHistory(); });
+  if (nextBtn) nextBtn.addEventListener("click", () => { offset += limit; loadHistory(); });
   if (clearBtn) {
     clearBtn.addEventListener("click", async () => {
       const devid = selectEl.value;
-      if (!devid) return;
-      const confirmed = await confirmModal(
-        "清除所有對話紀錄",
-        `確定要清除裝置 ${devid} 的全部對話紀錄嗎？此動作無法復原。`
-      );
-      if (!confirmed) return;
+      if (!devid || !await confirmModal("清除所有對話紀錄", `確定要清除裝置 ${devid} 的全部對話紀錄嗎？此動作無法復原。`)) return;
       try {
-        await apiJson(`/api/portal/devices/${encodeURIComponent(devid)}/history`, {
-          method: "DELETE",
-        });
-        offset = 0;
-        setBanner(statusEl, "已清除該裝置的所有對話紀錄。");
-        await loadHistory();
-      } catch (err) {
-        setBanner(statusEl, err.message || "清除失敗", true);
-      }
+        await apiJson(`/api/portal/devices/${encodeURIComponent(devid)}/history`, { method: "DELETE" });
+        offset = 0; setBanner(statusEl, "已清除該裝置的所有對話紀錄。"); await loadHistory();
+      } catch (err) { setBanner(statusEl, err.message || "清除失敗", true); }
     });
   }
-
-  if (selectEl.value) {
-    loadHistory();
-  }
+  if (selectEl.value) loadHistory();
 }
 
 globalThis.BaoPortalCommon = {
-  getCsrfToken,
-  assetUrl,
-  setBanner,
-  withButtonBusy,
-  activateTabGroup,
-  bindTabGroup,
-  formatMqttError,
-  apiJson,
-  showApiRecoveryBanner,
-  confirmModal,
-  bindLogout,
-  initLoginPage,
-  initRegisterPage,
-  initHistoryPage,
+  getCsrfToken, assetUrl, setBanner, withButtonBusy, activateTabGroup, bindTabGroup,
+  formatMqttError, apiJson, showApiRecoveryBanner, emitToast, confirmModal,
+  bindLogout, initLoginPage, initRegisterPage, initHistoryPage,
 };

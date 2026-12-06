@@ -14,10 +14,10 @@
 
 ## Milestone 2 — Package B: Full-Bleed Workspace, Dual Theme, Font Scale & Toasts
 
-- [ ] **M2.1** (`theme_preload.js`, `views_shell.py`): Add synchronous `<script src="/portal/static/theme_preload.js?v=<sha12>"></script>` in `<head>` (strict `script-src 'self'`, zero inline `<script>`, zero FOUC) reading `localStorage` `bao_theme` (`auto|light|dark`) and `bao_font_px` (`12–24`).
-- [ ] **M2.2** (`style_tokens.css`, `style_base.css`, `style_studio.css`): Extract all hardcoded hex colors into WCAG AA light/dark semantic CSS custom properties in `style_tokens.css`; remove `1040px` width caps (`max-width: none` full-bleed workspace, form inputs `<= 680px`), tighten flush 1px compact grids, and enforce `0px` tab-switch layout shift.
-- [ ] **M2.3** (`sidebar_nav.js`, `portal_toast.js`, `portal_common.js`): Add theme (`自動/淺色/深色`) and font-size (`12px–24px`) UI controls; implement non-blocking top-right auto-expiring coalescing toast stack in `portal_toast.js` and wire into `apiJson` / status feedback.
-- [ ] **M2.V** Verify strict CSP compliance, `<= 450` LOC per CSS/JS file, and run portal SSR/static tests (`test_portal_playlist_routes_and_flat_ia.py`, `test_v7_box_ui_api.py`).
+- [x] **M2.1** (`theme_preload.js`, `views_shell.py`): Add synchronous `<script src="/portal/static/theme_preload.js?v=<sha12>"></script>` in `<head>` (strict `script-src 'self'`, zero inline `<script>`, zero FOUC) reading `localStorage` `bao_theme` (`auto|light|dark`) and `bao_font_px` (`12–24`).
+- [x] **M2.2** (`style_tokens.css`, `style_base.css`, `style_studio.css`): Extract all hardcoded hex colors into WCAG AA light/dark semantic CSS custom properties in `style_tokens.css`; remove `1040px` width caps (`max-width: none` full-bleed workspace, form inputs `<= 680px`), tighten flush 1px compact grids, and enforce `0px` tab-switch layout shift.
+- [x] **M2.3** (`sidebar_nav.js`, `portal_toast.js`, `portal_common.js`): Add theme (`自動/淺色/深色`) and font-size (`12px–24px`) UI controls; implement non-blocking top-right auto-expiring coalescing toast stack in `portal_toast.js` and wire into `apiJson` / status feedback.
+- [x] **M2.V** Verify strict CSP compliance, `<= 450` LOC per CSS/JS file, and run portal SSR/static tests (`test_portal_playlist_routes_and_flat_ia.py`, `test_v7_box_ui_api.py`).
 
 ## Milestone 3 — Package C: SVG Icons, Overflow Menus, Safety Guards, Tables & Dual-Theme CDP Gate
 

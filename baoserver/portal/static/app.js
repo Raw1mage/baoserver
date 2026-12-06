@@ -113,9 +113,11 @@ async function mountGlobalDockIfPresent() {
 document.addEventListener("DOMContentLoaded", async () => {
   try {
     const commonUrl = assetUrl("portal_common.js");
+    const toastUrl = assetUrl("portal_toast.js");
     const sidebarUrl = assetUrl("sidebar_nav.js");
     await Promise.all([
       import(commonUrl),
+      import(toastUrl).catch(() => {}),
       import(sidebarUrl).catch(() => {}),
     ]);
   } catch (err) {

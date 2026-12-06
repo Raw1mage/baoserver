@@ -101,12 +101,27 @@ class PortalAudienceIaTests(unittest.TestCase):
                 self.assertIsNotNone(m_manifest)
                 import html as html_lib
                 manifest = json.loads(html_lib.unescape(m_manifest.group(1)))
+                self.assertRegex(manifest["style_tokens.css"], r"^[0-9a-f]{12}$")
                 self.assertRegex(manifest["style_base.css"], r"^[0-9a-f]{12}$")
                 self.assertRegex(manifest["style_studio.css"], r"^[0-9a-f]{12}$")
+                self.assertRegex(manifest["theme_preload.js"], r"^[0-9a-f]{12}$")
+                self.assertRegex(manifest["portal_toast.js"], r"^[0-9a-f]{12}$")
                 self.assertRegex(manifest["app.js"], r"^[0-9a-f]{12}$")
+                self.assertIn(f'<script src="/portal/static/theme_preload.js?v={manifest["theme_preload.js"]}"></script>', dash_own)
+                self.assertLess(
+                    dash_own.index(f'theme_preload.js?v={manifest["theme_preload.js"]}'),
+                    dash_own.index(f'style_tokens.css?v={manifest["style_tokens.css"]}'),
+                )
+                self.assertLess(
+                    dash_own.index(f'style_tokens.css?v={manifest["style_tokens.css"]}'),
+                    dash_own.index(f'style_base.css?v={manifest["style_base.css"]}'),
+                )
+                self.assertIn(f'/portal/static/style_tokens.css?v={manifest["style_tokens.css"]}', dash_own)
                 self.assertIn(f'/portal/static/style_base.css?v={manifest["style_base.css"]}', dash_own)
                 self.assertIn(f'/portal/static/style_studio.css?v={manifest["style_studio.css"]}', dash_own)
                 self.assertIn(f'/portal/static/app.js?v={manifest["app.js"]}', dash_own)
+                for pref_needle in ('data-theme-pref="auto"', 'data-theme-pref="light"', 'data-theme-pref="dark"', 'id="font-dec-btn"', 'id="font-inc-btn"', 'id="font-px-readout"'):
+                    self.assertIn(pref_needle, dash_own)
                 r_stat = router.handle("GET", "/portal/static/style_base.css", {})
                 self.assertEqual(r_stat.status, 200)
                 self.assertEqual(r_stat.headers["Cache-Control"], "no-cache")
@@ -128,6 +143,14 @@ class PortalAudienceIaTests(unittest.TestCase):
                         self.assertNotIn("?v=33", src, fpath)
                         if fn.endswith(".css"):
                             self.assertNotIn("@import", src, fpath)
+                        if fn in ("style_base.css", "style_studio.css"):
+                            self.assertIsNone(re.search(r"#[0-9a-fA-F]{3,8}", src), f"hardcoded hex found in {fpath}")
+                            self.assertIsNone(re.search(r"max-width\s*:\s*1040px", src), f"1040px cap left in {fpath}")
+                        if fn == "style_tokens.css":
+                            self.assertIn('[data-theme="dark"]', src)
+                            self.assertIn("@media (prefers-color-scheme: dark)", src)
+                            for px in range(12, 25):
+                                self.assertIn(f'[data-font-px="{px}"]', src)
                         if fn.endswith((".py", ".js")):
                             for bad in ("window.prompt", "box-playback-deck", "右側", "左側", "下方", "上方"):
                                 self.assertNotIn(bad, src, f"{bad} found in {fpath}")
@@ -398,6 +421,120 @@ globalThis.window = { location: { pathname: '/portal/info', search: '?section=me
                 rt.close()
         finally:
             shutil.rmtree(td, ignore_errors=True)
+
+    def test_m2_theme_preload_font_clamp_sidebar_controls_and_toast_coalescing(self) -> None:
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node binary unavailable")
+        static_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "portal", "static"))
+        driver = r"""
+(async () => {
+const fs = require('fs');
+const path = require('path');
+const assert = (c, m) => { if (!c) throw new Error('ASSERT_FAIL: ' + m); };
+const staticDir = process.argv[1];
+
+class NodeEl {
+  constructor(tag, id = '') {
+    this.tagName = String(tag).toUpperCase(); this.id = id; this.children = [];
+    this._attrs = {}; this._l = {}; this._text = ''; this.dataset = {};
+    this._cls = new Set();
+    this.classList = {
+      add: (...xs) => xs.forEach((x) => x && this._cls.add(x)),
+      remove: (...xs) => xs.forEach((x) => this._cls.delete(x)),
+      contains: (x) => this._cls.has(x),
+      toggle: (x, f) => (f === undefined ? !this._cls.has(x) : f) ? this._cls.add(x) : this._cls.delete(x),
+    };
+  }
+  get className() { return Array.from(this._cls).join(' '); }
+  set className(v) { this._cls.clear(); String(v || '').split(/\s+/).filter(Boolean).forEach((x) => this._cls.add(x)); }
+  get textContent() { return this.children.length ? this._text + this.children.map((c) => c.textContent).join(' ') : this._text; }
+  set textContent(v) { this._text = String(v ?? ''); }
+  setAttribute(k, v) { this._attrs[k] = String(v); }
+  getAttribute(k) { return Object.prototype.hasOwnProperty.call(this._attrs, k) ? this._attrs[k] : null; }
+  appendChild(c) { if (c && typeof c === 'object') { c.parentNode = this; this.children.push(c); } return c; }
+  replaceChildren(...ns) { this.children = []; this._text = ''; ns.forEach((n) => this.appendChild(n)); }
+  remove() { if (this.parentNode) this.parentNode.children = this.parentNode.children.filter((x) => x !== this); }
+  addEventListener(t, fn) { (this._l[t] ||= []).push(fn); }
+  trigger(t) { for (const fn of (this._l[t] || [])) fn({ preventDefault() {}, target: this }); }
+}
+
+const byId = {};
+const reg = (tag, id) => { const n = new NodeEl(tag, id); byId[id] = n; return n; };
+const body = new NodeEl('body');
+const docEl = new NodeEl('html');
+const store = { bao_theme: 'dark', bao_font_px: '20' };
+const scheduled = [];
+globalThis.setTimeout = (fn, ms) => { const item = { fn, ms, cleared: false }; scheduled.push(item); return item; };
+globalThis.clearTimeout = (item) => { if (item) item.cleared = true; };
+
+const sidebar = reg('aside', 'portal-sidebar');
+const toggleBtn = reg('button', 'sidebar-toggle-btn');
+const decBtn = reg('button', 'font-dec-btn');
+const incBtn = reg('button', 'font-inc-btn');
+const pxReadout = reg('span', 'font-px-readout');
+const themeBtns = ['auto', 'light', 'dark'].map((p) => {
+  const b = new NodeEl('button'); b.className = 'theme-opt-btn'; b.setAttribute('data-theme-pref', p); sidebar.appendChild(b); return b;
+});
+sidebar.querySelectorAll = (sel) => (sel === '.theme-opt-btn' ? themeBtns : []);
+
+let matchDark = true;
+globalThis.window = {
+  innerWidth: 1280,
+  location: { pathname: '/portal/', href: 'http://127.0.0.1/portal/' },
+  localStorage: { getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = String(v); } },
+  matchMedia: () => ({ matches: matchDark, addEventListener() {} }),
+  addEventListener: () => {},
+};
+globalThis.document = {
+  documentElement: docEl,
+  body,
+  createElement: (t) => new NodeEl(t),
+  getElementById: (id) => byId[id] || body.children.find((c) => c.id === id) || null,
+  querySelector: () => null,
+  querySelectorAll: () => [],
+};
+
+// 1) theme_preload.js reads bao_theme + bao_font_px without inline style
+new Function(fs.readFileSync(path.join(staticDir, 'theme_preload.js'), 'utf8'))();
+assert(docEl.dataset.theme === 'dark', 'preload applies dark theme');
+assert(docEl.dataset.fontPx === '20', 'preload applies 20px font token');
+assert(globalThis.BaoPortalTheme.clampFontPx('99') === 24 && globalThis.BaoPortalTheme.clampFontPx('3') === 12, 'font clamps to 12..24');
+
+// 2) sidebar_nav.js updates theme + font controls & persists localStorage
+new Function(fs.readFileSync(path.join(staticDir, 'sidebar_nav.js'), 'utf8'))();
+globalThis.initCollapsibleSidebar({ page: 'dashboard' });
+assert(pxReadout.textContent === '20px', 'sidebar readout reflects preloaded 20px');
+themeBtns[1].trigger('click');
+assert(store.bao_theme === 'light' && docEl.dataset.theme === 'light' && themeBtns[1].getAttribute('aria-pressed') === 'true', 'light theme persisted');
+themeBtns[0].trigger('click');
+assert(store.bao_theme === 'auto' && docEl.dataset.theme === 'dark', 'auto follows matchMedia dark');
+incBtn.trigger('click'); incBtn.trigger('click'); incBtn.trigger('click'); incBtn.trigger('click'); incBtn.trigger('click');
+assert(store.bao_font_px === '24' && pxReadout.textContent === '24px', 'font upper clamp 24px enforced');
+decBtn.trigger('click');
+assert(store.bao_font_px === '23' && docEl.dataset.fontPx === '23', 'font decrement updates live');
+
+// 3) portal_toast.js coalescing & auto-expiry + portal_common.js wiring
+new Function(fs.readFileSync(path.join(staticDir, 'portal_toast.js'), 'utf8'))();
+new Function(fs.readFileSync(path.join(staticDir, 'portal_common.js'), 'utf8'))();
+const banner = reg('div', 'status-banner');
+globalThis.BaoPortalCommon.setBanner(banner, '已儲存設定', false);
+globalThis.BaoPortalCommon.setBanner(banner, '已儲存設定', false);
+const stack = byId['portal-toast-stack'] || body.children.find((c) => c.id === 'portal-toast-stack');
+assert(stack && stack.children.length === 1, 'identical toast key coalesces into single row');
+assert(stack.children[0].textContent.includes('(×2)'), 'coalesced toast shows counter (×2)');
+globalThis.BaoPortalCommon.setBanner(banner, '欄位驗證錯誤', true);
+assert(banner.className === 'status-banner err' && stack.children.length === 1, 'validation error keeps inline banner cleanly without adding toast');
+const activeTimer = scheduled.filter((t) => !t.cleared).pop();
+assert(activeTimer && activeTimer.ms === 4000, 'status toast scheduled for 4000ms auto-expiry');
+activeTimer.fn();
+assert(stack.children.length === 0, 'toast auto-removed cleanly after expiry');
+console.log('M2_THEME_TOAST_OK');
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+        proc = subprocess.run([node, "-e", driver, static_dir], capture_output=True, text=True, check=False)
+        self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+        self.assertIn("M2_THEME_TOAST_OK", proc.stdout)
 
 
 if __name__ == "__main__":

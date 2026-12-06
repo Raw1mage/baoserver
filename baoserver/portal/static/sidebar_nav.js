@@ -71,6 +71,46 @@
     if (brand) brand.classList.toggle("active", targetKey === "dashboard");
   }
 
+  function bindThemeAndFontPrefs(sidebar) {
+    const tApi = globalThis.BaoPortalTheme || null;
+    const clampPx = (v) => (tApi && typeof tApi.clampFontPx === "function" ? tApi.clampFontPx(v) : Math.max(12, Math.min(24, Number.parseInt(String(v || 16), 10) || 16)));
+    const readTheme = () => {
+      if (tApi && typeof tApi.readThemePref === "function") return tApi.readThemePref();
+      try { return (window.localStorage && window.localStorage.getItem("bao_theme")) || "auto"; } catch (_) { return "auto"; }
+    };
+    const readPx = () => {
+      if (tApi && typeof tApi.readFontPx === "function") return tApi.readFontPx();
+      try { return clampPx(window.localStorage && window.localStorage.getItem("bao_font_px")); } catch (_) { return 16; }
+    };
+    const setTheme = (pref) => {
+      if (tApi && typeof tApi.applyThemePref === "function") tApi.applyThemePref(pref, true);
+      else if (document.documentElement && document.documentElement.dataset) {
+        document.documentElement.dataset.themePref = pref;
+        if (pref !== "auto") document.documentElement.dataset.theme = pref;
+        try { if (window.localStorage) window.localStorage.setItem("bao_theme", pref); } catch (_) {}
+      }
+      const cur = readTheme();
+      sidebar.querySelectorAll(".theme-opt-btn").forEach((b) => b.setAttribute("aria-pressed", String(b.getAttribute("data-theme-pref") === cur)));
+    };
+    const setPx = (next) => {
+      const px = tApi && typeof tApi.applyFontPx === "function" ? tApi.applyFontPx(next, true) : clampPx(next);
+      if (!tApi) {
+        if (document.documentElement && document.documentElement.dataset) document.documentElement.dataset.fontPx = String(px);
+        try { if (window.localStorage) window.localStorage.setItem("bao_font_px", String(px)); } catch (_) {}
+      }
+      const rd = document.getElementById("font-px-readout");
+      if (rd) rd.textContent = `${px}px`;
+    };
+    sidebar.querySelectorAll(".theme-opt-btn").forEach((b) => {
+      b.addEventListener("click", () => setTheme(b.getAttribute("data-theme-pref") || "auto"));
+    });
+    const dec = document.getElementById("font-dec-btn"), inc = document.getElementById("font-inc-btn");
+    if (dec) dec.addEventListener("click", () => setPx(readPx() - 1));
+    if (inc) inc.addEventListener("click", () => setPx(readPx() + 1));
+    setTheme(readTheme());
+    setPx(readPx());
+  }
+
   function initCollapsibleSidebar(opts = {}) {
     const page = opts.page || (document.body ? document.body.getAttribute("data-page") || "" : "");
     const toggleBtn = document.getElementById("sidebar-toggle-btn");
@@ -81,6 +121,7 @@
 
     syncSidebarActive(page);
     if (!sidebar || !toggleBtn) return { syncActive: () => syncSidebarActive(page) };
+    bindThemeAndFontPrefs(sidebar);
 
     const persistedPinned = loadPinnedPref();
     const state = {

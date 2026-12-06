@@ -127,7 +127,7 @@ class Wave5aPlaylistRoutesAndFlatIaTest(unittest.TestCase):
                 for sec in ('id="playlists"', 'id="discover"', 'id="play-history"', 'id="prefs"', 'id="studio-device-select"', 'id="media-tabs"'):
                     self.assertIn(sec, media_html)
 
-                for asset in ("style.css", "style_base.css", "style_studio.css"):
+                for asset in ("style.css", "style_tokens.css", "style_base.css", "style_studio.css", "theme_preload.js", "portal_toast.js"):
                     resp = router.handle("GET", f"/portal/static/{asset}")
                     self.assertEqual(resp.status, 200)
                 base_css = router.handle("GET", "/portal/static/style_base.css").body.decode("utf-8")

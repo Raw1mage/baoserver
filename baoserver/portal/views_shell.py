@@ -15,6 +15,8 @@ _STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 _ALLOWED_STATIC: dict[str, str] = {
     "agents.js": "application/javascript; charset=utf-8",
     "sidebar_nav.js": "application/javascript; charset=utf-8",
+    "theme_preload.js": "application/javascript; charset=utf-8",
+    "portal_toast.js": "application/javascript; charset=utf-8",
     "app.js": "application/javascript; charset=utf-8",
     "portal_common.js": "application/javascript; charset=utf-8",
     "dashboard.js": "application/javascript; charset=utf-8",
@@ -38,6 +40,7 @@ _ALLOWED_STATIC: dict[str, str] = {
     "playback_studio.js": "application/javascript; charset=utf-8",
     "ytlite_curation.js": "application/javascript; charset=utf-8",
     "style.css": "text/css; charset=utf-8",
+    "style_tokens.css": "text/css; charset=utf-8",
     "style_base.css": "text/css; charset=utf-8",
     "style_studio.css": "text/css; charset=utf-8",
 }
@@ -305,17 +308,25 @@ def render_shell(
             f'<section id="global-playback-dock" class="global-playback-dock" '
             f'data-ytlite-entitled="{entitled_flag}" aria-label="全域播放控制"></section>'
         )
+        sidebar_tail = (
+            '<div class="sidebar-prefs" aria-label="外觀與字體設定">'
+            '<div class="sidebar-pref-row theme-seg" role="group" aria-label="色彩主題">'
+            '<button type="button" class="btn btn-sm theme-opt-btn" data-theme-pref="auto" aria-pressed="true">自動</button>'
+            '<button type="button" class="btn btn-sm theme-opt-btn" data-theme-pref="light" aria-pressed="false">淺色</button>'
+            '<button type="button" class="btn btn-sm theme-opt-btn" data-theme-pref="dark" aria-pressed="false">深色</button></div>'
+            '<div class="sidebar-pref-row font-stepper" role="group" aria-label="字體大小">'
+            '<button type="button" id="font-dec-btn" class="btn btn-sm" aria-label="縮小字體">A−</button>'
+            '<span id="font-px-readout" class="font-px-readout">16px</span>'
+            '<button type="button" id="font-inc-btn" class="btn btn-sm" aria-label="放大字體">A+</button></div></div>'
+            f'<div class="sidebar-user"><span class="muted">{_esc(username)}</span>'
+            '<button type="button" id="logout-btn" class="btn btn-sm">登出</button></div></aside>'
+        )
         sidebar = (
             '<div id="portal-sidebar-backdrop" class="sidebar-backdrop hidden" aria-hidden="true"></div>'
             '<aside id="portal-sidebar" class="sidebar-tree" aria-label="側邊導覽" aria-hidden="true">'
             '<div class="sidebar-head">'
-            '<button type="button" id="sidebar-pin-btn" class="btn btn-sm sidebar-pin-btn" aria-pressed="false" title="固定側邊欄">📌 固定側邊欄</button>'
-            "</div>"
-            f'<nav class="nav sidebar-nav" aria-label="主導覽">{nav_sections}</nav>'
-            '<div class="sidebar-user">'
-            f'<span class="muted">{_esc(username)}</span>'
-            '<button type="button" id="logout-btn" class="btn btn-sm">登出</button>'
-            "</div></aside>"
+            '<button type="button" id="sidebar-pin-btn" class="btn btn-sm sidebar-pin-btn" aria-pressed="false" title="固定側邊欄">📌 固定側邊欄</button></div>'
+            f'<nav class="nav sidebar-nav" aria-label="主導覽">{nav_sections}</nav>{sidebar_tail}'
         )
         content_html = f'{topbar}\n{global_dock}\n<div class="portal-shell">{sidebar}<div id="portal-main-region" class="portal-main flex-1 min-w-0">{body_html}</div></div>\n'
 
@@ -326,6 +337,8 @@ def render_shell(
         for css_name in _CSS_SHELL_ORDER
         if css_name in manifest
     )
+    preload_v = manifest.get("theme_preload.js", "")
+    preload_src = f"/portal/static/theme_preload.js?v={_esc(preload_v)}" if preload_v else "/portal/static/theme_preload.js"
     app_v = manifest.get("app.js", "")
     app_src = f"/portal/static/app.js?v={_esc(app_v)}" if app_v else "/portal/static/app.js"
     return (
@@ -336,6 +349,7 @@ def render_shell(
         f'  <meta name="csrf-token" content="{_esc(csrf_token)}">\n'
         f'  <meta name="portal-asset-manifest" content="{_esc(manifest_json)}">\n'
         f"  <title>{_esc(title)}</title>\n"
+        f'  <script src="{preload_src}"></script>\n'
         f"{css_links}"
         "</head>\n"
         f'<body data-page="{_esc(page)}">\n'
