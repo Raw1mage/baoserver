@@ -1,3 +1,1 @@
-/* Portal stylesheet entry (A62): imports base shell tokens and studio/sheet components. */
-@import url("./style_base.css?v=33");
-@import url("./style_studio.css?v=33");
+/* CSS import wrapper retired (Phase 2 M1.1): views_shell.py links stylesheets directly. */

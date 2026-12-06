@@ -345,9 +345,9 @@ class YtliteRuntimeCoordinator:
             "engine_mode": eff.engine_mode,
             "yt_dlp_available": yt_ok,
             "yt_dlp_version": yt_ver,
+            "deno_configured": bool(str(eff.deno_bin or "").strip()),
             "deno_ok": bool(deno_ok),
             "deno_version": str(deno_ver or ""),
-            "deno_bin": eff.deno_bin,
             "invidious_configured": bool(eff.invidious_api_url),
         }
         return health, cache_tel
@@ -537,7 +537,7 @@ class YtliteRuntimeCoordinator:
             return {
                 "engine_mode": eff.engine_mode,
                 "invidious_api_url": eff.invidious_api_url,
-                "deno_bin": eff.deno_bin,
+                "deno_configured": bool(str(eff.deno_bin or "").strip()),
                 "runtime_health": runtime_health,
                 "cache_telemetry": cache_tel,
                 "counters": dict(self._counters),

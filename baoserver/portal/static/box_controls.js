@@ -73,7 +73,6 @@
     const mqttMetaEl = document.getElementById("mqtt-status-meta");
     const mqttStatusEl = document.getElementById("mqtt-remote-status");
     const dndSyncHint = document.getElementById("dnd-sync-hint");
-    const deckEl = document.getElementById("box-playback-deck");
     if (!alarmsPanel || !timersPanel) return null;
 
     let currentDevid = "";
@@ -230,8 +229,7 @@
       prevBtn.setAttribute("data-mqtt-cmd", "prev");
       prevBtn.appendChild(svgIcon(["M19 20L9 12l10-8v16z", "M5 19V5"], 16));
       prevBtn.addEventListener("click", async () => {
-        const res = await sendMqttControl("prev");
-        if (res && deckCtrl && currentDevid) await deckCtrl.loadForDevice(currentDevid);
+        await sendMqttControl("prev");
       });
 
       playToggleBtn = Object.assign(el("button", "btn btn-sm btn-primary"), { type: "button", id: "mqtt-play-toggle-btn" });
@@ -244,7 +242,6 @@
           const nextPaused = cmd === "pause";
           devicePlayMap.set(currentDevid, nextPaused);
           syncPlayToggleUi(nextPaused);
-          if (deckCtrl) await deckCtrl.loadForDevice(currentDevid);
         }
       });
 
@@ -253,8 +250,7 @@
       nextBtn.setAttribute("data-mqtt-cmd", "next");
       nextBtn.appendChild(svgIcon(["M5 4l10 8-10 8V4z", "M19 5v14"], 16));
       nextBtn.addEventListener("click", async () => {
-        const res = await sendMqttControl("next");
-        if (res && deckCtrl && currentDevid) await deckCtrl.loadForDevice(currentDevid);
+        await sendMqttControl("next");
       });
 
       micToggleBtn = Object.assign(el("button", "btn btn-sm"), { type: "button", id: "mqtt-mic-toggle-btn" });
@@ -383,25 +379,6 @@
     const timersCtrl = typeof globalThis.initBoxTimers === "function"
       ? globalThis.initBoxTimers({ timersPanel, statusEl, apiJson, setBanner, onReload: loadForDevice })
       : null;
-    const deckCtrl = typeof globalThis.initBoxPlaybackDeck === "function" && deckEl
-      ? globalThis.initBoxPlaybackDeck({
-          deckEl,
-          statusEl: mqttStatusEl || statusEl,
-          apiJson,
-          setBanner,
-          withButtonBusy: runBusy,
-          unifiedTransport: true,
-          onStateChange: (snap) => {
-            if (!snap || !currentDevid) return;
-            if (snap.play_state === "playing" || snap.play_state === "paused") {
-              const paused = snap.play_state === "paused";
-              devicePlayMap.set(currentDevid, paused);
-              syncPlayToggleUi(paused);
-            }
-          },
-          onAlarmBound: loadForDevice,
-        })
-      : null;
 
     if (mqttRefreshBtn) {
       mqttRefreshBtn.addEventListener("click", () => runBusy(mqttRefreshBtn, "檢查中…", async () => {
@@ -455,7 +432,6 @@
         if (mRes && mRes.mqtt) renderMqttStatus(mRes.mqtt);
         if (alarmsCtrl) alarmsCtrl.renderAlarms(aRes.alarms || [], aRes.active_nags || []);
         if (timersCtrl) timersCtrl.renderTimers(tRes.timers || []);
-        if (deckCtrl) await deckCtrl.loadForDevice(currentDevid);
       } catch (err) {
         setBanner(statusEl, err.message || "載入鬧鐘與計時器失敗", true);
       }

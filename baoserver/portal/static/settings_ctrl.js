@@ -56,7 +56,6 @@ function initSettingsPage() {
       const isCustom = voiceSelect.value === "__custom__";
       voiceCustom.className = isCustom ? "section-gap-sm" : "hidden section-gap-sm";
       voiceCustom.required = isCustom;
-      if (isCustom) voiceCustom.focus();
     });
   }
 
@@ -193,12 +192,16 @@ function initSettingsPage() {
     });
   }
 
+  const loadAsset = (n) => {
+    const u = common && typeof common.assetUrl === "function" ? common.assetUrl(n) : `/portal/static/${n}`;
+    return import(u);
+  };
   async function initModularPanels() {
     try {
       await Promise.all([
-        import("/portal/static/curl_parser.js?v=33"),
-        import("/portal/static/credentials.js?v=33"),
-        import("/portal/static/settings_dirty.js?v=33"),
+        loadAsset("curl_parser.js"),
+        loadAsset("credentials.js"),
+        loadAsset("settings_dirty.js"),
       ]);
     } catch (err) {
       const msg = `載入設定模組失敗：${(err && err.message) || String(err || "未知錯誤")}`;
@@ -341,7 +344,7 @@ function initSettingsPage() {
     if (agentsLoaded) return;
     agentsLoaded = true;
     try {
-      await import("/portal/static/agents.js?v=33");
+      await loadAsset("agents.js");
       if (typeof globalThis.initAgentsPage === "function") {
         globalThis.initAgentsPage({ apiJson, setBanner, confirmModal, withButtonBusy });
       }
@@ -371,11 +374,6 @@ function initSettingsPage() {
       window.history.replaceState(null, "", clean === "box" ? "/portal/settings" : `/portal/settings?section=${clean}`);
     }
     if (clean === "agents") ensureAgentsMounted();
-    if (typeof window !== "undefined" && typeof window.scrollTo === "function") {
-      window.scrollTo(0, 0);
-      if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => window.scrollTo(0, 0));
-      if (typeof setTimeout === "function") setTimeout(() => window.scrollTo(0, 0), 0);
-    }
   }
 
   function syncSettingsSection() {

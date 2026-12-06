@@ -255,7 +255,7 @@
         tpTbody.replaceChildren();
         if (!topics.length) {
           const emptyRow = el("tr", "topic-empty-row");
-          const td = el("td", "muted topic-empty-cell", "尚未建立喜好主題，可直接在下方最後一列輸入並按「+ 新增」。");
+          const td = el("td", "muted topic-empty-cell", "尚未建立喜好主題，可直接在新增列輸入並按「+ 新增」。");
           td.setAttribute("colspan", "7");
           emptyRow.appendChild(td);
           tpTbody.appendChild(emptyRow);

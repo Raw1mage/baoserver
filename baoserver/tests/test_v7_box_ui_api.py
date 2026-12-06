@@ -371,7 +371,10 @@ console.log(api);
                     txt = resp.body.decode("utf-8")
                     self.assertIn("不用 API 金鑰也可直接使用音量、報時、藍牙、音樂控制、鬧鐘與免費本機語音", txt)
                     self.assertNotIn("請綁定您的自備 API 金鑰（BYOK）", txt)
-                    self.assertIn("?v=33", txt)
+                    self.assertIn("portal-asset-manifest", txt)
+                    self.assertIn("style_base.css?v=", txt)
+                    self.assertIn("app.js?v=", txt)
+                    self.assertNotIn("?v=33", txt)
 
                 # 2) 2-Group 7-item Sidebar Tree & global dock + consolidated /portal/admin
                 r_dash = router.handle("GET", "/portal/", {"Cookie": f"bao_sid={tok_owner}"})
@@ -466,10 +469,10 @@ console.log(api);
             finally:
                 rt.close()
 
-        # 5) CSS 320px responsive overflow guards (in style_base.css + style.css @import)
+        # 5) CSS 320px responsive overflow guards (in style_base.css, zero @import in style.css)
         static_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "portal", "static")
         with open(os.path.join(static_dir, "style.css"), encoding="utf-8") as f:
-            self.assertIn("style_base.css", f.read())
+            self.assertNotIn("@import", f.read())
         with open(os.path.join(static_dir, "style_base.css"), encoding="utf-8") as f:
             css_txt = f.read()
         for guard in ("overflow-x: clip", "min(300px, 100%)", "min(280px, 100%)", "min(260px, 100%)", "min-width: 0"):

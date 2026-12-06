@@ -78,7 +78,9 @@ class PortalMediaChannelSearchTest(unittest.TestCase):
                 self.assertEqual(r_page.status, 200)
                 page_html = r_page.body.decode("utf-8")
                 self.assertIn('id="mc-open-search-btn"', page_html)
-                self.assertIn("?v=33", page_html)
+                self.assertIn("portal-asset-manifest", page_html)
+                self.assertIn("style_base.css?v=", page_html)
+                self.assertNotIn("?v=33", page_html)
                 self.assertNotIn("?v=32", page_html)
 
                 # CSRF required on search POST

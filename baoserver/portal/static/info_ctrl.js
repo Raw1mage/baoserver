@@ -38,11 +38,6 @@
     if (pushUrl && typeof window !== "undefined" && window.history && typeof window.history.replaceState === "function") {
       window.history.replaceState(null, "", `/portal/info#${wantMedia ? "media" : "devices"}`);
     }
-    if (typeof window !== "undefined" && typeof window.scrollTo === "function") {
-      window.scrollTo(0, 0);
-      if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => window.scrollTo(0, 0));
-      if (typeof setTimeout === "function") setTimeout(() => window.scrollTo(0, 0), 0);
-    }
   }
 
   function syncInfoHashSection() {

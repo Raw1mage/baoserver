@@ -168,7 +168,7 @@
       alarmBtn.disabled = !cur;
       const tracks = Array.isArray(speakerSnap.tracks) ? speakerSnap.tracks : [];
       clearQBtn.disabled = !tracks.length; qListEl.replaceChildren();
-      if (!tracks.length) { qListEl.appendChild(el("p", "muted", "音箱佇列目前為空，可從下方快速投放歌單。")); return; }
+      if (!tracks.length) { qListEl.appendChild(el("p", "muted", "音箱佇列目前為空，可選擇播放清單快速投放。")); return; }
       for (const tr of tracks) {
         const row = el("div", "cred-item"); row.appendChild(el("span", null, `${tr.is_current ? "▶ " : `${tr.index + 1}. `}${tr.title}`));
         const acts = el("div", "actions");

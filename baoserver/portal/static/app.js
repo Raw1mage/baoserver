@@ -1,4 +1,20 @@
 /* Slim Portal page bootstrapper, flat sidebar active state & Sticky Mini-Player mount (A63). */
+function assetUrl(name) {
+  const common = globalThis.BaoPortalCommon;
+  if (common && typeof common.assetUrl === "function") return common.assetUrl(name);
+  const clean = String(name || "").replace(/^\/portal\/static\//, "").split("?")[0];
+  if (typeof document === "undefined" || typeof document.querySelector !== "function") return `/portal/static/${clean}`;
+  const meta = document.querySelector('meta[name="portal-asset-manifest"]');
+  const raw = meta && typeof meta.getAttribute === "function" ? meta.getAttribute("content") : "";
+  if (raw) {
+    try {
+      const m = JSON.parse(raw);
+      if (m && m[clean]) return `/portal/static/${clean}?v=${encodeURIComponent(String(m[clean]))}`;
+    } catch { /* ignore invalid manifest */ }
+  }
+  return `/portal/static/${clean}`;
+}
+
 function getCsrfToken() {
   return globalThis.BaoPortalCommon.getCsrfToken();
 }
@@ -78,7 +94,8 @@ function syncFlatSidebarActive(page) {
 async function mountGlobalDockIfPresent() {
   if (!document.getElementById("global-playback-dock")) return;
   try {
-    await import("/portal/static/global_playback_dock.js?v=33");
+    const dockUrl = assetUrl("global_playback_dock.js");
+    await import(dockUrl);
     if (typeof globalThis.initGlobalPlaybackDock === "function") {
       const common = globalThis.BaoPortalCommon || {};
       globalThis.initGlobalPlaybackDock({
@@ -95,9 +112,11 @@ async function mountGlobalDockIfPresent() {
 
 document.addEventListener("DOMContentLoaded", async () => {
   try {
+    const commonUrl = assetUrl("portal_common.js");
+    const sidebarUrl = assetUrl("sidebar_nav.js");
     await Promise.all([
-      import("/portal/static/portal_common.js?v=33"),
-      import("/portal/static/sidebar_nav.js?v=33").catch(() => {}),
+      import(commonUrl),
+      import(sidebarUrl).catch(() => {}),
     ]);
   } catch (err) {
     surfaceImportError(["alarms-status", "settings-status", "admin-status", "info-status", "media-status", "dashboard-status"], "portal_common.js", err);
@@ -118,11 +137,11 @@ document.addEventListener("DOMContentLoaded", async () => {
   mountGlobalDockIfPresent();
 
   const pageScripts = {
-    dashboard: ["/portal/static/dashboard.js?v=33", "initDashboardPage", ["dashboard-status"], "dashboard.js"],
-    alarms: ["/portal/static/alarms_ctrl.js?v=33", "initAlarmsPage", ["alarms-status", "box-controls-status"], "alarms_ctrl.js"],
-    settings: ["/portal/static/settings_ctrl.js?v=33", "initSettingsPage", ["settings-status", "byok-status"], "settings_ctrl.js"],
-    admin: ["/portal/static/admin_ctrl.js?v=33", "initAdminPage", ["admin-status", "users-status", "ytlite-status"], "admin_ctrl.js"],
-    info: ["/portal/static/info_ctrl.js?v=33", "initInfoPage", ["info-status"], "info_ctrl.js"],
+    dashboard: [assetUrl("dashboard.js"), "initDashboardPage", ["dashboard-status"], "dashboard.js"],
+    alarms: [assetUrl("alarms_ctrl.js"), "initAlarmsPage", ["alarms-status", "box-controls-status"], "alarms_ctrl.js"],
+    settings: [assetUrl("settings_ctrl.js"), "initSettingsPage", ["settings-status", "byok-status"], "settings_ctrl.js"],
+    admin: [assetUrl("admin_ctrl.js"), "initAdminPage", ["admin-status", "users-status", "ytlite-status"], "admin_ctrl.js"],
+    info: [assetUrl("info_ctrl.js"), "initInfoPage", ["info-status"], "info_ctrl.js"],
   };
   if (page === "login") common.initLoginPage();
   else if (page === "register") common.initRegisterPage();
@@ -133,13 +152,17 @@ document.addEventListener("DOMContentLoaded", async () => {
         if (typeof globalThis.syncMediaHashSection === "function") globalThis.syncMediaHashSection();
       });
     }
+    const chUrl = assetUrl("media_channels.js");
+    const tpUrl = assetUrl("media_topics.js");
+    const curUrl = assetUrl("ytlite_curation.js");
+    const psUrl = assetUrl("playback_studio.js");
     Promise.all([
-      import("/portal/static/media_channels.js?v=33"),
-      import("/portal/static/media_topics.js?v=33"),
-      import("/portal/static/ytlite_curation.js?v=33").catch(() => {}),
-      import("/portal/static/playback_studio.js?v=33"),
+      import(chUrl),
+      import(tpUrl),
+      import(curUrl).catch(() => {}),
+      import(psUrl),
     ])
-      .then(() => mountPageScript("/portal/static/media_prefs.js?v=33", "initMediaPage", ["media-status", "mc-inline-status"], "media_prefs.js"))
+      .then(() => mountPageScript(assetUrl("media_prefs.js"), "initMediaPage", ["media-status", "mc-inline-status"], "media_prefs.js"))
       .catch((err) => surfaceImportError(["media-status", "mc-inline-status"], "media modules", err));
   } else if (pageScripts[page]) {
     mountPageScript(...pageScripts[page]);

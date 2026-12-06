@@ -328,6 +328,38 @@ class PortalYtliteControlTest(unittest.TestCase):
                     )
                     self.assertEqual(r_ok_u.status, 200, ok_url)
 
+                # M1.2: deno_bin path must be redacted from Portal config & status responses, with client overrides stripped
+                r_adm_html = router.handle("GET", "/portal/admin?section=ytlite", headers={"Cookie": c_owner})
+                self.assertEqual(r_adm_html.status, 200)
+                adm_txt = r_adm_html.body.decode("utf-8")
+                self.assertNotIn("yt-deno-bin", adm_txt)
+                self.assertNotIn("/usr/local/bin/deno", adm_txt)
+                r_cfg = router.handle("GET", "/api/portal/admin/ytlite/config", headers={"Cookie": c_owner})
+                self.assertEqual(r_cfg.status, 200)
+                cfg_json = json.loads(r_cfg.body)
+                self.assertNotIn("deno_bin", cfg_json["config"])
+                self.assertNotIn("deno_bin", cfg_json["baseline"])
+                self.assertNotIn("/usr/local/bin/deno", r_cfg.body.decode("utf-8"))
+                self.assertTrue(cfg_json["config"]["deno_configured"])
+                r_st = router.handle("GET", "/api/portal/admin/ytlite/status", headers={"Cookie": c_owner})
+                self.assertEqual(r_st.status, 200)
+                st_json = json.loads(r_st.body)
+                self.assertNotIn("deno_bin", st_json)
+                self.assertNotIn("deno_bin", st_json["runtime_health"])
+                self.assertTrue(st_json["deno_configured"])
+                r_strip = router.handle(
+                    "PATCH",
+                    "/api/portal/admin/ytlite/config",
+                    headers={"Cookie": c_owner, "X-CSRF-Token": csrf_owner, "Content-Type": "application/json"},
+                    body=json.dumps({"deno_bin": "/tmp/evil/deno", "search_limit": 7}).encode("utf-8"),
+                )
+                self.assertEqual(r_strip.status, 200)
+                strip_json = json.loads(r_strip.body)
+                self.assertNotIn("deno_bin", strip_json["config"])
+                self.assertNotIn("deno_bin", strip_json["config"]["overridden_fields"])
+                self.assertNotIn("/tmp/evil/deno", r_strip.body.decode("utf-8"))
+                self.assertEqual(rt.ytlite_store.resolve().deno_bin, "/usr/local/bin/deno")
+
                 # TV-4: bounds checks + inverted duration range rejected leaving snapshot intact
                 for bad_pl in (
                     {"timeout_s": 0.5},
@@ -610,10 +642,14 @@ class PortalYtliteControlTest(unittest.TestCase):
                     self.assertNotIn(unsafe, txt)
                 r_admin = router.handle("GET", "/portal/static/admin_ctrl.js")
                 self.assertEqual(r_admin.status, 200)
-                self.assertIn("ytlite.js?v=33", r_admin.body.decode("utf-8"))
+                admin_txt = r_admin.body.decode("utf-8")
+                self.assertIn('loadAsset("ytlite.js")', admin_txt)
+                self.assertNotIn("?v=33", admin_txt)
                 r_app = router.handle("GET", "/portal/static/app.js")
                 self.assertEqual(r_app.status, 200)
-                self.assertIn("admin_ctrl.js?v=33", r_app.body.decode("utf-8"))
+                app_txt = r_app.body.decode("utf-8")
+                self.assertIn('assetUrl("admin_ctrl.js")', app_txt)
+                self.assertNotIn("?v=33", app_txt)
             finally:
                 rt.close()
 

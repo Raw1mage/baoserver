@@ -76,7 +76,6 @@
       toggleOnboardPairBtn.addEventListener("click", () => {
         userToggledOnboarding = true;
         onboardDetails.open = true;
-        if (pairInput && typeof pairInput.focus === "function") pairInput.focus();
         if (typeof onboardDetails.scrollIntoView === "function") {
           onboardDetails.scrollIntoView({ behavior: "smooth", block: "start" });
         }
@@ -200,7 +199,7 @@
         syncOnboardingDevices(devices);
         listEl.replaceChildren();
         if (devices.length === 0) {
-          const empty = el("div", "card", "尚未綁定任何音箱。請對音箱說「配對」，並在上方輸入 6 位數配對碼。");
+          const empty = el("div", "card", "尚未綁定任何音箱。請對音箱說「配對」，並在「步驟 2｜配對音箱」輸入 6 位數配對碼。");
           listEl.appendChild(empty);
           return;
         }

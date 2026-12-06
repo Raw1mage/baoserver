@@ -554,6 +554,19 @@ async function main() {
   assert(ArrayBuffer.isView(capturedBodies[1].body) && !capturedBodies[1].ctype, "TypedArray preserved");
   assert(capturedBodies[2].body instanceof ArrayBuffer && !capturedBodies[2].ctype, "ArrayBuffer preserved");
   assert(capturedBodies[3].body === '{"hello":"world"}' && capturedBodies[3].ctype === "application/json", "Plain object JSON-stringified");
+  globalThis.fetch = async (url, _opts) => new Response("<html><body>502 Bad Gateway</body></html>", { status: 502, headers: { "Content-Type": "text/html" } });
+  let gwErr = null;
+  try { await globalThis.BaoPortalCommon.apiJson("/api/portal/devices"); } catch (e) { gwErr = e; }
+  assert(gwErr && gwErr.code === "PORTAL_GATEWAY_HTML", "apiJson detects 502 HTML gateway response");
+  const gwBanner = findById(document.body, "portal-api-guard-banner");
+  assert(gwBanner && gwBanner.textContent.includes("重試"), "gateway error surfaces retry banner");
+
+  globalThis.fetch = async (_url, _opts) => new Response("<html><form id=\"login-form\"></form></html>", { status: 200, headers: { "Content-Type": "text/html" } });
+  let authErr = null;
+  try { await globalThis.BaoPortalCommon.apiJson("/api/portal/devices"); } catch (e) { authErr = e; }
+  assert(authErr && authErr.code === "PORTAL_AUTH_EXPIRED", "apiJson detects HTML login redirect response");
+  const authBanner = findById(document.body, "portal-api-guard-banner");
+  assert(authBanner && authBanner.textContent.includes("重新登入"), "auth expired surfaces re-login action");
   globalThis.fetch = origFetch;
 
   // 2) Real media_prefs.js + apiJson against live PortalRouter (member session)

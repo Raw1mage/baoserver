@@ -47,7 +47,6 @@ OVERRIDABLE_FIELDS: tuple[str, ...] = (
     "base_url",
     "invidious_api_url",
     "public_base_url",
-    "deno_bin",
     "ytdlp_cache_ttl_s",
     "rss_cache_ttl_s",
     "rss_timeout_s",
@@ -189,7 +188,7 @@ class EffectiveYtliteConfig:
             "base_url": self.base_url,
             "invidious_api_url": self.invidious_api_url,
             "public_base_url": self.public_base_url,
-            "deno_bin": self.deno_bin,
+            "deno_configured": bool(str(self.deno_bin or "").strip()),
             "ytdlp_cache_ttl_s": self.ytdlp_cache_ttl_s,
             "rss_cache_ttl_s": self.rss_cache_ttl_s,
             "rss_timeout_s": self.rss_timeout_s,
@@ -226,17 +225,6 @@ _BOOL_FIELDS: frozenset[str] = frozenset({"enabled", "skip_live", "auto_next_ena
 _URL_FIELDS: frozenset[str] = frozenset({"base_url", "public_base_url", "invidious_api_url"})
 
 
-def _validate_deno_bin(raw_path: Any) -> str:
-    if not isinstance(raw_path, str):
-        raise PortalValidationError("PORTAL_INVALID_INPUT", "deno_bin must be a string")
-    clean = raw_path.strip()
-    if len(clean) > 256 or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in clean):
-        raise PortalValidationError("PORTAL_INVALID_INPUT", "deno_bin contains invalid control characters or exceeds length limit")
-    if clean and not clean.startswith("/"):
-        raise PortalValidationError("PORTAL_INVALID_INPUT", "deno_bin must be an absolute path when set")
-    return clean
-
-
 def validate_ytlite_config(
     payload: dict[str, Any],
     *,
@@ -247,11 +235,15 @@ def validate_ytlite_config(
     if not isinstance(payload, dict):
         raise PortalValidationError("PORTAL_INVALID_INPUT", "config payload must be an object")
 
+    # Strip deno_bin so Portal clients can never read or overwrite server-local binary paths.
+    clean_payload = {k: v for k, v in payload.items() if k != "deno_bin"}
     merged = dict(existing_overrides or {})
+    merged.pop("deno_bin", None)
     allowed_keys = set(OVERRIDABLE_FIELDS) | {"bearer_token", "token_mode", "revert_token_to_file", "reset_to_toml"}
-    unknown = sorted(set(payload.keys()) - allowed_keys)
+    unknown = sorted(set(clean_payload.keys()) - allowed_keys)
     if unknown:
         raise PortalValidationError("PORTAL_INVALID_INPUT", f"unsupported ytlite config field(s): {', '.join(unknown)}")
+    payload = clean_payload
 
     if "engine_mode" in payload and payload["engine_mode"] is not None:
         raw_mode = payload["engine_mode"]
@@ -285,8 +277,6 @@ def validate_ytlite_config(
                 merged[key] = ""
             else:
                 merged[key] = validate_ytlite_url(val, field_name=key)
-        elif key == "deno_bin":
-            merged[key] = _validate_deno_bin(val)
         elif key == "timeout_s":
             merged[key] = _require_float_range(val, key, 2.0, 30.0)
         elif key == "rss_timeout_s":
@@ -330,7 +320,7 @@ def _build_effective(
         base_url=str(overrides.get("base_url", baseline.base_url)).strip().rstrip("/"),
         invidious_api_url=str(overrides.get("invidious_api_url", getattr(baseline, "invidious_api_url", ""))).strip().rstrip("/"),
         public_base_url=str(overrides.get("public_base_url", baseline.public_base_url)).strip().rstrip("/"),
-        deno_bin=str(overrides.get("deno_bin", getattr(baseline, "deno_bin", "/usr/local/bin/deno"))).strip(),
+        deno_bin=str(getattr(baseline, "deno_bin", "/usr/local/bin/deno") or "").strip(),
         ytdlp_cache_ttl_s=int(overrides.get("ytdlp_cache_ttl_s", getattr(baseline, "ytdlp_cache_ttl_s", 600))),
         rss_cache_ttl_s=int(overrides.get("rss_cache_ttl_s", getattr(baseline, "rss_cache_ttl_s", 300))),
         rss_timeout_s=float(overrides.get("rss_timeout_s", getattr(baseline, "rss_timeout_s", 8.0))),

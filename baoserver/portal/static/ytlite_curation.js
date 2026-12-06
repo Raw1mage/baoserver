@@ -199,8 +199,6 @@
         const cleanNew = String(newPlNameDraft || "").trim();
         if (!cleanNew) {
           banner("請先輸入新播放清單名稱，或從下拉選單挑選既有清單。", true);
-          const inp = document.getElementById(newNameInputId);
-          if (inp && typeof inp.focus === "function") inp.focus();
           return;
         }
         newPlNameDraft = "";
@@ -225,8 +223,6 @@
       const cleanName = String(name || "").trim();
       if (!cleanName) {
         banner("請先輸入新播放清單名稱，或從下拉選單挑選既有清單。", true);
-        const inp = document.getElementById(newNameInputId);
-        if (inp && typeof inp.focus === "function") inp.focus();
         return;
       }
       const res = await apiJson("/api/portal/playlists", {
@@ -274,7 +270,7 @@
       if (typeof audioEl.load === "function") audioEl.load();
       if (typeof audioEl.play === "function") {
         Promise.resolve(audioEl.play()).catch(() => {
-          if (previewVideoId === vid) playerStateEl.textContent = "點擊下方播放器開始試聽";
+          if (previewVideoId === vid) playerStateEl.textContent = "請點擊播放器開始試聽";
         });
       }
       render();
@@ -420,10 +416,6 @@
         targetPid = sel.value || NEW_SENTINEL;
         await refreshTargetIds(getExistingTargetPid());
         render();
-        if (targetPid === NEW_SENTINEL) {
-          const inp = document.getElementById(newNameInputId);
-          if (inp && typeof inp.focus === "function") inp.focus();
-        }
       });
       const newInp = Object.assign(el("input", creatingNew ? "omni-new-pl-input is-active" : "omni-new-pl-input"), {
         id: newNameInputId, type: "text", value: newPlNameDraft,
@@ -436,7 +428,6 @@
         const name = String(newInp.value || "").trim();
         if (!name) {
           banner("請先輸入新播放清單名稱，或從下拉選單挑選既有清單。", true);
-          if (typeof newInp.focus === "function") newInp.focus();
           return;
         }
         const created = await apiJson("/api/portal/playlists", { method: "POST", body: JSON.stringify({ name }) });
@@ -557,7 +548,6 @@
           const clean = String(nameInp.value || "").trim();
           if (!clean) {
             banner("請先輸入新播放清單名稱，或從下拉選單挑選既有清單。", true);
-            if (typeof nameInp.focus === "function") nameInp.focus();
             return;
           }
           await createPlaylistWithTracks(clean, tracks.filter((t) => selectedVids.has(t.video_id)), resolvedMeta ? resolvedMeta.url : "");

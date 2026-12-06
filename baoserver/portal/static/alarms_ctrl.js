@@ -58,13 +58,15 @@
       }
     }
 
+    const modUrl = (n) => (common && typeof common.assetUrl === "function" ? common.assetUrl(n) : `/portal/static/${n}`);
+    const loadAsset = (n) => { const u = modUrl(n); return import(u); };
     async function boot() {
       try {
         await Promise.all([
-          import("/portal/static/box_alarms_nag_ui.js?v=33"),
-          import("/portal/static/box_alarms.js?v=33"),
-          import("/portal/static/box_timers.js?v=33"),
-          import("/portal/static/settings_dirty.js?v=33"),
+          loadAsset("box_alarms_nag_ui.js"),
+          loadAsset("box_alarms.js"),
+          loadAsset("box_timers.js"),
+          loadAsset("settings_dirty.js"),
         ]);
       } catch (err) {
         if (statusEl) setBanner(statusEl, `載入鬧鐘模組失敗：${(err && err.message) || "未知錯誤"}`, true);

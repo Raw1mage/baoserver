@@ -85,7 +85,7 @@ def render_dashboard_body_html(ctx: SessionContext) -> str:
         "</div>"
         '<div class="onboarding-step" id="onboarding-step-pair">'
         '<div class="step-title"><strong>步驟 2｜配對音箱</strong></div>'
-        '<p class="muted">對著未綁定的小豹音箱說「配對」，於 5 分鐘內在下方輸入音箱念出的 6 位數字配對碼。</p>'
+        '<p class="muted">對著未綁定的小豹音箱說「配對」，於 5 分鐘內在配對碼欄位輸入音箱念出的 6 位數字配對碼。</p>'
         '<div id="pair-status" class="status-banner hidden"></div>'
         '<form id="pair-form" class="toolbar">'
         '<div class="field"><label for="pair_code">6 位數配對碼</label>'
@@ -210,7 +210,7 @@ def render_media_body_html(
         f'<div id="prefs"{cls_pr}>'
         '<section class="card card-compact">'
         '<div class="device-grid-head"><h2>常聽 YouTube 頻道</h2><div class="actions">'
-        '<span class="muted media-head-hint">貼上網址／@名稱，或點右側搜尋</span>'
+        '<span class="muted media-head-hint">貼上網址／@名稱，或使用「搜尋 YouTube 頻道」</span>'
         '<button type="button" id="mc-open-search-btn" class="btn btn-sm btn-primary">搜尋 YouTube 頻道</button>'
         "</div></div>"
         '<form id="media-channel-form" class="media-inline-bar section-gap-sm">'
@@ -279,7 +279,6 @@ def render_ytlite_body_html() -> str:
         '<div class="field"><label for="yt-base-url">CT 105 ytlite 備援位址 (base_url)</label><input id="yt-base-url" type="url" placeholder="http://192.168.50.41:1214"></div>'
         '<div class="field"><label for="yt-invidious-api-url">Invidious 備援 API 位址 (invidious_api_url，選填)</label><input id="yt-invidious-api-url" type="url" placeholder="http://192.168.50.41:3000"></div>'
         '<div class="field"><label for="yt-public-base-url">對音箱公開串流位址 (public_base_url)</label><input id="yt-public-base-url" type="url" placeholder="http://192.168.50.12" required></div>'
-        '<div class="field"><label for="yt-deno-bin">Deno 執行檔路徑 (deno_bin)</label><input id="yt-deno-bin" type="text" placeholder="/usr/local/bin/deno"></div>'
         '<div class="field"><label for="yt-ytdlp-cache-ttl-s">yt-dlp 解析快取 TTL (秒, 60–86400)</label><input id="yt-ytdlp-cache-ttl-s" type="number" min="60" max="86400"></div>'
         '<div class="field"><label for="yt-rss-cache-ttl-s">Atom RSS 快取 TTL (秒, 30–86400)</label><input id="yt-rss-cache-ttl-s" type="number" min="30" max="86400"></div>'
         '<div class="field"><label for="yt-rss-timeout-s">Atom RSS 請求逾時 (秒, 1–30)</label><input id="yt-rss-timeout-s" type="number" step="0.5" min="1" max="30"></div>'

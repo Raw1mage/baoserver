@@ -25,11 +25,6 @@
         btn.setAttribute("tabindex", active ? "0" : "-1");
       });
     }
-    if (typeof window !== "undefined" && typeof window.scrollTo === "function") {
-      window.scrollTo(0, 0);
-      if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => window.scrollTo(0, 0));
-      if (typeof setTimeout === "function") setTimeout(() => window.scrollTo(0, 0), 0);
-    }
   }
 
   function syncMediaHashSection() {

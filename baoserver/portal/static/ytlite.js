@@ -23,11 +23,6 @@ function initYtlitePage({ apiJson, setBanner, confirmModal }) {
   const tokenRevertBtn = document.getElementById("yt-token-revert-btn");
 
   if (!enabledEl) return;
-  if (typeof window !== "undefined" && window.location && window.location.hash === "#config" && typeof window.scrollTo === "function") {
-    window.scrollTo(0, 0);
-    if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => window.scrollTo(0, 0));
-    if (typeof setTimeout === "function") setTimeout(() => window.scrollTo(0, 0), 0);
-  }
 
   function renderTokenStatus(ts) {
     clearEl(tokenBoxEl);
@@ -58,7 +53,6 @@ function initYtlitePage({ apiJson, setBanner, confirmModal }) {
     document.getElementById("yt-base-url").value = cfg.base_url || "";
     document.getElementById("yt-invidious-api-url").value = cfg.invidious_api_url || "";
     document.getElementById("yt-public-base-url").value = cfg.public_base_url || "";
-    document.getElementById("yt-deno-bin").value = cfg.deno_bin ?? "/usr/local/bin/deno";
     document.getElementById("yt-ytdlp-cache-ttl-s").value = String(cfg.ytdlp_cache_ttl_s ?? 600);
     document.getElementById("yt-rss-cache-ttl-s").value = String(cfg.rss_cache_ttl_s ?? 300);
     document.getElementById("yt-rss-timeout-s").value = String(cfg.rss_timeout_s ?? 8);
@@ -89,7 +83,6 @@ function initYtlitePage({ apiJson, setBanner, confirmModal }) {
       base_url: document.getElementById("yt-base-url").value.trim(),
       invidious_api_url: document.getElementById("yt-invidious-api-url").value.trim(),
       public_base_url: document.getElementById("yt-public-base-url").value.trim(),
-      deno_bin: document.getElementById("yt-deno-bin").value.trim(),
       ytdlp_cache_ttl_s: Number.parseInt(document.getElementById("yt-ytdlp-cache-ttl-s").value, 10),
       rss_cache_ttl_s: Number.parseInt(document.getElementById("yt-rss-cache-ttl-s").value, 10),
       rss_timeout_s: Number(document.getElementById("yt-rss-timeout-s").value),

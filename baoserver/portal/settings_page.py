@@ -108,7 +108,7 @@ def render_settings_body_html(*, select_html: str, esc_fn: Callable[[Any], str],
         '<div class="field"><label for="tts_provider">音箱聲音來源</label>'
         f'<select id="tts_provider" form="settings-form">{tts_provider_opts}</select></div>'
         '<div id="tts-local-notice" class="causal-notice">'
-        "<span>目前使用<strong>免費本機語音</strong>（無需 API 金鑰，音色固定但反應迅速，可直接於下方調整語速並試聽）。</span></div>"
+        "<span>目前使用<strong>免費本機語音</strong>（無需 API 金鑰，音色固定但反應迅速，可直接調整語速並試聽）。</span></div>"
         '<div id="tts-slot-group" class="field hidden"><label for="tts_slot_id">選擇用來發聲的雲端 AI 連線</label>'
         '<select id="tts_slot_id" form="settings-form"><option value="none">不使用（改用免費本機語音）</option></select></div>'
         '<div id="tts-slot-required-notice" class="causal-notice hidden">'
@@ -140,7 +140,7 @@ def render_settings_body_html(*, select_html: str, esc_fn: Callable[[Any], str],
         '<div class="actions"><select id="llm_slot_id" form="settings-form"><option value="none">關閉 AI 對話（僅使用免費本機功能）</option></select>'
         '<a class="btn btn-sm" href="#byok-card">管理帳號金鑰連線 →</a></div></div>'
         '<div id="llm-disabled-notice" class="causal-notice">'
-        "<span>目前為<strong>免費本機模式</strong>（音量、報時、鬧鐘與本機語音皆正常運作）。若想讓音箱回答各種問題或聊天，請於下方「帳號金鑰保管庫」新增一組 Gemini 或 OpenAI 金鑰並選取。</span>"
+        "<span>目前為<strong>免費本機模式</strong>（音量、報時、鬧鐘與本機語音皆正常運作）。若想讓音箱回答各種問題或聊天，請於「帳號金鑰保管庫」新增一組 Gemini 或 OpenAI 金鑰並選取。</span>"
         '<a class="btn btn-sm btn-primary" href="#byok-card">新增帳號 AI 連線</a></div>'
         '<div id="llm-dependent-fields" class="hidden">'
         '<div class="field"><label for="system_prompt">說話個性設定（自訂系統提示詞，選填）</label>'

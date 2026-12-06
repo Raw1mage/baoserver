@@ -5,6 +5,25 @@ function getCsrfToken() {
   return meta ? meta.getAttribute("content") || "" : "";
 }
 
+function readAssetManifest() {
+  if (typeof document === "undefined" || typeof document.querySelector !== "function") return {};
+  const meta = document.querySelector('meta[name="portal-asset-manifest"]');
+  const raw = meta && typeof meta.getAttribute === "function" ? meta.getAttribute("content") : "";
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function assetUrl(name) {
+  const clean = String(name || "").replace(/^\/portal\/static\//, "").split("?")[0];
+  const ver = readAssetManifest()[clean];
+  return ver ? `/portal/static/${clean}?v=${encodeURIComponent(String(ver))}` : `/portal/static/${clean}`;
+}
+
 function setBanner(el, msg, isError = false) {
   if (!el) return;
   if (!msg) {
@@ -21,10 +40,7 @@ function isRawBodyPayload(body) {
   if (typeof FormData !== "undefined" && body instanceof FormData) return true;
   if (typeof Blob !== "undefined" && body instanceof Blob) return true;
   if (typeof URLSearchParams !== "undefined" && body instanceof URLSearchParams) return true;
-  if (typeof ArrayBuffer !== "undefined" && (body instanceof ArrayBuffer || ArrayBuffer.isView(body))) {
-    return true;
-  }
-  return false;
+  return typeof ArrayBuffer !== "undefined" && (body instanceof ArrayBuffer || ArrayBuffer.isView(body));
 }
 
 async function withButtonBusy(btn, busyText, fn) {
@@ -131,38 +147,84 @@ function formatMqttError(err, opts = {}) {
   return opts.fallback || "無法傳送遠端控制指令至音箱，請確認音箱連線狀態後再試。";
 }
 
+function showApiRecoveryBanner(kind, message, retryFn) {
+  if (typeof document === "undefined" || typeof document.createElement !== "function") return;
+  const existing = typeof document.getElementById === "function" ? document.getElementById("portal-api-guard-banner") : null;
+  if (existing && typeof existing.remove === "function") existing.remove();
+  const host = (typeof document.querySelector === "function" && document.querySelector("main.container")) || document.body;
+  if (!host) return;
+  const box = Object.assign(document.createElement("div"), { id: "portal-api-guard-banner", className: "status-banner err" });
+  box.setAttribute("role", "alert");
+  box.appendChild(Object.assign(document.createElement("span"), { textContent: String(message || "連線異常") }));
+  const acts = Object.assign(document.createElement("div"), { className: "actions" });
+  if (kind === "auth") {
+    acts.appendChild(Object.assign(document.createElement("a"), { className: "btn btn-sm btn-primary", href: "/portal/login", textContent: "重新登入" }));
+  } else {
+    const retryBtn = Object.assign(document.createElement("button"), { type: "button", className: "btn btn-sm btn-primary", textContent: "重試" });
+    retryBtn.addEventListener("click", () => {
+      if (typeof box.remove === "function") box.remove();
+      if (typeof retryFn === "function") Promise.resolve(retryFn()).catch(() => {});
+      else if (typeof window !== "undefined" && window.location && typeof window.location.reload === "function") window.location.reload();
+    });
+    acts.appendChild(retryBtn);
+  }
+  const closeBtn = Object.assign(document.createElement("button"), { type: "button", className: "btn btn-sm", textContent: "關閉" });
+  closeBtn.addEventListener("click", () => { if (typeof box.remove === "function") box.remove(); });
+  acts.appendChild(closeBtn);
+  box.appendChild(acts);
+  if (typeof host.prepend === "function") host.prepend(box);
+  else if (typeof host.appendChild === "function") host.appendChild(box);
+}
+
 async function apiJson(url, options = {}) {
   const headers = { ...(options.headers || {}) };
   const method = (options.method || "GET").toUpperCase();
-  const fetchOptions = {
-    ...options,
-    method,
-    headers,
-    credentials: "same-origin",
-  };
+  const fetchOptions = { ...options, method, headers, credentials: "same-origin" };
   if (options.body !== undefined) {
-    if (!isRawBodyPayload(options.body)) {
-      fetchOptions.body = JSON.stringify(options.body);
-    }
+    if (!isRawBodyPayload(options.body)) fetchOptions.body = JSON.stringify(options.body);
     if (method !== "GET" && method !== "HEAD" && typeof fetchOptions.body === "string") {
       headers["Content-Type"] = headers["Content-Type"] || "application/json";
     }
   }
-  if (method !== "GET" && method !== "HEAD") {
-    headers["X-CSRF-Token"] = getCsrfToken();
-  }
+  if (method !== "GET" && method !== "HEAD") headers["X-CSRF-Token"] = getCsrfToken();
   const resp = await fetch(url, fetchOptions);
-  let payload = {};
-  try {
-    payload = await resp.json();
-  } catch {
-    payload = {};
+  const ctypeRaw = resp && resp.headers && typeof resp.headers.get === "function"
+    ? resp.headers.get("content-type") || ""
+    : (resp && resp.headers && (resp.headers["content-type"] || resp.headers["Content-Type"])) || "";
+  const ctype = String(ctypeRaw).toLowerCase();
+  const isHtml = ctype.includes("text/html") || ctype.includes("application/xhtml");
+  const respUrl = String((resp && resp.url) || "");
+  const isLoginRedirect = Boolean(resp && resp.redirected && respUrl.includes("/portal/login"));
+  const isAuthEndpoint = String(url || "").includes("/api/portal/auth/");
+  const isGatewayStatus = Boolean(resp && (resp.status === 502 || resp.status === 503 || resp.status === 504));
+  if (isLoginRedirect || isHtml || (ctype && !ctype.includes("json"))) {
+    const rawText = typeof resp.text === "function" ? await resp.text().catch(() => "") : "";
+    const looksLogin = isLoginRedirect || respUrl.includes("/portal/login") || /id=["']login-form["']/i.test(rawText);
+    const code = looksLogin || (resp && resp.status === 401) ? "PORTAL_AUTH_EXPIRED" : "PORTAL_GATEWAY_HTML";
+    const msg = code === "PORTAL_AUTH_EXPIRED"
+      ? "登入工作階段已失效，請重新登入。"
+      : `閘道或代理回應非 JSON（HTTP ${(resp && resp.status) || 502}），請重試。`;
+    const err = Object.assign(new Error(msg), { status: (resp && resp.status) || (code === "PORTAL_AUTH_EXPIRED" ? 401 : 502), code });
+    showApiRecoveryBanner(code === "PORTAL_AUTH_EXPIRED" ? "auth" : "gateway", msg, () => apiJson(url, options));
+    throw err;
   }
-  if (!resp.ok) {
-    const errMsg = (payload && payload.error && payload.error.message) || `HTTP ${resp.status}`;
-    const err = new Error(errMsg);
-    err.status = resp.status;
-    err.code = (payload && payload.error && payload.error.code) || "";
+  let payload = {};
+  if (typeof resp.json === "function") {
+    try { payload = await resp.json(); } catch { payload = {}; }
+  }
+  if (resp && resp.status === 401 && !isAuthEndpoint) {
+    const msg = (payload && payload.error && payload.error.message) || "登入工作階段已失效，請重新登入。";
+    const err = Object.assign(new Error(msg), { status: 401, code: "PORTAL_AUTH_EXPIRED" });
+    showApiRecoveryBanner("auth", msg);
+    throw err;
+  }
+  if (!resp || !resp.ok) {
+    const st = (resp && resp.status) || 500;
+    const isGw = isGatewayStatus && (!payload || !payload.error);
+    const errMsg = (payload && payload.error && payload.error.message) || (isGw ? `閘道暫時無法連線（HTTP ${st}），請重試。` : `HTTP ${st}`);
+    const code = (payload && payload.error && payload.error.code) || (isGw ? "PORTAL_GATEWAY_HTML" : "");
+    const err = Object.assign(new Error(errMsg), { status: st, code });
+    if (isGw) showApiRecoveryBanner("gateway", errMsg, () => apiJson(url, options));
     throw err;
   }
   return payload;
@@ -170,41 +232,17 @@ async function apiJson(url, options = {}) {
 
 function confirmModal(title, message) {
   return new Promise((resolve) => {
-    const backdrop = document.createElement("div");
-    backdrop.className = "modal-backdrop";
-
-    const card = document.createElement("div");
-    card.className = "modal-card";
-
-    const h = document.createElement("h3");
-    h.textContent = title;
-    const p = document.createElement("p");
-    p.textContent = message;
-
-    const actions = document.createElement("div");
-    actions.className = "actions";
-
-    const cancelBtn = document.createElement("button");
-    cancelBtn.type = "button";
-    cancelBtn.className = "btn";
-    cancelBtn.textContent = "取消";
-
-    const okBtn = document.createElement("button");
-    okBtn.type = "button";
-    okBtn.className = "btn btn-danger";
-    okBtn.textContent = "確認";
-
-    function finish(result) {
-      backdrop.remove();
-      resolve(result);
-    }
-
+    const backdrop = Object.assign(document.createElement("div"), { className: "modal-backdrop" });
+    const card = Object.assign(document.createElement("div"), { className: "modal-card" });
+    const actions = Object.assign(document.createElement("div"), { className: "actions" });
+    const cancelBtn = Object.assign(document.createElement("button"), { type: "button", className: "btn", textContent: "取消" });
+    const okBtn = Object.assign(document.createElement("button"), { type: "button", className: "btn btn-danger", textContent: "確認" });
+    const finish = (result) => { backdrop.remove(); resolve(result); };
     cancelBtn.addEventListener("click", () => finish(false));
     okBtn.addEventListener("click", () => finish(true));
-    actions.appendChild(cancelBtn);
-    actions.appendChild(okBtn);
-    card.appendChild(h);
-    card.appendChild(p);
+    actions.appendChild(cancelBtn); actions.appendChild(okBtn);
+    card.appendChild(Object.assign(document.createElement("h3"), { textContent: title }));
+    card.appendChild(Object.assign(document.createElement("p"), { textContent: message }));
     card.appendChild(actions);
     backdrop.appendChild(card);
     document.body.appendChild(backdrop);
@@ -224,55 +262,28 @@ function bindLogout() {
 }
 
 function initLoginPage() {
-  const form = document.getElementById("login-form");
-  const statusEl = document.getElementById("login-status");
+  const form = document.getElementById("login-form"), statusEl = document.getElementById("login-status");
   if (!form) return;
   form.addEventListener("submit", async (ev) => {
-    ev.preventDefault();
-    setBanner(statusEl, "");
-    const username = document.getElementById("username").value;
-    const password = document.getElementById("password").value;
+    ev.preventDefault(); setBanner(statusEl, "");
     try {
-      await apiJson("/api/portal/auth/login", {
-        method: "POST",
-        body: JSON.stringify({ username, password }),
-      });
+      await apiJson("/api/portal/auth/login", { method: "POST", body: JSON.stringify({ username: document.getElementById("username").value, password: document.getElementById("password").value }) });
       window.location.href = "/portal/";
-    } catch (err) {
-      setBanner(statusEl, err.message || "登入失敗", true);
-    }
+    } catch (err) { setBanner(statusEl, err.message || "登入失敗", true); }
   });
 }
 
 function initRegisterPage() {
-  const form = document.getElementById("register-form");
-  const statusEl = document.getElementById("register-status");
+  const form = document.getElementById("register-form"), statusEl = document.getElementById("register-status");
   if (!form) return;
   form.addEventListener("submit", async (ev) => {
-    ev.preventDefault();
-    setBanner(statusEl, "");
-    const inviteCode = document.getElementById("invite_code").value;
-    const username = document.getElementById("reg_username").value;
+    ev.preventDefault(); setBanner(statusEl, "");
     const password = document.getElementById("reg_password").value;
-    const confirmPassword = document.getElementById("reg_confirm").value;
-    if (password !== confirmPassword) {
-      setBanner(statusEl, "兩次輸入的密碼不一致。", true);
-      return;
-    }
+    if (password !== document.getElementById("reg_confirm").value) { setBanner(statusEl, "兩次輸入的密碼不一致。", true); return; }
     try {
-      await apiJson("/api/portal/auth/register", {
-        method: "POST",
-        body: JSON.stringify({
-          invite_code: inviteCode,
-          username,
-          password,
-        }),
-      });
-      setBanner(statusEl, "註冊成功！請使用剛建立的帳號登入。");
-      form.reset();
-    } catch (err) {
-      setBanner(statusEl, err.message || "註冊失敗", true);
-    }
+      await apiJson("/api/portal/auth/register", { method: "POST", body: JSON.stringify({ invite_code: document.getElementById("invite_code").value, username: document.getElementById("reg_username").value, password }) });
+      setBanner(statusEl, "註冊成功！請使用剛建立的帳號登入。"); form.reset();
+    } catch (err) { setBanner(statusEl, err.message || "註冊失敗", true); }
   });
 }
 
@@ -326,57 +337,27 @@ function initHistoryPage() {
       }
 
       for (const item of items) {
-        const row = document.createElement("div");
-        row.className = "history-item";
-
-        const meta = document.createElement("div");
-        meta.className = "history-meta";
-        const ts = document.createElement("span");
-        ts.textContent = String(item.created_at || "");
-
-        const delBtn = document.createElement("button");
-        delBtn.type = "button";
-        delBtn.className = "btn btn-sm";
-        delBtn.textContent = "刪除";
+        const row = Object.assign(document.createElement("div"), { className: "history-item" });
+        const meta = Object.assign(document.createElement("div"), { className: "history-meta" });
+        const delBtn = Object.assign(document.createElement("button"), { type: "button", className: "btn btn-sm", textContent: "刪除" });
         delBtn.addEventListener("click", async () => {
-          const confirmed = await confirmModal("刪除對話紀錄", "確定要刪除此筆對話紀錄嗎？此動作無法復原。");
-          if (!confirmed) return;
+          if (!await confirmModal("刪除對話紀錄", "確定要刪除此筆對話紀錄嗎？此動作無法復原。")) return;
           try {
-            await apiJson(
-              `/api/portal/devices/${encodeURIComponent(devid)}/history/${encodeURIComponent(item.turn_id)}`,
-              { method: "DELETE" }
-            );
+            await apiJson(`/api/portal/devices/${encodeURIComponent(devid)}/history/${encodeURIComponent(item.turn_id)}`, { method: "DELETE" });
             setBanner(statusEl, "已刪除指定對話紀錄。");
             await loadHistory();
           } catch (err) {
             setBanner(statusEl, err.message || "刪除失敗", true);
           }
         });
-
-        meta.appendChild(ts);
+        meta.appendChild(Object.assign(document.createElement("span"), { textContent: String(item.created_at || "") }));
         meta.appendChild(delBtn);
-
-        const qDiv = document.createElement("div");
-        qDiv.className = "history-q";
-        qDiv.textContent = `問：${item.transcript}`;
-
-        const aDiv = document.createElement("div");
-        aDiv.className = "history-a";
-        aDiv.textContent = `答：${item.reply_text}`;
-
-        const techDetails = document.createElement("details");
-        techDetails.className = "history-tech-details";
-        const techSum = document.createElement("summary");
-        techSum.textContent = "技術資訊";
-        const techInfo = document.createElement("span");
-        techInfo.className = "muted";
-        techInfo.textContent = `語音辨識 ${item.stt_ms}ms · AI 思考 ${item.llm_ms}ms · 總計 ${item.total_ms}ms`;
-        techDetails.appendChild(techSum);
-        techDetails.appendChild(techInfo);
-
+        const techDetails = Object.assign(document.createElement("details"), { className: "history-tech-details" });
+        techDetails.appendChild(Object.assign(document.createElement("summary"), { textContent: "技術資訊" }));
+        techDetails.appendChild(Object.assign(document.createElement("span"), { className: "muted", textContent: `語音辨識 ${item.stt_ms}ms · AI 思考 ${item.llm_ms}ms · 總計 ${item.total_ms}ms` }));
         row.appendChild(meta);
-        row.appendChild(qDiv);
-        row.appendChild(aDiv);
+        row.appendChild(Object.assign(document.createElement("div"), { className: "history-q", textContent: `問：${item.transcript}` }));
+        row.appendChild(Object.assign(document.createElement("div"), { className: "history-a", textContent: `答：${item.reply_text}` }));
         row.appendChild(techDetails);
         listEl.appendChild(row);
       }
@@ -437,12 +418,14 @@ function initHistoryPage() {
 
 globalThis.BaoPortalCommon = {
   getCsrfToken,
+  assetUrl,
   setBanner,
   withButtonBusy,
   activateTabGroup,
   bindTabGroup,
   formatMqttError,
   apiJson,
+  showApiRecoveryBanner,
   confirmModal,
   bindLogout,
   initLoginPage,

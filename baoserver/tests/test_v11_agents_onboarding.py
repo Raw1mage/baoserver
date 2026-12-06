@@ -387,7 +387,8 @@ class V11AgentsOnboardingTests(unittest.TestCase):
                 self.assertIn('id="sidebar-pin-btn"', dash_html)
                 self.assertIn('id="portal-sidebar-backdrop"', dash_html)
                 self.assertIn('id="onboarding-details" class="onboarding-details">', dash_html)
-                self.assertIn("?v=33", dash_html)
+                self.assertIn("portal-asset-manifest", dash_html)
+                self.assertNotIn("?v=33", dash_html)
 
                 r_box = router.handle("GET", "/portal/settings", hdr)
                 box_html = r_box.body.decode("utf-8")
@@ -530,7 +531,7 @@ globalThis.document = {
       for (const c of (root.children || [])) { const hit = search(c); if (hit) return hit; }
       return null;
     };
-    return search(byId['agents-wizard-mount']) || search(byId['agents-reveal-mount']) || search(byId['agents-list-mount']) || null;
+    return search(byId['agents-wizard-mount']) || search(byId['agents-reveal-mount']) || search(byId['agents-list-mount']) || search(body) || null;
   },
   querySelector: (sel) => {
     if (sel === 'meta[name="csrf-token"]') return metaCsrf;
@@ -651,6 +652,16 @@ assert(!revealMount.classList.contains('hidden'), 'step 3 reveal shown');
 assert(document.getElementById('agent-reveal-prompt').textContent.includes('bao_'), 'prompt contains bao_ token');
 assert(document.getElementById('agent-reveal-json').textContent.includes('mcpServers'), 'json tab contains mcpServers');
 assert(byId['agents-list-mount'].textContent.includes('Node E2E Agent'), 'agent listed in management table');
+const renameBtn = findAll(byId['agents-list-mount'], (n) => n.tagName === 'BUTTON' && n.textContent === '更名')[0];
+assert(Boolean(renameBtn), 'rename button present in agent list');
+await renameBtn.trigger('click');
+const renameInp = document.getElementById('agent-rename-input');
+const renameForm = renameInp && renameInp.parentNode ? renameInp.parentNode.parentNode : null;
+assert(Boolean(renameInp && renameForm), 'non-blocking inline rename modal opens without window.prompt');
+renameInp.value = 'Renamed E2E Agent';
+await renameForm.trigger('submit', { preventDefault() {} });
+await new Promise((r) => setTimeout(r, 40));
+assert(byId['agents-list-mount'].textContent.includes('Renamed E2E Agent'), 'renamed agent persisted in table');
 await document.getElementById('agent-reveal-close-btn').trigger('click');
 assert(revealMount.classList.contains('hidden') && revealMount.children.length === 0, 'one-time reveal wiped on close');
 console.log('UI_E2E_OK');

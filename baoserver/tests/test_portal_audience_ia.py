@@ -83,7 +83,7 @@ class PortalAudienceIaTests(unittest.TestCase):
                 tok_myes, ctx_myes = rt.sessions.create_session(mem_yes.user_id)
                 router = PortalRouter(rt)
 
-                # TV-1a: Owner sees 2 groups (日常使用 expanded / 設定與系統 collapsed) and max 7 items; ?v=33 everywhere
+                # TV-1a: Owner sees 2 groups (日常使用 expanded / 設定與系統 collapsed) and max 7 items; sha12 manifest + flattened CSS
                 dash_own = router.handle("GET", "/portal/", {"Cookie": f"bao_sid={tok_own}"}).body.decode("utf-8")
                 pos = [dash_own.index(lbl) for lbl in ("日常使用", "設定與系統")]
                 self.assertEqual(pos, sorted(pos))
@@ -95,8 +95,42 @@ class PortalAudienceIaTests(unittest.TestCase):
                 self.assertIn('id="global-playback-dock"', dash_own)
                 self.assertIn('data-ytlite-entitled="1"', dash_own)
                 self.assertNotIn('id="playback-mini-player"', dash_own)
-                self.assertIn("?v=33", dash_own)
-                self.assertNotIn("?v=32", dash_own)
+                self.assertNotIn("?v=33", dash_own)
+                self.assertNotIn("style.css?", dash_own)
+                m_manifest = re.search(r'<meta name="portal-asset-manifest" content="([^"]+)">', dash_own)
+                self.assertIsNotNone(m_manifest)
+                import html as html_lib
+                manifest = json.loads(html_lib.unescape(m_manifest.group(1)))
+                self.assertRegex(manifest["style_base.css"], r"^[0-9a-f]{12}$")
+                self.assertRegex(manifest["style_studio.css"], r"^[0-9a-f]{12}$")
+                self.assertRegex(manifest["app.js"], r"^[0-9a-f]{12}$")
+                self.assertIn(f'/portal/static/style_base.css?v={manifest["style_base.css"]}', dash_own)
+                self.assertIn(f'/portal/static/style_studio.css?v={manifest["style_studio.css"]}', dash_own)
+                self.assertIn(f'/portal/static/app.js?v={manifest["app.js"]}', dash_own)
+                r_stat = router.handle("GET", "/portal/static/style_base.css", {})
+                self.assertEqual(r_stat.status, 200)
+                self.assertEqual(r_stat.headers["Cache-Control"], "no-cache")
+                self.assertEqual(r_stat.headers["ETag"], f'"{manifest["style_base.css"]}"')
+                r_304 = router.handle("GET", "/portal/static/style_base.css", {"If-None-Match": r_stat.headers["ETag"]})
+                self.assertEqual(r_304.status, 304)
+                self.assertEqual(r_304.body, b"")
+                self.assertEqual(r_304.headers["Cache-Control"], "no-cache")
+
+                # M1 hygiene scan across portal python/js/css modules
+                portal_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "portal"))
+                for root_d, _dirs, files in os.walk(portal_dir):
+                    for fn in files:
+                        if not fn.endswith((".py", ".js", ".css")):
+                            continue
+                        fpath = os.path.join(root_d, fn)
+                        with open(fpath, encoding="utf-8") as fh:
+                            src = fh.read()
+                        self.assertNotIn("?v=33", src, fpath)
+                        if fn.endswith(".css"):
+                            self.assertNotIn("@import", src, fpath)
+                        if fn.endswith((".py", ".js")):
+                            for bad in ("window.prompt", "box-playback-deck", "右側", "左側", "下方", "上方"):
+                                self.assertNotIn(bad, src, f"{bad} found in {fpath}")
 
                 # TV-1b: settings/admin/info auto-open 設定與系統 <details> on SSR
                 for sec_path in ("/portal/settings", "/portal/admin", "/portal/info"):

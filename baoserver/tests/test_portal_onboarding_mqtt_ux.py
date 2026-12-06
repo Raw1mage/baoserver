@@ -4,6 +4,7 @@ from __future__ import annotations
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -53,26 +54,39 @@ class PortalOnboardingPairAndMqttUxTest(unittest.TestCase):
                     html.index("</details>", onboard_idx),
                 )
 
-                # 2) Cache-buster v=33 across HTML + Excel inline alarm & topic sheet assets in style_studio.css
-                self.assertIn("style.css?v=33", html)
-                self.assertIn("app.js?v=33", html)
+                # 2) Per-file sha12 asset manifest + flattened CSS (zero @import, zero ?v=33) + Cache-Control: no-cache + ETag/304
+                self.assertNotIn("style.css?", html)
+                self.assertNotIn("?v=33", html)
                 self.assertNotIn("?v=32", html)
+                m_man = re.search(r'<meta name="portal-asset-manifest" content="([^"]+)">', html)
+                self.assertIsNotNone(m_man)
+                import html as html_lib
+                manifest = json.loads(html_lib.unescape(m_man.group(1)))
+                self.assertIn(f'style_base.css?v={manifest["style_base.css"]}', html)
+                self.assertIn(f'style_studio.css?v={manifest["style_studio.css"]}', html)
+                self.assertIn(f'app.js?v={manifest["app.js"]}', html)
                 r_app = router.handle("GET", "/portal/static/app.js")
                 self.assertEqual(r_app.status, 200)
+                self.assertEqual(r_app.headers["Cache-Control"], "no-cache")
                 app_txt = r_app.body.decode("utf-8")
-                self.assertNotIn("?v=32", app_txt)
-                for mod in ("portal_common.js?v=33", "sidebar_nav.js?v=33", "global_playback_dock.js?v=33", "dashboard.js?v=33", "alarms_ctrl.js?v=33", "settings_ctrl.js?v=33", "admin_ctrl.js?v=33", "info_ctrl.js?v=33", "media_channels.js?v=33", "media_topics.js?v=33", "playback_studio.js?v=33", "media_prefs.js?v=33"):
-                    self.assertIn(mod, app_txt)
+                self.assertNotIn("?v=33", app_txt)
+                for mod in ("portal_common.js", "sidebar_nav.js", "global_playback_dock.js", "dashboard.js", "alarms_ctrl.js", "settings_ctrl.js", "admin_ctrl.js", "info_ctrl.js", "media_channels.js", "media_topics.js", "playback_studio.js", "media_prefs.js"):
+                    self.assertRegex(manifest.get(mod, ""), r"^[0-9a-f]{12}$")
+                    self.assertIn(f'assetUrl("{mod}")', app_txt)
                 r_sctrl = router.handle("GET", "/portal/static/settings_ctrl.js")
                 self.assertEqual(r_sctrl.status, 200)
                 sctrl_txt = r_sctrl.body.decode("utf-8")
-                for mod in ("curl_parser.js?v=33", "credentials.js?v=33", "settings_dirty.js?v=33", "agents.js?v=33"):
-                    self.assertIn(mod, sctrl_txt)
+                self.assertNotIn("?v=33", sctrl_txt)
+                for mod in ("curl_parser.js", "credentials.js", "settings_dirty.js", "agents.js"):
+                    self.assertRegex(manifest.get(mod, ""), r"^[0-9a-f]{12}$")
+                    self.assertIn(f'loadAsset("{mod}")', sctrl_txt)
                 r_actrl = router.handle("GET", "/portal/static/alarms_ctrl.js")
                 self.assertEqual(r_actrl.status, 200)
                 actrl_txt = r_actrl.body.decode("utf-8")
-                for mod in ("box_alarms_nag_ui.js?v=33", "box_alarms.js?v=33", "box_timers.js?v=33", "settings_dirty.js?v=33"):
-                    self.assertIn(mod, actrl_txt)
+                self.assertNotIn("?v=33", actrl_txt)
+                for mod in ("box_alarms_nag_ui.js", "box_alarms.js", "box_timers.js", "settings_dirty.js"):
+                    self.assertRegex(manifest.get(mod, ""), r"^[0-9a-f]{12}$")
+                    self.assertIn(f'loadAsset("{mod}")', actrl_txt)
                 r_set = router.handle("GET", "/portal/settings", {"Cookie": f"bao_sid={tok}"})
                 self.assertEqual(r_set.status, 200)
                 set_html = r_set.body.decode("utf-8")
@@ -93,7 +107,10 @@ class PortalOnboardingPairAndMqttUxTest(unittest.TestCase):
                 r_studio = router.handle("GET", "/portal/static/style_studio.css")
                 self.assertEqual(r_css.status, 200)
                 self.assertEqual(r_studio.status, 200)
-                self.assertIn("style_studio.css?v=33", r_css.body.decode("utf-8"))
+                self.assertEqual(r_css.headers["Cache-Control"], "no-cache")
+                self.assertIn("ETag", r_css.headers)
+                self.assertNotIn("@import", r_css.body.decode("utf-8"))
+                self.assertEqual(router.handle("GET", "/portal/static/style.css", {"If-None-Match": r_css.headers["ETag"]}).status, 304)
                 css_txt = r_studio.body.decode("utf-8")
                 for cls_rule in (".alarm-create-form", ".alarm-sheet-wrap", ".alarm-sheet", ".alarm-cell-input", ".alarm-cell-select", ".alarm-add-row"):
                     self.assertIn(cls_rule, css_txt)
@@ -350,7 +367,7 @@ async function main() {
     assert(n['onboarding-details'].open === false, 'returning user defaults onboarding collapsed');
     assert(n['toggle-onboarding-pair-btn'].textContent.includes('配對另一台音箱'), 'toggle button shows add-speaker copy');
     await n['toggle-onboarding-pair-btn'].trigger('click');
-    assert(n['onboarding-details'].open === true && n['pair_code'].focused === true, 'toggle button opens onboarding and focuses pair_code');
+    assert(n['onboarding-details'].open === true && n['pair_code'].focused === false, 'toggle button opens onboarding without passive mobile keyboard focus');
   } else if (mode === 'mqtt_errors') {
     const res = await runBoxControls(process.argv[5]);
     const st = res.statusEl;
@@ -392,7 +409,7 @@ async function main() {
     // Add 06:00 YT alarm via single add-row
     rtypeSel.value = 'youtube';
     await rtypeSel.trigger('change');
-    assert(ytUrl.disabled === false && ytUrl.focused === true, 'add-row YT input unlocks & focuses on switch');
+    assert(ytUrl.disabled === false && ytUrl.focused === false, 'add-row YT input unlocks on switch without keyboard hijack');
     hourSel.value = '06';
     minSel.value = '00';
     ytUrl.value = 'https://youtu.be/dQw4w9WgXcQ';
@@ -412,7 +429,7 @@ async function main() {
     assert(r0Yt.disabled === true, 'row 0 YT URL disabled while default');
     r0Rtype.value = 'youtube';
     await r0Rtype.trigger('change');
-    assert(r0Yt.disabled === false && r0Yt.focused === true, 'row 0 YT URL unlocks & focuses inline');
+    assert(r0Yt.disabled === false && r0Yt.focused === false, 'row 0 YT URL unlocks inline without keyboard hijack');
     assert(!res.docStatus.classList.contains('err'), 'switching dropdown alone must not trigger 400 error');
     assert(r0St.textContent.includes('待貼連結'), 'row 0 displays pending cue before URL entry: ' + r0St.textContent);
     r0Yt.value = 'https://www.youtube.com/shorts/9bZkp7q19f0';

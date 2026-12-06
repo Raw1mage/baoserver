@@ -18,19 +18,10 @@
   async function copyText(text, btn, idleLabel, statusEl, setBanner) {
     let ok = false;
     if (typeof navigator !== "undefined" && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-      try {
-        await navigator.clipboard.writeText(text);
-        ok = true;
-      } catch (_) {
-        ok = false;
-      }
+      try { await navigator.clipboard.writeText(text); ok = true; } catch (_) { ok = false; }
     }
-    if (ok && btn) {
-      btn.textContent = "✓ 已複製";
-      setTimeout(() => { btn.textContent = idleLabel; }, 2000);
-    } else if (statusEl && setBanner) {
-      setBanner(statusEl, "請手動選取文字框內容進行複製。");
-    }
+    if (ok && btn) { btn.textContent = "✓ 已複製"; setTimeout(() => { btn.textContent = idleLabel; }, 2000); }
+    else if (statusEl && setBanner) setBanner(statusEl, "請手動選取文字框內容進行複製。");
   }
 
   function initAgentsPage(deps) {
@@ -44,31 +35,16 @@
     if (!wizardMount || !listMount) return;
 
     let state = {
-      step: 1,
-      devices: [],
-      allowedScopes: Object.keys(SCOPE_LABELS),
-      agents: [],
-      draftName: "",
-      draftDevs: new Set(),
-      draftLocked: true,
-      draftScopes: new Set(Object.keys(SCOPE_LABELS)),
+      step: 1, devices: [], allowedScopes: Object.keys(SCOPE_LABELS), agents: [],
+      draftName: "", draftDevs: new Set(), draftLocked: true, draftScopes: new Set(Object.keys(SCOPE_LABELS)),
     };
-
     // Security guarantee: revealed token exists ONLY inside this memory closure and is wiped on close/pagehide.
     let activeReveal = null;
-
     function clearRevealMemory() {
       activeReveal = null;
-      if (revealMount) {
-        revealMount.replaceChildren();
-        revealMount.hidden = true;
-        revealMount.classList.add("hidden");
-      }
+      if (revealMount) { revealMount.replaceChildren(); revealMount.hidden = true; revealMount.classList.add("hidden"); }
     }
-
-    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
-      window.addEventListener("pagehide", clearRevealMemory);
-    }
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") window.addEventListener("pagehide", clearRevealMemory);
 
     function renderReveal(bundle) {
       activeReveal = {
@@ -178,7 +154,7 @@
       const devField = el("div", "field");
       devField.appendChild(el("label", null, "授權可操控的音箱（預設嚴格鎖定所選裝置）"));
       if (!state.devices.length) {
-        devField.appendChild(el("p", "muted", "此帳號尚未綁定任何音箱；您仍可先建立代理，之後再於下方列表補綁裝置。"));
+        devField.appendChild(el("p", "muted", "此帳號尚未綁定任何音箱；您仍可先建立代理，之後再於代理列表補綁裝置。"));
       } else {
         const devGrid = el("div", "checkbox-grid");
         for (const d of state.devices) {
@@ -239,7 +215,7 @@
           state.step = 1;
           state.draftName = "";
           renderReveal(res);
-          setBanner(statusEl, `已建立「${res.agent.display_name}」的一次性連線權杖，請立即複製下方的提示詞。`);
+          setBanner(statusEl, `已建立「${res.agent.display_name}」的一次性連線權杖，請立即複製對應設定與提示詞。`);
           await loadAgents();
         } catch (err) {
           setBanner(statusEl, err.message || "建立 AI 代理失敗", true);
@@ -314,10 +290,41 @@
       document.body.appendChild(backdrop);
     }
 
+    function openRenameModal(agent) {
+      const backdrop = el("div", "modal-backdrop"), card = el("form", "modal-card");
+      card.setAttribute("role", "dialog"); card.setAttribute("aria-modal", "true"); card.setAttribute("aria-label", "重新命名 AI 代理");
+      card.appendChild(el("h3", null, `重新命名「${agent.display_name}」`));
+      const field = el("div", "field"), inp = Object.assign(el("input"), { id: "agent-rename-input", type: "text", maxLength: 40, required: true, value: agent.display_name });
+      field.appendChild(Object.assign(el("label", null, "新的代理名稱（1–40 字）"), { htmlFor: "agent-rename-input" }));
+      field.appendChild(inp); card.appendChild(field);
+      const errBanner = el("div", "status-banner err hidden"); card.appendChild(errBanner);
+      const acts = el("div", "actions");
+      const cancelBtn = Object.assign(el("button", "btn btn-sm", "取消"), { type: "button" });
+      const saveBtn = Object.assign(el("button", "btn btn-sm btn-primary", "儲存名稱"), { type: "submit" });
+      const close = () => { if (typeof backdrop.remove === "function") backdrop.remove(); };
+      cancelBtn.addEventListener("click", close);
+      backdrop.addEventListener("click", (ev) => { if (ev.target === backdrop) close(); });
+      card.addEventListener("keydown", (ev) => { if (ev.key === "Escape") { ev.preventDefault(); close(); } });
+      card.addEventListener("submit", (ev) => {
+        ev.preventDefault();
+        const next = (inp.value || "").trim();
+        if (!next) { setBanner(errBanner, "代理名稱不能空白。", true); return; }
+        if (next === agent.display_name) { close(); return; }
+        runBusy(saveBtn, "儲存中…", async () => {
+          try {
+            await apiJson(`/api/portal/agents/${encodeURIComponent(agent.agent_id)}`, { method: "PATCH", body: { display_name: next } });
+            close(); setBanner(statusEl, "已更新代理名稱。"); await loadAgents();
+          } catch (err) { setBanner(errBanner, err.message || "更名失敗", true); }
+        });
+      });
+      acts.appendChild(cancelBtn); acts.appendChild(saveBtn); card.appendChild(acts); backdrop.appendChild(card); document.body.appendChild(backdrop);
+      if (typeof inp.focus === "function") inp.focus();
+    }
+
     function renderList() {
       listMount.replaceChildren();
       if (!state.agents.length) {
-        listMount.appendChild(el("p", "muted", "尚未建立任何外部 AI 代理連線。使用上方 1→2→3 精靈即可開始。"));
+        listMount.appendChild(el("p", "muted", "尚未建立任何外部 AI 代理連線。透過 1→2→3 精靈即可開始。"));
         return;
       }
       const wrap = el("div", "excel-sheet-wrap");
@@ -361,17 +368,7 @@
         });
 
         const renBtn = Object.assign(el("button", "btn btn-sm", "更名"), { type: "button" });
-        renBtn.addEventListener("click", async () => {
-          const next = typeof window !== "undefined" && typeof window.prompt === "function" ? window.prompt("輸入新的代理名稱（1–40 字）：", ag.display_name) : "";
-          if (!next || !next.trim() || next.trim() === ag.display_name) return;
-          try {
-            await apiJson(`/api/portal/agents/${encodeURIComponent(ag.agent_id)}`, { method: "PATCH", body: { display_name: next.trim() } });
-            setBanner(statusEl, "已更新代理名稱。");
-            await loadAgents();
-          } catch (err) {
-            setBanner(statusEl, err.message || "更名失敗", true);
-          }
-        });
+        renBtn.addEventListener("click", () => openRenameModal(ag));
 
         const scopeBtn = Object.assign(el("button", "btn btn-sm", "裝置範圍"), { type: "button" });
         scopeBtn.addEventListener("click", () => openScopeModal(ag));

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
 import html
 import json
 import os
@@ -40,6 +41,8 @@ _ALLOWED_STATIC: dict[str, str] = {
     "style_base.css": "text/css; charset=utf-8",
     "style_studio.css": "text/css; charset=utf-8",
 }
+_CSS_SHELL_ORDER: tuple[str, ...] = ("style_tokens.css", "style_base.css", "style_studio.css")
+_HASH_CACHE: dict[str, tuple[int, int, str]] = {}
 
 _CSP_HEADER = (
     "default-src 'self'; "
@@ -157,22 +160,73 @@ def _parse_json_body(body: bytes, headers: Mapping[str, str], *, required: bool 
     return parsed
 
 
-def serve_portal_static(rel_name: str) -> PortalHttpResponse:
-    """Safely serve allow-listed static portal assets without directory traversal."""
+def _resolve_static_path(rel_name: str) -> str | None:
     if rel_name not in _ALLOWED_STATIC:
-        return _json_response(404, {"ok": False, "error": {"code": "PORTAL_NOT_FOUND", "message": "not found"}})
+        return None
     full = os.path.realpath(os.path.join(_STATIC_DIR, rel_name))
     root_real = os.path.realpath(_STATIC_DIR)
     if not full.startswith(root_real + os.sep) or not os.path.isfile(full):
-        return _json_response(404, {"ok": False, "error": {"code": "PORTAL_NOT_FOUND", "message": "not found"}})
+        return None
+    return full
+
+
+def _static_sha12_and_bytes(rel_name: str, *, need_bytes: bool = False) -> tuple[str, bytes | None] | None:
+    full = _resolve_static_path(rel_name)
+    if full is None:
+        return None
+    st = os.stat(full)
+    sig = (st.st_mtime_ns, st.st_size)
+    cached = _HASH_CACHE.get(rel_name)
+    if cached and cached[0] == sig[0] and cached[1] == sig[1] and not need_bytes:
+        return cached[2], None
     with open(full, "rb") as f:
         data = f.read()
-    return PortalHttpResponse(
-        status=200,
-        body=data,
-        content_type=_ALLOWED_STATIC[rel_name],
-        headers={"Cache-Control": "public, max-age=300"},
-    )
+    digest = hashlib.sha256(data).hexdigest()[:12]
+    _HASH_CACHE[rel_name] = (sig[0], sig[1], digest)
+    return digest, data if need_bytes else None
+
+
+def get_asset_manifest() -> dict[str, str]:
+    """Return deterministic per-file sha256[:12] manifest for all allow-listed static assets."""
+    out: dict[str, str] = {}
+    for rel_name in sorted(_ALLOWED_STATIC):
+        res = _static_sha12_and_bytes(rel_name, need_bytes=False)
+        if res is not None:
+            out[rel_name] = res[0]
+    return out
+
+
+def _matches_if_none_match(hdr_val: str, sha12: str) -> bool:
+    if not hdr_val:
+        return False
+    for raw_tok in hdr_val.split(","):
+        tok = raw_tok.strip()
+        if tok == "*":
+            return True
+        if tok.startswith("W/"):
+            tok = tok[2:].strip()
+        if len(tok) >= 2 and tok[0] == '"' and tok[-1] == '"':
+            tok = tok[1:-1]
+        if tok == sha12:
+            return True
+    return False
+
+
+def serve_portal_static(rel_name: str, req_headers: Mapping[str, str] | None = None) -> PortalHttpResponse:
+    """Safely serve allow-listed static portal assets with ETag/304 validation and no-cache."""
+    res = _static_sha12_and_bytes(rel_name, need_bytes=False)
+    if res is None:
+        return _json_response(404, {"ok": False, "error": {"code": "PORTAL_NOT_FOUND", "message": "not found"}})
+    sha12, _ = res
+    etag = f'"{sha12}"'
+    hdrs = {"Cache-Control": "no-cache", "ETag": etag}
+    inm = _get_header(req_headers or {}, "If-None-Match")
+    if _matches_if_none_match(inm, sha12):
+        return PortalHttpResponse(status=304, body=b"", content_type=_ALLOWED_STATIC[rel_name], headers=hdrs)
+    loaded = _static_sha12_and_bytes(rel_name, need_bytes=True)
+    if loaded is None or loaded[1] is None:
+        return _json_response(404, {"ok": False, "error": {"code": "PORTAL_NOT_FOUND", "message": "not found"}})
+    return PortalHttpResponse(status=200, body=loaded[1], content_type=_ALLOWED_STATIC[rel_name], headers=hdrs)
 
 
 def _nav_leaf(key: str, href: str, label: str, active_nav: str) -> str:
@@ -265,18 +319,28 @@ def render_shell(
         )
         content_html = f'{topbar}\n{global_dock}\n<div class="portal-shell">{sidebar}<div id="portal-main-region" class="portal-main flex-1 min-w-0">{body_html}</div></div>\n'
 
+    manifest = get_asset_manifest()
+    manifest_json = json.dumps(manifest, separators=(",", ":"), sort_keys=True)
+    css_links = "".join(
+        f'  <link rel="stylesheet" href="/portal/static/{_esc(css_name)}?v={_esc(manifest[css_name])}">\n'
+        for css_name in _CSS_SHELL_ORDER
+        if css_name in manifest
+    )
+    app_v = manifest.get("app.js", "")
+    app_src = f"/portal/static/app.js?v={_esc(app_v)}" if app_v else "/portal/static/app.js"
     return (
         "<!doctype html>\n"
         '<html lang="zh-Hant">\n<head>\n'
         '  <meta charset="utf-8">\n'
         '  <meta name="viewport" content="width=device-width, initial-scale=1">\n'
         f'  <meta name="csrf-token" content="{_esc(csrf_token)}">\n'
+        f'  <meta name="portal-asset-manifest" content="{_esc(manifest_json)}">\n'
         f"  <title>{_esc(title)}</title>\n"
-        '  <link rel="stylesheet" href="/portal/static/style.css?v=33">\n'
+        f"{css_links}"
         "</head>\n"
         f'<body data-page="{_esc(page)}">\n'
         f"{content_html}"
-        '<script type="module" src="/portal/static/app.js?v=33"></script>\n'
+        f'<script type="module" src="{app_src}"></script>\n'
         "</body>\n</html>\n"
     )
 
@@ -294,6 +358,7 @@ __all__ = [
     "_json_response",
     "_parse_json_body",
     "_redirect",
+    "get_asset_manifest",
     "render_shell",
     "serve_portal_static",
 ]

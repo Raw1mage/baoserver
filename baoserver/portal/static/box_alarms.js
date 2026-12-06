@@ -69,9 +69,7 @@
 
   function buildRingtoneSelect(id, formId, ariaLabel, val) {
     const sel = mkCtrl("select", "alarm-cell-select alarm-cell-rtype", ariaLabel, id, formId);
-    sel.appendChild(new Option("原廠鈴聲", "default"));
-    sel.appendChild(new Option("自選 YouTube", "youtube"));
-    sel.appendChild(new Option("合成語音提醒", "tts"));
+    for (const [v, lbl] of [["default", "原廠鈴聲"], ["youtube", "自選 YouTube"], ["tts", "合成語音提醒"]]) sel.appendChild(new Option(lbl, v));
     sel.value = val === "youtube" || val === "tts" ? val : "default";
     return sel;
   }
@@ -106,30 +104,15 @@
     }
 
     async function sendPauseSilent(devid) {
-      if (!devid) return;
-      await apiJson(`/api/portal/devices/${encodeURIComponent(devid)}/mqtt/control`, {
-        method: "POST",
-        body: JSON.stringify({ command: "pause" }),
-      });
+      if (devid) await apiJson(`/api/portal/devices/${encodeURIComponent(devid)}/mqtt/control`, { method: "POST", body: JSON.stringify({ command: "pause" }) });
     }
-
     function clearActivePreviewLocal({ onlyBodyRow = false } = {}) {
-      if (!activePreview) return;
-      if (onlyBodyRow && activePreview.isAddRow) return;
-      const prev = activePreview;
-      activePreview = null;
-      previewSeq += 1;
-      prev.aborted = true;
-      prev.setIdle();
+      if (!activePreview || (onlyBodyRow && activePreview.isAddRow)) return;
+      const prev = activePreview; activePreview = null; previewSeq += 1; prev.aborted = true; prev.setIdle();
     }
-
     async function stopActivePreview({ sendPause = true, notify = true, targetDevid = currentDevid } = {}) {
       if (!activePreview) return;
-      const prev = activePreview;
-      activePreview = null;
-      previewSeq += 1;
-      prev.aborted = true;
-      prev.setIdle();
+      const prev = activePreview; activePreview = null; previewSeq += 1; prev.aborted = true; prev.setIdle();
       if (sendPause && targetDevid && prev.started) {
         try {
           await sendPauseSilent(targetDevid);
@@ -176,7 +159,6 @@
         if (!src) {
           if (onState) onState("pending", rtype === "tts" ? "待輸內容" : "待貼連結");
           setBanner(statusEl, rtype === "tts" ? "請先輸入定時廣播內容（1–200 字）再預聽。" : "請先貼上 YouTube 連結或 11 碼影片 ID 再預聽。", true);
-          if (typeof ytInp.focus === "function") ytInp.focus();
           return;
         }
         if (activePreview) { const prev = activePreview; activePreview = null; prev.aborted = true; prev.setIdle(); }
@@ -342,8 +324,6 @@
         ytInp.placeholder = nextType === "tts" ? "輸入定時廣播內容（1–200字）" : "貼上連結或 11 碼 ID";
         if (!String(ytInp.value || "").trim()) {
           setRowState("pending", nextType === "tts" ? "待輸內容" : "待貼連結"); syncYtSub("按 Enter 或離開欄位儲存", true);
-          if (typeof ytInp.focus === "function") ytInp.focus();
-          if (typeof ytInp.select === "function") ytInp.select();
           return undefined;
         }
         return commitYtUrl();
@@ -404,15 +384,15 @@
       tfoot.appendChild(addRow); table.appendChild(thead); table.appendChild(tbody); table.appendChild(tfoot);
       wrap.appendChild(table); alarmsPanel.appendChild(nagBanner); alarmsPanel.appendChild(form); alarmsPanel.appendChild(wrap);
 
-      const syncAddRingtone = (focusUrl) => {
+      const syncAddRingtone = () => {
         const rt = ringtoneSel.value, isCustom = rt === "youtube" || rt === "tts", isTts = rt === "tts";
         addYtGroup.syncBtns(isCustom); ytUrlInp.disabled = !isCustom; ytUrlInp.required = isCustom;
         ytUrlInp.maxLength = isTts ? 200 : 512;
         ytUrlInp.placeholder = isTts ? "輸入定時廣播內容（1–200字）" : (isCustom ? "貼上連結或 11 碼 ID" : "原廠預設");
-        if (!isCustom) ytUrlInp.value = ""; else if (focusUrl && typeof ytUrlInp.focus === "function") ytUrlInp.focus();
+        if (!isCustom) ytUrlInp.value = "";
       };
-      ringtoneSel.addEventListener("change", () => syncAddRingtone(true));
-      syncAddRingtone(false);
+      ringtoneSel.addEventListener("change", () => syncAddRingtone());
+      syncAddRingtone();
 
       let creating = false;
       form.addEventListener("submit", async (ev) => {
@@ -422,7 +402,7 @@
         const rtype = rtVal === "youtube" || rtVal === "tts" ? rtVal : "default", ytSource = String(ytUrlInp.value || "").trim();
         if (rtype !== "default" && !ytSource) {
           setBanner(statusEl, rtype === "tts" ? "選擇合成語音提醒時請輸入定時廣播內容（1–200 字）。" : "選擇 YouTube 鈴聲時請貼上 YouTube 影片網址或 11 碼影片 ID。", true);
-          if (typeof ytUrlInp.focus === "function") ytUrlInp.focus(); return;
+          return;
         }
         creating = true;
         try {
@@ -431,7 +411,7 @@
               const res = await apiJson(`/api/portal/devices/${encodeURIComponent(currentDevid)}/alarms`, {
                 method: "POST", body: JSON.stringify({ time_hhmm: timeHhmm, repeat_mask: repSel.value, label: "", enabled: true, ringtone_type: rtype, ringtone_source: rtype !== "default" ? ytSource : "", ringtone_title: "", ...addModeCell.readValues() }),
               });
-              repSel.value = ""; ringtoneSel.value = "default"; addModeCell.applyValues({}); syncAddRingtone(false);
+              repSel.value = ""; ringtoneSel.value = "default"; addModeCell.applyValues({}); syncAddRingtone();
               setBanner(statusEl, `已新增鬧鐘（${timeHhmm}）` + formatPushNote(res));
               if (typeof onReload === "function") await onReload(currentDevid);
             } catch (err) { setBanner(statusEl, err.message || "新增鬧鐘失敗", true); }
@@ -458,7 +438,7 @@
         tbody.replaceChildren();
         const items = Array.isArray(alarms) ? alarms : [];
         if (!items.length) {
-          const emptyTr = el("tr", "alarm-empty-row"), emptyTd = el("td", "muted", "尚未設定鬧鐘，請直接在下方最後一列輸入後按「+ 新增」。");
+          const emptyTr = el("tr", "alarm-empty-row"), emptyTd = el("td", "muted", "尚未設定鬧鐘，請在新增列輸入時間後按「+ 新增」。");
           emptyTd.colSpan = 7; emptyTd.setAttribute("colspan", "7"); emptyTr.appendChild(emptyTd); tbody.appendChild(emptyTr);
           return;
         }

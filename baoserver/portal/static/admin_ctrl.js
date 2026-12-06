@@ -8,14 +8,19 @@
     const statusEl = document.getElementById("admin-status"), usersWrap = document.getElementById("users"), ytliteWrap = document.getElementById("config");
     let usersMounted = false, ytliteMounted = false;
 
+    const loadAsset = (n) => {
+      const u = common && typeof common.assetUrl === "function" ? common.assetUrl(n) : `/portal/static/${n}`;
+      return import(u);
+    };
+
     async function mountPanel(sec) {
       if (sec === "users" && !usersMounted) {
         usersMounted = true;
-        try { await import("/portal/static/users.js?v=33"); if (typeof globalThis.initUsersPage === "function") globalThis.initUsersPage(ctxDeps); }
+        try { await loadAsset("users.js"); if (typeof globalThis.initUsersPage === "function") globalThis.initUsersPage(ctxDeps); }
         catch (err) { usersMounted = false; if (statusEl) ctxDeps.setBanner(statusEl, `載入成員模組失敗：${(err && err.message) || "未知錯誤"}`, true); }
       } else if (sec === "ytlite" && !ytliteMounted) {
         ytliteMounted = true;
-        try { await import("/portal/static/ytlite.js?v=33"); if (typeof globalThis.initYtlitePage === "function") globalThis.initYtlitePage(ctxDeps); }
+        try { await loadAsset("ytlite.js"); if (typeof globalThis.initYtlitePage === "function") globalThis.initYtlitePage(ctxDeps); }
         catch (err) { ytliteMounted = false; if (statusEl) ctxDeps.setBanner(statusEl, `載入媒體引擎模組失敗：${(err && err.message) || "未知錯誤"}`, true); }
       }
     }
@@ -31,9 +36,6 @@
       }
       if (pushUrl && typeof window !== "undefined" && window.history && typeof window.history.replaceState === "function") window.history.replaceState(null, "", `/portal/admin#${clean}`);
       mountPanel(clean);
-      if (typeof window !== "undefined" && typeof window.scrollTo === "function") {
-        window.scrollTo(0, 0); if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => window.scrollTo(0, 0));
-      }
     }
 
     function syncFromUrl() {

@@ -19,12 +19,7 @@ from baoserver.portal.credentials_routes import (
     handle_credentials_api,
 )
 from baoserver.portal.crypto import ALLOWED_BYOK_PROVIDERS, ALLOWED_PROVIDER_KINDS
-from baoserver.portal.db import (
-    PortalAuthError,
-    PortalError,
-    PortalNotFoundError,
-    PortalValidationError,
-)
+from baoserver.portal.db import PortalAuthError, PortalError, PortalNotFoundError, PortalValidationError
 from baoserver.portal.media_prefs_routes import handle_media_api, handle_media_page
 from baoserver.portal.mqtt_routes import handle_mqtt_api, try_push_dnd
 from baoserver.portal.playlist_routes import handle_playlist_api
@@ -41,13 +36,7 @@ from baoserver.portal.sessions import (
     verify_csrf,
     verify_pre_login_csrf,
 )
-from baoserver.portal.settings import (
-    ALLOWED_LOCALES,
-    ALLOWED_SETTINGS_PROVIDERS,
-    ALLOWED_TTS_PROVIDERS,
-    GEMINI_TTS_VOICES,
-    ZERO_AI_CONTROL_KEYS,
-)
+from baoserver.portal.settings import ALLOWED_LOCALES, ALLOWED_SETTINGS_PROVIDERS, ALLOWED_TTS_PROVIDERS, GEMINI_TTS_VOICES, ZERO_AI_CONTROL_KEYS
 from baoserver.portal.info_page import render_info_body_html
 from baoserver.portal.settings_page import render_settings_body_html
 from baoserver.portal.users_routes import handle_users_api
@@ -194,7 +183,7 @@ class PortalRouter:
         if path.startswith("/portal/static/"):
             if m not in ("GET", "HEAD"):
                 return _json_response(405, {"ok": False, "error": {"code": "PORTAL_METHOD_NOT_ALLOWED", "message": "method not allowed"}})
-            return serve_portal_static(path[len("/portal/static/") :])
+            return serve_portal_static(path[len("/portal/static/") :], req_headers=hdrs)
 
         try:
             reject_bearer_on_web_route(path, hdrs)

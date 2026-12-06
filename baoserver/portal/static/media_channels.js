@@ -88,32 +88,19 @@
       } catch (_) { playlists = []; }
 
       const toTrack = (v) => ({
-        video_id: v.video_id,
-        title: v.title || v.video_id,
-        author: v.author || chName,
-        author_id: v.author_id || channel.channel_id || "",
-        length_seconds: Number(v.length_seconds || 0),
+        video_id: v.video_id, title: v.title || v.video_id, author: v.author || chName,
+        author_id: v.author_id || channel.channel_id || "", length_seconds: Number(v.length_seconds || 0),
         thumbnail: v.thumbnail || `https://i.ytimg.com/vi/${v.video_id}/hqdefault.jpg`,
       });
-      const mappedTracks = list.map(toTrack);
-      const selectedIdx = new Set();
-
-      const batchBar = el("div", "preview-batch-bar");
-      const selAllLbl = el("label", "media-inline-check");
+      const mappedTracks = list.map(toTrack), selectedIdx = new Set();
+      const batchBar = el("div", "preview-batch-bar"), selAllLbl = el("label", "media-inline-check");
       const selAllCb = Object.assign(el("input"), { id: "mc-preview-select-all", type: "checkbox" });
-      selAllLbl.appendChild(selAllCb);
-      selAllLbl.appendChild(document.createTextNode(" 全選／取消全選"));
+      selAllLbl.appendChild(selAllCb); selAllLbl.appendChild(document.createTextNode(" 全選／取消全選"));
       const plSelect = Object.assign(el("select"), { id: "mc-preview-pl-select" });
       if (!playlists.length) {
-        const opt = el("option", null, "尚無播放清單（請先至「播放清單」建立）");
-        opt.value = "";
-        plSelect.appendChild(opt);
+        plSelect.appendChild(Object.assign(el("option", null, "尚無播放清單（請先至「播放清單」建立）"), { value: "" }));
       } else {
-        for (const p of playlists) {
-          const opt = el("option", null, p.name);
-          opt.value = p.playlist_id;
-          plSelect.appendChild(opt);
-        }
+        for (const p of playlists) plSelect.appendChild(Object.assign(el("option", null, p.name), { value: p.playlist_id }));
         plSelect.value = playlists[0].playlist_id;
       }
       const addItemsToPlaylist = async (items, triggerBtn) => {
@@ -411,7 +398,6 @@
 
       const preset = (chInput && chInput.value ? chInput.value : "").trim();
       if (preset && !preset.startsWith("http") && !preset.startsWith("UC")) qInput.value = preset.replace(/^@/, "");
-      if (typeof qInput.focus === "function") qInput.focus();
       activeSearchModal = closeModal;
     }
 

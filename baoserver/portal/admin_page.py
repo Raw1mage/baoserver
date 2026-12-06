@@ -52,7 +52,6 @@ def render_admin_body_html(*, section: str = "users") -> str:
         '<div class="field"><label for="yt-base-url">CT 105 ytlite 備援位址 (base_url)</label><input id="yt-base-url" type="url" placeholder="http://192.168.50.41:1214"></div>'
         '<div class="field"><label for="yt-invidious-api-url">Invidious 備援 API 位址 (invidious_api_url，選填)</label><input id="yt-invidious-api-url" type="url" placeholder="http://192.168.50.41:3000"></div>'
         '<div class="field"><label for="yt-public-base-url">對音箱公開串流位址 (public_base_url)</label><input id="yt-public-base-url" type="url" placeholder="http://192.168.50.12" required></div>'
-        '<div class="field"><label for="yt-deno-bin">Deno 執行檔路徑 (deno_bin)</label><input id="yt-deno-bin" type="text" placeholder="/usr/local/bin/deno"></div>'
         '<div class="field"><label for="yt-ytdlp-cache-ttl-s">yt-dlp 解析快取 TTL (秒, 60–86400)</label><input id="yt-ytdlp-cache-ttl-s" type="number" min="60" max="86400"></div>'
         '<div class="field"><label for="yt-rss-cache-ttl-s">Atom RSS 快取 TTL (秒, 30–86400)</label><input id="yt-rss-cache-ttl-s" type="number" min="30" max="86400"></div>'
         '<div class="field"><label for="yt-rss-timeout-s">Atom RSS 請求逾時 (秒, 1–30)</label><input id="yt-rss-timeout-s" type="number" step="0.5" min="1" max="30"></div>'
