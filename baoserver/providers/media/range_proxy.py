@@ -21,6 +21,7 @@ from baoserver.providers.media.file_range import (
     MediaResponse,
     READ_CHUNK,
     RangeUnsatisfiableError,
+    _header_get,
     json_resp as _json_resp,
     parse_byte_range as parse_range,
     serve_file_range,
@@ -475,7 +476,7 @@ def serve_fallback_alarm_chime_wav(req: Any) -> MediaResponse:
     """Serve RIFF/WAV fallback alarm chime supporting HEAD, GET, and byte-Range 206."""
     wav_bytes = build_alarm_chime_wav_bytes()
     total = len(wav_bytes)
-    rng = req.headers.get("Range", "")
+    rng = _header_get(getattr(req, "headers", None), "Range")
     req.note["range"], req.note["alarm_fallback_chime"] = rng or None, True
     try:
         parsed_rng = parse_range(rng or None, total)
@@ -546,7 +547,7 @@ def _try_tier1_shared_media(
         coordinator.record_stream(ok, resp.status, video_id, None if ok else "RANGE_NOT_SATISFIABLE")
     _emit_tier_event(shared_store, {
         "kind": "media.stream.tier1_hit", "video_id": video_id, "status": resp.status,
-        "range": (getattr(req, "headers", None) or {}).get("Range") or None, "bytes_total": meta.get("audio_bytes"),
+        "range": _header_get(getattr(req, "headers", None), "Range") or None, "bytes_total": meta.get("audio_bytes"),
     })
     if ok and str(getattr(req, "method", "GET") or "GET").upper() != "HEAD":
         schedule_next_track_prewarm(next_video_id, ytlite_client=ytlite_client, prewarm_fn=prewarm_next_fn)
@@ -608,7 +609,7 @@ def stream_ytlite_video(
         _emit_tier2_log(503)
         return serve_fallback_alarm_chime_wav(req) if allow_chime_fallback else _json_resp({"code": "503", "error": "YTLITE_DISABLED", "desc": "ytlite media proxy disabled"}, 503)
 
-    rng = req.headers.get("Range", "")
+    rng = _header_get(getattr(req, "headers", None), "Range")
     req.note["range"] = rng or None
     open_kw: dict[str, Any] = {"method": req.method, "range_header": rng or None}
     try:

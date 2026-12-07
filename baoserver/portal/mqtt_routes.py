@@ -61,6 +61,8 @@ def get_device_mqtt_status(runtime: Any, *, user_id: str, devid: str) -> dict[st
         **st,
         "mic_muted": bool(ctrl_state.get("mic_muted", False)),
         "volume": ctrl_state.get("volume"),
+        "bluetooth_connected": ctrl_state.get("bluetooth_connected"),
+        "bluetooth_status": ctrl_state.get("bluetooth_status"),
         "broker_enabled": bool(getattr(runtime.cfg.mqtt_broker, "enabled", False) or broker is not None),
         "broker_listening": bool(broker.is_listening()) if broker is not None else False,
         "tls_san": san_info,

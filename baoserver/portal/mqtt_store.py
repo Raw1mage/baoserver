@@ -14,6 +14,25 @@ from baoserver.portal.db import PortalDatabase, PortalValidationError, utc_now, 
 
 _DEVID_RX = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _SAFE_PK_RX = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+_UNSET = object()
+
+
+def _parse_bluetooth_connected(raw: Any) -> tuple[bool | None, str | None]:
+    if raw is None:
+        return None, None
+    if isinstance(raw, bool):
+        return raw, ("1" if raw else "0")
+    txt = str(raw).strip()
+    if not txt:
+        return None, None
+    low = txt.lower()
+    if low in ("1", "true", "on", "connected", "active"):
+        return True, txt
+    if low in ("0", "false", "off", "disconnected", "inactive", "none"):
+        return False, txt
+    if txt.isdigit():
+        return int(txt) > 0, txt
+    return None, txt
 
 
 def alarm_uuid_to_int_id(alarm_id: str) -> int:
@@ -92,12 +111,16 @@ class MqttDeviceStore:
         *,
         volume: int | None = None,
         delta: int | None = None,
+        bluetooth_status: Any = _UNSET,
     ) -> dict[str, Any]:
-        """Update in-memory remote state telemetry after a successful MQTT control push."""
+        """Update in-memory remote state telemetry after a successful MQTT control or BoxStatus report."""
         clean_dev = (devid or "").strip()
         cmd = (command or "").strip().lower()
         with self._state_lock:
-            st = dict(self._control_state.get(clean_dev) or {"mic_muted": False, "volume": None})
+            st = dict(
+                self._control_state.get(clean_dev)
+                or {"mic_muted": False, "volume": None, "bluetooth_connected": None, "bluetooth_status": None}
+            )
             if cmd == "mic_mute":
                 st["mic_muted"] = True
             elif cmd == "mic_unmute":
@@ -112,13 +135,20 @@ class MqttDeviceStore:
                 step = max(1, int(delta or 1))
                 if st.get("volume") is not None:
                     st["volume"] = max(0, int(st["volume"]) - step)
+            if bluetooth_status is not _UNSET:
+                bt_conn, bt_raw = _parse_bluetooth_connected(bluetooth_status)
+                st["bluetooth_connected"] = bt_conn
+                st["bluetooth_status"] = bt_raw
             self._control_state[clean_dev] = st
             return dict(st)
 
     def get_control_state(self, devid: str) -> dict[str, Any]:
         clean_dev = (devid or "").strip()
         with self._state_lock:
-            return dict(self._control_state.get(clean_dev) or {"mic_muted": False, "volume": None})
+            return dict(
+                self._control_state.get(clean_dev)
+                or {"mic_muted": False, "volume": None, "bluetooth_connected": None, "bluetooth_status": None}
+            )
 
     def _now_iso(self) -> str:
         dt = self._now_fn()

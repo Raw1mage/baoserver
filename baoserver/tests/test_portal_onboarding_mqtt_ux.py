@@ -625,7 +625,7 @@ async function main() {
     const micBtn = document.getElementById('mqtt-mic-toggle-btn');
     assert(slider && downBtn && upBtn && micBtn && volLbl, 'volume arrows, slider, readout & mic toggle exist');
     if (mode === 'instant_volume') {
-      assert(slider.value === '5' && volLbl.textContent === '50%', 'initial volume is 5 (50%): ' + volLbl.textContent);
+      assert(slider.value === '5' && volLbl.textContent === '--', 'initial unknown volume renders -- with default slider 5: ' + volLbl.textContent);
       slider.value = '8';
       await slider.trigger('input');
       assert(volLbl.textContent === '80%', 'input updates readout immediately');

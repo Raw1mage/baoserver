@@ -125,6 +125,14 @@
     }
 
     function syncVolUi(val) {
+      if (val === null || val === undefined || !Number.isFinite(Number(val))) {
+        if (volSlider) volSlider.value = "5";
+        if (volLbl) {
+          volLbl.textContent = "--";
+          volLbl.title = "目前音量未知";
+        }
+        return null;
+      }
       const v = clampVol(val);
       if (volSlider) volSlider.value = String(v);
       if (volLbl) {
@@ -192,7 +200,7 @@
       const nextVol = syncVolUi(targetVol);
       const devidAtSend = currentDevid;
       if (!devidAtSend) return false;
-      const prevCommitted = deviceVolMap.has(devidAtSend) ? deviceVolMap.get(devidAtSend) : 5;
+      const prevCommitted = deviceVolMap.has(devidAtSend) ? deviceVolMap.get(devidAtSend) : null;
       const seq = ++volReqSeq;
       lastSentVol = nextVol;
       const res = await sendMqttControl("vol_set", { volume: nextVol });
@@ -214,8 +222,8 @@
       if (!devidAtSend) return false;
       const cmd = delta < 0 ? "vol_down" : "vol_up";
       const ok = await runBusy(btn, null, async () => {
-        const prevCommitted = deviceVolMap.has(devidAtSend) ? deviceVolMap.get(devidAtSend) : 5;
-        const curDisplayed = volSlider ? clampVol(volSlider.value) : prevCommitted;
+        const prevCommitted = deviceVolMap.has(devidAtSend) ? deviceVolMap.get(devidAtSend) : null;
+        const curDisplayed = volSlider ? clampVol(volSlider.value) : (prevCommitted !== null ? prevCommitted : 5);
         const nextVol = syncVolUi(curDisplayed + delta);
         const seq = ++volReqSeq;
         lastSentVol = nextVol;
@@ -349,7 +357,7 @@
       volUpBtn.appendChild(svgIcon(["M9 18l6-6-6-6"], 18));
       volUpBtn.addEventListener("click", () => adjustVolumeStep(1, volUpBtn));
 
-      volLbl = Object.assign(el("span", "vol-readout", "50%"), { id: "mqtt-vol-lbl", title: "目前音量 5 / 10" });
+      volLbl = Object.assign(el("span", "vol-readout", "--"), { id: "mqtt-vol-lbl", title: "目前音量未知" });
       volLbl.setAttribute("aria-live", "polite");
 
       for (const n of [volDownBtn, volSlider, volUpBtn, volLbl]) rowVol.appendChild(n);
@@ -470,7 +478,7 @@
       lastSentVol = null;
       currentDevid = devid || "";
       if (!currentDevid) return;
-      syncVolUi(deviceVolMap.has(currentDevid) ? deviceVolMap.get(currentDevid) : 5);
+      syncVolUi(deviceVolMap.has(currentDevid) ? deviceVolMap.get(currentDevid) : null);
       syncMicToggleUi(Boolean(deviceMicMap.get(currentDevid)));
       syncPlayToggleUi(getMediaState(devicePlaybackMap.get(currentDevid)) === "paused");
       if (alarmsCtrl) alarmsCtrl.setDevid(currentDevid);

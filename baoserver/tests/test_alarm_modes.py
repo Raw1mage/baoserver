@@ -364,8 +364,11 @@ globalThis.fetch = (u, opts = {}) => rf(String(u).startsWith("http") ? u : baseU
   assert(delBtns.length === 1 && delBtns[0].getAttribute("aria-label") === "刪除鬧鐘" && !delBtns[0].textContent.trim() && findAll(delBtns[0], (c) => c.tagName === "SVG").length === 1, "alarm delete button is SVG trash icon only");
   const stCells = findAll(nodes["box-alarms-panel"], (n) => n.classList.contains("alarm-cell-status"));
   assert(stCells.length === 1 && stCells[0].hidden && !stCells[0].textContent.includes("已存"), "no permanent 已存 clutter in action column");
-  const prevBtns = findAll(nodes["box-alarms-panel"], (n) => n.classList.contains("alarm-yt-preview-btn"));
-  assert(prevBtns.length >= 1 && prevBtns.every((b) => !b.textContent.trim() && findAll(b, (c) => c.tagName === "SVG").length === 1 && b.getAttribute("aria-label") === "預聽鬧鐘鈴聲"), "preview buttons render icon-only SVG");
+  const brwBtns = findAll(nodes["box-alarms-panel"], (n) => n.getAttribute("data-preview-target") === "browser");
+  const spkBtns = findAll(nodes["box-alarms-panel"], (n) => n.getAttribute("data-preview-target") === "speaker");
+  assert(brwBtns.length >= 1 && spkBtns.length >= 1, "split browser & speaker preview buttons rendered");
+  assert(brwBtns.every((b) => b.textContent.trim() === "網頁" && findAll(b, (c) => c.tagName === "SVG").length === 1 && b.getAttribute("aria-label") === "網頁播放"), "browser preview buttons render 網頁 + SVG");
+  assert(spkBtns.every((b) => b.textContent.trim() === "機臺" && findAll(b, (c) => c.tagName === "SVG").length === 1 && b.getAttribute("aria-label") === "機臺播放"), "speaker preview buttons render 機臺 + SVG");
   const nagOpts = findAll(nodes["box-alarms-panel"], (n) => n.classList.contains("alarm-nag-opts"));
   assert(nagOpts.length >= 1 && nagOpts[0].children.length === 3, "nag opts has 3 one-item-per-line rows");
   assert(nagOpts[0].children[0].classList.contains("alarm-nag-row") && nagOpts[0].children[0].textContent.includes("間隔") && !nagOpts[0].children[0].textContent.includes("上限"), "line 1 is 間隔 only");

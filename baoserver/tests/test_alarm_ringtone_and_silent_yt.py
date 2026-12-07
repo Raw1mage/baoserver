@@ -589,45 +589,47 @@ globalThis.fetch = (u, opts = {}) => rf(String(u).startsWith("http") ? u : baseU
   });
   await bc.loadForDevice(devid);
 
-  // Zero separate stop buttons anywhere; single merged preview/stop toggle button per YouTube cell
+  // Zero separate stop buttons anywhere; separated browser (網頁) + speaker (機臺) preview buttons per YouTube cell
   assert(findAll(nodes["box-alarms-panel"], (n) => n.classList.contains("alarm-yt-stop-btn")).length === 0, "no separate stop button");
   const row0 = findAll(nodes["box-alarms-panel"], (n) => n.tagName === "TR" && n.classList.contains("alarm-row"))[0];
-  const rowPrev = findAll(row0, (n) => n.classList.contains("alarm-yt-preview-btn"))[0];
-  assert(!rowPrev.disabled && !rowPrev.classList.contains("hidden"), "row preview toggle btn visible & enabled");
-  assert(rowPrev.getAttribute("aria-pressed") === "false" && !rowPrev.textContent.trim() && findAll(rowPrev, (c) => c.tagName === "SVG").length === 1 && rowPrev.getAttribute("aria-label") === "預聽鬧鐘鈴聲", "row toggle starts idle icon-only");
+  const rowBrw = findAll(row0, (n) => n.getAttribute("data-preview-target") === "browser")[0];
+  const rowPrev = findAll(row0, (n) => n.getAttribute("data-preview-target") === "speaker")[0];
+  assert(!rowPrev.disabled && !rowPrev.classList.contains("hidden") && !rowBrw.disabled && !rowBrw.classList.contains("hidden"), "row browser & speaker preview btns visible & enabled");
+  assert(rowPrev.getAttribute("aria-pressed") === "false" && rowPrev.textContent.trim() === "機臺" && findAll(rowPrev, (c) => c.tagName === "SVG").length === 1 && rowPrev.getAttribute("aria-label") === "機臺播放", "row speaker toggle starts idle");
 
-  // Bottom add row starts default (hidden/disabled), reveals single toggle immediately on switching to youtube
+  // Bottom add row starts default (hidden/disabled), reveals split toggles immediately on switching to youtube
   const addRow = findAll(nodes["box-alarms-panel"], (n) => n.tagName === "TR" && n.classList.contains("alarm-add-row"))[0];
-  const addPrev = findAll(addRow, (n) => n.classList.contains("alarm-yt-preview-btn"))[0];
+  const addBrw = findAll(addRow, (n) => n.getAttribute("data-preview-target") === "browser")[0];
+  const addPrev = findAll(addRow, (n) => n.getAttribute("data-preview-target") === "speaker")[0];
   const addRtype = findAll(addRow, (n) => n.id === "alarm-ringtone-type")[0];
   const addUrl = findAll(addRow, (n) => n.id === "alarm-yt-url")[0];
-  assert(addPrev.disabled && addPrev.classList.contains("hidden"), "add row preview toggle hidden when default");
+  assert(addPrev.disabled && addPrev.classList.contains("hidden") && addBrw.disabled && addBrw.classList.contains("hidden"), "add row preview toggles hidden when default");
 
   addRtype.value = "youtube";
   await addRtype.trigger("change");
-  assert(!addPrev.disabled && !addPrev.classList.contains("hidden"), "add row preview toggle revealed cleanly on youtube");
+  assert(!addPrev.disabled && !addPrev.classList.contains("hidden") && !addBrw.disabled && !addBrw.classList.contains("hidden"), "add row preview toggles revealed cleanly on youtube");
 
   // 1) Click addPrev -> switches addPrev to active/stop state
   addUrl.value = "https://youtu.be/9bZkp7q19f0";
   await addPrev.trigger("click");
   assert(nodes["box-controls-status"].textContent.includes("已傳送預聽至小豹"), "add row unsaved preview succeeded: " + nodes["box-controls-status"].textContent);
-  assert(addPrev.getAttribute("aria-pressed") === "true" && addPrev.classList.contains("btn-danger") && !addPrev.textContent.trim() && addPrev.getAttribute("aria-label") === "停止預聽", "add toggle switched to stop state icon-only");
+  assert(addPrev.getAttribute("aria-pressed") === "true" && addPrev.classList.contains("btn-danger") && addPrev.textContent.trim() === "停播" && addPrev.getAttribute("aria-label") === "停止機臺播放", "add toggle switched to stop state");
 
   // 2) Switch preview to rowPrev -> automatically resets addPrev to idle while rowPrev becomes active
   await rowPrev.trigger("click");
-  assert(addPrev.getAttribute("aria-pressed") === "false" && !addPrev.classList.contains("btn-danger") && !addPrev.textContent.trim() && addPrev.getAttribute("aria-label") === "預聽鬧鐘鈴聲", "switching row resets previous toggle");
-  assert(rowPrev.getAttribute("aria-pressed") === "true" && rowPrev.classList.contains("btn-danger") && !rowPrev.textContent.trim() && rowPrev.getAttribute("aria-label") === "停止預聽", "new row toggle becomes active icon-only");
+  assert(addPrev.getAttribute("aria-pressed") === "false" && !addPrev.classList.contains("btn-danger") && addPrev.textContent.trim() === "機臺" && addPrev.getAttribute("aria-label") === "機臺播放", "switching row resets previous toggle");
+  assert(rowPrev.getAttribute("aria-pressed") === "true" && rowPrev.classList.contains("btn-danger") && rowPrev.textContent.trim() === "停播" && rowPrev.getAttribute("aria-label") === "停止機臺播放", "new row toggle becomes active");
 
   // 3) Click same rowPrev again -> sends pause & resets to idle
   await rowPrev.trigger("click");
   assert(nodes["box-controls-status"].textContent.includes("已送出停止預聽指令"), "same toggle button stops preview");
-  assert(rowPrev.getAttribute("aria-pressed") === "false" && !rowPrev.classList.contains("btn-danger") && !rowPrev.textContent.trim() && rowPrev.getAttribute("aria-label") === "預聽鬧鐘鈴聲", "row toggle resets cleanly after stop");
+  assert(rowPrev.getAttribute("aria-pressed") === "false" && !rowPrev.classList.contains("btn-danger") && rowPrev.textContent.trim() === "機臺" && rowPrev.getAttribute("aria-label") === "機臺播放", "row toggle resets cleanly after stop");
 
   // 4) Re-trigger rowPrev and verify ended event auto-resets toggle back to idle
   await rowPrev.trigger("click");
   assert(rowPrev.getAttribute("aria-pressed") === "true", "row toggle active before ended");
   await rowPrev.trigger("ended");
-  assert(rowPrev.getAttribute("aria-pressed") === "false" && !rowPrev.classList.contains("btn-danger") && !rowPrev.textContent.trim() && rowPrev.getAttribute("aria-label") === "預聽鬧鐘鈴聲", "ended event resets toggle back to idle");
+  assert(rowPrev.getAttribute("aria-pressed") === "false" && !rowPrev.classList.contains("btn-danger") && rowPrev.textContent.trim() === "機臺" && rowPrev.getAttribute("aria-label") === "機臺播放", "ended event resets toggle back to idle");
   console.log("ALARM_PREVIEW_UI_OK");
 })().catch((e) => { console.error(e); process.exit(1); });
 """

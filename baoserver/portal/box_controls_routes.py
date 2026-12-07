@@ -1,15 +1,20 @@
 """HTTP routes for per-box alarms & timers CRUD (/api/portal/devices/{devid}/alarms|timers)."""
 from __future__ import annotations
 
+import os
 import re
 from typing import Any, Callable, Mapping
 import urllib.parse
 
+from baoserver.portal.box_controls import clean_tts_alarm_text
+from baoserver.portal.db import PortalError, PortalValidationError
 from baoserver.portal.mqtt_routes import trigger_alarm_ringtone_preview, try_push_alarm
 from baoserver.portal.sessions import SessionContext
+from baoserver.portal.views_shell import PortalHttpResponse
 
 _ALARMS_RX = re.compile(r"^/api/portal/devices/([^/]+)/alarms$")
 _ALARM_PREVIEW_RX = re.compile(r"^/api/portal/devices/([^/]+)/alarms/preview-ringtone$")
+_ALARM_BROWSER_TTS_RX = re.compile(r"^/api/portal/devices/([^/]+)/alarms/browser-tts-preview$")
 _ALARM_ACK_RX = re.compile(r"^/api/portal/devices/([^/]+)/alarms/([^/]+)/ack$")
 _ALARM_ITEM_RX = re.compile(r"^/api/portal/devices/([^/]+)/alarms/([^/]+)$")
 _TIMERS_RX = re.compile(r"^/api/portal/devices/([^/]+)/timers$")
@@ -21,13 +26,24 @@ def handle_box_controls_api(
     ctx: SessionContext,
     method: str,
     path: str,
-    body: bytes,
-    headers: Mapping[str, str],
+    qparams: Mapping[str, list[str]] | bytes = b"",
+    body: bytes | Mapping[str, str] = b"",
+    headers: Mapping[str, str] | None = None,
     *,
     parse_json_fn: Callable[..., dict[str, Any]],
     json_resp_fn: Callable[..., Any],
 ) -> Any | None:
     """Handle /api/portal/devices/{devid}/(alarms|timers)* endpoints cleanly."""
+    if isinstance(qparams, (bytes, bytearray)):
+        eff_q: Mapping[str, list[str]] = {}
+        eff_body = bytes(qparams)
+        eff_headers: Mapping[str, str] = body if isinstance(body, Mapping) else {}
+    else:
+        eff_q = qparams or {}
+        eff_body = body if isinstance(body, (bytes, bytearray)) else b""
+        eff_headers = headers or {}
+    body = eff_body
+    headers = eff_headers
     store = router.runtime.box_controls
 
     m_al = _ALARMS_RX.match(path)
@@ -61,6 +77,46 @@ def handle_box_controls_api(
                 else {"pushed": False, "reason": "disabled"}
             )
             return json_resp_fn(201, {"ok": True, "devid": devid, "alarm": item, "mqtt_push": push_res})
+
+    m_al_brw_tts = _ALARM_BROWSER_TTS_RX.match(path)
+    if m_al_brw_tts and method in ("GET", "HEAD"):
+        devid = urllib.parse.unquote(m_al_brw_tts.group(1))
+        router.runtime.db.assert_device_owner(devid, ctx.user_id)
+        if hasattr(router, "tts_preview_limiter") and router.tts_preview_limiter is not None:
+            router.tts_preview_limiter.consume(f"tts-preview:{ctx.user_id}")
+        alarm_id = str((eff_q.get("alarm_id") or [""])[0] or "").strip()
+        raw_text = str((eff_q.get("text") or [""])[0] or "").strip()
+        alarm_row = store.get_alarm(user_id=ctx.user_id, devid=devid, alarm_id=alarm_id) if alarm_id else None
+        if not raw_text and alarm_row is not None and alarm_row.get("ringtone_type") == "tts":
+            raw_text = str(alarm_row.get("ringtone_source") or "").strip()
+        clean_txt = clean_tts_alarm_text(raw_text)
+        tts_cache = getattr(router.runtime, "alarm_tts_cache", None)
+        if (
+            alarm_row is not None
+            and alarm_row.get("ringtone_type") == "tts"
+            and str(alarm_row.get("ringtone_source") or "").strip() == clean_txt
+            and tts_cache is not None
+            and tts_cache.is_cached(alarm_row)
+        ):
+            cache_path = tts_cache.cache_path(alarm_row)
+            if cache_path and os.path.isfile(cache_path):
+                if method == "HEAD":
+                    return PortalHttpResponse(status=200, body=b"", content_type="audio/mp4", headers={"Cache-Control": "no-store"})
+                with open(cache_path, "rb") as fh:
+                    return PortalHttpResponse(status=200, body=fh.read(), content_type="audio/mp4", headers={"Cache-Control": "no-store"})
+        audio_bytes, ctype, _meta = router.runtime.synthesize_tts_preview(
+            user_id=ctx.user_id,
+            host_quota_entitled=False,
+            devid=devid,
+            text=clean_txt,
+            max_text_len=200,
+        )
+        return PortalHttpResponse(
+            status=200,
+            body=(b"" if method == "HEAD" else audio_bytes),
+            content_type=ctype,
+            headers={"Cache-Control": "no-store"},
+        )
 
     m_al_prev = _ALARM_PREVIEW_RX.match(path)
     if m_al_prev and method == "POST":

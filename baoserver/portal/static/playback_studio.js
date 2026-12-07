@@ -36,7 +36,37 @@
     let playlists = [], activePlaylist = null, discoveryTracks = [], omniCtrl = null;
     const selectedIndices = new Set(), seqMap = new Map(), bootMap = new Map();
     let lastAnchorIdx = -1, selectModeActive = false;
-    let omniHost = null, plBody = null;
+    let omniHost = null, plBody = null, activeToastTrack = null;
+
+    function currentTrackFromSnap(pb) {
+      if (!pb || typeof pb !== "object") return null;
+      const tracks = Array.isArray(pb.tracks) ? pb.tracks : [];
+      const curIdx = typeof pb.current_index === "number" ? pb.current_index : -1;
+      return pb.current_track || (curIdx >= 0 && tracks[curIdx]) || null;
+    }
+
+    function syncToastWithPlayback(devid, pb) {
+      if (!activeToastTrack) return;
+      if (devid && activeToastTrack.devid && devid !== activeToastTrack.devid) return;
+      if (!pb || typeof pb !== "object") return;
+      const playState = String(pb.play_state || "").toLowerCase();
+      if (playState === "idle" || playState === "stopped" || playState === "paused" || playState === "error") {
+        activeToastTrack = null;
+        setBanner(statusEl, "");
+        return;
+      }
+      const cur = currentTrackFromSnap(pb);
+      const curVid = cur ? String(cur.video_id || "") : "";
+      const curTitle = cur ? String(cur.title || "") : "";
+      const toastedVid = String(activeToastTrack.video_id || "");
+      const toastedTitle = String(activeToastTrack.title || "");
+      const diffVid = toastedVid && curVid && curVid !== toastedVid;
+      const diffTitle = toastedTitle && curTitle && curTitle !== toastedTitle;
+      if (cur && (diffVid || (!curVid && diffTitle))) {
+        activeToastTrack = null;
+        setBanner(statusEl, "");
+      }
+    }
 
     function shouldApplyPlayback(devid, playback, bootIdRaw = "") {
       const seqRaw = playback && playback.state_seq;
@@ -73,7 +103,18 @@
     if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
       window.addEventListener("bao:playback-updated", (ev) => {
         const det = (ev && ev.detail) || {};
-        if (det.devid && det.playback) shouldApplyPlayback(det.devid, det.playback, det.server_boot_id);
+        if (det.devid && det.playback) {
+          if (shouldApplyPlayback(det.devid, det.playback, det.server_boot_id)) {
+            syncToastWithPlayback(det.devid, det.playback);
+          }
+        }
+      });
+      window.addEventListener("bao:device-telemetry", (ev) => {
+        const det = (ev && ev.detail) || {};
+        if (det.devid && det.playback) {
+          shouldApplyPlayback(det.devid, det.playback, det.server_boot_id);
+          syncToastWithPlayback(det.devid, det.playback);
+        }
       });
     }
 
@@ -89,9 +130,16 @@
       if (!devid) { setBanner(statusEl, "請先配對並選擇要投放的音箱。", true); return; }
       try {
         const res = await apiJson(`/api/portal/devices/${encodeURIComponent(devid)}/playback/play`, { method: "POST", body: JSON.stringify(payload) });
+        const playedTrack = (res && res.track) || currentTrackFromSnap(res && res.playback) || null;
         emitPlaybackUpdated(devid, res);
-        setBanner(statusEl, `已投放「${(res.track && res.track.title) || ""}」至音箱。`);
+        activeToastTrack = {
+          devid,
+          video_id: (playedTrack && playedTrack.video_id) || (payload && payload.video_id) || "",
+          title: (playedTrack && playedTrack.title) || (payload && payload.title) || "",
+        };
+        setBanner(statusEl, `已投放「${(res.track && res.track.title) || activeToastTrack.title || ""}」至音箱。`);
       } catch (err) {
+        activeToastTrack = null;
         setBanner(statusEl, err.message || "投放音箱失敗", true);
       }
     }

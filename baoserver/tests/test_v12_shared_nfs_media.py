@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import ast
+import email.parser
+import http.client
 import io
 import json
 import os
@@ -18,6 +20,7 @@ from typing import Any
 from unittest import mock
 
 from baoserver.core.config import ConfigError, load_config
+from baoserver.edge import http1
 from baoserver.portal.db import PortalDatabase, run_migrations
 from baoserver.portal.runtime import PortalRuntime
 from baoserver.portal.web_app import PortalRouter
@@ -441,6 +444,53 @@ class V12SharedNfsMediaTests(unittest.TestCase):
                             parts = alias.name.split(".")
                             if len(parts) > 1 and parts[1] in ranks:
                                 self.assertLessEqual(ranks[parts[1]], my_rank, f"upward import in {rel}: {alias.name}")
+
+    def test_tv9_http1_httpmessage_range_header_returns_206(self) -> None:
+        td = _scratch_dir("tv9-http1-range")
+        try:
+            mp3_path = os.path.join(td, "sample.mp3")
+            payload = bytes((i % 251) for i in range(4096))
+            with open(mp3_path, "wb") as f:
+                f.write(payload)
+
+            msg = email.parser.Parser(_class=http.client.HTTPMessage).parsestr("Range: bytes=0-1023\r\nHost: localhost\r\n\r\n")
+            req_obj = http1.Request("media", "127.0.0.1", "GET", "/test-tv9-range.mp3", {}, {}, b"", "", msg)
+            resp = serve_file_range(req_obj, mp3_path, content_type="audio/mpeg")
+            self.assertEqual(resp.status, 206)
+            self.assertEqual(resp.headers.get("Content-Range"), "bytes 0-1023/4096")
+            self.assertEqual(resp.content_length, 1024)
+            body = b"".join(resp.stream) if resp.stream is not None else resp.body
+            if resp.on_close is not None:
+                resp.on_close()
+            self.assertEqual(body, payload[:1024])
+
+            old_routes = list(http1.ROUTES)
+            srv = None
+            try:
+                http1.ROUTES.insert(
+                    0,
+                    ("media", "GET", re.compile(r"^/test-tv9-range\.mp3$"), lambda req: serve_file_range(req, mp3_path, content_type="audio/mpeg")),
+                )
+                srv = http1.serve("media", "127.0.0.1", 0)
+                port = srv.server_address[1]
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5.0)
+                try:
+                    conn.request("GET", "/test-tv9-range.mp3", headers={"Range": "bytes=0-1023"})
+                    r = conn.getresponse()
+                    got = r.read()
+                    self.assertEqual(r.status, 206)
+                    self.assertEqual(r.getheader("Content-Range"), "bytes 0-1023/4096")
+                    self.assertEqual(len(got), 1024)
+                    self.assertEqual(got, payload[:1024])
+                finally:
+                    conn.close()
+            finally:
+                http1.ROUTES[:] = old_routes
+                if srv is not None:
+                    srv.shutdown()
+                    srv.server_close()
+        finally:
+            shutil.rmtree(td, ignore_errors=True)
 
 
 if __name__ == "__main__":

@@ -336,6 +336,8 @@ class PortalRuntime:
             "subscribed": subscribed,
             "volume": ctrl.get("volume"),
             "mic_muted": bool(ctrl.get("mic_muted", False)),
+            "bluetooth_connected": ctrl.get("bluetooth_connected"),
+            "bluetooth_status": ctrl.get("bluetooth_status"),
         }
 
     def _enrich_playback_snapshot(self, devid: str, raw_snap: Mapping[str, Any]) -> dict[str, Any]:

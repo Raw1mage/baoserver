@@ -433,13 +433,20 @@ async function apiJson(url, opts = {}) {
   apiCalls.push({ url, opts });
   if (url === '/api/portal/devices') return { devices: [{ devid: 'dev1', nickname: 'LivingBox' }] };
   if (url === '/api/portal/playlists') return { playlists: [{ playlist_id: 'pl1', name: 'Chill', item_count: 1 }] };
-  if (url === '/api/portal/playlists/pl1') return { playlist: { playlist_id: 'pl1', name: 'Chill', items: [] } };
+  if (url === '/api/portal/playlists/pl1') return { playlist: { playlist_id: 'pl1', name: 'Chill', items: [{ item_id: 'it1', video_id: 'v1', title: 'Track One', channel_title: 'A', duration_sec: 60 }, { item_id: 'it2', video_id: 'v2', title: 'Track Two', channel_title: 'B', duration_sec: 90 }] } };
   if (url.endsWith('/history?limit=30')) return { items: [] };
   if (url.endsWith('/playback')) return { ok: true, devid: 'dev1', server_boot_id: 'boot1', state_seq: 1, playback: { devid: 'dev1', server_boot_id: 'boot1', state_seq: 1, media_state: 'idle', play_state: 'stopped', play_mode: 'sequential', tracks: [] } };
-  if (url.endsWith('/mqtt/status')) return { ok: true, mqtt: { online: true, subscribed: true, volume: 5, mic_muted: false } };
+  if (url.endsWith('/mqtt/status')) return { ok: true, mqtt: { online: true, subscribed: true, volume: null, mic_muted: false, bluetooth_connected: false, bluetooth_status: '0' } };
   if (url.endsWith('/alarms')) return { ok: true, alarms: [], active_nags: [] };
   if (url.endsWith('/timers')) return { ok: true, timers: [] };
   if (url.endsWith('/playback/play')) {
+    const body = JSON.parse(opts.body || '{}');
+    if (body.playlist_id === 'pl1') {
+      return {
+        ok: true, devid: 'dev1', server_boot_id: 'boot1', track: { video_id: 'v1', title: 'Track One' },
+        playback: { devid: 'dev1', server_boot_id: 'boot1', state_seq: 40, media_state: 'playing', play_state: 'playing', play_mode: 'sequential', current_track: { video_id: 'v1', title: 'Track One' }, tracks: [{ index: 0, video_id: 'v1', title: 'Track One', is_current: true }, { index: 1, video_id: 'v2', title: 'Track Two', is_current: false }] },
+      };
+    }
     return {
       ok: true, devid: 'dev1', server_boot_id: 'boot1', track: { video_id: 'v1', title: 'Curation Track' },
       playback: { devid: 'dev1', server_boot_id: 'boot1', state_seq: 20, media_state: 'playing', play_state: 'playing', play_mode: 'sequential', current_track: { video_id: 'v1', title: 'Curation Track' }, tracks: [{ index: 0, video_id: 'v1', title: 'Curation Track', is_current: true }] },
@@ -471,7 +478,7 @@ for (const fn of ['portal_icons.js', 'global_playback_dock.js', 'playback_studio
 async function main() {
   const dock = globalThis.initGlobalPlaybackDock({ apiJson, setBanner: () => {}, withButtonBusy: (_b, _t, fn) => fn() });
   const boxCtrl = globalThis.initBoxControls({ apiJson, setBanner: () => {}, withButtonBusy: (_b, _t, fn) => fn() });
-  const studio = globalThis.initPlaybackStudio({ statusEl: nodes['media-status'], apiJson, setBanner: () => {}, confirmModal: async () => true, withButtonBusy: (_b, _t, fn) => fn(), getActiveDevid: () => 'dev1' });
+  const studio = globalThis.initPlaybackStudio({ statusEl: nodes['media-status'], apiJson, setBanner: (el, msg, isErr) => { if (el) { el.textContent = msg || ''; el.className = isErr ? 'status err' : 'status ok'; } }, confirmModal: async () => true, withButtonBusy: (_b, _t, fn) => fn(), getActiveDevid: () => 'dev1' });
   await boxCtrl.loadForDevice('dev1');
   await new Promise((r) => setTimeout(r, 40));
 
@@ -481,23 +488,32 @@ async function main() {
   const qEl = document.getElementById('dock-queue-list');
   const boxPlayBtn = document.getElementById('mqtt-play-toggle-btn');
 
+  // 0. Unknown volume renders "--" instead of fake "50%", and BT badge starts hidden
+  const btBadge = document.getElementById('dock-bt-badge');
+  assert(document.getElementById('dock-vol-readout-top').textContent === '--', 'dock unknown vol renders --');
+  assert(document.getElementById('mqtt-vol-lbl').textContent === '--', 'box_controls unknown vol renders --');
+  assert(btBadge && btBadge.hidden === true, 'BT badge hidden when disconnected');
+
   // 1. State badges across all media_state variants (only playing gets "播放中 · ")
   const baseTracks = [{ index: 0, video_id: 'vA', title: 'Track Alpha', is_current: true }];
   es.emit('snapshot', {
     type: 'snapshot', devid: 'dev1', server_boot_id: 'boot1', state_seq: 2,
-    mqtt: { online: true, subscribed: true, volume: 6, mic_muted: true },
+    mqtt: { online: true, subscribed: true, volume: 6, mic_muted: true, bluetooth_connected: true, bluetooth_status: '1' },
     playback: { devid: 'dev1', server_boot_id: 'boot1', state_seq: 2, media_state: 'playing', play_state: 'playing', play_mode: 'sequential', current_track: baseTracks[0], tracks: baseTracks },
   });
   assert(nowEl.textContent.startsWith('播放中 · Track Alpha'), 'playing prefix: ' + nowEl.textContent);
   assert(qEl.textContent.includes('播放中 · Track Alpha'), 'queue row playing prefix');
   assert(document.getElementById('dock-vol-slider-top').value === '6', 'SSE mqtt volume synced live');
   assert(document.getElementById('dock-mute-btn').getAttribute('aria-pressed') === 'true', 'SSE mqtt mic synced live');
+  assert(!btBadge.hidden && btBadge.textContent === 'BT' && btBadge.title.includes('藍牙音訊輸出中'), 'BT badge shown on bluetooth_connected=true');
   assert(boxPlayBtn.getAttribute('data-mqtt-cmd') === 'pause', 'box_controls synced to playing without devicePlayMap');
 
   es.emit('snapshot', {
     type: 'snapshot', devid: 'dev1', server_boot_id: 'boot1', state_seq: 3,
+    mqtt: { online: true, subscribed: true, volume: 6, mic_muted: false, bluetooth_connected: false, bluetooth_status: '0' },
     playback: { devid: 'dev1', server_boot_id: 'boot1', state_seq: 3, media_state: 'paused', play_state: 'paused', play_mode: 'sequential', current_track: baseTracks[0], tracks: baseTracks },
   });
+  assert(btBadge.hidden === true, 'BT badge hides cleanly on bluetooth_connected=false');
   assert(nowEl.textContent.startsWith('已暫停 · Track Alpha'), 'paused prefix: ' + nowEl.textContent);
   assert(!qEl.textContent.includes('播放中 · '), 'paused must NOT show 播放中');
   assert(boxPlayBtn.getAttribute('data-mqtt-cmd') === 'play', 'box_controls shows resume when paused');
@@ -567,25 +583,50 @@ async function main() {
   await new Promise((r) => setTimeout(r, 20));
   assert(nowEl.textContent === '尚未播放', 'queue.clear reset dock to idle: ' + nowEl.textContent);
 
-  // 7. box_alarms.js preview stop dispatches bao:playback-updated cleanly
+  // 7. box_alarms.js preview stop dispatches bao:playback-updated cleanly & keeps browser/speaker separate
   let boxAlarmsDispatched = false;
   window.addEventListener('bao:playback-updated', (ev) => {
     if (ev.detail && ev.detail.playback && ev.detail.playback.state_seq === 30) boxAlarmsDispatched = true;
   });
   await boxCtrl.loadForDevice('dev1');
-  // Trigger preview start + stop inside alarms panel
-  const prevBtns = findAll(nodes['box-alarms-panel'], (n) => n.classList && n.classList.contains('alarm-yt-preview-btn'));
-  assert(prevBtns.length >= 1, 'alarm add-row preview button exists');
+  const prevBrwBtns = findAll(nodes['box-alarms-panel'], (n) => n.getAttribute && n.getAttribute('data-preview-target') === 'browser');
+  const prevSpkBtns = findAll(nodes['box-alarms-panel'], (n) => n.getAttribute && n.getAttribute('data-preview-target') === 'speaker');
+  assert(prevBrwBtns.length >= 1 && prevSpkBtns.length >= 1, 'alarm add-row browser & speaker buttons exist');
   const rtSel = document.getElementById('alarm-ringtone-type');
   const ytUrl = document.getElementById('alarm-yt-url');
   rtSel.value = 'youtube';
   await rtSel.trigger('change');
   ytUrl.value = 'dQw4w9WgXcQ';
-  await prevBtns[0].trigger('click');
+  // Browser button plays strictly in browser audio without calling speaker preview API
+  const callsBeforeBrw = apiCalls.length;
+  await prevBrwBtns[0].trigger('click');
+  assert(apiCalls.length === callsBeforeBrw, 'browser preview button did not call backend speaker preview API');
+  const brwAudio = document.getElementById('alarm-browser-preview-audio');
+  assert(brwAudio && String(brwAudio.src || '').includes('/api/portal/media/preview/dQw4w9WgXcQ.m4a'), 'browser preview wired audio src');
+  await prevBrwBtns[0].trigger('click');
+  // Speaker button triggers speaker preview & stop dispatches bao:playback-updated
+  await prevSpkBtns[0].trigger('click');
   await new Promise((r) => setTimeout(r, 20));
-  await prevBtns[0].trigger('click');
+  await prevSpkBtns[0].trigger('click');
   await new Promise((r) => setTimeout(r, 20));
   assert(boxAlarmsDispatched, 'box_alarms.js preview stop dispatched bao:playback-updated');
+
+  // 8. playback_studio.js toast auto-clears when playback advances to a different track or stops
+  const studioPlayAll = findAll(nodes['studio-playlists-root'], (n) => n.tagName === 'BUTTON' && (n.textContent || '').includes('音箱播放'))[0];
+  assert(Boolean(studioPlayAll), 'studio playAll speaker button rendered');
+  await studioPlayAll.trigger('click');
+  await new Promise((r) => setTimeout(r, 20));
+  assert(nodes['media-status'].textContent.includes('已投放「Track One」至音箱'), 'speaker toast displayed: ' + nodes['media-status'].textContent);
+  es.emit('snapshot', {
+    type: 'snapshot', devid: 'dev1', server_boot_id: 'boot2', state_seq: 41,
+    playback: { devid: 'dev1', server_boot_id: 'boot2', state_seq: 41, media_state: 'playing', play_state: 'playing', play_mode: 'sequential', current_track: { video_id: 'v1', title: 'Track One' }, tracks: [{ index: 0, video_id: 'v1', title: 'Track One', is_current: true }, { index: 1, video_id: 'v2', title: 'Track Two', is_current: false }] },
+  });
+  assert(nodes['media-status'].textContent.includes('Track One'), 'same track SSE keeps toast');
+  es.emit('snapshot', {
+    type: 'snapshot', devid: 'dev1', server_boot_id: 'boot2', state_seq: 42,
+    playback: { devid: 'dev1', server_boot_id: 'boot2', state_seq: 42, media_state: 'playing', play_state: 'playing', play_mode: 'sequential', current_track: { video_id: 'v2', title: 'Track Two' }, tracks: [{ index: 0, video_id: 'v1', title: 'Track One', is_current: false }, { index: 1, video_id: 'v2', title: 'Track Two', is_current: true }] },
+  });
+  assert(nodes['media-status'].textContent === '', 'advancing to Track Two clears stale toast: ' + nodes['media-status'].textContent);
 
   console.log('M4_FRONTEND_REDUCER_E2E_OK');
 }

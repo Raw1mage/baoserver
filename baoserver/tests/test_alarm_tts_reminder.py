@@ -231,6 +231,26 @@ class AlarmTtsReminderTest(unittest.TestCase):
                 self.assertEqual(r_err.status, 502)
                 tts.fail = False
 
+                # Browser-only TTS preview endpoint: auth, IDOR 403, WAV bytes, and zero MQTT pushes
+                other = rt.auth.create_user("tts_other", "OtherPass!123", role="member")
+                tok_oth, _ = rt.sessions.create_session(other.user_id)
+                r_unauth = router.handle("GET", f"/api/portal/devices/{devid}/alarms/browser-tts-preview?text=早安")
+                self.assertEqual(r_unauth.status, 401)
+                r_idor = router.handle("GET", f"/api/portal/devices/{devid}/alarms/browser-tts-preview?text=早安", headers={"Cookie": f"bao_sid={tok_oth}"})
+                self.assertEqual(r_idor.status, 403)
+                r_brw_ok = router.handle("GET", f"/api/portal/devices/{devid}/alarms/browser-tts-preview?text=記得喝水", headers={"Cookie": f"bao_sid={tok}"})
+                self.assertEqual(r_brw_ok.status, 200)
+                self.assertIn("audio/wav", r_brw_ok.content_type)
+                self.assertTrue(r_brw_ok.body.startswith(b"RIFF"))
+                self.assertEqual(len(broker.published), 0)
+
+                # CSS desktop fit-to-width check (no desktop inner horizontal scrollbar)
+                with open(os.path.abspath("baoserver/portal/static/style_studio.css"), encoding="utf-8") as fh:
+                    studio_css = fh.read()
+                self.assertIn(".alarm-sheet-wrap { overflow-x: visible; box-shadow: none; }", studio_css)
+                self.assertIn(".alarm-sheet { width: 100%; }", studio_css)
+                self.assertIn("@media (max-width: 959px)", studio_css)
+
                 # HTTP server for Node JS E2E
                 class _Bridge(BaseHTTPRequestHandler):
                     def log_message(self, *_a): pass
@@ -302,17 +322,26 @@ globalThis.fetch = (u, opts = {}) => rf(String(u).startsWith("http") ? u : baseU
   assert(addRtype.children.some((o) => o.value === "tts" && o.textContent.includes("合成語音提醒")), "ringtone select includes tts option");
   const addUrl = findAll(nodes["box-alarms-panel"], (n) => n.id === "alarm-yt-url")[0];
   const addPrev = findAll(nodes["box-alarms-panel"], (n) => n.tagName === "TR" && n.classList.contains("alarm-add-row"))[0];
-  const addBtn = findAll(addPrev, (n) => n.classList.contains("alarm-yt-preview-btn"))[0];
+  const addBrwBtn = findAll(addPrev, (n) => n.getAttribute("data-preview-target") === "browser")[0];
+  const addBtn = findAll(addPrev, (n) => n.getAttribute("data-preview-target") === "speaker")[0];
   addRtype.value = "tts";
   await addRtype.trigger("change");
   assert(addUrl.maxLength === 200 && addUrl.placeholder.includes("1–200"), "tts placeholder and maxLength=200 configured");
-  assert(!addBtn.disabled && !addBtn.classList.contains("hidden"), "preview button revealed on tts");
-  assert(!addBtn.textContent.trim() && findAll(addBtn, (c) => c.tagName === "SVG").length === 1 && addBtn.getAttribute("aria-label") === "預聽鬧鐘鈴聲", "tts preview button starts icon-only");
+  assert(!addBtn.disabled && !addBtn.classList.contains("hidden") && !addBrwBtn.disabled && !addBrwBtn.classList.contains("hidden"), "browser & speaker preview buttons revealed on tts");
+  assert(addBtn.textContent.trim() === "機臺" && findAll(addBtn, (c) => c.tagName === "SVG").length === 1 && addBtn.getAttribute("aria-label") === "機臺播放", "tts speaker preview button labeled 機臺");
+  assert(addBrwBtn.textContent.trim() === "網頁" && findAll(addBrwBtn, (c) => c.tagName === "SVG").length === 1 && addBrwBtn.getAttribute("aria-label") === "網頁播放", "tts browser preview button labeled 網頁");
   addUrl.value = "記得吃早餐！";
+  // Clicking 網頁 plays TTS strictly in browser without triggering speaker MQTT push
+  await addBrwBtn.trigger("click");
+  const brwAudio = findAll(nodes["box-alarms-panel"], (n) => n.id === "alarm-browser-preview-audio")[0];
+  assert(addBrwBtn.getAttribute("aria-pressed") === "true" && brwAudio && brwAudio.src.includes("/alarms/browser-tts-preview"), "browser TTS preview sets browser audio URL");
+  await addBrwBtn.trigger("click");
+  assert(addBrwBtn.getAttribute("aria-pressed") === "false", "second click stops browser TTS preview");
+  // Clicking 機臺 triggers speaker MQTT preview & stop
   await addBtn.trigger("click");
-  assert(addBtn.getAttribute("aria-pressed") === "true" && !addBtn.textContent.trim() && addBtn.getAttribute("aria-label") === "停止預聽", "tts preview enters stop state icon-only");
+  assert(addBtn.getAttribute("aria-pressed") === "true" && addBtn.textContent.trim() === "停播" && addBtn.getAttribute("aria-label") === "停止機臺播放", "tts preview enters stop state");
   await addBtn.trigger("click");
-  assert(addBtn.getAttribute("aria-pressed") === "false" && !addBtn.textContent.trim() && addBtn.getAttribute("aria-label") === "預聽鬧鐘鈴聲", "second click stops preview cleanly");
+  assert(addBtn.getAttribute("aria-pressed") === "false" && addBtn.textContent.trim() === "機臺" && addBtn.getAttribute("aria-label") === "機臺播放", "second click stops preview cleanly");
   const addForm = findAll(nodes["box-alarms-panel"], (n) => n.id === "alarm-create-form")[0];
   await addForm.trigger("submit");
   assert(nodes["box-controls-status"].textContent.includes("已新增鬧鐘"), "submitting form creates tts alarm");

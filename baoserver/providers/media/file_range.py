@@ -99,13 +99,13 @@ def parse_byte_range(range_header: str | None, total_size: int) -> tuple[int, in
 
 
 def _header_get(headers: Any, key: str) -> str:
-    if not isinstance(headers, dict):
+    if headers is None:
         return ""
-    val = headers.get(key)
-    if val is not None:
+    get_fn = getattr(headers, "get", None)
+    if callable(get_fn) and (val := get_fn(key)) is not None:
         return str(val)
     lk = key.lower()
-    for k, v in headers.items():
+    for k, v in (headers.items() if callable(getattr(headers, "items", None)) else ()):
         if str(k).lower() == lk and v is not None:
             return str(v)
     return ""

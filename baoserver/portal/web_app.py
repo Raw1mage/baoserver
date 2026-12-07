@@ -322,7 +322,7 @@ class PortalRouter:
             (handle_media_api, (qparams,)),
             (handle_ytlite_api, (qparams,)),
             (handle_credentials_api, ()),
-            (handle_box_controls_api, ()),
+            (handle_box_controls_api, (qparams,)),
             (handle_mqtt_api, ()),
         ):
             if (resp := handler(self, ctx, method, path, *extra, body, headers, parse_json_fn=_parse_json_body, json_resp_fn=_json_response)) is not None:

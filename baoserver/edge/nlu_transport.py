@@ -278,6 +278,18 @@ def _sync_mqtt_telemetry(portal: Any, device_id: str, report: dict[str, Any]) ->
                 changed = changed or (bool(st.get("mic_muted")) != bool(prev.get("mic_muted")))
             except Exception:
                 pass
+    if report.get("bluetooth_status") is not None:
+        try:
+            st = rec_fn(device_id, "bluetooth_status", bluetooth_status=report["bluetooth_status"])
+            changed = (
+                changed
+                or (st.get("bluetooth_connected") != prev.get("bluetooth_connected"))
+                or (st.get("bluetooth_status") != prev.get("bluetooth_status"))
+            )
+        except TypeError:
+            pass
+        except Exception:
+            pass
     return changed
 
 

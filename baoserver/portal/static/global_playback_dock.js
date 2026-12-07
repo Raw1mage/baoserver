@@ -56,7 +56,7 @@
 
     let devices = [], activeDevid = "", expanded = false, playlistsCache = [], browserQueue = [], browserIndex = -1, currentPreview = null, evtSrc = null, volTimer = null, volSeq = 0;
     let speakerSnap = { play_state: "stopped", media_state: "idle", play_mode: "sequential", tracks: [] };
-    const volMap = new Map(), micMap = new Map(), seqMap = new Map(), bootMap = new Map(), mqttMap = new Map();
+    const volMap = new Map(), micMap = new Map(), btMap = new Map(), seqMap = new Map(), bootMap = new Map(), mqttMap = new Map();
 
     host.replaceChildren();
     const compactRow = el("div", "dock-compact-row");
@@ -67,8 +67,10 @@
     const summaryWrap = el("div", "dock-summary");
     const trackTitleEl = Object.assign(el("div", "dock-track-title", "尚未播放"), { id: "dock-now-playing" });
     const voiceBadge = Object.assign(el("span", "badge badge-agent hidden", ""), { id: "dock-voice-agent-badge", hidden: true });
+    const btBadge = Object.assign(el("span", "badge badge-warn hidden", "BT"), { id: "dock-bt-badge", hidden: true, title: "藍牙音訊輸出中（本機喇叭可能無聲）" });
     summaryWrap.appendChild(trackTitleEl);
     summaryWrap.appendChild(voiceBadge);
+    summaryWrap.appendChild(btBadge);
 
     const ic = () => globalThis.BaoPortalIcons || null;
     const setBtn = (btn, iconName, lbl, sz = 15) => {
@@ -89,7 +91,7 @@
     const volDeskWrap = el("div", "dock-vol-desktop");
     const volSliderTop = Object.assign(el("input", "vol-slider dock-vol-slider"), { id: "dock-vol-slider-top", type: "range", min: "0", max: "10", step: "1", value: "5" });
     volSliderTop.setAttribute("aria-label", "音量");
-    const volReadoutTop = Object.assign(el("span", "vol-readout dock-vol-readout", "50%"), { id: "dock-vol-readout-top" });
+    const volReadoutTop = Object.assign(el("span", "vol-readout dock-vol-readout", "--"), { id: "dock-vol-readout-top" });
     volDeskWrap.appendChild(volSliderTop); volDeskWrap.appendChild(volReadoutTop);
     const muteBtn = mkIconBtn("dock-mute-btn", "麥克風靜音", null);
     const expandBtn = Object.assign(el("button", "btn btn-sm dock-expand-btn"), { id: "dock-expand-btn", type: "button", title: "展開更多控制" });
@@ -123,7 +125,7 @@
     volSliderExp.setAttribute("aria-label", "音箱音量控制");
     const volUpBtn = Object.assign(el("button", "btn btn-icon vol-arrow-btn", "+"), { id: "dock-vol-up-btn", type: "button", title: "提高音量" });
     volUpBtn.setAttribute("aria-label", "提高音量");
-    const volReadoutExp = Object.assign(el("span", "vol-readout", "50%"), { id: "dock-vol-readout" });
+    const volReadoutExp = Object.assign(el("span", "vol-readout", "--"), { id: "dock-vol-readout" });
     const expMuteBtn = Object.assign(el("button", "btn btn-sm", "靜音"), { id: "dock-exp-mute-btn", type: "button" });
     for (const n of [volDownBtn, volSliderExp, volUpBtn, volReadoutExp, expMuteBtn]) volPanel.appendChild(n);
     expPanel.appendChild(volPanel);
@@ -170,9 +172,20 @@
     }
 
     function syncVolUi(v) {
+      if (v === null || v === undefined || !Number.isFinite(Number(v))) {
+        volSliderTop.value = "5"; volSliderExp.value = "5";
+        volReadoutTop.textContent = "--"; volReadoutExp.textContent = "--";
+        return;
+      }
       const n = clampVol(v);
       volSliderTop.value = String(n); volSliderExp.value = String(n);
       volReadoutTop.textContent = `${n * 10}%`; volReadoutExp.textContent = `${n * 10}%`;
+    }
+
+    function syncBtUi(connected) {
+      const bt = Boolean(connected);
+      btBadge.className = bt ? "badge badge-warn" : "badge badge-warn hidden";
+      btBadge.hidden = !bt;
     }
 
     function syncMuteUi(muted) {
@@ -271,6 +284,11 @@
           const muted = Boolean(input.mqtt.mic_muted);
           micMap.set(dev, muted);
           syncMuteUi(muted);
+        }
+        if (Object.prototype.hasOwnProperty.call(input.mqtt, "bluetooth_connected")) {
+          const bt = Boolean(input.mqtt.bluetooth_connected);
+          btMap.set(dev, bt);
+          syncBtUi(bt);
         }
       }
       renderSnapshotDOM(snap);
@@ -393,10 +411,12 @@
       if (!sseReceived && mqRes && mqRes.mqtt && activeDevid === devid) {
         if (mqRes.mqtt.volume !== undefined && mqRes.mqtt.volume !== null) volMap.set(activeDevid, clampVol(mqRes.mqtt.volume));
         if (Object.prototype.hasOwnProperty.call(mqRes.mqtt, "mic_muted")) micMap.set(activeDevid, Boolean(mqRes.mqtt.mic_muted));
+        if (Object.prototype.hasOwnProperty.call(mqRes.mqtt, "bluetooth_connected")) btMap.set(activeDevid, Boolean(mqRes.mqtt.bluetooth_connected));
       }
       if (activeDevid === devid) {
-        syncVolUi(volMap.has(activeDevid) ? volMap.get(activeDevid) : 5);
+        if (volTimer === null) syncVolUi(volMap.has(activeDevid) ? volMap.get(activeDevid) : null);
         syncMuteUi(Boolean(micMap.get(activeDevid)));
+        syncBtUi(Boolean(btMap.get(activeDevid)));
         if (pbRes && pbRes.playback) applyEnvelope(pbRes, activeDevid);
         else if (!initialDet && !sseReceived) renderSnapshotDOM(null);
       }

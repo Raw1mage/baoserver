@@ -21,6 +21,7 @@ from baoserver.edge.mqtt_broker import MqttDownlinkBroker, encode_mqtt_str, enco
 from baoserver.edge.nlu_transport import extract_playback_status_report, ingest_business_status_notification
 from baoserver.portal.mqtt_store import compute_aliyun_hmacsha1_password
 from baoserver.portal.runtime import PortalRuntime
+from baoserver.portal.web_app import PortalRouter
 from baoserver.providers.media.range_proxy import RangeAudioProxy, ResolvedStreamUrl, UpstreamSegmentResponse, stream_ytlite_video
 from baoserver.providers.media.ytlite import YtliteError
 
@@ -334,6 +335,78 @@ class PlaybackSsotM2Test(unittest.TestCase):
                 self.assertEqual(snap["play_state"], "stopped")
                 self.assertEqual(snap["current_index"], 1)
                 self.assertEqual(snap["track_count"], 3)
+            finally:
+                rt.close()
+        finally:
+            shutil.rmtree(td, ignore_errors=True)
+
+    def test_m26_bluetooth_status_propagates_to_mqtt_store_status_and_sse(self) -> None:
+        td = _scratch_dir("m2-bt")
+        try:
+            cfg = BaoConfig()
+            cfg.portal.enabled = True
+            cfg.portal.db_path = os.path.join(td, "portal.db")
+            cfg.portal.allow_insecure_http_dev = True
+            rt = PortalRuntime(cfg, master_key=secrets.token_bytes(32))
+            try:
+                owner = rt.auth.create_user("m2_bt", "StrongPass!123", role="owner")
+                tok, _sctx = rt.sessions.create_session(owner.user_id)
+                devid = "062201830002659"
+                rt.registry.bind_device(devid, user_id=owner.user_id)
+                router = PortalRouter(rt)
+                hdrs = {"Cookie": f"bao_sid={tok}"}
+
+                stop_ev = threading.Event()
+                sse_events: list[dict] = []
+                got_bt_on = threading.Event()
+                got_bt_off = threading.Event()
+
+                def _consume() -> None:
+                    for chunk in rt.playback_event_bus.subscribe(devid, stop_event=stop_ev, keepalive_s=0.05):
+                        text = chunk.decode("utf-8", errors="ignore")
+                        for line in text.splitlines():
+                            if line.startswith("data: "):
+                                obj = json.loads(line[6:])
+                                sse_events.append(obj)
+                                bt = (obj.get("mqtt") or {}).get("bluetooth_connected")
+                                if bt is True:
+                                    got_bt_on.set()
+                                elif bt is False and got_bt_on.is_set():
+                                    got_bt_off.set()
+
+                th = threading.Thread(target=_consume, daemon=True)
+                th.start()
+                try:
+                    time.sleep(0.05)
+                    ingest_business_status_notification(
+                        rt,
+                        devid,
+                        "BizInverseControl.reportStatus",
+                        json.dumps([{"intent": "BizInverseControl.reportStatus", "slots": [{"volume": "7", "mic_status": "0", "bluetooth_status": "1"}]}]),
+                    )
+                    self.assertTrue(got_bt_on.wait(timeout=3.0), f"expected BT connected in SSE bus: {sse_events}")
+                    r1 = router.handle("GET", f"/api/portal/devices/{devid}/mqtt/status", hdrs, b"")
+                    self.assertEqual(r1.status, 200)
+                    mq1 = json.loads(r1.body)["mqtt"]
+                    self.assertTrue(mq1["bluetooth_connected"])
+                    self.assertEqual(mq1["bluetooth_status"], "1")
+                    self.assertEqual(mq1["volume"], 7)
+
+                    ingest_business_status_notification(
+                        rt,
+                        devid,
+                        "BizInverseControl.reportStatus",
+                        json.dumps([{"intent": "BizInverseControl.reportStatus", "slots": [{"bluetooth_status": "0"}]}]),
+                    )
+                    self.assertTrue(got_bt_off.wait(timeout=3.0), f"expected BT disconnected in SSE bus: {sse_events}")
+                    r2 = router.handle("GET", f"/api/portal/devices/{devid}/mqtt/status", hdrs, b"")
+                    self.assertEqual(r2.status, 200)
+                    mq2 = json.loads(r2.body)["mqtt"]
+                    self.assertFalse(mq2["bluetooth_connected"])
+                    self.assertEqual(mq2["bluetooth_status"], "0")
+                finally:
+                    stop_ev.set()
+                    th.join(timeout=2.0)
             finally:
                 rt.close()
         finally:
