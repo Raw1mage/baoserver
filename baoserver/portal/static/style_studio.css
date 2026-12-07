@@ -143,3 +143,5 @@ details.action-overflow[open] > summary[data-tooltip]::after { display: none; }
 .omni-preview-state { font-size: 0.78rem; }
 .omni-browser-player-ctrl { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: 1 1 240px; justify-content: flex-end; min-width: 0; }
 .omni-browser-player audio { width: 100%; max-width: 300px; min-width: 180px; height: 36px; }
+.history-track-title { flex: 1 1 210px; min-width: 0; word-break: break-word; }
+.history-row-actions { flex: 0 0 auto; }

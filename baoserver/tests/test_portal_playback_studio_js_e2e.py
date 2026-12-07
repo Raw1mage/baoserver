@@ -589,3 +589,331 @@ run().catch((e) => { console.error(e); process.exit(1); });
                 rt.close()
         finally:
             shutil.rmtree(td, ignore_errors=True)
+
+    def test_history_add_to_playlist_e2e_multi_playlist_and_duplicate(self) -> None:
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node binary unavailable")
+        td = _scratch_dir("history-add-pl-e2e")
+        srv = None
+        th = None
+        rt = None
+        try:
+            cfg = BaoConfig()
+            cfg.portal.enabled = True
+            cfg.portal.db_path = os.path.join(td, "portal.db")
+            cfg.portal.allow_insecure_http_dev = True
+            cfg.ytlite.enabled = True
+            rt = PortalRuntime(cfg, master_key=secrets.token_bytes(32), ytlite_client=_MockClient())
+            owner = rt.auth.create_user("hist_owner", "OwnerPass!123", role="owner")
+            devid = "box-hist-01"
+            rt.registry.bind_device(devid, user_id=owner.user_id)
+            pl_a = rt.playlists.create_playlist(owner.user_id, name="清單甲")
+            pl_b = rt.playlists.create_playlist(owner.user_id, name="清單乙")
+            rt.playlists.record_history(
+                owner.user_id,
+                video_id="dQw4w9WgXcQ",
+                title="History First",
+                channel_title="ChOne",
+                duration_sec=195,
+                devid=devid,
+                source="speaker",
+            )
+            rt.playlists.record_history(
+                owner.user_id,
+                video_id="zOnn4ZwSkVI",
+                title="History Second",
+                channel_title="ChTwo",
+                duration_sec=240,
+                devid=devid,
+                source="browser",
+            )
+            tok, ctx = rt.sessions.create_session(owner.user_id)
+            router = PortalRouter(rt)
+
+            class _Bridge(BaseHTTPRequestHandler):
+                def log_message(self, *args): pass
+                def _handle(self, m: str) -> None:
+                    n = int(self.headers.get("Content-Length") or "0")
+                    b = self.rfile.read(n) if n > 0 else b""
+                    r = router.handle(m, self.path, {k: v for k, v in self.headers.items()}, b)
+                    self.send_response(r.status); self.send_header("Content-Type", r.content_type)
+                    self.send_header("Content-Length", str(len(r.body))); self.end_headers()
+                    if r.body: self.wfile.write(r.body)
+                def do_GET(self): self._handle("GET")
+                def do_POST(self): self._handle("POST")
+
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), _Bridge)
+            th = threading.Thread(target=srv.serve_forever, daemon=True)
+            th.start()
+            base_url = f"http://127.0.0.1:{srv.server_address[1]}"
+            static_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "portal", "static")
+            auth_json = json.dumps({
+                "token": tok,
+                "csrf": ctx.csrf_token,
+                "devid": devid,
+                "plA": pl_a["playlist_id"],
+                "plB": pl_b["playlist_id"],
+            })
+
+            driver = r"""
+const fs = require('fs');
+const path = require('path');
+const [baseUrl, staticDir, authRaw] = process.argv.slice(1);
+const auth = JSON.parse(authRaw);
+const assert = (c, m) => { if (!c) throw new Error('ASSERT_FAIL: ' + m); };
+const rf = globalThis.fetch;
+globalThis.fetch = (u, opts = {}) => rf(String(u).startsWith('http') ? u : baseUrl + u, {
+  ...opts, headers: { ...(opts.headers || {}), Cookie: 'bao_sid=' + auth.token },
+});
+class MockNode {
+  constructor(tag, id = '') {
+    this.tagName = String(tag).toUpperCase(); this.id = id; this.children = [];
+    this._attrs = {}; this._l = {}; this._text = ''; this.value = ''; this.disabled = false; this.hidden = false;
+    this._cls = new Set();
+    this.classList = {
+      add: (...xs) => xs.forEach((x) => x && this._cls.add(x)),
+      remove: (...xs) => xs.forEach((x) => this._cls.delete(x)),
+      contains: (x) => this._cls.has(x),
+      toggle: (x, f) => (f === undefined ? !this._cls.has(x) : f) ? this._cls.add(x) : this._cls.delete(x),
+    };
+  }
+  get className() { return Array.from(this._cls).join(' '); }
+  set className(v) { this._cls.clear(); String(v || '').split(/\s+/).filter(Boolean).forEach((x) => this._cls.add(x)); }
+  get textContent() { return this.children.length ? this._text + this.children.map((c) => c.textContent).join(' ') : this._text; }
+  set textContent(v) { this._text = String(v ?? ''); }
+  setAttribute(k, v) { this._attrs[k] = String(v); }
+  getAttribute(k) { return Object.prototype.hasOwnProperty.call(this._attrs, k) ? this._attrs[k] : null; }
+  removeAttribute(k) { delete this._attrs[k]; }
+  appendChild(c) { if (c && typeof c === 'object') { this.children.push(c); (this.options ||= []).push(c); } return c; }
+  replaceChildren(...ns) { this.children = []; this.options = []; this._text = ''; ns.forEach((n) => this.appendChild(n)); }
+  addEventListener(t, fn) { (this._l[t] ||= []).push(fn); }
+  focus() { this.focused = true; }
+  async trigger(t, ev = { preventDefault() {} }) { for (const fn of (this._l[t] || [])) await fn(ev); }
+}
+const findAll = (r, pred) => { const out = []; (function w(n) { if (!n || typeof n !== 'object') return; if (pred(n)) out.push(n); (n.children || []).forEach(w); })(r); return out; };
+const nodes = {
+  'media-status': new MockNode('div', 'media-status'),
+  'studio-playlists-root': new MockNode('div', 'studio-playlists-root'),
+  'studio-discover-root': new MockNode('div', 'studio-discover-root'),
+  'studio-history-root': new MockNode('div', 'studio-history-root'),
+};
+globalThis.document = {
+  body: new MockNode('body'),
+  createElement: (t) => new MockNode(t),
+  createElementNS: (_ns, t) => new MockNode(t),
+  getElementById: (id) => nodes[id] || findAll(nodes['studio-playlists-root'], (x) => x.id === id)[0] || findAll(nodes['studio-history-root'], (x) => x.id === id)[0] || null,
+  querySelector: (s) => s === 'meta[name="csrf-token"]' ? { getAttribute: () => auth.csrf } : null,
+  querySelectorAll: () => [],
+};
+async function main() {
+  for (const fn of ['portal_common.js', 'portal_icons.js', 'playback_studio.js']) {
+    new Function(fs.readFileSync(path.join(staticDir, fn), 'utf8'))();
+  }
+  const c = globalThis.BaoPortalCommon;
+  globalThis.initPlaybackStudio({
+    statusEl: nodes['media-status'], apiJson: c.apiJson, setBanner: c.setBanner,
+    confirmModal: async () => true, withButtonBusy: c.withButtonBusy, getActiveDevid: () => auth.devid,
+  });
+  await new Promise((r) => setTimeout(r, 60));
+
+  const histRows = findAll(nodes['studio-history-root'], (n) => n.className === 'queue-row');
+  assert(histRows.length === 2, 'rendered 2 history rows');
+  for (const r of histRows) {
+    const btns = findAll(r, (n) => n.tagName === 'BUTTON');
+    assert(btns.some((b) => b.textContent.includes('試聽')), 'row has 試聽 button');
+    assert(btns.some((b) => b.textContent.includes('加到播放清單')), 'row has 加到播放清單 button');
+  }
+
+  // Pick 清單乙 and add History First (or whichever row is first)
+  const sel = findAll(nodes['studio-history-root'], (n) => n.id === 'history-target-playlist')[0];
+  assert(Boolean(sel), 'target playlist select rendered');
+  sel.value = auth.plB;
+  await sel.trigger('change');
+
+  const rowFirst = findAll(nodes['studio-history-root'], (n) => n.className === 'queue-row' && n.textContent.includes('History First'))[0];
+  const addFirstBtn = findAll(rowFirst, (n) => n.tagName === 'BUTTON' && n.textContent.includes('加到播放清單'))[0];
+  await addFirstBtn.trigger('click');
+  await new Promise((r) => setTimeout(r, 40));
+  assert(nodes['media-status'].textContent.includes('已將「History First」加入「清單乙」'), 'added banner shown');
+  assert(nodes['studio-playlists-root'].textContent.includes('History First'), 'playlists tab refreshed with History First');
+
+  // Duplicate add reports already-in-playlist cleanly
+  const rowFirstAgain = findAll(nodes['studio-history-root'], (n) => n.className === 'queue-row' && n.textContent.includes('History First'))[0];
+  const addDupBtn = findAll(rowFirstAgain, (n) => n.tagName === 'BUTTON' && n.textContent.includes('加到播放清單'))[0];
+  await addDupBtn.trigger('click');
+  await new Promise((r) => setTimeout(r, 40));
+  assert(nodes['media-status'].textContent.includes('已在「清單乙」中'), 'duplicate track banner shown');
+
+  // Switch target to __new__ and create+add History Second directly
+  const sel2 = findAll(nodes['studio-history-root'], (n) => n.id === 'history-target-playlist')[0];
+  sel2.value = '__new__';
+  await sel2.trigger('change');
+  const newInp = findAll(nodes['studio-history-root'], (n) => n.id === 'history-new-pl-name')[0];
+  assert(Boolean(newInp), 'new playlist input shown on __new__');
+  newInp.value = '新紀錄清單';
+  await newInp.trigger('input');
+  const rowSecond = findAll(nodes['studio-history-root'], (n) => n.className === 'queue-row' && n.textContent.includes('History Second'))[0];
+  const addSecondBtn = findAll(rowSecond, (n) => n.tagName === 'BUTTON' && n.textContent.includes('加到播放清單'))[0];
+  await addSecondBtn.trigger('click');
+  await new Promise((r) => setTimeout(r, 50));
+  assert(nodes['media-status'].textContent.includes('已建立「新紀錄清單」並加入「History Second」'), 'create+add banner shown');
+  assert(nodes['studio-playlists-root'].textContent.includes('新紀錄清單') && nodes['studio-playlists-root'].textContent.includes('History Second'), 'playlists tab refreshed with created playlist and track');
+  console.log('HISTORY_ADD_TO_PLAYLIST_E2E_OK');
+}
+main().catch((e) => { console.error(e); process.exit(1); });
+"""
+            proc = subprocess.run([node, "-e", driver, base_url, static_dir, auth_json], capture_output=True, text=True, check=False)
+            self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+            self.assertIn("HISTORY_ADD_TO_PLAYLIST_E2E_OK", proc.stdout)
+            pl_b_after = rt.playlists.get_playlist(owner.user_id, pl_b["playlist_id"])
+            self.assertEqual(len(pl_b_after["items"]), 1)
+            self.assertEqual(pl_b_after["items"][0]["video_id"], "dQw4w9WgXcQ")
+            all_pls = rt.playlists.list_playlists(owner.user_id)
+            created_pl = next((p for p in all_pls if p["name"] == "新紀錄清單"), None)
+            self.assertIsNotNone(created_pl)
+            created_det = rt.playlists.get_playlist(owner.user_id, created_pl["playlist_id"])
+            self.assertEqual([it["video_id"] for it in created_det["items"]], ["zOnn4ZwSkVI"])
+        finally:
+            if srv is not None:
+                srv.shutdown()
+                srv.server_close()
+            if th is not None:
+                th.join(timeout=2)
+            if rt is not None:
+                rt.close()
+            shutil.rmtree(td, ignore_errors=True)
+
+    def test_history_add_to_playlist_edge_cases_zero_playlists_invalid_vid_and_error(self) -> None:
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node binary unavailable")
+        static_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "portal", "static")
+        driver = r"""
+const fs = require('fs');
+const path = require('path');
+const [staticDir] = process.argv.slice(1);
+const assert = (c, m) => { if (!c) throw new Error('ASSERT_FAIL: ' + m); };
+class MockNode {
+  constructor(tag, id = '') {
+    this.tagName = String(tag).toUpperCase(); this.id = id; this.children = [];
+    this._attrs = {}; this._l = {}; this._text = ''; this.value = ''; this.disabled = false; this.hidden = false;
+    this._cls = new Set();
+    this.classList = {
+      add: (...xs) => xs.forEach((x) => x && this._cls.add(x)),
+      remove: (...xs) => xs.forEach((x) => this._cls.delete(x)),
+      contains: (x) => this._cls.has(x),
+      toggle: (x, f) => (f === undefined ? !this._cls.has(x) : f) ? this._cls.add(x) : this._cls.delete(x),
+    };
+  }
+  get className() { return Array.from(this._cls).join(' '); }
+  set className(v) { this._cls.clear(); String(v || '').split(/\s+/).filter(Boolean).forEach((x) => this._cls.add(x)); }
+  get textContent() { return this.children.length ? this._text + this.children.map((c) => c.textContent).join(' ') : this._text; }
+  set textContent(v) { this._text = String(v ?? ''); }
+  setAttribute(k, v) { this._attrs[k] = String(v); }
+  getAttribute(k) { return Object.prototype.hasOwnProperty.call(this._attrs, k) ? this._attrs[k] : null; }
+  removeAttribute(k) { delete this._attrs[k]; }
+  appendChild(c) { if (c && typeof c === 'object') { this.children.push(c); (this.options ||= []).push(c); } return c; }
+  replaceChildren(...ns) { this.children = []; this.options = []; this._text = ''; ns.forEach((n) => this.appendChild(n)); }
+  addEventListener(t, fn) { (this._l[t] ||= []).push(fn); }
+  focus() { this.focused = true; }
+  async trigger(t, ev = { preventDefault() {} }) { for (const fn of (this._l[t] || [])) await fn(ev); }
+}
+const findAll = (r, pred) => { const out = []; (function w(n) { if (!n || typeof n !== 'object') return; if (pred(n)) out.push(n); (n.children || []).forEach(w); })(r); return out; };
+const nodes = {
+  'media-status': new MockNode('div', 'media-status'),
+  'studio-playlists-root': new MockNode('div', 'studio-playlists-root'),
+  'studio-discover-root': new MockNode('div', 'studio-discover-root'),
+  'studio-history-root': new MockNode('div', 'studio-history-root'),
+};
+globalThis.document = {
+  body: new MockNode('body'),
+  createElement: (t) => new MockNode(t),
+  createElementNS: (_ns, t) => new MockNode(t),
+  getElementById: (id) => nodes[id] || null,
+  querySelector: () => null,
+  querySelectorAll: () => [],
+};
+async function main() {
+  for (const fn of ['portal_common.js', 'portal_icons.js', 'playback_studio.js']) {
+    new Function(fs.readFileSync(path.join(staticDir, fn), 'utf8'))();
+  }
+  const c = globalThis.BaoPortalCommon;
+  let playlists = [];
+  const posts = [];
+  let failNextAdd = false;
+  const apiJson = async (url, opts = {}) => {
+    const method = String((opts && opts.method) || 'GET').toUpperCase();
+    if (url === '/api/portal/playlists' && method === 'GET') return { playlists };
+    if (url.startsWith('/api/portal/playlists/') && method === 'GET') {
+      const pid = decodeURIComponent(url.split('/').pop());
+      return { playlist: playlists.find((p) => p.playlist_id === pid) || { playlist_id: pid, name: 'X', items: [] } };
+    }
+    if (url.startsWith('/api/portal/media/history')) {
+      return {
+        items: [
+          { video_id: 'dQw4w9WgXcQ', title: 'Valid Hit', source: 'speaker', played_at: '2026-12-08T01:00:00Z' },
+          { video_id: '', title: 'Missing Vid Row', source: 'speaker', played_at: '2026-12-08T00:59:00Z' },
+          { video_id: 'bad', title: 'Short Vid Row', source: 'speaker', played_at: '2026-12-08T00:58:00Z' },
+        ],
+      };
+    }
+    posts.push({ url, opts });
+    if (failNextAdd) {
+      failNextAdd = false;
+      throw new Error('模擬寫入失敗');
+    }
+    if (url === '/api/portal/playlists' && method === 'POST') {
+      const body = JSON.parse(opts.body);
+      const pl = { playlist_id: 'pl-new-1', name: body.name, item_count: (body.items || []).length, items: body.items || [] };
+      playlists = [pl];
+      return { ok: true, playlist: pl };
+    }
+    throw new Error('Unexpected API call: ' + method + ' ' + url);
+  };
+  let lastBanner = null;
+  globalThis.initPlaybackStudio({
+    statusEl: nodes['media-status'],
+    apiJson,
+    setBanner: (el, msg, isErr) => { lastBanner = { msg, isErr: Boolean(isErr) }; c.setBanner(el, msg, isErr); },
+    confirmModal: async () => true,
+    withButtonBusy: c.withButtonBusy,
+    getActiveDevid: () => 'dev-1',
+  });
+  await new Promise((r) => setTimeout(r, 40));
+
+  // Invalid video_id rows have disabled 加到播放清單 button with clear tooltip
+  const missingRow = findAll(nodes['studio-history-root'], (n) => n.className === 'queue-row' && n.textContent.includes('Missing Vid Row'))[0];
+  const shortRow = findAll(nodes['studio-history-root'], (n) => n.className === 'queue-row' && n.textContent.includes('Short Vid Row'))[0];
+  for (const badRow of [missingRow, shortRow]) {
+    const badBtn = findAll(badRow, (n) => n.tagName === 'BUTTON' && n.textContent.includes('加到播放清單'))[0];
+    assert(badBtn.disabled === true, 'invalid video_id disables add button');
+    assert((badBtn.getAttribute('data-tooltip') || '').includes('缺少有效'), 'invalid video_id has clear tooltip');
+    await badBtn.trigger('click');
+  }
+  assert(posts.length === 0, 'invalid video_id click makes zero POST calls');
+
+  // Zero playlists + empty new name shows error banner and focuses input without POST
+  const validRow = findAll(nodes['studio-history-root'], (n) => n.className === 'queue-row' && n.textContent.includes('Valid Hit'))[0];
+  const addBtn = findAll(validRow, (n) => n.tagName === 'BUTTON' && n.textContent.includes('加到播放清單'))[0];
+  await addBtn.trigger('click');
+  assert(lastBanner && lastBanner.isErr && lastBanner.msg.includes('請先輸入新播放清單名稱'), 'empty new name shows error');
+  assert(posts.length === 0, 'empty new name makes zero POST calls');
+  const newInp = findAll(nodes['studio-history-root'], (n) => n.id === 'history-new-pl-name')[0];
+  assert(newInp.focused === true, 'new playlist input focused when empty');
+
+  // API error restores button enabled state and plus icon cleanly
+  newInp.value = '測試歌單';
+  await newInp.trigger('input');
+  failNextAdd = true;
+  await addBtn.trigger('click');
+  assert(lastBanner && lastBanner.isErr && lastBanner.msg.includes('模擬寫入失敗'), 'API error shown in banner');
+  assert(addBtn.disabled === false, 'button re-enabled after error');
+  assert(findAll(addBtn, (n) => n.tagName === 'SVG' && n.getAttribute('data-icon') === 'plus').length === 1, 'plus icon restored after error');
+  console.log('HISTORY_ADD_EDGE_CASES_OK');
+}
+main().catch((e) => { console.error(e); process.exit(1); });
+"""
+        proc = subprocess.run([node, "-e", driver, static_dir], capture_output=True, text=True, check=False)
+        self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+        self.assertIn("HISTORY_ADD_EDGE_CASES_OK", proc.stdout)

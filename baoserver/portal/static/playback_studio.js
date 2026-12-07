@@ -33,10 +33,14 @@
     const discRoot = document.getElementById("studio-discover-root");
     const histRoot = document.getElementById("studio-history-root");
 
+    const VALID_VID_RX = /^[A-Za-z0-9_-]{6,32}$/;
+    const HISTORY_NEW_SENTINEL = "__new__";
+
     let playlists = [], activePlaylist = null, discoveryTracks = [], omniCtrl = null;
     const selectedIndices = new Set(), seqMap = new Map(), bootMap = new Map();
     let lastAnchorIdx = -1, selectModeActive = false;
     let omniHost = null, plBody = null, activeToastTrack = null;
+    let historyItems = [], historyLoaded = false, historyError = false, historyTargetPid = "", historyNewPlDraft = "";
 
     function currentTrackFromSnap(pb) {
       if (!pb || typeof pb !== "object") return null;
@@ -171,6 +175,7 @@
         }
         selectedIndices.clear(); lastAnchorIdx = -1;
         renderStudioPlaylists();
+        if (historyLoaded) renderHistory();
         if (omniCtrl && typeof omniCtrl.reloadTargetPlaylists === "function") {
           omniCtrl.reloadTargetPlaylists(selectPid || "");
         }
@@ -436,27 +441,179 @@
       discRoot.appendChild(list);
     }
 
-    async function loadHistory() {
+    function getHistoryExistingPid() {
+      if (historyTargetPid && historyTargetPid !== HISTORY_NEW_SENTINEL && playlists.some((p) => p.playlist_id === historyTargetPid)) {
+        return historyTargetPid;
+      }
+      if (historyTargetPid === HISTORY_NEW_SENTINEL) return "";
+      if (activePlaylist && playlists.some((p) => p.playlist_id === activePlaylist.playlist_id)) {
+        return activePlaylist.playlist_id;
+      }
+      return (playlists[0] && playlists[0].playlist_id) || "";
+    }
+
+    function historyItemToTrack(h) {
+      const vid = String((h && h.video_id) || "").trim();
+      return {
+        video_id: vid,
+        title: String((h && h.title) || vid).trim().slice(0, 240) || vid,
+        author: String((h && (h.author || h.channel_title)) || "").trim().slice(0, 120),
+        length_seconds: Math.max(0, Number((h && (h.length_seconds ?? h.duration_sec)) || 0) || 0),
+      };
+    }
+
+    async function addHistoryTrackToPlaylist(h, triggerBtn, newInp) {
+      const vid = String((h && h.video_id) || "").trim();
+      if (!VALID_VID_RX.test(vid)) return;
+      return runBusy(triggerBtn, "加入中…", async () => {
+        try {
+          const targetPid = getHistoryExistingPid();
+          if (targetPid) {
+            const targetPl = playlists.find((p) => p.playlist_id === targetPid);
+            const targetName = (targetPl && targetPl.name) || "播放清單";
+            const res = await apiJson(`/api/portal/playlists/${encodeURIComponent(targetPid)}/items`, {
+              method: "POST",
+              body: JSON.stringify({ items: [historyItemToTrack(h)] }),
+            });
+            const added = Number((res && res.added_count) || 0);
+            const skipped = Number((res && res.skipped_duplicates) || 0);
+            historyTargetPid = targetPid;
+            if (added > 0) setBanner(statusEl, `已將「${h.title || vid}」加入「${targetName}」。`);
+            else if (skipped > 0) setBanner(statusEl, `「${h.title || vid}」已在「${targetName}」中。`);
+            else setBanner(statusEl, `已更新「${targetName}」。`);
+            await reloadPlaylists(targetPid);
+            return;
+          }
+          const cleanNew = String(historyNewPlDraft || "").trim();
+          if (!cleanNew) {
+            setBanner(statusEl, "請先輸入新播放清單名稱，或從下拉選單挑選既有清單。", true);
+            if (newInp && typeof newInp.focus === "function") newInp.focus();
+            return;
+          }
+          const res = await apiJson("/api/portal/playlists", {
+            method: "POST",
+            body: JSON.stringify({ name: cleanNew, items: [historyItemToTrack(h)] }),
+          });
+          const createdPid = (res && res.playlist && res.playlist.playlist_id) || "";
+          const createdName = (res && res.playlist && res.playlist.name) || cleanNew;
+          historyNewPlDraft = "";
+          if (createdPid) historyTargetPid = createdPid;
+          setBanner(statusEl, `已建立「${createdName}」並加入「${h.title || vid}」。`);
+          await reloadPlaylists(createdPid);
+        } catch (err) {
+          setBanner(statusEl, (err && err.message) || "加入播放清單失敗", true);
+        } finally {
+          setBtn(triggerBtn, "plus", "加到播放清單");
+        }
+      });
+    }
+
+    function renderHistory() {
       if (!histRoot) return;
       histRoot.replaceChildren();
       const head = el("div", "card-head");
       head.appendChild(el("h2", null, "播放紀錄"));
       const refBtn = Object.assign(el("button", "btn btn-sm", "重新整理"), { type: "button" });
       refBtn.addEventListener("click", loadHistory);
-      head.appendChild(refBtn); histRoot.appendChild(head);
+      head.appendChild(refBtn);
+      histRoot.appendChild(head);
+      if (historyError) { histRoot.appendChild(el("p", "muted", "讀取播放紀錄失敗。")); return; }
+      if (!historyItems.length) { histRoot.appendChild(el("p", "muted", "尚無播放紀錄。")); return; }
+
+      const currentTargetPid = getHistoryExistingPid();
+      const creatingNew = !currentTargetPid;
+      const targetBar = el("div", "omni-target-bar section-gap-sm");
+      const lbl = el("label", "omni-target-label", "加入目標：");
+      lbl.setAttribute("for", "history-target-playlist");
+      const sel = Object.assign(el("select"), { id: "history-target-playlist" });
+      sel.setAttribute("aria-label", "播放紀錄目標播放清單");
+      for (const p of playlists) {
+        sel.appendChild(Object.assign(el("option", null, `${p.name}（${p.item_count || 0}）`), { value: p.playlist_id }));
+      }
+      sel.appendChild(Object.assign(el("option", null, "＋ 新建歌單…"), { value: HISTORY_NEW_SENTINEL }));
+      sel.value = creatingNew ? HISTORY_NEW_SENTINEL : currentTargetPid;
+      sel.addEventListener("change", () => {
+        historyTargetPid = sel.value || HISTORY_NEW_SENTINEL;
+        renderHistory();
+      });
+      targetBar.appendChild(lbl);
+      targetBar.appendChild(sel);
+
+      let newInp = null;
+      if (creatingNew) {
+        newInp = Object.assign(el("input", "omni-new-pl-input is-active"), {
+          id: "history-new-pl-name",
+          type: "text",
+          value: historyNewPlDraft,
+          placeholder: "輸入新播放清單名稱（必填）",
+        });
+        newInp.setAttribute("aria-label", "新播放清單名稱");
+        newInp.addEventListener("input", () => { historyNewPlDraft = newInp.value; });
+        const createBtn = setBtn(Object.assign(el("button", "btn btn-sm"), { id: "history-new-pl-btn", type: "button" }), "plus", "建立歌單");
+        createBtn.addEventListener("click", () => runBusy(createBtn, "建立中…", async () => {
+          try {
+            const cleanName = String(historyNewPlDraft || "").trim();
+            if (!cleanName) {
+              setBanner(statusEl, "請先輸入新播放清單名稱，或從下拉選單挑選既有清單。", true);
+              if (newInp && typeof newInp.focus === "function") newInp.focus();
+              return;
+            }
+            const created = await apiJson("/api/portal/playlists", { method: "POST", body: JSON.stringify({ name: cleanName }) });
+            const createdPid = (created && created.playlist && created.playlist.playlist_id) || "";
+            const createdName = (created && created.playlist && created.playlist.name) || cleanName;
+            historyNewPlDraft = "";
+            if (createdPid) historyTargetPid = createdPid;
+            setBanner(statusEl, `已建立播放清單「${createdName}」。`);
+            await reloadPlaylists(createdPid);
+          } catch (err) {
+            setBanner(statusEl, (err && err.message) || "建立播放清單失敗", true);
+          } finally {
+            setBtn(createBtn, "plus", "建立歌單");
+          }
+        }));
+        targetBar.appendChild(newInp);
+        targetBar.appendChild(createBtn);
+      }
+      histRoot.appendChild(targetBar);
+
+      for (const h of historyItems) {
+        const row = el("div", "queue-row");
+        const top = el("div", "queue-row-head");
+        top.appendChild(el("span", "history-track-title", `${h.title}（${h.source || "speaker"} · ${h.played_at || ""}）`));
+        const acts = el("div", "actions history-row-actions");
+        const pBrw = setBtn(Object.assign(el("button", "btn btn-sm"), { type: "button" }), "headphones", "試聽");
+        pBrw.addEventListener("click", () => previewInBrowser(h));
+        const vid = String((h && h.video_id) || "").trim();
+        const canAdd = VALID_VID_RX.test(vid);
+        const addPlBtn = setBtn(Object.assign(el("button", "btn btn-sm btn-primary"), { type: "button", disabled: !canAdd }), "plus", "加到播放清單");
+        addPlBtn.setAttribute("aria-label", canAdd ? `將 ${h.title || vid} 加到播放清單` : "此播放紀錄缺少有效影片 ID，無法加到播放清單");
+        if (!canAdd) {
+          const tip = "此播放紀錄缺少有效的 YouTube 影片 ID，無法加到播放清單";
+          addPlBtn.title = tip;
+          attachTip(addPlBtn, tip);
+        } else {
+          addPlBtn.addEventListener("click", () => addHistoryTrackToPlaylist(h, addPlBtn, newInp));
+        }
+        acts.appendChild(pBrw);
+        acts.appendChild(addPlBtn);
+        top.appendChild(acts);
+        row.appendChild(top);
+        histRoot.appendChild(row);
+      }
+    }
+
+    async function loadHistory() {
+      if (!histRoot) return;
+      historyError = false;
       try {
         const res = await apiJson("/api/portal/media/history?limit=30");
-        const items = Array.isArray(res.items) ? res.items : [];
-        if (!items.length) { histRoot.appendChild(el("p", "muted", "尚無播放紀錄。")); return; }
-        for (const h of items) {
-          const row = el("div", "queue-row");
-          const top = el("div", "queue-row-head");
-          top.appendChild(el("span", null, `${h.title}（${h.source || "speaker"} · ${h.played_at || ""}）`));
-          const pBrw = setBtn(Object.assign(el("button", "btn btn-sm"), { type: "button" }), "headphones", "試聽");
-          pBrw.addEventListener("click", () => previewInBrowser(h));
-          top.appendChild(pBrw); row.appendChild(top); histRoot.appendChild(row);
-        }
-      } catch { histRoot.appendChild(el("p", "muted", "讀取播放紀錄失敗。")); }
+        historyItems = Array.isArray(res.items) ? res.items : [];
+      } catch {
+        historyItems = [];
+        historyError = true;
+      }
+      historyLoaded = true;
+      renderHistory();
     }
 
     reloadPlaylists().then(() => {
