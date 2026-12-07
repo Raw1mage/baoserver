@@ -7,6 +7,7 @@ import importlib.util
 import json
 import os
 import pathlib
+import secrets
 import shutil
 import subprocess
 import threading
@@ -18,6 +19,7 @@ from baoserver.core.config import BaoConfig
 from baoserver.portal import playlist_helpers
 from baoserver.portal.runtime import PortalRuntime
 from baoserver.portal.web_app import PortalRouter
+from baoserver.providers.media.range_proxy import StandaloneAudioStream
 from baoserver.providers.media.ytlite import YtliteError
 from baoserver.providers.media.ytlite_bridge import YtliteCoreBridge
 
@@ -732,3 +734,68 @@ run().catch((e) => { console.error(e); process.exit(1); });
             self.assertGreater(len(calls), calls_before)
         finally:
             bridge.close()
+
+    def test_standalone_audio_stream_preview_returns_bytes_not_206_empty(self) -> None:
+        td = _scratch_dir("standalone-preview-stream")
+        try:
+            class _StandaloneClient:
+                enabled = True
+                empty_mode = False
+
+                def configure_runtime(self, **_kw) -> None:
+                    pass
+
+                def open_audio_stream(self, video_id: str, *, method: str = "GET", range_header: str | None = None):
+                    del video_id, range_header
+                    if self.empty_mode:
+                        return StandaloneAudioStream(
+                            status=206,
+                            content_type="audio/mp4",
+                            content_length=1024,
+                            content_range="bytes 0-15/1024",
+                            method=method,
+                            chunk_iter_fn=lambda _sz: iter(()),
+                        )
+                    return StandaloneAudioStream(
+                        status=206,
+                        content_type="audio/mp4",
+                        content_length=19,
+                        content_range="bytes 0-18/1024",
+                        method=method,
+                        chunk_iter_fn=lambda _sz: iter((b"CHUNK1-", b"CHUNK2-AUDIO")),
+                    )
+
+            cfg = BaoConfig()
+            cfg.portal.enabled = True
+            cfg.portal.db_path = os.path.join(td, "portal.db")
+            cfg.portal.allow_insecure_http_dev = True
+            client = _StandaloneClient()
+            rt = PortalRuntime(cfg, master_key=secrets.token_bytes(32), ytlite_client=client)
+            try:
+                owner = rt.auth.create_user("prev_sa", "StrongPass!123", role="owner", ytlite_entitled=True)
+                tok, _ = rt.sessions.create_session(owner.user_id)
+                router = PortalRouter(rt)
+                hdrs = {"Cookie": f"bao_sid={tok}", "Range": "bytes=0-"}
+
+                r_media = router.handle("GET", "/api/portal/media/preview/zOnn4ZwSkVI.m4a", hdrs, b"")
+                self.assertEqual(r_media.status, 206)
+                self.assertEqual(r_media.content_type, "audio/mp4")
+                self.assertEqual(r_media.body, b"CHUNK1-CHUNK2-AUDIO")
+                self.assertEqual(r_media.headers.get("Accept-Ranges"), "bytes")
+                self.assertEqual(r_media.headers.get("Content-Range"), "bytes 0-18/1024")
+
+                r_yt = router.handle("GET", "/api/portal/ytlite/preview/zOnn4ZwSkVI", hdrs, b"")
+                self.assertEqual(r_yt.status, 206)
+                self.assertEqual(r_yt.body, b"CHUNK1-CHUNK2-AUDIO")
+
+                r_head = router.handle("HEAD", "/api/portal/media/preview/zOnn4ZwSkVI.m4a", hdrs, b"")
+                self.assertEqual(r_head.status, 206)
+                self.assertEqual(r_head.body, b"")
+
+                client.empty_mode = True
+                r_empty = router.handle("GET", "/api/portal/media/preview/zOnn4ZwSkVI.m4a", hdrs, b"")
+                self.assertEqual(r_empty.status, 502)
+            finally:
+                rt.close()
+        finally:
+            shutil.rmtree(td, ignore_errors=True)

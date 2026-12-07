@@ -245,6 +245,8 @@ def _build_upstream_preview_response(
     raw_chunk = read_fn(_PREVIEW_MAX_BYTES + 1) if callable(read_fn) else b""
     truncated = len(raw_chunk) > _PREVIEW_MAX_BYTES
     body = raw_chunk[:_PREVIEW_MAX_BYTES]
+    if st in (200, 206) and not body:
+        raise PortalError("YTLITE_EMPTY_STREAM", "音訊串流未回傳有效資料", http_status=502)
     if parsed_cr is not None and len(body) > 0:
         cr_start, cr_end, cr_total = int(parsed_cr.group(1)), int(parsed_cr.group(2)), parsed_cr.group(3)
         if (cr_end - cr_start + 1) == len(body):
@@ -328,6 +330,30 @@ def _proxy_bridge_audio_stream(
         raise PortalError("YTLITE_UPSTREAM_TIMEOUT", f"音訊串流代理連線失敗（{type(exc).__name__}）", http_status=502) from exc
 
 
+def _preview_read_fn(stream: Any) -> Callable[[int], bytes] | None:
+    """Return a bounded byte reader for UpstreamAudioStream (.resp.read) or StandaloneAudioStream (.iter_chunks)."""
+    raw_resp = getattr(stream, "resp", None)
+    resp_read = getattr(raw_resp, "read", None) if raw_resp is not None else getattr(stream, "read", None)
+    if callable(resp_read):
+        return resp_read
+    iter_fn = getattr(stream, "iter_chunks", None)
+    if not callable(iter_fn):
+        return None
+
+    def _read_iter(limit: int) -> bytes:
+        buf = bytearray()
+        want = max(0, int(limit))
+        for chunk in iter_fn():
+            if not chunk:
+                continue
+            buf.extend(chunk)
+            if len(buf) >= want:
+                break
+        return bytes(buf[:want])
+
+    return _read_iter
+
+
 def _handle_preview_stream(
     router: Any, ctx: SessionContext, video_id: str, headers: Mapping[str, str], *, method: str = "GET"
 ) -> PortalHttpResponse:
@@ -378,13 +404,12 @@ def _handle_preview_stream(
         try:
             stream = yt_client.open_audio_stream(video_id, method=norm_method, range_header=upstream_rng)
             try:
-                raw_resp = getattr(stream, "resp", stream)
                 return _build_upstream_preview_response(
                     status=int(getattr(stream, "status", 200) or 200),
                     content_type=str(getattr(stream, "content_type", "") or "audio/mp4"),
                     raw_content_range=getattr(stream, "content_range", None),
                     upstream_content_length=getattr(stream, "content_length", None),
-                    read_fn=getattr(raw_resp, "read", None),
+                    read_fn=_preview_read_fn(stream),
                     method=norm_method,
                 )
             finally:

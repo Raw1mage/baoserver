@@ -129,15 +129,15 @@
 
     function stopBrowserPreview({ notify = false, onlyBodyRow = false } = {}) {
       if (activeBrowserPreview && onlyBodyRow && activeBrowserPreview.isAddRow) return;
+      const prev = activeBrowserPreview;
+      activeBrowserPreview = null;
+      setVisible(browserPreviewBar, false);
       if (browserAudioEl) {
         if (typeof browserAudioEl.pause === "function") browserAudioEl.pause();
         if (typeof browserAudioEl.removeAttribute === "function") browserAudioEl.removeAttribute("src");
         else browserAudioEl.src = "";
       }
-      setVisible(browserPreviewBar, false);
-      if (activeBrowserPreview) {
-        const prev = activeBrowserPreview;
-        activeBrowserPreview = null;
+      if (prev) {
         prev.setIdle();
         if (notify) {
           if (prev.onState) prev.onState("saved", "");
@@ -263,6 +263,7 @@
         setVisible(browserPreviewBar, true);
         if (browserAudioEl) {
           browserAudioEl.src = audioUrl;
+          if (typeof browserAudioEl.load === "function") browserAudioEl.load();
           if (typeof browserAudioEl.play === "function") browserAudioEl.play().catch(() => {});
         }
         if (onState) onState("saved", "網頁試聽中");

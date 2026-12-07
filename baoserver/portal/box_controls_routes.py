@@ -10,7 +10,8 @@ from baoserver.portal.box_controls import clean_tts_alarm_text
 from baoserver.portal.db import PortalError, PortalValidationError
 from baoserver.portal.mqtt_routes import trigger_alarm_ringtone_preview, try_push_alarm
 from baoserver.portal.sessions import SessionContext
-from baoserver.portal.views_shell import PortalHttpResponse
+from baoserver.portal.views_shell import PortalHttpResponse, _get_header
+from baoserver.providers.media.file_range import RangeUnsatisfiableError, parse_byte_range
 
 _ALARMS_RX = re.compile(r"^/api/portal/devices/([^/]+)/alarms$")
 _ALARM_PREVIEW_RX = re.compile(r"^/api/portal/devices/([^/]+)/alarms/preview-ringtone$")
@@ -19,6 +20,34 @@ _ALARM_ACK_RX = re.compile(r"^/api/portal/devices/([^/]+)/alarms/([^/]+)/ack$")
 _ALARM_ITEM_RX = re.compile(r"^/api/portal/devices/([^/]+)/alarms/([^/]+)$")
 _TIMERS_RX = re.compile(r"^/api/portal/devices/([^/]+)/timers$")
 _TIMER_ITEM_RX = re.compile(r"^/api/portal/devices/([^/]+)/timers/([^/]+)$")
+
+
+def _bytes_preview_resp(
+    raw_bytes: bytes, content_type: str, headers: Mapping[str, str], *, method: str
+) -> PortalHttpResponse:
+    """Serve in-memory TTS preview audio with full RFC 9110 Range support."""
+    total = len(raw_bytes)
+    rng = _get_header(headers, "Range")
+    hdrs: dict[str, str] = {"Accept-Ranges": "bytes", "Cache-Control": "no-store"}
+    try:
+        parsed = parse_byte_range(rng, total)
+    except RangeUnsatisfiableError as exc:
+        raise PortalError("RANGE_NOT_SATISFIABLE", str(exc), http_status=416) from exc
+    if parsed is None:
+        return PortalHttpResponse(
+            status=200,
+            body=(b"" if method == "HEAD" else raw_bytes),
+            content_type=content_type,
+            headers=hdrs,
+        )
+    start, end = parsed
+    hdrs["Content-Range"] = f"bytes {start}-{end}/{total}"
+    return PortalHttpResponse(
+        status=206,
+        body=(b"" if method == "HEAD" else raw_bytes[start : end + 1]),
+        content_type=content_type,
+        headers=hdrs,
+    )
 
 
 def handle_box_controls_api(
@@ -100,10 +129,8 @@ def handle_box_controls_api(
         ):
             cache_path = tts_cache.cache_path(alarm_row)
             if cache_path and os.path.isfile(cache_path):
-                if method == "HEAD":
-                    return PortalHttpResponse(status=200, body=b"", content_type="audio/mp4", headers={"Cache-Control": "no-store"})
                 with open(cache_path, "rb") as fh:
-                    return PortalHttpResponse(status=200, body=fh.read(), content_type="audio/mp4", headers={"Cache-Control": "no-store"})
+                    return _bytes_preview_resp(fh.read(), "audio/mp4", headers, method=method)
         audio_bytes, ctype, _meta = router.runtime.synthesize_tts_preview(
             user_id=ctx.user_id,
             host_quota_entitled=False,
@@ -111,12 +138,7 @@ def handle_box_controls_api(
             text=clean_txt,
             max_text_len=200,
         )
-        return PortalHttpResponse(
-            status=200,
-            body=(b"" if method == "HEAD" else audio_bytes),
-            content_type=ctype,
-            headers={"Cache-Control": "no-store"},
-        )
+        return _bytes_preview_resp(audio_bytes, ctype, headers, method=method)
 
     m_al_prev = _ALARM_PREVIEW_RX.match(path)
     if m_al_prev and method == "POST":
