@@ -44,6 +44,7 @@ from baoserver.agent.llm_prompts import (
     _default_taipei_now,
     _format_taipei_clock_context,
     _parse_int_Strict,
+    _tool_call_to_command,
     extract_vertex_parts,
     match_taipei_time_fast_path,
 )
@@ -67,6 +68,7 @@ from baoserver.agent.ytlite_tool import (
     resolve_turn_ytlite_policy,
 )
 from baoserver.core.config import DEFAULT_RULES_PATH
+from baoserver.core.mapper import FREEFORM_DOMAIN, FREEFORM_INTENT
 from baoserver.core.media_queue import MediaQueueManager
 from baoserver.core.turns import TurnReply, TurnRequest
 from baoserver.providers.media.ytlite import YtliteClient
@@ -133,6 +135,7 @@ class LlmDirectAgent(BaseAgent):
         ytlite_denial_telemetry_fn: Callable[[str], None] | None = None,
         ytlite_record_history_fn: Callable[..., Any] | None = None,
         ytlite_log_fn: Callable[[dict[str, Any]], None] | None = None,
+        playback_actor: Any = None,
         strict_multi_tenant: bool = False,
         voice_bridge: Any = None,
     ):
@@ -215,6 +218,7 @@ class LlmDirectAgent(BaseAgent):
         self._ytlite_play_mode_fn = ytlite_play_mode_fn
         self._ytlite_denial_telemetry_fn, self._ytlite_log_fn = ytlite_denial_telemetry_fn, ytlite_log_fn
         self._ytlite_record_history_fn = ytlite_record_history_fn
+        self._playback_actor = playback_actor
         self.strict_multi_tenant = bool(strict_multi_tenant)
         self._voice_bridge = voice_bridge
 
@@ -233,6 +237,7 @@ class LlmDirectAgent(BaseAgent):
         denial_telemetry_fn: Callable[[str], None] | None = None,
         record_history_fn: Callable[..., Any] | None = None,
         log_fn: Callable[[dict[str, Any]], None] | None = None,
+        playback_actor: Any = None,
     ) -> None:
         self._ytlite_policy_fn = policy_fn
         if filter_tracks_fn is not None:
@@ -247,6 +252,8 @@ class LlmDirectAgent(BaseAgent):
             self._ytlite_record_history_fn = record_history_fn
         if log_fn is not None:
             self._ytlite_log_fn = log_fn
+        if playback_actor is not None:
+            self._playback_actor = playback_actor
 
     @property
     def rules_engine(self) -> RuleTableHook:
@@ -292,6 +299,7 @@ class LlmDirectAgent(BaseAgent):
 
     def _execute_play_audio_program(self, args: dict[str, Any], *, device_id: str, request: TurnRequest | None = None) -> TurnReply:
         cancel_ev = getattr(request, "_cancel_event", None) if request is not None else None
+        deadline_mono = getattr(request, "_deadline_monotonic", None) if request is not None else None
         return execute_play_audio_program(
             args, device_id=device_id, policy=self._turn_ytlite_policy(request),
             ytlite_client=self._ytlite_client, media_queue=self._media_queue,
@@ -301,8 +309,64 @@ class LlmDirectAgent(BaseAgent):
             record_search_fn=self._ytlite_search_telemetry_fn, record_denial_fn=self._ytlite_denial_telemetry_fn,
             record_history_fn=self._ytlite_record_history_fn,
             is_cancelled_fn=(lambda: bool(cancel_ev.is_set())) if cancel_ev is not None else None,
+            cancel_ev=cancel_ev, deadline_monotonic=deadline_mono, playback_actor=self._playback_actor,
             clean_spoken_fn=_clean_spoken_text, log_fn=self._ytlite_log_fn,
         )
+
+    def _execute_media_control(self, args: dict[str, Any], *, device_id: str, request: TurnRequest | None = None) -> TurnReply | None:
+        _tool_call_to_command("media_control", args)
+        act = str(args.get("action") or "").strip().lower()
+        actor, mq = self._playback_actor, self._media_queue
+        if actor is None and mq is None:
+            return None
+        if act == "pause":
+            if actor is not None:
+                actor.pause(device_id, source="llm")
+            elif mq is not None and mq.has_active_queue(device_id):
+                mq.set_play_state(device_id, "paused")
+            return None
+        if act == "stop":
+            if actor is not None:
+                actor.stop(device_id, source="llm")
+            elif mq is not None and mq.has_active_queue(device_id):
+                mq.set_play_state(device_id, "stopped")
+            return None
+        has_q = bool(actor.get_snapshot(device_id, hydrate=True).get("track_count") if actor is not None else (mq is not None and mq.has_active_queue(device_id)))
+        if not has_q:
+            return None
+        yt_pol = self._turn_ytlite_policy(request)
+        pub_base = (yt_pol.public_base_url or self.ytlite_public_base_url or "http://192.168.50.12").strip().rstrip("/")
+        if act in ("play", "resume"):
+            if actor is not None:
+                snap = actor.get_snapshot(device_id, hydrate=True)
+                if snap.get("media_state") in ("paused", "interrupted"):
+                    actor.resume(device_id, source="llm")
+                    return None
+                p_res = actor.play(device_id, source="llm")
+                if not p_res.committed or p_res.track is None or not p_res.token:
+                    return None
+                tr, tok, has_next = p_res.track, p_res.token, p_res.has_next
+            else:
+                snap = mq.snapshot(device_id, hydrate=False)
+                if snap.get("play_state") == "paused":
+                    mq.set_play_state(device_id, "playing")
+                    return None
+                tr, tok, has_next = mq.jump_to(device_id, int(snap.get("current_index") or 0))
+            spoken = _clean_spoken_text(f"為您播放{tr.title}") if yt_pol.announce_track_title else ""
+            return TurnReply(speak_text=spoken, commands=[], session="end_session", audio_url=f"{pub_base}/ainirobot/yt/{tok}.m4a", domain="music", intent="play_audio", has_next=has_next)
+        if act in ("next", "previous", "prev"):
+            if actor is not None:
+                p_res = actor.next_track(device_id, auto_next=False, source="llm") if act == "next" else actor.prev_track(device_id, source="llm")
+                stepped = (p_res.track, p_res.token, p_res.has_next) if (p_res.committed and p_res.track is not None and p_res.token) else None
+            else:
+                stepped = mq.next_track(device_id) if act == "next" else mq.prev_track(device_id)
+            if stepped is None:
+                msg = "已經是最後一首了" if act == "next" else "已經是第一首了"
+                return TurnReply(speak_text=msg, commands=[], session="end_session", domain=FREEFORM_DOMAIN, intent=FREEFORM_INTENT)
+            tr, tok, has_next = stepped
+            spoken = _clean_spoken_text(f"為您播放{tr.title}") if yt_pol.announce_track_title else ""
+            return TurnReply(speak_text=spoken, commands=[], session="end_session", audio_url=f"{pub_base}/ainirobot/yt/{tok}.m4a", domain="music", intent="play_audio", has_next=has_next)
+        return None
 
     def _resolve_turn_policy(self, request: TurnRequest) -> Any:
         return getattr(request, "_runtime_policy", None)

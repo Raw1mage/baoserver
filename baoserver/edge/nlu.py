@@ -39,6 +39,8 @@ HOLD_LINE_TEXT = DEFAULT_FILLER_TEXT
 PROVIDER_ERROR_LINE_TEXT = "語音服務暫時有問題"
 
 LABEL_RX = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,40}$")
+_BIZ_DOMAIN_RX = re.compile(r"\b(Biz[A-Za-z]+|DoNotDisturb|OpenPlatform|Voiceprint)\b")
+_BIZ_FULL_INTENT_RX = re.compile(r"^(Biz[A-Za-z]+|DoNotDisturb|OpenPlatform|Voiceprint)\.([A-Za-z_][A-Za-z0-9_]{0,64})$")
 
 
 class AgentHookBridge:
@@ -119,16 +121,32 @@ def dispatch_turn(
 
 
 def business_label(text, intent_raw):
-    """BizSpeaker.<method> when `text` is a method label; else None (user utterance)."""
-    dom = None
+    """Extract `<Domain>.<method>` for business notifications, or None for user utterances."""
+    dom, exact_bi = None, None
     try:
-        arr = json.loads(intent_raw) if intent_raw else None
-        m = re.search(r"\b(Biz[A-Za-z]+|DoNotDisturb|OpenPlatform|Voiceprint)\b", json.dumps(arr, ensure_ascii=False))
-        dom = m.group(1) if m else None
+        arr = json.loads(intent_raw) if (isinstance(intent_raw, str) and intent_raw) else (intent_raw if isinstance(intent_raw, (list, dict)) else None)
+        if arr is not None:
+            items = arr if isinstance(arr, list) else ([arr] if isinstance(arr, dict) else [])
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                raw_int = str(item.get("intent") or "").strip()
+                raw_dom = str(item.get("domain") or "").strip()
+                if m_full := _BIZ_FULL_INTENT_RX.match(raw_int):
+                    dom, exact_bi = m_full.group(1), raw_int
+                    break
+                if raw_dom and _BIZ_DOMAIN_RX.fullmatch(raw_dom) and raw_int and LABEL_RX.match(raw_int) and raw_int != "no_TTS":
+                    dom, exact_bi = raw_dom, f"{raw_dom}.{raw_int}"
+                    break
+            if dom is None:
+                m = _BIZ_DOMAIN_RX.search(json.dumps(arr, ensure_ascii=False))
+                dom = m.group(1) if m else None
     except Exception:
         pass
     if text and LABEL_RX.match(text) and text != "no_TTS":
         return f"{dom or 'BizSpeaker'}.{text}"
+    if exact_bi:
+        return exact_bi
     return (dom + ".*") if dom else None
 
 

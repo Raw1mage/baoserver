@@ -7,6 +7,18 @@ from typing import Any, Iterator
 
 VALID_PLAY_MODES: tuple[str, ...] = ("sequential", "repeat_all", "repeat_one", "shuffle")
 VALID_PLAY_STATES: tuple[str, ...] = ("playing", "paused", "stopped")
+VALID_MEDIA_STATES: tuple[str, ...] = ("idle", "playing", "paused", "stopped", "interrupted", "error")
+VALID_INTERRUPT_STATES: tuple[str, ...] = ("none", "wakeup", "alarm_local", "alarm_nag", "tts_broadcast", "mcp_voice")
+
+
+def project_legacy_play_state(media_state: str) -> str:
+    """Project SSOT `media_state` deterministically into legacy `play_state` CHECK domain."""
+    st = str(media_state or "").strip().lower()
+    if st == "playing":
+        return "playing"
+    if st in ("paused", "interrupted"):
+        return "paused"
+    return "stopped"
 
 
 @dataclass(frozen=True)
@@ -61,6 +73,16 @@ class PlaybackSnapshot:
     has_prev: bool = False
     current_track: dict[str, Any] | None = None
     tracks: list[dict[str, Any]] = field(default_factory=list)
+    state_seq: int = 0
+    epoch_id: int = 0
+    media_state: str = "idle"
+    interrupt_state: str = "none"
+    interrupted_by: str | None = None
+    resume_eligible: bool = False
+    error_code: str | None = None
+    last_intent_id: str | None = None
+    last_source: str | None = None
+    last_speaker_report_at: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -76,6 +98,16 @@ class PlaybackSnapshot:
             "has_prev": self.has_prev,
             "current_track": self.current_track,
             "tracks": [dict(t) for t in self.tracks],
+            "state_seq": int(self.state_seq),
+            "epoch_id": int(self.epoch_id),
+            "media_state": self.media_state,
+            "interrupt_state": self.interrupt_state,
+            "interrupted_by": self.interrupted_by,
+            "resume_eligible": bool(self.resume_eligible),
+            "error_code": self.error_code,
+            "last_intent_id": self.last_intent_id,
+            "last_source": self.last_source,
+            "last_speaker_report_at": self.last_speaker_report_at,
         }
 
 
@@ -139,9 +171,12 @@ class UpstreamAudioStream:
 
 
 __all__ = [
+    "VALID_INTERRUPT_STATES",
+    "VALID_MEDIA_STATES",
     "VALID_PLAY_MODES",
     "VALID_PLAY_STATES",
     "MediaTrack",
     "PlaybackSnapshot",
     "UpstreamAudioStream",
+    "project_legacy_play_state",
 ]

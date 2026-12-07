@@ -124,8 +124,10 @@ def _push_speaker_track(runtime: Any, *, devid: str, track: MediaTrack, has_next
         return {"pushed": False, "reason": "MEDIA_QUEUE_UNAVAILABLE"}
     tok = mq.issue_preview_token(track.video_id, ttl_s=float(getattr(mq, "ttl_s", 3600.0)))
     audio_url = f"{_resolve_alarm_public_base(runtime)}/ainirobot/yt/{tok}.m4a"
+    actor = getattr(runtime, "playback_actor", None)
+    epoch_id = actor.current_epoch_id(devid) if actor is not None else None
     try:
-        return push_audio_to_speaker(broker, devid, audio_url, title=track.title, has_next=has_next)
+        return push_audio_to_speaker(broker, devid, audio_url, title=track.title, has_next=has_next, epoch_id=epoch_id)
     except MqttBrokerError as exc:
         return {"pushed": False, "reason": exc.code, "message": exc.message}
 
@@ -141,20 +143,56 @@ def _push_speaker_inv(runtime: Any, *, devid: str, command: str) -> dict[str, An
         return {"pushed": False, "reason": exc.code, "message": exc.message}
 
 
-def _playback_snapshot(router: Any, *, user_id: str, devid: str) -> dict[str, Any]:
+def _playback_snapshot(
+    router: Any,
+    *,
+    user_id: str,
+    devid: str,
+    base_snap: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
     router.runtime.db.assert_device_owner(devid, user_id)
+    actor = getattr(router.runtime, "playback_actor", None)
     mq = getattr(router.runtime, "media_queue", None)
-    base = (
-        mq.snapshot(devid, hydrate=True)
-        if mq is not None
-        else (router.runtime.playlists.get_playback_state(devid, user_id=user_id) or {"devid": devid, "play_state": "stopped", "tracks": []})
-    )
+    if base_snap is not None:
+        base = base_snap
+    elif actor is not None:
+        base = actor.get_snapshot(devid, hydrate=True)
+    elif mq is not None:
+        base = mq.snapshot(devid, hydrate=True)
+    else:
+        base = router.runtime.playlists.get_playback_state(devid, user_id=user_id) or {"devid": devid, "play_state": "stopped", "tracks": []}
     snap = dict(base)
+    boot_id = getattr(router.runtime, "server_boot_id", "")
+    if boot_id:
+        snap["server_boot_id"] = boot_id
     broker = getattr(router.runtime, "voice_broker", None)
     lease = broker.get_active_lease(devid) if broker is not None else None
     snap["voice_agent_bound"] = lease is not None
     snap["voice_agent_name"] = str((lease or {}).get("display_name") or "")
     return snap
+
+
+def _playback_envelope(
+    router: Any,
+    *,
+    user_id: str,
+    devid: str,
+    base_snap: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    pb = _playback_snapshot(router, user_id=user_id, devid=devid, base_snap=base_snap)
+    build_fn = getattr(router.runtime, "build_playback_envelope", None)
+    if callable(build_fn):
+        return build_fn(devid, snap=pb, user_id=user_id)
+    return {
+        "type": "snapshot",
+        "devid": devid,
+        "server_boot_id": pb.get("server_boot_id", ""),
+        "state_seq": int(pb.get("state_seq") or 0),
+        "epoch_id": int(pb.get("epoch_id") or 0),
+        "playback": pb,
+        "mqtt": {},
+        "active_nags": [],
+    }
 
 
 _PREVIEW_MAX_BYTES = 2 * 1024 * 1024

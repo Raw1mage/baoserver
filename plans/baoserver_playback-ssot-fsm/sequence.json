@@ -1,0 +1,38 @@
+[
+  {
+    "title": "Portal Play -> DevicePlaybackActor -> Persistent SSE Sync",
+    "participants": ["Portal UI", "playlist_routes", "DevicePlaybackActor", "SQLite v13", "PlaybackEventBus", "MQTT Broker"],
+    "steps": [
+      { "from": "Portal UI", "to": "playlist_routes", "message": "POST /api/portal/devices/{devid}/playback/play" },
+      { "from": "playlist_routes", "to": "DevicePlaybackActor", "message": "dispatch(PLAY, source='portal')" },
+      { "from": "DevicePlaybackActor", "to": "DevicePlaybackActor", "message": "acquire per-device RLock; media_state='playing'; state_seq++, epoch_id++" },
+      { "from": "DevicePlaybackActor", "to": "SQLite v13", "message": "atomic UPSERT device_playback_state" },
+      { "from": "DevicePlaybackActor", "to": "PlaybackEventBus", "message": "publish(snapshot with state_seq, epoch_id)" },
+      { "from": "PlaybackEventBus", "to": "Portal UI", "message": "SSE event: snapshot (id: state_seq)" },
+      { "from": "DevicePlaybackActor", "to": "MQTT Broker", "message": "non-blocking push track (guarded by epoch_id)" }
+    ]
+  },
+  {
+    "title": "Voice 4.5s Deadline Abort-Before-Commit",
+    "participants": ["conversation.py", "ytlite_tool.py", "DevicePlaybackActor", "Speaker"],
+    "steps": [
+      { "from": "conversation.py", "to": "ytlite_tool.py", "message": "start turn (deadline=4.5s, cancel_ev)" },
+      { "from": "conversation.py", "to": "conversation.py", "message": "4.5s expired -> cancel_ev.set()" },
+      { "from": "conversation.py", "to": "Speaker", "message": "return deadline filler text" },
+      { "from": "ytlite_tool.py", "to": "DevicePlaybackActor", "message": "commit_voice_play(cancel_ev, epoch_token)" },
+      { "from": "DevicePlaybackActor", "to": "ytlite_tool.py", "message": "cancel_ev.is_set() -> ABORT (no RAM/DB/SSE mutation)" }
+    ]
+  },
+  {
+    "title": "Dual-Channel Interrupt Preemption & Debounced BoxStatus",
+    "participants": ["NLU / Alarm / TTS", "DevicePlaybackActor", "PlaybackEventBus"],
+    "steps": [
+      { "from": "NLU / Alarm / TTS", "to": "DevicePlaybackActor", "message": "INTERRUPT_START(wakeup/alarm/tts)" },
+      { "from": "DevicePlaybackActor", "to": "DevicePlaybackActor", "message": "playing -> interrupted (resume_eligible per policy)" },
+      { "from": "NLU / Alarm / TTS", "to": "DevicePlaybackActor", "message": "BoxStatus action='0' during suppress window" },
+      { "from": "DevicePlaybackActor", "to": "DevicePlaybackActor", "message": "suppress/debounce 2.5s (no premature stopped)" },
+      { "from": "NLU / Alarm / TTS", "to": "DevicePlaybackActor", "message": "INTERRUPT_END(source)" },
+      { "from": "DevicePlaybackActor", "to": "PlaybackEventBus", "message": "resume playing or transition paused per policy" }
+    ]
+  }
+]

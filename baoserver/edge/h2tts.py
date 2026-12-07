@@ -396,11 +396,45 @@ def text2audio(req):
     return _chunk_ok_response(req, audio, meta, sn=sn, req_idx=req_idx, total=total)
 
 
-_PENDING_TTS_BROADCASTS: deque[tuple[str, bool, float]] = deque(maxlen=64)
+_PENDING_TTS_BROADCASTS: deque[tuple[str, bool, str, str, float]] = deque(maxlen=64)
 _PENDING_TTS_LOCK = threading.Lock()
+_TTS_END_TIMERS: dict[str, threading.Timer] = {}
+TTS_BROADCAST_WINDOW_MIN_S = 2.0
+TTS_BROADCAST_WINDOW_MAX_S = 15.0
+TTS_BROADCAST_WINDOW_SCALE_S = 0.25
 YT_PREVIEW_SENTINEL_PREFIX = "__bao_yt_preview__:"
-_PENDING_YT_PREVIEWS: deque[tuple[str, str, str, bool, bool, float]] = deque(maxlen=64)
+_PENDING_YT_PREVIEWS: deque[tuple[str, str, str, bool, bool, str, int | None, float]] = deque(maxlen=64)
 _PENDING_PREVIEW_LOCK = threading.Lock()
+
+
+def _schedule_tts_broadcast_end(portal: Any, devid: str, spoken_len: int) -> None:
+    actor = getattr(portal, "playback_actor", None) if portal is not None else None
+    clean_dev = (devid or "").strip()
+    if actor is None or not clean_dev:
+        return
+    try:
+        expected_epoch = actor.current_epoch_id(clean_dev)
+    except Exception:
+        expected_epoch = None
+    win_s = max(float(TTS_BROADCAST_WINDOW_MIN_S), min(float(TTS_BROADCAST_WINDOW_MAX_S), 1.0 + max(0, spoken_len) * float(TTS_BROADCAST_WINDOW_SCALE_S)))
+
+    def _finish() -> None:
+        with _PENDING_TTS_LOCK:
+            _TTS_END_TIMERS.pop(clean_dev, None)
+        try:
+            if expected_epoch is None or actor.is_epoch_current(clean_dev, expected_epoch):
+                actor.interrupt_end(clean_dev, "tts_broadcast", source="tts_broadcast")
+        except Exception:
+            pass
+
+    tmr = threading.Timer(win_s, _finish)
+    tmr.daemon = True
+    with _PENDING_TTS_LOCK:
+        old = _TTS_END_TIMERS.pop(clean_dev, None)
+        if old is not None:
+            old.cancel()
+        _TTS_END_TIMERS[clean_dev] = tmr
+    tmr.start()
 
 
 def register_pending_yt_preview(
@@ -411,33 +445,54 @@ def register_pending_yt_preview(
     ttl_s: float = 30.0,
     has_next: bool = False,
     open_mic: bool = False,
+    devid: str = "",
+    epoch_id: int | None = None,
 ) -> None:
     """Register an ephemeral sentinel so action=13 /text-asr/v1 serves direct audio without TTS/LLM."""
     clean_sentinel, clean_url = (text_sentinel or "").strip(), (audio_url or "").strip()
     if not clean_sentinel.startswith(YT_PREVIEW_SENTINEL_PREFIX) or not clean_url:
         return
     exp = time.monotonic() + max(5.0, float(ttl_s))
+    eff_epoch = None if epoch_id is None else int(epoch_id)
     with _PENDING_PREVIEW_LOCK:
-        _PENDING_YT_PREVIEWS.append((clean_sentinel, clean_url, str(title or "").strip(), bool(has_next), bool(open_mic), exp))
+        _PENDING_YT_PREVIEWS.append((clean_sentinel, clean_url, str(title or "").strip(), bool(has_next), bool(open_mic), (devid or "").strip(), eff_epoch, exp))
 
 
-def _pop_pending_yt_preview(text: str) -> tuple[str, str, bool, bool] | None:
+def _pop_pending_yt_preview_ctx(text: str) -> tuple[str, tuple[str, str, bool, bool, str, int | None] | None]:
     if not (clean := (text or "").strip()):
-        return None
+        return "miss", None
     now = time.monotonic()
+    actor = getattr(PORTAL, "playback_actor", None) if PORTAL is not None else None
     with _PENDING_PREVIEW_LOCK:
-        kept: list[tuple[str, str, str, bool, bool, float]] = []
-        matched: tuple[str, str, bool, bool] | None = None
-        for item_sentinel, audio_url, title, has_next, open_mic, exp in _PENDING_YT_PREVIEWS:
+        kept: list[tuple[str, str, str, bool, bool, str, int | None, float]] = []
+        matched: tuple[str, str, bool, bool, str, int | None] | None = None
+        saw_stale = False
+        for item_sentinel, audio_url, title, has_next, open_mic, item_devid, item_epoch_id, exp in _PENDING_YT_PREVIEWS:
             if exp <= now:
                 continue
             if matched is None and item_sentinel == clean:
-                matched = (audio_url, title, has_next, open_mic)
+                if actor is not None and item_devid and item_epoch_id is not None:
+                    try:
+                        if not actor.is_epoch_current(item_devid, item_epoch_id):
+                            saw_stale = True
+                            continue
+                    except Exception:
+                        pass
+                matched = (audio_url, title, has_next, open_mic, item_devid, item_epoch_id)
                 continue
-            kept.append((item_sentinel, audio_url, title, has_next, open_mic, exp))
+            kept.append((item_sentinel, audio_url, title, has_next, open_mic, item_devid, item_epoch_id, exp))
         _PENDING_YT_PREVIEWS.clear()
         _PENDING_YT_PREVIEWS.extend(kept)
-        return matched
+        if matched is not None:
+            return "hit", matched
+        return ("stale" if saw_stale else "miss"), None
+
+
+def _pop_pending_yt_preview(text: str) -> tuple[str, str, bool, bool] | None:
+    st, hit = _pop_pending_yt_preview_ctx(text)
+    if st != "hit" or hit is None:
+        return None
+    return hit[0], hit[1], hit[2], hit[3]
 
 
 def _consume_pending_yt_preview(text: str) -> tuple[str, str, bool] | None:
@@ -445,34 +500,40 @@ def _consume_pending_yt_preview(text: str) -> tuple[str, str, bool] | None:
     return (hit[0], hit[1], hit[2]) if hit is not None else None
 
 
-def register_pending_tts_broadcast(text: str, *, ttl_s: float = 60.0, open_mic: bool = False) -> None:
+def register_pending_tts_broadcast(
+    text: str, *, ttl_s: float = 60.0, open_mic: bool = False, devid: str = "", source_kind: str = "tts_broadcast",
+) -> None:
     """Record a recent Portal tts_broadcast text so action=13 /text-asr/v1 speaks it verbatim."""
     if clean := (text or "").strip():
         if open_mic:
             clean = clean.replace("确认", "確認")
         exp = time.monotonic() + max(5.0, float(ttl_s))
         with _PENDING_TTS_LOCK:
-            _PENDING_TTS_BROADCASTS.append((clean, bool(open_mic), exp))
+            _PENDING_TTS_BROADCASTS.append((clean, bool(open_mic), (devid or "").strip(), str(source_kind or "tts_broadcast"), exp))
 
 
-def _pop_pending_tts_broadcast(text: str) -> tuple[bool, bool]:
+def _pop_pending_tts_broadcast_ctx(text: str) -> tuple[bool, bool, str, str]:
     if not (clean := (text or "").strip()):
-        return False, False
+        return False, False, "", "tts_broadcast"
     now = time.monotonic()
     with _PENDING_TTS_LOCK:
-        kept: list[tuple[str, bool, float]] = []
-        matched = False
-        open_mic = False
-        for item_text, item_open_mic, exp in _PENDING_TTS_BROADCASTS:
+        kept: list[tuple[str, bool, str, str, float]] = []
+        matched, open_mic, hit_dev, hit_src = False, False, "", "tts_broadcast"
+        for item_text, item_open_mic, item_devid, item_src, exp in _PENDING_TTS_BROADCASTS:
             if exp <= now:
                 continue
             if not matched and item_text == clean:
-                matched, open_mic = True, bool(item_open_mic)
+                matched, open_mic, hit_dev, hit_src = True, bool(item_open_mic), item_devid, item_src
                 continue
-            kept.append((item_text, item_open_mic, exp))
+            kept.append((item_text, item_open_mic, item_devid, item_src, exp))
         _PENDING_TTS_BROADCASTS.clear()
         _PENDING_TTS_BROADCASTS.extend(kept)
-        return matched, open_mic
+        return matched, open_mic, hit_dev, hit_src
+
+
+def _pop_pending_tts_broadcast(text: str) -> tuple[bool, bool]:
+    m, om, _, _ = _pop_pending_tts_broadcast_ctx(text)
+    return m, om
 
 
 def _consume_pending_tts_broadcast(text: str) -> bool:
@@ -487,30 +548,62 @@ def text_asr(req):
         body = {}
     sid, text = str(body.get("sid", "")), body.get("text") or ""
     clean_text = str(text).strip()
+    body_devid = str(body.get("deviceid") or body.get("device_id") or "").strip()
     req.note.update(json_keys=sorted(body), text_len=len(text))
+    actor = getattr(PORTAL, "playback_actor", None) if PORTAL is not None else None
     open_mic = False
-    if (preview_hit := _pop_pending_yt_preview(clean_text)) is not None:
-        audio_url, preview_title, has_next, open_mic = preview_hit
+    pv_status, pv_hit = _pop_pending_yt_preview_ctx(clean_text)
+    if pv_status == "hit" and pv_hit is not None:
+        audio_url, preview_title, has_next, open_mic, pv_devid, _ = pv_hit
+        eff_dev = pv_devid or body_devid
+        if actor is not None and eff_dev:
+            try:
+                actor.mark_preload_window(eff_dev)
+            except Exception:
+                pass
         reply = {"kind": "play", "audio_url": audio_url, "text": "", "domain": "music", "intent": "play_audio", "title": preview_title, "has_next": bool(has_next)}
         req.note["reply_kind"] = "yt_preview"
+    elif pv_status == "stale":
+        reply = {"kind": "none", "domain": "music", "intent": "noop"}
+        req.note["reply_kind"] = "yt_preview_stale"
     elif clean_text.startswith(YT_PREVIEW_SENTINEL_PREFIX):
         reply = {"kind": "none", "domain": "music", "intent": "noop"}
         req.note["reply_kind"] = "yt_preview_expired"
-    elif (tts_hit := _pop_pending_tts_broadcast(text))[0]:
-        open_mic = bool(tts_hit[1])
+    elif (tts_hit := _pop_pending_tts_broadcast_ctx(text))[0]:
+        open_mic, tts_devid, tts_src = bool(tts_hit[1]), tts_hit[2], tts_hit[3]
+        eff_dev = tts_devid or body_devid
         spoken = clean_text.replace("确认", "確認") if open_mic else clean_text
+        if actor is not None and eff_dev:
+            try:
+                actor.mark_preload_window(eff_dev)
+                if tts_src == "tts_broadcast":
+                    cur_intr = str(actor.get_snapshot(eff_dev, hydrate=False).get("interrupt_state") or "none")
+                    if cur_intr not in ("tts_broadcast", "alarm_nag"):
+                        actor.interrupt_start(eff_dev, "tts_broadcast", source="tts_broadcast")
+                    _schedule_tts_broadcast_end(PORTAL, eff_dev, len(spoken))
+            except Exception:
+                pass
         reply = {"kind": "speak", "domain": "chat", "intent": "chat", "text": spoken}
         req.note["reply_kind"] = "tts_broadcast"
     else:
         reply = nlu.HOOK.handle(make_utterance(sid, "text_query", text))
         req.note["reply_kind"] = reply.get("kind")
     ip = nlu.build_intent_protocol(reply, sid, text)
-    if open_mic:
+    ans_type = str((ip.get("answer") or {}).get("type") or "").upper() if isinstance(ip.get("answer"), dict) else ""
+    eff_open_mic = bool(open_mic) and ans_type != "A"
+    if open_mic and ans_type == "A":
+        req.note["open_mic_suppressed_for_audio"] = True
+    if eff_open_mic:
         ip["is_middle_result"] = 1
         ip["is_timeout"] = 1
         if isinstance(ip.get("answer"), dict) and ip["answer"].get("text"):
             ip["answer"]["text"] = str(ip["answer"]["text"]).replace("确认", "確認")
-        req.note["open_mic"] = True
+    req.note["open_mic"] = eff_open_mic
+    LOG.write({
+        "kind": "text_asr_open_mic", "role": "tts", "sid": sid, "reply_kind": req.note.get("reply_kind"),
+        "answer_type": ans_type or None, "open_mic": eff_open_mic,
+        "is_middle_result": ip.get("is_middle_result"), "is_timeout": ip.get("is_timeout"),
+    })
     return json_resp({
         "asr_param": {"sid": sid, "err_no": 0, "status": 3, "end_flag": 1, "cpid": 0, "single_round_sn": "", "single_round_end_flag": 1},
         "asr_content": {"nbest": [text], "resource": json.dumps(ip, ensure_ascii=False), "backend": ""},

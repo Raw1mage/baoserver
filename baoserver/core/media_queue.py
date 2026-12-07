@@ -1,15 +1,23 @@
 """Thread-safe per-device media queue & opaque token resolver for LAN audio playback."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 import random
 import re
 import secrets
 import threading
 import time
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Callable, Iterator, Mapping, Sequence
 
-from baoserver.core.media_models import VALID_PLAY_MODES, VALID_PLAY_STATES, MediaTrack, PlaybackSnapshot
+from baoserver.core.media_models import (
+    VALID_MEDIA_STATES,
+    VALID_PLAY_MODES,
+    VALID_PLAY_STATES,
+    MediaTrack,
+    PlaybackSnapshot,
+    project_legacy_play_state,
+)
 
 _YT_VIDEO_ID_RX = re.compile(r"^[A-Za-z0-9_-]{11}$")
 
@@ -30,12 +38,15 @@ class _DeviceQueue:
     play_mode: str = "sequential"
     play_state: str = "playing"
     shuffle_order: list[int] = field(default_factory=list)
+    epoch_id: int | None = None
 
 
 @dataclass
 class _TokenEntry:
     video_id: str
     expires_at: float
+    devid: str = ""
+    epoch_id: int | None = None
 
 
 def _clean_choice(raw: str | None, valid: tuple[str, ...], default: str, name: str) -> str:
@@ -69,8 +80,19 @@ class MediaQueueManager:
         self._clock, self._rng = clock or time.monotonic, rng or random.Random()
         self._hydration_fn, self._persist_fn = hydration_fn, persist_fn
         self._lock = threading.RLock()
+        self._local = threading.local()
         self._queues: dict[str, _DeviceQueue] = {}
         self._tokens: dict[str, _TokenEntry] = {}
+
+    @contextmanager
+    def suppress_persistence(self) -> Iterator[None]:
+        """Temporarily suppress `_persist_fn` on the calling thread for actor-owned atomic commits."""
+        prev = getattr(self._local, "suppress_persist", False)
+        self._local.suppress_persist = True
+        try:
+            yield
+        finally:
+            self._local.suppress_persist = prev
 
     def configure_persistence(
         self, *, hydration_fn: Callable[[str], Mapping[str, Any] | None] | None = None,
@@ -80,15 +102,31 @@ class MediaQueueManager:
         with self._lock:
             self._hydration_fn, self._persist_fn = hydration_fn, persist_fn
 
-    def _evict_locked(self, now: float) -> None:
+    def _evict_locked(self, now: float, *, skip_persist_dev: str = "") -> None:
+        evicted: list[tuple[str, _DeviceQueue]] = []
         for d in [k for k, q in self._queues.items() if now >= q.expires_at]:
-            self._queues.pop(d, None)
+            q = self._queues.pop(d, None)
+            if q is not None:
+                evicted.append((d, q))
         for t in [k for k, e in self._tokens.items() if now >= e.expires_at]:
             self._tokens.pop(t, None)
         while len(self._queues) > self.max_devices:
-            self._queues.pop(min(self._queues, key=lambda d: self._queues[d].expires_at), None)
+            oldest = min(self._queues, key=lambda d: self._queues[d].expires_at)
+            q = self._queues.pop(oldest, None)
+            if q is not None:
+                evicted.append((oldest, q))
         while len(self._tokens) > self.max_tokens:
             self._tokens.pop(min(self._tokens, key=lambda t: self._tokens[t].expires_at), None)
+        for d, q in evicted:
+            for it in q.items:
+                self._tokens.pop(it.token, None)
+            if d == skip_persist_dev:
+                continue
+            q.play_state = "stopped"
+            snap = self._snapshot_locked(d, q, now)
+            snap["play_state"] = "stopped"
+            snap["media_state"] = "stopped"
+            self._persist(d, snap)
 
     def _new_token_locked(self) -> str:
         for _ in range(8):
@@ -97,13 +135,29 @@ class MediaQueueManager:
                 return tok
         return secrets.token_urlsafe(24)
 
-    def _mint_items_locked(self, tracks: Sequence[MediaTrack], expires_at: float) -> list[_QueueItem]:
+    def _mint_items_locked(self, tracks: Sequence[MediaTrack], expires_at: float, *, devid: str = "", epoch_id: int | None = None) -> list[_QueueItem]:
         out: list[_QueueItem] = []
         for tr in tracks:
             tok = self._new_token_locked()
-            self._tokens[tok] = _TokenEntry(video_id=tr.video_id, expires_at=expires_at)
+            self._tokens[tok] = _TokenEntry(video_id=tr.video_id, expires_at=expires_at, devid=devid, epoch_id=epoch_id)
             out.append(_QueueItem(track=tr, token=tok))
         return out
+
+    def bind_device_epoch(self, device_id: str, epoch_id: int) -> None:
+        """Bind active device queue tokens to `(device_id, epoch_id)` for proxy staleness checks."""
+        dev = (device_id or "").strip()
+        if not dev:
+            return
+        with self._lock:
+            q = self._queues.get(dev)
+            if q is None:
+                return
+            ep = int(epoch_id)
+            q.epoch_id = ep
+            for it in q.items:
+                ent = self._tokens.get(it.token)
+                if ent is not None:
+                    ent.devid, ent.epoch_id = dev, ep
 
     def _sync_shuffle_locked(self, q: _DeviceQueue, *, reset: bool = False) -> None:
         n = len(q.items)
@@ -128,23 +182,24 @@ class MediaQueueManager:
 
     def _snapshot_locked(self, dev: str, q: _DeviceQueue | None, now: float) -> dict[str, Any]:
         if q is None or not q.items:
-            return PlaybackSnapshot(devid=dev, play_state="stopped").to_dict()
+            return PlaybackSnapshot(devid=dev, play_state="stopped", media_state="idle").to_dict()
         idx = max(0, min(q.index, len(q.items) - 1))
         tracks_out = [{"index": i, "video_id": it.track.video_id, "title": it.track.title, "author": it.track.author, "length_seconds": it.track.length_seconds, "thumbnail": it.track.thumbnail, "is_current": i == idx} for i, it in enumerate(q.items)]
         return PlaybackSnapshot(
             devid=dev, playlist_id=q.playlist_id, playlist_title=q.playlist_title, play_mode=q.play_mode,
-            play_state=q.play_state, current_index=idx, track_count=len(q.items),
+            play_state=q.play_state, media_state=q.play_state, current_index=idx, track_count=len(q.items),
             remaining_ttl_s=max(0, int(round(q.expires_at - now))),
             has_next=self._bounds_nav_locked(q, forward=True), has_prev=self._bounds_nav_locked(q, forward=False),
             current_track=q.items[idx].track.to_dict(), tracks=tracks_out,
         ).to_dict()
 
     def _persist(self, dev: str, snap: dict[str, Any]) -> None:
-        if self._persist_fn is not None:
-            try:
-                self._persist_fn(dev, snap)
-            except Exception:
-                pass
+        if getattr(self._local, "suppress_persist", False) or self._persist_fn is None:
+            return
+        try:
+            self._persist_fn(dev, snap)
+        except Exception:
+            pass
 
     def _commit_locked(self, dev: str, q: _DeviceQueue, now: float) -> dict[str, Any]:
         q.expires_at = now + self.ttl_s
@@ -164,14 +219,23 @@ class MediaQueueManager:
         if not tracks:
             return q
         expires_at = now + self.ttl_s
-        items = self._mint_items_locked(tracks, expires_at)
+        raw_ep = raw.get("epoch_id")
+        hyd_ep = int(raw_ep) if raw_ep is not None else None
+        items = self._mint_items_locked(tracks, expires_at, devid=dev, epoch_id=hyd_ep)
         shuf = [int(i) for i in (raw.get("shuffle_order") or []) if isinstance(i, int) or str(i).isdigit()]
+        raw_media = str(raw.get("media_state") or "").strip().lower()
+        hyd_state = (
+            project_legacy_play_state(raw_media)
+            if raw_media in VALID_MEDIA_STATES
+            else _clean_choice(raw.get("play_state"), VALID_PLAY_STATES, "playing", "play_state")
+        )
         q = _DeviceQueue(
             items=items, index=max(0, min(int(raw.get("current_index") or 0), len(items) - 1)), expires_at=expires_at,
             playlist_id=str(raw.get("playlist_id") or "").strip(), playlist_title=str(raw.get("playlist_title") or "").strip(),
             play_mode=_clean_choice(raw.get("play_mode"), VALID_PLAY_MODES, "sequential", "play_mode"),
-            play_state=_clean_choice(raw.get("play_state"), VALID_PLAY_STATES, "playing", "play_state"),
+            play_state=hyd_state,
             shuffle_order=shuf if sorted(shuf) == list(range(len(items))) else [],
+            epoch_id=hyd_ep,
         )
         self._sync_shuffle_locked(q, reset=False)
         self._queues[dev] = q
@@ -187,7 +251,7 @@ class MediaQueueManager:
     def _activate_index_locked(self, dev: str, q: _DeviceQueue, index: int, now: float) -> tuple[MediaTrack, str, bool, dict[str, Any]]:
         q.index, q.play_state, q.expires_at = index, "playing", now + self.ttl_s
         cur = q.items[q.index]
-        self._tokens[cur.token] = _TokenEntry(video_id=cur.track.video_id, expires_at=q.expires_at)
+        self._tokens[cur.token] = _TokenEntry(video_id=cur.track.video_id, expires_at=q.expires_at, devid=dev, epoch_id=q.epoch_id)
         return cur.track, cur.token, self._bounds_nav_locked(q, forward=True), self._snapshot_locked(dev, q, now)
 
     def set_queue(
@@ -201,9 +265,9 @@ class MediaQueueManager:
         track_list, eff_state, now = _normalize_tracks(tracks), _clean_choice(play_state, VALID_PLAY_STATES, "playing", "play_state"), self._clock()
         expires_at = now + self.ttl_s
         with self._lock:
-            self._evict_locked(now)
+            self._evict_locked(now, skip_persist_dev=dev)
             eff_mode = _clean_choice(play_mode, VALID_PLAY_MODES, "sequential", "play_mode") if play_mode is not None else "sequential"
-            items = self._mint_items_locked(track_list, expires_at)
+            items = self._mint_items_locked(track_list, expires_at, devid=dev)
             idx = max(0, min(int(current_index), len(items) - 1))
             shuf = [int(i) for i in (shuffle_order or [])]
             q = _DeviceQueue(
@@ -213,9 +277,9 @@ class MediaQueueManager:
             )
             self._sync_shuffle_locked(q, reset=(eff_mode == "shuffle" and not q.shuffle_order))
             self._queues[dev] = q
-            self._evict_locked(now)
+            self._evict_locked(now, skip_persist_dev=dev)
             snap, cur, has_next = self._snapshot_locked(dev, q, now), items[idx], self._bounds_nav_locked(q, forward=True)
-        self._persist(dev, snap)
+            self._persist(dev, snap)
         return cur.track, cur.token, has_next
 
     def issue_preview_token(self, video_id: str, *, ttl_s: float = 300.0) -> str:
@@ -278,7 +342,7 @@ class MediaQueueManager:
                 if not (0 <= target_idx < n):
                     return None
             tr, tok, has_next, snap = self._activate_index_locked(dev, q, target_idx, now)
-        self._persist(dev, snap)
+            self._persist(dev, snap)
         return tr, tok, has_next
 
     def _update_attr(self, device_id: str, *, play_mode: str | None = None, play_state: str | None = None) -> dict[str, Any]:
@@ -292,7 +356,7 @@ class MediaQueueManager:
             self._evict_locked(now)
             q = self._maybe_hydrate_locked(dev, now)
             if q is None:
-                return PlaybackSnapshot(devid=dev, play_mode=mode or "sequential", play_state=state or "stopped").to_dict()
+                return PlaybackSnapshot(devid=dev, play_mode=mode or "sequential", play_state=state or "stopped", media_state=state or "idle").to_dict()
             if mode is not None:
                 q.play_mode = mode
                 self._sync_shuffle_locked(q, reset=(mode == "shuffle"))
@@ -300,7 +364,7 @@ class MediaQueueManager:
                 q.play_state = state
             q.expires_at = now + self.ttl_s
             snap = self._snapshot_locked(dev, q, now)
-        self._persist(dev, snap)
+            self._persist(dev, snap)
         return snap
 
     def set_play_mode(self, device_id: str, play_mode: str) -> dict[str, Any]: return self._update_attr(device_id, play_mode=play_mode)
@@ -322,7 +386,7 @@ class MediaQueueManager:
             if q is None or not q.items:
                 self.set_queue(dev, new_tracks)
                 return self.snapshot(dev, hydrate=False)
-            new_items = self._mint_items_locked(new_tracks, expires_at)
+            new_items = self._mint_items_locked(new_tracks, expires_at, devid=dev, epoch_id=q.epoch_id)
             insert_at = len(q.items) if at_end else (q.index + 1)
             q.items[insert_at:insert_at] = new_items
             shifted = [i + len(new_items) if i >= insert_at else i for i in q.shuffle_order]
@@ -334,7 +398,7 @@ class MediaQueueManager:
                 shifted.extend(new_indices)
             q.shuffle_order = shifted
             snap = self._commit_locked(dev, q, now)
-        self._persist(dev, snap)
+            self._persist(dev, snap)
         return snap
 
     def reorder(self, device_id: str, from_index: int, to_index: int) -> dict[str, Any]:
@@ -351,7 +415,7 @@ class MediaQueueManager:
                 q.items, q.index = [it for _, it in indexed], old_to_new[q.index]
                 q.shuffle_order = [old_to_new[i] for i in q.shuffle_order if i in old_to_new]
             snap = self._commit_locked(dev, q, now)
-        self._persist(dev, snap)
+            self._persist(dev, snap)
         return snap
 
     def jump_to(self, device_id: str, index: int) -> tuple[MediaTrack, str, bool]:
@@ -362,7 +426,7 @@ class MediaQueueManager:
             if not (0 <= index < len(q.items)):
                 raise IndexError("track index out of range")
             tr, tok, has_next, snap = self._activate_index_locked(dev, q, index, now)
-        self._persist(dev, snap)
+            self._persist(dev, snap)
         return tr, tok, has_next
 
     def remove(self, device_id: str, index: int) -> dict[str, Any]:
@@ -384,7 +448,7 @@ class MediaQueueManager:
                 q.shuffle_order = [i - 1 if i > index else i for i in q.shuffle_order if i != index]
                 self._sync_shuffle_locked(q, reset=False)
                 snap = self._commit_locked(dev, q, now)
-        self._persist(dev, snap)
+            self._persist(dev, snap)
         return snap
 
     def snapshot(self, device_id: str, *, hydrate: bool = True) -> dict[str, Any]:
@@ -394,15 +458,22 @@ class MediaQueueManager:
             self._evict_locked(now)
             return self._snapshot_locked(dev, self._maybe_hydrate_locked(dev, now) if hydrate else self._queues.get(dev), now)
 
-    def resolve_token(self, token: str) -> str | None:
+    def resolve_token_context(self, token: str) -> tuple[str, str, int | None] | None:
+        """Resolve an opaque stream token into `(video_id, devid, epoch_id)` and refresh TTL."""
         tok, now = (token or "").strip(), self._clock()
-        if not tok: return None
+        if not tok:
+            return None
         with self._lock:
             self._evict_locked(now)
             ent = self._tokens.get(tok)
-            if ent is None: return None
+            if ent is None:
+                return None
             ent.expires_at = now + self.ttl_s
-            return ent.video_id
+            return ent.video_id, ent.devid, ent.epoch_id
+
+    def resolve_token(self, token: str) -> str | None:
+        ctx = self.resolve_token_context(token)
+        return ctx[0] if ctx is not None else None
 
     def update_limits(self, *, ttl_s: float | None = None, max_devices: int | None = None, max_tokens: int | None = None) -> None:
         now = self._clock()
@@ -428,12 +499,19 @@ class MediaQueueManager:
 
     def clear_device(self, device_id: str) -> dict[str, Any]:
         dev, now = (device_id or "").strip(), self._clock()
-        if not dev: return {"cleared": False, "cleared_queues": 0, "cleared_tokens": 0}
+        if not dev:
+            return {"cleared": False, "cleared_queues": 0, "cleared_tokens": 0}
         with self._lock:
-            self._evict_locked(now)
+            self._evict_locked(now, skip_persist_dev=dev)
             q = self._queues.pop(dev, None)
-            if q is None: return {"cleared": False, "cleared_queues": 0, "cleared_tokens": 0}
-            return {"cleared": True, "cleared_queues": 1, "cleared_tokens": sum(1 for it in q.items if self._tokens.pop(it.token, None) is not None)}
+            tok_cnt = sum(1 for it in q.items if self._tokens.pop(it.token, None) is not None) if q is not None else 0
+            cleared_snap = self._snapshot_locked(dev, None, now)
+            cleared_snap["play_state"] = "stopped"
+            cleared_snap["media_state"] = "idle"
+            self._persist(dev, cleared_snap)
+            if q is None:
+                return {"cleared": False, "cleared_queues": 0, "cleared_tokens": 0}
+            return {"cleared": True, "cleared_queues": 1, "cleared_tokens": tok_cnt}
 
     def clear_all(self) -> dict[str, int]:
         with self._lock:

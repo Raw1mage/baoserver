@@ -108,9 +108,12 @@ def ensure_hydrated_queue(media_queue: Any, device_id: str, portal: Any) -> None
 
 
 def _nav_result_to_reply(state: Any, device_id: str, action: str, *, allow_empty_boundary: bool, for_auto_next: bool) -> TurnReply | None:
-    mq = state.MEDIA_QUEUE
+    actor = getattr(state.PORTAL, "playback_actor", None) if state.PORTAL is not None else None
+    mq = actor.media_queue if actor is not None else state.MEDIA_QUEUE
     if mq is None:
         return None
+    if actor is not None:
+        actor.get_snapshot(device_id, hydrate=True)
     ensure_hydrated_queue(mq, device_id, state.PORTAL)
     if not mq.has_active_queue(device_id):
         return None
@@ -124,7 +127,17 @@ def _nav_result_to_reply(state: Any, device_id: str, action: str, *, allow_empty
             return TurnReply(speak_text=spoken, commands=[], session="end_session", domain=FREEFORM_DOMAIN, intent=FREEFORM_INTENT)
         pub_base = pol.public_base_url or pub_base
         announce_title = bool(pol.announce_track_title)
-    res = mq.next_track(device_id) if action == "next" else (mq.prev_track(device_id) if action == "previous" else None)
+    if actor is not None:
+        src = "auto_next" if for_auto_next else "edge_transport"
+        if action == "next":
+            p_res = actor.next_track(device_id, auto_next=for_auto_next, source=src)
+        elif action == "previous":
+            p_res = actor.prev_track(device_id, source=src)
+        else:
+            return None
+        res = (p_res.track, p_res.token, p_res.has_next) if (p_res.committed and p_res.track is not None and p_res.token) else None
+    else:
+        res = mq.next_track(device_id) if action == "next" else (mq.prev_track(device_id) if action == "previous" else None)
     if res is None:
         msg = "" if allow_empty_boundary else ("已經是最後一首了" if action == "next" else "已經是第一首了")
         return TurnReply(speak_text=msg, commands=[], session="end_session", domain=FREEFORM_DOMAIN, intent=FREEFORM_INTENT)
@@ -178,43 +191,120 @@ def handle_empty_text_transport(
     return mapped.intent_protocol, meta
 
 
+def _clean_opt_int(raw: Any) -> int | None:
+    if raw is None or isinstance(raw, bool):
+        return None
+    try:
+        return int(str(raw).strip())
+    except (TypeError, ValueError):
+        return None
+
+
 def extract_playback_status_report(business_intent: str, intent_raw: str) -> dict[str, Any] | None:
     """Parse BizInverseControl/reportStatus or BizSpeaker/updateStatus telemetry payload."""
     low = (business_intent or "").strip().lower()
     if not any(sfx in low for sfx in _STATUS_REPORT_SUFFIXES):
         return None
+    is_update_status = "updatestatus" in low
     parsed: Any = None
     if intent_raw:
         try:
-            parsed = json.loads(intent_raw)
+            parsed = json.loads(intent_raw) if isinstance(intent_raw, str) else intent_raw
         except Exception:
             parsed = None
     items = parsed if isinstance(parsed, list) else ([parsed] if isinstance(parsed, dict) else [])
-    raw_state = ""
-    extra: dict[str, Any] = {}
+    raw_state, action_val, extra = "", None, {}
     for item in items:
         if not isinstance(item, dict):
             continue
-        data = item.get("data") if isinstance(item.get("data"), dict) else item
+        slots = item.get("slots")
+        if isinstance(slots, list) and slots and isinstance(slots[0], dict):
+            data = slots[0]
+        elif isinstance(slots, dict):
+            data = slots
+        elif isinstance(item.get("data"), dict):
+            data = item["data"]
+        else:
+            data = item
+        if data.get("action") is not None:
+            action_val = str(data.get("action")).strip()
         for key in ("play_state", "playState", "status", "state", "player_status"):
             if data.get(key) is not None:
                 raw_state = str(data.get(key)).strip().lower()
                 break
         extra = dict(data)
-        if raw_state:
+        if action_val is not None or raw_state or extra:
             break
+    if action_val == "1":
+        eff_play_state: str | None = "playing"
+    elif action_val == "0":
+        eff_play_state = "stopped" if is_update_status else "paused"
+    else:
+        eff_play_state = _STATUS_PLAY_MAP.get(raw_state, raw_state or None)
     return {
         "event": business_intent,
-        "play_state": _STATUS_PLAY_MAP.get(raw_state, raw_state or None),
+        "play_state": eff_play_state,
+        "action": action_val,
+        "action_key": extra.get("action_key") if extra.get("action_key") is not None else extra.get("actionKey"),
+        "volume": _clean_opt_int(extra.get("volume")),
+        "mic_status": extra.get("mic_status"),
+        "bluetooth_status": extra.get("bluetooth_status"),
+        "action_vod": extra.get("action_vod"),
+        "is_update_status": is_update_status,
         "payload": extra,
     }
 
 
+def _sync_mqtt_telemetry(portal: Any, device_id: str, report: dict[str, Any]) -> bool:
+    mqtt_store = getattr(portal, "mqtt_store", None) or SERVICES.mqtt_store
+    rec_fn = getattr(mqtt_store, "record_control_state", None)
+    if not callable(rec_fn):
+        return False
+    get_fn = getattr(mqtt_store, "get_control_state", None)
+    prev = dict(get_fn(device_id)) if callable(get_fn) else {}
+    changed = False
+    if report.get("volume") is not None:
+        try:
+            st = rec_fn(device_id, "vol_set", volume=int(report["volume"]))
+            changed = changed or (st.get("volume") != prev.get("volume"))
+        except Exception:
+            pass
+    if report.get("mic_status") is not None:
+        ms = str(report["mic_status"]).strip().lower()
+        cmd = "mic_mute" if ms in ("1", "true", "mute", "muted", "7", "on") else ("mic_unmute" if ms in ("0", "false", "unmute", "unmuted", "6", "off") else "")
+        if cmd:
+            try:
+                st = rec_fn(device_id, cmd)
+                changed = changed or (bool(st.get("mic_muted")) != bool(prev.get("mic_muted")))
+            except Exception:
+                pass
+    return changed
+
+
 def ingest_business_status_notification(portal: Any, device_id: str, business_intent: str, intent_raw: str) -> None:
-    """Notify PortalTurnPort / EdgeServices SSE listener on speaker playback status report."""
+    """Route speaker telemetry report to `DevicePlaybackActor` and sync `mqtt_store` controls."""
     report = extract_playback_status_report(business_intent, intent_raw)
     if report is None:
         return
+    mqtt_changed = _sync_mqtt_telemetry(portal, device_id, report)
+    actor = getattr(portal, "playback_actor", None)
+    if actor is not None:
+        try:
+            prev_seq = actor.get_snapshot(device_id, hydrate=True).get("state_seq")
+            is_upd = bool(report.get("is_update_status"))
+            after = actor.reconcile_box_status(
+                device_id,
+                report,
+                is_update_status=is_upd,
+                debounce=(report.get("action") is not None and not is_upd),
+            )
+            if mqtt_changed and after.get("state_seq") == prev_seq:
+                pub_fn = getattr(portal, "publish_device_bus_snapshot", None)
+                if callable(pub_fn):
+                    pub_fn(device_id, source="box_telemetry")
+            return
+        except Exception:
+            pass
     sync_fn = getattr(portal, "sync_playback_status", None) or SERVICES.sync_playback_status_fn
     if callable(sync_fn):
         try:

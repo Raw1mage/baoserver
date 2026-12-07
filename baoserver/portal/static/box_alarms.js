@@ -97,7 +97,18 @@
     }
 
     async function sendPauseSilent(devid) {
-      if (devid) await apiJson(`/api/portal/devices/${encodeURIComponent(devid)}/mqtt/control`, { method: "POST", body: JSON.stringify({ command: "pause" }) });
+      if (!devid) return null;
+      const res = await apiJson(`/api/portal/devices/${encodeURIComponent(devid)}/mqtt/control`, { method: "POST", body: JSON.stringify({ command: "pause" }) });
+      const pb = (res && res.playback) || (res && res.delivery && res.delivery.playback) || null;
+      const bootId = (res && res.server_boot_id) || (res && res.delivery && res.delivery.server_boot_id) || "";
+      if (pb) {
+        if (typeof window !== "undefined" && typeof window.dispatchEvent === "function" && typeof globalThis.CustomEvent === "function") {
+          window.dispatchEvent(new globalThis.CustomEvent("bao:playback-updated", { detail: { devid, playback: pb, server_boot_id: bootId } }));
+        } else if (globalThis.BaoGlobalDock && typeof globalThis.BaoGlobalDock.renderSnapshot === "function") {
+          globalThis.BaoGlobalDock.renderSnapshot(pb, bootId);
+        }
+      }
+      return res;
     }
     function clearActivePreviewLocal({ onlyBodyRow = false } = {}) {
       if (!activePreview || (onlyBodyRow && activePreview.isAddRow)) return;

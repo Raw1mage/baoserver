@@ -66,9 +66,9 @@ class AlarmModesTests(unittest.TestCase):
         try:
             db = PortalDatabase(os.path.join(td, "m.db"))
             try:
-                self.assertEqual(run_migrations(db), 12)
+                self.assertEqual(run_migrations(db), 13)
                 apply_v12_migration(db)
-                self.assertEqual(run_migrations(db), 12)
+                self.assertEqual(run_migrations(db), 13)
                 cols = {r["name"] for r in db.fetchall("PRAGMA table_info(box_alarms)")}
                 self.assertTrue({"alarm_mode", "nag_interval_s", "nag_max_attempts", "override_dnd"}.issubset(cols))
                 tables = {r["name"] for r in db.fetchall("SELECT name FROM sqlite_master WHERE type='table'")}
@@ -208,7 +208,8 @@ class AlarmModesTests(unittest.TestCase):
                 self.assertEqual((ip.get("is_middle_result"), ip.get("is_timeout")), (1, 1))
                 self.assertNotIn("确认", ip["answer"]["text"])
 
-                # YouTube nag sentinel emits answer.type="A" + open_mic flags
+                # Ack previous TTS nag, then YouTube nag sentinel emits answer.type="A" WITHOUT open_mic flags (DD-8a)
+                rt.alarm_scheduler.ack_alarm(alarm_id=al["alarm_id"], devid=devid, reason="next_case")
                 al_yt = rt.box_controls.create_alarm(
                     user_id=owner.user_id, devid=devid, time_hhmm="07:35", repeat_mask="daily",
                     ringtone_type="youtube", ringtone_source="dQw4w9WgXcQ", alarm_mode="nag",
@@ -217,7 +218,7 @@ class AlarmModesTests(unittest.TestCase):
                 yt_sent = broker.published[-1][3]["value"]["text"]
                 resp_yt = h2tts.text_asr(http1.Request("tts", "127.0.0.1", "POST", "/text-asr/v1", {}, {}, json.dumps({"sid": "s2", "text": yt_sent}).encode(), "", {}))
                 ip_yt = json.loads(json.loads(resp_yt.body)["asr_content"]["resource"])
-                self.assertEqual((ip_yt["answer"]["type"], ip_yt.get("is_middle_result"), ip_yt.get("is_timeout")), ("A", 1, 1))
+                self.assertEqual((ip_yt["answer"]["type"], ip_yt.get("is_middle_result"), ip_yt.get("is_timeout")), ("A", None, None))
                 self.assertTrue(rt.alarm_scheduler.has_active_nags(devid))
 
                 # Track 1: wake ptc=200 immediately acks active nags

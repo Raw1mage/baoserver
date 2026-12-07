@@ -231,6 +231,11 @@ def respond_packets(pk, backend=None, min_bytes=MIN_AUDIO_BYTES, min_rms=MIN_OPU
     agent_adapter = None
     agent_deadline = False
     replayed = False
+    nag_ack_count = 0
+    nag_ack_reason: str | None = None
+    portal = getattr(nlu, "PORTAL", None)
+    devid = extract_device_id(hdr=hdr, default_id=nlu.DEVICE_ID)
+    actor = getattr(portal, "playback_actor", None) if portal is not None else None
     if opus is not None:
         non_silent = ast["audio_bytes"] >= min_bytes and opus["audio_rms"] >= min_rms
         gate_desc = "opus_rms>=%.1f (bytes>=%d)" % (min_rms, min_bytes)
@@ -239,12 +244,17 @@ def respond_packets(pk, backend=None, min_bytes=MIN_AUDIO_BYTES, min_rms=MIN_OPU
         gate_desc = "byte_count_fallback (N>=%d, non_opus)" % min_bytes
     if ptc == "200":
         ip, text, rkind = None, "", "wakeup_ack"
-        portal = getattr(nlu, "PORTAL", None)
         sched = getattr(portal, "alarm_scheduler", None) if portal is not None else None
         if sched is not None:
             try:
-                devid = extract_device_id(hdr=hdr, default_id=nlu.DEVICE_ID)
-                sched.ack_active_nags_for_device(devid, reason="wake_ptc_200")
+                nag_ack_count = int(sched.ack_active_nags_for_device(devid, reason="wake_ptc_200") or 0)
+                if nag_ack_count > 0:
+                    nag_ack_reason = "wake_ptc_200"
+            except Exception:
+                pass
+        if actor is not None:
+            try:
+                actor.interrupt_start(devid, "wakeup")
             except Exception:
                 pass
     elif non_silent:
@@ -284,6 +294,9 @@ def respond_packets(pk, backend=None, min_bytes=MIN_AUDIO_BYTES, min_rms=MIN_OPU
                 agent_adapter = turn_meta.get("agent_adapter")
                 agent_deadline = bool(turn_meta.get("agent_deadline"))
                 replayed = bool(turn_meta.get("replayed"))
+                if turn_meta.get("nag_ack_count"):
+                    nag_ack_count = int(turn_meta.get("nag_ack_count") or 0)
+                    nag_ack_reason = turn_meta.get("nag_ack_reason")
             except Exception as exc:
                 if not is_agent_error(exc):
                     raise
@@ -311,6 +324,17 @@ def respond_packets(pk, backend=None, min_bytes=MIN_AUDIO_BYTES, min_rms=MIN_OPU
             ip, text, rkind = None, "", "unrecognized"
     else:
         ip, text, rkind = None, "", "insufficient_audio"
+    if ptc != "200" and actor is not None and rkind != "play":
+        try:
+            actor.interrupt_end(devid, "wakeup")
+        except Exception:
+            pass
+    asr_speech_flag = bool(recognized or canned)
+    if ptc == "200" or ptc == "309" or nag_ack_count > 0 or asr_speech_flag:
+        http1.LOG.write({
+            "kind": "h2asr_nag_observability", "devid": devid, "ptc": ptc or None,
+            "asr_speech": asr_speech_flag, "nag_ack_count": nag_ack_count, "nag_ack_reason": nag_ack_reason,
+        })
     cmd_val = ((ip.get("slots") or {}).get("command_value") or [{}])[0].get("value") if ip else None
     summary = {
         "packets": len(pk),
@@ -332,6 +356,9 @@ def respond_packets(pk, backend=None, min_bytes=MIN_AUDIO_BYTES, min_rms=MIN_OPU
         "command_intent": ip.get("intent") if ip else None,
         "command_value": cmd_val,
         "recognized": recognized,
+        "asr_speech": asr_speech_flag,
+        "nag_ack_count": nag_ack_count,
+        "nag_ack_reason": nag_ack_reason,
         "asr_engine": asr_meta.get("asr_engine"),
         "asr_ms": asr_meta.get("asr_ms"),
         "asr_text_len": len(text) if text else 0,

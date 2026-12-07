@@ -4,7 +4,31 @@
   const STORAGE_DEV = "baoserver.portal.dock.devid.v1";
   const MODE_LABELS = { sequential: "順序", repeat_all: "全循環", repeat_one: "單曲", shuffle: "隨機" };
   const MODE_ORDER = ["sequential", "repeat_all", "repeat_one", "shuffle"];
+  const INTERRUPT_LABELS = {
+    wakeup: "語音喚醒中",
+    alarm_local: "鬧鐘響鈴中",
+    alarm_nag: "催促鬧鐘中",
+    tts_broadcast: "語音廣播中",
+    mcp_voice: "語音助理通話中",
+  };
   const clampVol = (v) => Math.max(0, Math.min(10, Math.round(Number(v) || 0)));
+  const getMediaState = (snap) => String((snap && (snap.media_state || snap.play_state)) || "idle").toLowerCase();
+  function getStatusPrefix(snap) {
+    const ms = getMediaState(snap);
+    if (ms === "playing") return "播放中 · ";
+    if (ms === "paused") return "已暫停 · ";
+    if (ms === "interrupted") {
+      const by = snap && (snap.interrupted_by || snap.interrupt_state);
+      const reason = (by && INTERRUPT_LABELS[String(by).toLowerCase()]) || "";
+      return reason ? `已中斷 · ${reason} · ` : "已中斷 · ";
+    }
+    if (ms === "stopped") return "已停止 · ";
+    if (ms === "error") {
+      const ec = snap && snap.error_code ? `（${snap.error_code}）` : "";
+      return `錯誤${ec} · `;
+    }
+    return "";
+  }
 
   function el(tag, className, text) {
     const node = document.createElement(tag);
@@ -30,9 +54,9 @@
     const fmtMqttErr = (deps && deps.formatMqttError) || common.formatMqttError || ((e, o) => (e && e.message) || (o && o.fallback) || "操作失敗");
     const entitled = host.getAttribute("data-ytlite-entitled") === "1";
 
-    let devices = [], activeDevid = "", expanded = false, playlistsCache = [], browserQueue = [], browserIndex = -1, currentPreview = null, evtSrc = null, volTimer = null;
-    let speakerSnap = { play_state: "stopped", play_mode: "sequential", tracks: [] };
-    const volMap = new Map(), micMap = new Map(), playMap = new Map();
+    let devices = [], activeDevid = "", expanded = false, playlistsCache = [], browserQueue = [], browserIndex = -1, currentPreview = null, evtSrc = null, volTimer = null, volSeq = 0;
+    let speakerSnap = { play_state: "stopped", media_state: "idle", play_mode: "sequential", tracks: [] };
+    const volMap = new Map(), micMap = new Map(), seqMap = new Map(), bootMap = new Map(), mqttMap = new Map();
 
     host.replaceChildren();
     const compactRow = el("div", "dock-compact-row");
@@ -139,7 +163,7 @@
     }
 
     function syncPlayUi() {
-      const playing = speakerSnap.play_state === "playing" || (activeDevid && playMap.get(activeDevid) === true);
+      const playing = getMediaState(speakerSnap) === "playing";
       playBtn.replaceChildren(svgIcon(playing ? ["M7 4h4v16H7z", "M13 4h4v16h-4z"] : ["M6 4l14 8-14 8V4z"]));
       playBtn.setAttribute("aria-label", playing ? "暫停播放" : "播放或繼續");
       playBtn.title = playing ? "暫停播放" : "播放或繼續";
@@ -162,11 +186,45 @@
       expMuteBtn.className = m ? "btn btn-sm btn-danger" : "btn btn-sm";
     }
 
-    function renderSnapshot(snap) {
-      speakerSnap = snap || { play_state: "stopped", play_mode: "sequential", tracks: [] };
-      if (activeDevid && (speakerSnap.play_state === "playing" || speakerSnap.play_state === "paused")) playMap.set(activeDevid, speakerSnap.play_state === "playing");
+    function shouldApplyState(devid, seqRaw, bootIdRaw) {
+      if (seqRaw === undefined || seqRaw === null) return true;
+      const seq = Number(seqRaw);
+      if (!Number.isFinite(seq) || seq < 0) return true;
+      const dev = devid || activeDevid || "_default";
+      const bootId = bootIdRaw ? String(bootIdRaw) : "";
+      const prevBoot = bootMap.get(dev) || "";
+      if (bootId && prevBoot && bootId !== prevBoot) {
+        bootMap.set(dev, bootId);
+        seqMap.set(dev, seq);
+        return true;
+      }
+      if (bootId && !prevBoot) bootMap.set(dev, bootId);
+      const prevSeq = seqMap.has(dev) ? seqMap.get(dev) : -1;
+      if (seq <= prevSeq) return false;
+      seqMap.set(dev, seq);
+      return true;
+    }
+
+    function renderSnapshotDOM(snap) {
+      speakerSnap = snap || { play_state: "stopped", media_state: "idle", play_mode: "sequential", tracks: [] };
       const cur = speakerSnap.current_track || null;
-      trackTitleEl.textContent = !activeDevid ? "尚未配對音箱" : cur ? String(cur.title || "") : (speakerSnap.play_state === "playing" ? "正在播放" : "尚未播放");
+      const ms = getMediaState(speakerSnap);
+      const statusPfx = getStatusPrefix(speakerSnap);
+      if (!activeDevid) {
+        trackTitleEl.textContent = "尚未配對音箱";
+      } else if (cur) {
+        trackTitleEl.textContent = `${statusPfx}${String(cur.title || "")}`;
+      } else if (ms === "playing") {
+        trackTitleEl.textContent = "播放中 · 正在播放";
+      } else if (ms === "interrupted" || ms === "error") {
+        trackTitleEl.textContent = `${statusPfx}${ms === "error" ? "播放失敗" : "插播中"}`;
+      } else if (ms === "paused") {
+        trackTitleEl.textContent = "已暫停 · 尚未播放";
+      } else if (ms === "stopped") {
+        trackTitleEl.textContent = "已停止 · 尚未播放";
+      } else {
+        trackTitleEl.textContent = "尚未播放";
+      }
       const vb = Boolean(speakerSnap.voice_agent_bound);
       voiceBadge.textContent = vb ? `MCP (${String(speakerSnap.voice_agent_name || "").trim() || "代理"})` : "";
       voiceBadge.className = vb ? "badge badge-agent" : "badge badge-agent hidden"; voiceBadge.hidden = !vb;
@@ -177,10 +235,12 @@
       const tracks = Array.isArray(speakerSnap.tracks) ? speakerSnap.tracks : [];
       clearQBtn.disabled = !tracks.length; qListEl.replaceChildren();
       if (!tracks.length) { qListEl.appendChild(el("p", "muted", "音箱佇列目前為空，可選擇播放清單快速投放。")); return; }
+      const rowPrefix = statusPfx || "目前 · ";
       for (const tr of tracks) {
-        const row = el("div", "cred-item"); row.appendChild(el("span", null, `${tr.is_current ? "播放中 · " : `${tr.index + 1}. `}${tr.title}`));
+        const row = el("div", "cred-item"); row.appendChild(el("span", null, `${tr.is_current ? rowPrefix : `${tr.index + 1}. `}${tr.title}`));
         const acts = el("div", "actions");
-        const jBtn = Object.assign(el("button", "btn btn-sm", tr.is_current ? "播放中" : "播放"), { type: "button", disabled: Boolean(tr.is_current) });
+        const isLivePlaying = Boolean(tr.is_current) && ms === "playing";
+        const jBtn = Object.assign(el("button", "btn btn-sm", isLivePlaying ? "播放中" : "播放"), { type: "button", disabled: isLivePlaying });
         jBtn.addEventListener("click", () => runPlayback("jump", { index: tr.index }));
         const rBtn = Object.assign(el("button", "btn btn-sm btn-danger", "移除"), { type: "button" });
         rBtn.addEventListener("click", () => runPlayback("queue", { action: "remove", index: tr.index }));
@@ -188,24 +248,71 @@
       }
     }
 
-    async function sendMqtt(cmd, extra) {
+    function applyEnvelope(input, fallbackDevid = "") {
+      if (!input) {
+        renderSnapshotDOM(null);
+        return false;
+      }
+      const hasPbObj = Boolean(input && typeof input === "object" && input.playback && typeof input.playback === "object");
+      const snap = hasPbObj ? input.playback : input;
+      const dev = String((input && input.devid) || (snap && snap.devid) || fallbackDevid || activeDevid || "");
+      if (activeDevid && dev && dev !== activeDevid) return false;
+      const seqRaw = input && input.state_seq !== undefined ? input.state_seq : (snap && snap.state_seq);
+      const bootRaw = (input && input.server_boot_id) || (snap && snap.server_boot_id) || "";
+      if (!shouldApplyState(dev, seqRaw, bootRaw)) return false;
+      if (input && input.mqtt && dev) {
+        mqttMap.set(dev, input.mqtt);
+        if (input.mqtt.volume !== undefined && input.mqtt.volume !== null) {
+          const v = clampVol(input.mqtt.volume);
+          volMap.set(dev, v);
+          if (volTimer === null) syncVolUi(v);
+        }
+        if (Object.prototype.hasOwnProperty.call(input.mqtt, "mic_muted")) {
+          const muted = Boolean(input.mqtt.mic_muted);
+          micMap.set(dev, muted);
+          syncMuteUi(muted);
+        }
+      }
+      renderSnapshotDOM(snap);
+      if (typeof window !== "undefined" && typeof window.dispatchEvent === "function" && typeof globalThis.CustomEvent === "function") {
+        window.dispatchEvent(new globalThis.CustomEvent("bao:device-telemetry", { detail: { devid: dev, mqtt: (input && input.mqtt) || null, active_nags: input && input.active_nags, playback: snap, server_boot_id: bootRaw } }));
+      }
+      return true;
+    }
+
+    function renderSnapshot(snap, bootId = "") {
+      if (!snap) return applyEnvelope(null);
+      return applyEnvelope(bootId ? { devid: snap.devid || activeDevid, server_boot_id: bootId, state_seq: snap.state_seq, playback: snap } : snap);
+    }
+
+    async function sendMqtt(cmd, extra, opts = {}) {
       if (!activeDevid) return null;
+      const expectedDev = opts.expectedDevid || activeDevid;
       showBanner(dockStatus, "");
       try {
-        const res = await callApi(`/api/portal/devices/${encodeURIComponent(activeDevid)}/mqtt/control`, { method: "POST", body: JSON.stringify({ command: cmd, ...(extra || {}) }) });
-        if (res && res.volume !== undefined && res.volume !== null) { volMap.set(activeDevid, clampVol(res.volume)); syncVolUi(res.volume); }
-        if (res && Object.prototype.hasOwnProperty.call(res, "mic_muted")) { micMap.set(activeDevid, Boolean(res.mic_muted)); syncMuteUi(res.mic_muted); }
-        if (cmd === "play" || cmd === "pause") { playMap.set(activeDevid, cmd === "play"); syncPlayUi(); }
+        const res = await callApi(`/api/portal/devices/${encodeURIComponent(expectedDev)}/mqtt/control`, { method: "POST", body: JSON.stringify({ command: cmd, ...(extra || {}) }) });
+        const freshVolSeq = opts.volReqSeq === undefined || (opts.volReqSeq === volSeq && activeDevid === expectedDev);
+        if (freshVolSeq && activeDevid === expectedDev && res && res.volume !== undefined && res.volume !== null) {
+          volMap.set(expectedDev, clampVol(res.volume));
+          syncVolUi(res.volume);
+        }
+        if (activeDevid === expectedDev && res && Object.prototype.hasOwnProperty.call(res, "mic_muted")) {
+          micMap.set(expectedDev, Boolean(res.mic_muted));
+          syncMuteUi(res.mic_muted);
+        }
+        const resPb = (res && res.playback) || (res && res.delivery && res.delivery.playback);
+        if (resPb) applyEnvelope({ devid: expectedDev, server_boot_id: (res && res.server_boot_id) || (res && res.delivery && res.delivery.server_boot_id) || "", playback: resPb }, expectedDev);
         return res;
       } catch (err) { showBanner(dockStatus, fmtMqttErr(err, { context: "control", fallback: `指令 ${cmd} 失敗` }), true); if (!expanded) setExpanded(true); return null; }
     }
 
     async function runPlayback(action, body) {
       if (!activeDevid || !entitled) return null;
+      const expectedDev = activeDevid;
       showBanner(dockStatus, "");
       try {
-        const res = await callApi(`/api/portal/devices/${encodeURIComponent(activeDevid)}/playback/${action}`, { method: "POST", body: JSON.stringify(body || {}) });
-        if (res && res.playback) renderSnapshot(res.playback);
+        const res = await callApi(`/api/portal/devices/${encodeURIComponent(expectedDev)}/playback/${action}`, { method: "POST", body: JSON.stringify(body || {}) });
+        if (res && res.playback) applyEnvelope(res, expectedDev);
         return res;
       } catch (err) { showBanner(dockStatus, (err && err.message) || "播放控制失敗", true); if (!expanded) setExpanded(true); return null; }
     }
@@ -214,16 +321,22 @@
       if (!activeDevid) return;
       const hasQ = entitled && Array.isArray(speakerSnap.tracks) && speakerSnap.tracks.length > 0;
       if (kind === "toggle") {
-        const playing = speakerSnap.play_state === "playing" || Boolean(playMap.get(activeDevid));
+        const playing = getMediaState(speakerSnap) === "playing";
         return hasQ ? runPlayback(playing ? "pause" : "resume", {}) : sendMqtt(playing ? "pause" : "play");
       }
       return hasQ ? runPlayback(kind, {}) : sendMqtt(kind);
     }
 
     function queueVolCommit(val) {
+      const devAtStart = activeDevid;
       const v = clampVol(val); syncVolUi(v);
       if (volTimer) clearTimeout(volTimer);
-      volTimer = setTimeout(() => { volTimer = null; sendMqtt("vol_set", { volume: v }); }, 160);
+      const mySeq = ++volSeq;
+      volTimer = setTimeout(() => {
+        volTimer = null;
+        if (!devAtStart || devAtStart !== activeDevid || mySeq !== volSeq) return;
+        sendMqtt("vol_set", { volume: v }, { volReqSeq: mySeq, expectedDevid: devAtStart });
+      }, 160);
     }
 
     function playBrowserTrack(track, queueList = null, index = 0) {
@@ -247,30 +360,46 @@
       } catch {}
     }
 
-    async function bindDevice(devid) {
+    async function bindDevice(devid, initialDet = null) {
+      if (volTimer) { clearTimeout(volTimer); volTimer = null; }
+      volSeq += 1;
       activeDevid = devid || "";
       if (activeDevid && devSel.value !== activeDevid && Array.from(devSel.options).some((o) => o.value === activeDevid)) devSel.value = activeDevid;
       try { if (typeof window !== "undefined" && window.localStorage && activeDevid) window.localStorage.setItem(STORAGE_DEV, activeDevid); } catch {}
       if (evtSrc && typeof evtSrc.close === "function") evtSrc.close();
       evtSrc = null;
       for (const b of [prevBtn, playBtn, nextBtn, muteBtn, ttsInp, ttsBtn, volSliderTop, volSliderExp, volDownBtn, volUpBtn, expMuteBtn]) b.disabled = !activeDevid;
-      if (!activeDevid) { renderSnapshot(null); return; }
+      if (!activeDevid) { renderSnapshotDOM(null); return; }
+      if (initialDet && initialDet.playback) applyEnvelope(initialDet, activeDevid);
+      let sseReceived = false;
       if (typeof globalThis.EventSource === "function") {
         try {
           evtSrc = new globalThis.EventSource(`/api/portal/devices/${encodeURIComponent(activeDevid)}/playback/events`);
-          evtSrc.addEventListener("snapshot", (ev) => { try { const p = JSON.parse(ev.data || "{}"); if (p.playback) renderSnapshot(p.playback); } catch {} });
+          evtSrc.addEventListener("snapshot", (ev) => {
+            try {
+              const p = JSON.parse(ev.data || "{}");
+              if (p.playback) {
+                sseReceived = true;
+                applyEnvelope(p, activeDevid);
+              }
+            } catch {}
+          });
         } catch {}
       }
       const [pbRes, mqRes] = await Promise.all([
         callApi(`/api/portal/devices/${encodeURIComponent(activeDevid)}/playback`).catch(() => null),
         callApi(`/api/portal/devices/${encodeURIComponent(activeDevid)}/mqtt/status`).catch(() => null),
       ]);
-      if (mqRes && mqRes.mqtt) {
+      if (!sseReceived && mqRes && mqRes.mqtt && activeDevid === devid) {
         if (mqRes.mqtt.volume !== undefined && mqRes.mqtt.volume !== null) volMap.set(activeDevid, clampVol(mqRes.mqtt.volume));
         if (Object.prototype.hasOwnProperty.call(mqRes.mqtt, "mic_muted")) micMap.set(activeDevid, Boolean(mqRes.mqtt.mic_muted));
       }
-      syncVolUi(volMap.has(activeDevid) ? volMap.get(activeDevid) : 5); syncMuteUi(Boolean(micMap.get(activeDevid)));
-      renderSnapshot(pbRes && pbRes.playback);
+      if (activeDevid === devid) {
+        syncVolUi(volMap.has(activeDevid) ? volMap.get(activeDevid) : 5);
+        syncMuteUi(Boolean(micMap.get(activeDevid)));
+        if (pbRes && pbRes.playback) applyEnvelope(pbRes, activeDevid);
+        else if (!initialDet && !sseReceived) renderSnapshotDOM(null);
+      }
     }
 
     expandBtn.addEventListener("click", () => setExpanded(!expanded));
@@ -278,7 +407,16 @@
     const onMute = () => sendMqtt(micMap.get(activeDevid) ? "mic_unmute" : "mic_mute");
     muteBtn.addEventListener("click", onMute); expMuteBtn.addEventListener("click", onMute);
     volSliderTop.addEventListener("input", () => queueVolCommit(volSliderTop.value)); volSliderExp.addEventListener("input", () => queueVolCommit(volSliderExp.value));
-    volDownBtn.addEventListener("click", () => sendMqtt("vol_down", { delta: 1 })); volUpBtn.addEventListener("click", () => sendMqtt("vol_up", { delta: 1 }));
+    volDownBtn.addEventListener("click", () => {
+      if (volTimer) { clearTimeout(volTimer); volTimer = null; }
+      const s = ++volSeq;
+      return sendMqtt("vol_down", { delta: 1 }, { volReqSeq: s, expectedDevid: activeDevid });
+    });
+    volUpBtn.addEventListener("click", () => {
+      if (volTimer) { clearTimeout(volTimer); volTimer = null; }
+      const s = ++volSeq;
+      return sendMqtt("vol_up", { delta: 1 }, { volReqSeq: s, expectedDevid: activeDevid });
+    });
     brwStopBtn.addEventListener("click", () => { if (typeof brwAudio.pause === "function") brwAudio.pause(); currentPreview = null; brwWrap.hidden = true; brwWrap.classList.add("hidden"); });
     brwCastBtn.addEventListener("click", () => runBusy(brwCastBtn, "投放中…", () => currentPreview && runPlayback("play", { tracks: browserQueue.length ? browserQueue : [currentPreview], index: browserIndex })));
     ttsForm.addEventListener("submit", async (ev) => {
@@ -308,7 +446,8 @@
     if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
       window.addEventListener("bao:playback-updated", (ev) => {
         const det = (ev && ev.detail) || {};
-        if (det.devid && det.devid !== activeDevid) bindDevice(det.devid); else if (det.playback) renderSnapshot(det.playback);
+        if (det.devid && det.devid !== activeDevid) bindDevice(det.devid, det);
+        else if (det.playback) applyEnvelope(det);
         loadPlaylists();
       });
     }
@@ -321,7 +460,7 @@
       await bindDevice((pageSel && pageSel.value) || (devices.some((d) => d.devid === saved) ? saved : (devices[0] && devices[0].devid) || ""));
       if (entitled) await loadPlaylists();
     })();
-    const api = { bindDevice, playBrowserTrack, renderSnapshot, loadPlaylists, setExpanded, getCurrentTrack: () => currentPreview || speakerSnap.current_track };
+    const api = { bindDevice, playBrowserTrack, renderSnapshot, applyEnvelope, loadPlaylists, setExpanded, getCurrentTrack: () => currentPreview || speakerSnap.current_track };
     globalThis.BaoGlobalDock = api; globalThis.BaoStickyPlayer = api;
     return api;
   };

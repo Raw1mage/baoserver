@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import http.client
+import inspect
 import io
 import json
 import logging
@@ -189,17 +190,13 @@ def default_open_upstream_segment(
 
 
 def _parse_content_range_start(hdr: str | None) -> int | None:
-    if not hdr:
-        return None
-    s = hdr.strip()
-    if not s.lower().startswith("bytes "):
+    if not hdr or not (s := hdr.strip()).lower().startswith("bytes "):
         return None
     span = s[6:].split("/", 1)[0].strip()
     if "-" not in span:
         return None
-    start_s, _, _ = span.partition("-")
     try:
-        return int(start_s.strip())
+        return int(span.partition("-")[0].strip())
     except ValueError:
         return None
 
@@ -207,112 +204,69 @@ def _parse_content_range_start(hdr: str | None) -> int | None:
 class ResolvedUrlCache:
     """Thread-safe per-videoId URL cache with expire safety clamp and singleflight coalescing."""
 
-    def __init__(
-        self,
-        *,
-        ttl_s: int = DEFAULT_YTDLP_CACHE_TTL_S,
-        wall_clock: Callable[[], float] | None = None,
-    ) -> None:
-        self.ttl_s = max(1, int(ttl_s))
-        self._clock = wall_clock or time.time
-        self._lock = threading.RLock()
-        self._entries: dict[str, _CacheRecord] = {}
-        self._vid_locks: dict[str, threading.Lock] = {}
-        self._in_flight: dict[str, int] = {}
-        self.hits = 0
-        self.misses = 0
-        self.coalesced_waiters = 0
-        self.last_resolve_latency_ms = 0
+    def __init__(self, *, ttl_s: int = DEFAULT_YTDLP_CACHE_TTL_S, wall_clock: Callable[[], float] | None = None) -> None:
+        self.ttl_s, self._clock = max(1, int(ttl_s)), wall_clock or time.time
+        self._lock, self._entries, self._vid_locks = threading.RLock(), {}, {}
+        self.hits = self.misses = self.coalesced_waiters = self.last_resolve_latency_ms = 0
         self.last_cache_hit = False
 
     def configure(self, *, ttl_s: int) -> None:
-        with self._lock:
-            self.ttl_s = max(1, int(ttl_s))
+        with self._lock: self.ttl_s = max(1, int(ttl_s))
 
     def _get_vid_lock(self, video_id: str) -> tuple[threading.Lock, bool]:
         with self._lock:
-            lk = self._vid_locks.get(video_id)
-            if lk is None:
-                lk = threading.Lock()
-                self._vid_locks[video_id] = lk
-            already_busy = lk.locked()
-            if already_busy:
-                self.coalesced_waiters += 1
-            return lk, already_busy
+            lk = self._vid_locks.setdefault(video_id, threading.Lock())
+            busy = lk.locked()
+            if busy: self.coalesced_waiters += 1
+            return lk, busy
 
     def _compute_effective_ttl(self, info: ResolvedStreamUrl, now: float) -> float:
         ttl = float(self.ttl_s)
-        exp = info.expires_at_epoch
-        if exp is None:
-            exp = extract_url_expire_epoch(info.url)
+        exp = info.expires_at_epoch if info.expires_at_epoch is not None else extract_url_expire_epoch(info.url)
         if exp is not None:
             rem = exp - now - EXPIRE_SAFETY_MARGIN_S
-            if rem > 1.0:
-                ttl = min(ttl, rem)
-            else:
-                ttl = max(1.0, min(ttl, max(1.0, exp - now - 5.0)))
+            return min(ttl, rem) if rem > 1.0 else max(1.0, min(ttl, max(1.0, exp - now - 5.0)))
         return ttl
 
-    def get_or_resolve(
-        self,
-        video_id: str,
-        resolve_fn: Callable[[str], ResolvedStreamUrl],
-    ) -> tuple[ResolvedStreamUrl, bool, float]:
+    def get_or_resolve(self, video_id: str, resolve_fn: Callable[[str], ResolvedStreamUrl]) -> tuple[ResolvedStreamUrl, bool, float]:
         """Return (ResolvedStreamUrl, cache_hit, effective_ttl_s), coalescing concurrent resolves."""
         now = self._clock()
         with self._lock:
-            rec = self._entries.get(video_id)
-            if rec is not None and now < rec.cached_until_wall:
-                self.hits += 1
-                self.last_cache_hit = True
+            if (rec := self._entries.get(video_id)) is not None and now < rec.cached_until_wall:
+                self.hits += 1; self.last_cache_hit = True
                 return rec.info, True, max(0.0, rec.cached_until_wall - now)
-
         vid_lock, _ = self._get_vid_lock(video_id)
         with vid_lock:
             now = self._clock()
             with self._lock:
-                rec = self._entries.get(video_id)
-                if rec is not None and now < rec.cached_until_wall:
-                    self.hits += 1
-                    self.last_cache_hit = True
+                if (rec := self._entries.get(video_id)) is not None and now < rec.cached_until_wall:
+                    self.hits += 1; self.last_cache_hit = True
                     return rec.info, True, max(0.0, rec.cached_until_wall - now)
-
             t0 = time.monotonic()
             info = resolve_fn(video_id)
-            lat_ms = max(0, int((time.monotonic() - t0) * 1000))
-            resolved_at = self._clock()
+            lat_ms, resolved_at = max(0, int((time.monotonic() - t0) * 1000)), self._clock()
             eff_ttl = self._compute_effective_ttl(info, resolved_at)
             with self._lock:
-                self.misses += 1
-                self.last_cache_hit = False
-                self.last_resolve_latency_ms = lat_ms
-                self._entries[video_id] = _CacheRecord(
-                    info=info,
-                    cached_until_wall=resolved_at + eff_ttl,
-                )
+                self.misses += 1; self.last_cache_hit = False; self.last_resolve_latency_ms = lat_ms
+                self._entries[video_id] = _CacheRecord(info=info, cached_until_wall=resolved_at + eff_ttl)
             return info, False, eff_ttl
 
     def invalidate_if_matches(self, video_id: str, url: str) -> None:
         with self._lock:
-            rec = self._entries.get(video_id)
-            if rec is not None and rec.info.url == url:
+            if (rec := self._entries.get(video_id)) is not None and rec.info.url == url:
                 self._entries.pop(video_id, None)
 
     def clear(self) -> None:
-        with self._lock:
-            self._entries.clear()
+        with self._lock: self._entries.clear()
 
     def stats(self) -> dict[str, Any]:
         with self._lock:
             now = self._clock()
-            active = sum(1 for r in self._entries.values() if now < r.cached_until_wall)
             return {
-                "cache_entries": active,
-                "cache_hits": self.hits,
-                "cache_misses": self.misses,
+                "cache_entries": sum(1 for r in self._entries.values() if now < r.cached_until_wall),
+                "cache_hits": self.hits, "cache_misses": self.misses,
                 "coalesced_waiters": self.coalesced_waiters,
-                "last_resolve_latency_ms": self.last_resolve_latency_ms,
-                "last_cache_hit": self.last_cache_hit,
+                "last_resolve_latency_ms": self.last_resolve_latency_ms, "last_cache_hit": self.last_cache_hit,
             }
 
 
@@ -330,36 +284,38 @@ class RangeAudioProxy:
         cache: ResolvedUrlCache | None = None,
         timeout_s: float = 10.0,
         log_fn: Callable[[dict[str, Any]], None] | None = None,
+        on_stream_error: Callable[[dict[str, Any]], Any] | None = None,
+        on_stream_eof: Callable[[dict[str, Any]], Any] | None = None,
     ) -> None:
         self._resolve_fn = resolve_fn
         self._open_segment_fn = open_segment_fn or default_open_upstream_segment
         self.cache = cache or ResolvedUrlCache()
         self.timeout_s = max(1.0, float(timeout_s))
         self._log_fn = log_fn
+        self._on_stream_error = on_stream_error
+        self._on_stream_eof = on_stream_eof
         self._metrics_lock = threading.Lock()
         self.stream_retries = 0
         self.short_read_aborts = 0
 
+    def _notify_cb(self, fn: Callable[[dict[str, Any]], Any] | None, payload: dict[str, Any]) -> None:
+        if fn is not None:
+            try: fn(payload)
+            except Exception: pass
+
     def _emit(self, payload: dict[str, Any]) -> None:
-        if self._log_fn is not None:
-            try:
-                self._log_fn(payload)
-            except Exception:
-                pass
+        self._notify_cb(self._log_fn, payload)
 
     def _inc_retry(self) -> None:
-        with self._metrics_lock:
-            self.stream_retries += 1
+        with self._metrics_lock: self.stream_retries += 1
 
     def _inc_short_read(self) -> None:
-        with self._metrics_lock:
-            self.short_read_aborts += 1
+        with self._metrics_lock: self.short_read_aborts += 1
 
     def stats(self) -> dict[str, Any]:
         base = self.cache.stats()
         with self._metrics_lock:
-            base["stream_retries"] = self.stream_retries
-            base["short_read_aborts"] = self.short_read_aborts
+            base["stream_retries"], base["short_read_aborts"] = self.stream_retries, self.short_read_aborts
         return base
 
     def _open_segment_with_retry(
@@ -385,100 +341,81 @@ class RangeAudioProxy:
         return info, seg
 
     def open_audio_stream(
-        self,
-        video_id: str,
-        *,
-        method: str = "GET",
-        range_header: str | None = None,
+        self, video_id: str, *, method: str = "GET", range_header: str | None = None,
+        devid: str = "", epoch_id: int | None = None, stream_token: str = "",
     ) -> StandaloneAudioStream:
         norm_method = (method or "GET").strip().upper()
         if norm_method not in ("GET", "HEAD"):
             raise YtliteError("invalid_method", f"unsupported method: {method!r}", http_status=405)
 
-        info, cache_hit, eff_ttl = self.cache.get_or_resolve(video_id, self._resolve_fn)
-        total_size = int(info.content_length)
-        if total_size <= 0:
-            raise YtliteError("bad_payload", f"resolved audio missing content_length for {video_id}", http_status=502)
+        def _err(exc: YtliteError) -> None:
+            self._notify_cb(self._on_stream_error, {
+                "video_id": video_id, "devid": devid, "epoch_id": epoch_id, "token": stream_token,
+                "status": int(exc.http_status or 502), "error_code": str(exc.code or "STREAM_ERROR"), "detail": exc.message,
+            })
+
+        try:
+            info, cache_hit, eff_ttl = self.cache.get_or_resolve(video_id, self._resolve_fn)
+            total_size = int(info.content_length)
+            if total_size <= 0:
+                raise YtliteError("bad_payload", f"resolved audio missing content_length for {video_id}", http_status=502)
+        except YtliteError as exc:
+            _err(exc); raise
 
         try:
             byte_range = parse_range(range_header, total_size)
         except RangeUnsatisfiableError:
-            return StandaloneAudioStream(
-                status=416,
-                content_type="application/json; charset=utf-8",
-                content_length=0,
-                content_range=f"bytes */{total_size}",
-                accept_ranges="bytes",
-                method=norm_method,
-            )
+            return StandaloneAudioStream(status=416, content_type="application/json; charset=utf-8", content_length=0, content_range=f"bytes */{total_size}", accept_ranges="bytes", method=norm_method)
 
         if byte_range is None:
-            req_start, req_end = 0, total_size - 1
-            out_status = 200
-            out_content_range = None
+            req_start, req_end, out_status, out_content_range = 0, total_size - 1, 200, None
         else:
             req_start, req_end = byte_range
-            out_status = 206
-            out_content_range = f"bytes {req_start}-{req_end}/{total_size}"
-
+            out_status, out_content_range = 206, f"bytes {req_start}-{req_end}/{total_size}"
         out_len = req_end - req_start + 1
 
         if norm_method == "HEAD":
-            info, head_seg = self._open_segment_with_retry(video_id, info, req_start, min(req_end, req_start + READ_CHUNK - 1), "HEAD")
-            head_status = head_seg.status
-            head_seg.close()
-            if head_status not in (200, 206):
-                raise YtliteError("upstream_http_error", f"upstream HEAD returned HTTP {head_status}", http_status=502)
-            return StandaloneAudioStream(
-                status=out_status,
-                content_type=info.content_type or "audio/mp4",
-                content_length=out_len,
-                content_range=out_content_range,
-                accept_ranges="bytes",
-                method="HEAD",
-            )
+            try:
+                info, head_seg = self._open_segment_with_retry(video_id, info, req_start, min(req_end, req_start + READ_CHUNK - 1), "HEAD")
+                head_status = head_seg.status; head_seg.close()
+                if head_status not in (200, 206):
+                    raise YtliteError("upstream_http_error", f"upstream HEAD returned HTTP {head_status}", http_status=head_status if head_status in (410, 502, 504) else 502)
+            except YtliteError as exc:
+                _err(exc); raise
+            return StandaloneAudioStream(status=out_status, content_type=info.content_type or "audio/mp4", content_length=out_len, content_range=out_content_range, accept_ranges="bytes", method="HEAD")
 
         def _check_seg_ok(seg: UpstreamSegmentResponse, start_offset: int) -> None:
             if seg.status not in (200, 206):
-                raise YtliteError("upstream_http_error", f"upstream GET returned HTTP {seg.status}", http_status=502)
+                raise YtliteError("upstream_http_error", f"upstream GET returned HTTP {seg.status}", http_status=seg.status if seg.status in (410, 502, 504) else 502)
             if start_offset > 0 and seg.status == 200:
                 raise YtliteError("bad_upstream_range", f"upstream GET returned HTTP 200 for non-zero offset {start_offset}", http_status=502)
-            if seg.status == 206:
-                cr_start = _parse_content_range_start(seg.headers.get("content-range"))
-                if cr_start is not None and cr_start != start_offset:
-                    raise YtliteError("bad_upstream_range", f"upstream Content-Range start {cr_start} != requested {start_offset}", http_status=502)
+            if seg.status == 206 and (cr_start := _parse_content_range_start(seg.headers.get("content-range"))) is not None and cr_start != start_offset:
+                raise YtliteError("bad_upstream_range", f"upstream Content-Range start {cr_start} != requested {start_offset}", http_status=502)
 
-        # Pre-header open of the FIRST segment so CDN failures emit clean 502/504 before headers flush.
         first_end = min(req_end, req_start + UPSTREAM_CHUNK - 1)
-        info, first_seg = self._open_segment_with_retry(video_id, info, req_start, first_end, "GET")
         try:
-            _check_seg_ok(first_seg, req_start)
-        except Exception:
-            first_seg.close()
-            raise
+            info, first_seg = self._open_segment_with_retry(video_id, info, req_start, first_end, "GET")
+            try: _check_seg_ok(first_seg, req_start)
+            except Exception: first_seg.close(); raise
+        except YtliteError as exc:
+            _err(exc); raise
 
         self._emit({
             "kind": "ytlite.standalone.extract", "video_id": video_id, "cold_resolve": not cache_hit,
             "coalesced_waiters": self.cache.stats()["coalesced_waiters"],
             "latency_ms": self.cache.last_resolve_latency_ms, "cache_ttl_s": int(eff_ttl), "ok": True,
         })
-
         active_seg_box: list[UpstreamSegmentResponse | None] = [first_seg]
 
         def _close_active() -> None:
-            seg_cur = active_seg_box[0]
-            active_seg_box[0] = None
-            if seg_cur is not None:
-                try:
-                    seg_cur.close()
-                except Exception:
-                    pass
+            if (seg_cur := active_seg_box[0]) is not None:
+                active_seg_box[0] = None
+                try: seg_cur.close()
+                except Exception: pass
 
         def _iter_segments(chunk_size: int) -> Iterator[bytes]:
             nonlocal info
-            seg_start = req_start
-            seg_end = first_end
-            seg_cur: UpstreamSegmentResponse | None = active_seg_box[0]
+            seg_start, seg_end, seg_cur = req_start, first_end, active_seg_box[0]
             try:
                 short_read_retries = 0
                 while seg_start <= req_end:
@@ -490,40 +427,27 @@ class RangeAudioProxy:
                     expected = seg_end - seg_start + 1
                     delivered, step, short_read_hit = 0, max(4096, min(chunk_size or READ_CHUNK, READ_CHUNK * 4)), False
                     while delivered < expected:
-                        data = seg_cur.read(min(step, expected - delivered))
-                        if not data:
-                            short_read_hit = True
-                            break
-                        if len(data) > expected - delivered:
-                            data = data[: expected - delivered]
-                        delivered += len(data)
-                        yield data
-                    _close_active()
-                    seg_cur = None
+                        if not (data := seg_cur.read(min(step, expected - delivered))):
+                            short_read_hit = True; break
+                        if len(data) > expected - delivered: data = data[: expected - delivered]
+                        delivered += len(data); yield data
+                    _close_active(); seg_cur = None
                     if short_read_hit:
                         if short_read_retries < 2:
-                            short_read_retries += 1
-                            self._inc_retry()
-                            seg_start += delivered
+                            short_read_retries += 1; self._inc_retry(); seg_start += delivered
                             self._emit({"kind": "ytlite.standalone.short_read_retry", "video_id": video_id, "offset": seg_start, "attempt": short_read_retries})
                             continue
                         self._inc_short_read()
                         raise YtliteError("upstream_short_read", f"upstream closed early after {delivered}/{expected} bytes", http_status=502)
-                    short_read_retries = 0
-                    seg_start = seg_end + 1
+                    short_read_retries = 0; seg_start = seg_end + 1
+                if req_end >= total_size - 1:
+                    self._notify_cb(self._on_stream_eof, {"video_id": video_id, "devid": devid, "epoch_id": epoch_id, "token": stream_token, "bytes_delivered": out_len, "total_size": total_size})
+            except YtliteError as exc:
+                _err(exc); raise
             finally:
                 _close_active()
 
-        return StandaloneAudioStream(
-            status=out_status,
-            content_type=info.content_type or "audio/mp4",
-            content_length=out_len,
-            content_range=out_content_range,
-            accept_ranges="bytes",
-            method="GET",
-            chunk_iter_fn=_iter_segments,
-            on_close=_close_active,
-        )
+        return StandaloneAudioStream(status=out_status, content_type=info.content_type or "audio/mp4", content_length=out_len, content_range=out_content_range, accept_ranges="bytes", method="GET", chunk_iter_fn=_iter_segments, on_close=_close_active)
 
 
 # Local LAN media serving uses file_range.MEDIA_MIME via serve_static_media_file().
@@ -634,13 +558,35 @@ def stream_ytlite_video(
     allow_chime_fallback: bool = False, next_video_id: str = "",
     prewarm_next_fn: Callable[[str], Any] | None = None,
     shared_store: Any = None, ingest_worker: Any = None, cache_on_play: bool = False,
+    devid: str = "", epoch_id: int | None = None, stream_token: str = "",
+    playback_actor: Any = None,
+    on_stream_error: Callable[[dict[str, Any]], Any] | None = None,
+    on_stream_eof: Callable[[dict[str, Any]], Any] | None = None,
 ) -> MediaResponse:
     """Stream YouTube M4A audio: Tier-1 NFS cache first, then Tier-2 ytlite live fallback."""
+    def _report_err(err_code: str, status: int, detail: str = "") -> None:
+        if playback_actor is not None and devid and not allow_chime_fallback:
+            try: playback_actor.report_stream_error(devid, epoch_id=epoch_id, error_code=err_code)
+            except Exception: pass
+        if on_stream_error is not None:
+            try: on_stream_error({"video_id": video_id, "devid": devid, "epoch_id": epoch_id, "token": stream_token, "status": status, "error_code": err_code, "detail": detail})
+            except Exception: pass
+
     tier1_resp, tier1_reason = _try_tier1_shared_media(
         req, video_id, shared_store=shared_store, ytlite_client=ytlite_client,
         coordinator=coordinator, next_video_id=next_video_id, prewarm_next_fn=prewarm_next_fn,
     )
     if tier1_resp is not None:
+        if on_stream_eof is not None and tier1_resp.status in (200, 206) and str(getattr(req, "method", "GET")).upper() != "HEAD" and tier1_resp.stream is not None:
+            orig_stream = tier1_resp.stream
+            def _tier1_eof_stream() -> Iterator[bytes]:
+                n_bytes = 0
+                for chunk in orig_stream:
+                    n_bytes += len(chunk)
+                    yield chunk
+                try: on_stream_eof({"video_id": video_id, "devid": devid, "epoch_id": epoch_id, "token": stream_token, "bytes_delivered": n_bytes})
+                except Exception: pass
+            tier1_resp.stream = _tier1_eof_stream()
         return tier1_resp
 
     if cache_on_play and tier1_reason == "miss" and ingest_worker is not None and str(getattr(req, "method", "GET")).upper() != "HEAD":
@@ -664,12 +610,24 @@ def stream_ytlite_video(
 
     rng = req.headers.get("Range", "")
     req.note["range"] = rng or None
+    open_kw: dict[str, Any] = {"method": req.method, "range_header": rng or None}
     try:
-        stream = ytlite_client.open_audio_stream(video_id, method=req.method, range_header=rng or None)
+        sig_params = inspect.signature(ytlite_client.open_audio_stream).parameters
+        if "devid" in sig_params:
+            open_kw["devid"] = devid
+        if "epoch_id" in sig_params:
+            open_kw["epoch_id"] = epoch_id
+        if "stream_token" in sig_params:
+            open_kw["stream_token"] = stream_token
+    except (TypeError, ValueError):
+        pass
+    try:
+        stream = ytlite_client.open_audio_stream(video_id, **open_kw)
     except YtliteError as exc:
         status = exc.http_status or 502
         if coordinator is not None:
             coordinator.record_stream(False, status, video_id, exc.code)
+        _report_err(exc.code, status, exc.message)
         _emit_tier2_log(status)
         return serve_fallback_alarm_chime_wav(req) if allow_chime_fallback else _json_resp({"code": str(status), "error": exc.code, "desc": exc.message}, status)
 
@@ -678,6 +636,8 @@ def stream_ytlite_video(
     if stream.status not in (200, 206):
         if coordinator is not None:
             coordinator.record_stream(False, stream.status, video_id, f"http_{stream.status}")
+        if stream.status in (410, 502, 504):
+            _report_err(f"http_{stream.status}", stream.status)
         try:
             err_body = b"" if req.method == "HEAD" else stream._resp.read(65536)
         finally:
@@ -692,7 +652,23 @@ def stream_ytlite_video(
         stream.close()
         return MediaResponse(stream.status, b"", stream.content_type, hdrs, content_length=stream.content_length)
     schedule_next_track_prewarm(next_video_id, ytlite_client=ytlite_client, prewarm_fn=prewarm_next_fn)
-    return MediaResponse(stream.status, b"", stream.content_type, hdrs, stream=stream.iter_chunks(), content_length=stream.content_length, on_close=stream.close)
+
+    def _guarded_chunks() -> Iterator[bytes]:
+        bytes_delivered = 0
+        try:
+            for chunk in stream.iter_chunks():
+                bytes_delivered += len(chunk)
+                yield chunk
+            if on_stream_eof is not None:
+                try:
+                    on_stream_eof({"video_id": video_id, "devid": devid, "epoch_id": epoch_id, "token": stream_token, "bytes_delivered": bytes_delivered})
+                except Exception:
+                    pass
+        except YtliteError as exc:
+            _report_err(exc.code, exc.http_status or 502, exc.message)
+            raise
+
+    return MediaResponse(stream.status, b"", stream.content_type, hdrs, stream=_guarded_chunks(), content_length=stream.content_length, on_close=stream.close)
 
 
 def serve_static_media_file(req: Any, media_dir: str) -> MediaResponse:

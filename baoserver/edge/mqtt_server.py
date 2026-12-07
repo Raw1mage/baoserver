@@ -42,6 +42,7 @@ class MqttDownlinkBroker:
         auth_fn: Callable[[str, str, str], tuple[Any, ...]] | None = None,
         session_state_fn: Callable[[str, bool, bool], None] | None = None,
         on_subscribe_fn: Callable[[str, list[str]], None] | None = None,
+        on_device_connect_fn: Callable[[str], None] | None = None,
         on_device_ready_fn: Callable[[str], None] | None = None,
         store_port: MqttStorePort | None = None, product_key: str = "a1baoserver",
         keepalive_s: int = 60, allow_insecure_dev: bool = False, log_fn: Callable[[dict[str, Any]], None] | None = None,
@@ -60,6 +61,7 @@ class MqttDownlinkBroker:
         self.cert_file, self.key_file = (cert_file or "").strip(), (key_file or "").strip()
         self._auth_fn = auth_fn
         self._session_state_fn, self._on_subscribe_fn, self._on_device_ready_fn = session_state_fn, on_subscribe_fn, on_device_ready_fn
+        self._on_device_connect_fn = on_device_connect_fn
         self.product_key, self.keepalive_s = (product_key or "a1baoserver").strip(), max(15, int(keepalive_s))
         self.allow_insecure_dev, self._log_fn = bool(allow_insecure_dev), log_fn
         self._lock, self._sessions = threading.RLock(), {}
@@ -249,6 +251,7 @@ class MqttDownlinkBroker:
             with sess.write_lock:
                 self._safe_sendall(conn, build_connack(0x00))
             self._safe_cb(self._session_state_fn, devid, True, True)
+            self._safe_cb(self._on_device_connect_fn, devid)
             self._emit({"kind": "mqtt.client.connected", "devid": devid, "peer": str(peer)})
             if initial_subs:
                 self._emit({"kind": "mqtt.client.subscription_restored", "devid": devid, "topic": eff_topic, "reason": "reconnect_cache"})

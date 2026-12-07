@@ -7,11 +7,13 @@ from typing import Any, Callable, Mapping
 import urllib.parse
 
 from baoserver.core.media_models import MediaTrack
+from baoserver.core.playback_event_bus import format_sse_snapshot
 from baoserver.portal.db import PortalError, PortalValidationError
 from baoserver.portal.mqtt_routes import try_push_alarm
 from baoserver.portal.playlist_helpers import (
     _handle_preview_stream,
     _parse_track,
+    _playback_envelope,
     _playback_snapshot,
     _push_speaker_inv,
     _push_speaker_track,
@@ -20,7 +22,7 @@ from baoserver.portal.playlist_helpers import (
     _run_ingest,
 )
 from baoserver.portal.sessions import SessionContext
-from baoserver.portal.views_shell import PortalHttpResponse
+from baoserver.portal.views_shell import PortalHttpResponse, _get_header
 from baoserver.providers.media.shared_store import SharedStoreError
 from baoserver.providers.media.ytlite import YtliteError
 
@@ -224,6 +226,7 @@ def _handle_playback_routes(
     ctx: SessionContext,
     method: str,
     path: str,
+    qparams: dict[str, list[str]],
     body: bytes,
     headers: Mapping[str, str],
     *,
@@ -233,29 +236,54 @@ def _handle_playback_routes(
     if m := _PLAYBACK_ROOT_RX.match(path):
         devid = urllib.parse.unquote(m.group(1))
         if method == "GET":
-            return json_resp_fn(200, {"ok": True, "devid": devid, "playback": _playback_snapshot(router, user_id=ctx.user_id, devid=devid)})
+            env = _playback_envelope(router, user_id=ctx.user_id, devid=devid)
+            return json_resp_fn(
+                200,
+                {
+                    "ok": True,
+                    "devid": devid,
+                    "server_boot_id": env.get("server_boot_id", ""),
+                    "state_seq": env.get("state_seq", 0),
+                    "epoch_id": env.get("epoch_id", 0),
+                    "playback": env["playback"],
+                    "mqtt": env.get("mqtt", {}),
+                    "active_nags": env.get("active_nags", []),
+                },
+            )
 
     m = _PLAYBACK_ACT_RX.match(path)
     if not m:
         return None
     devid, action = urllib.parse.unquote(m.group(1)), m.group(2)
     router.runtime.db.assert_device_owner(devid, ctx.user_id)
+    actor = getattr(router.runtime, "playback_actor", None)
+    bus = getattr(router.runtime, "playback_event_bus", None)
     mq = getattr(router.runtime, "media_queue", None)
     store = router.runtime.playlists
 
     if action == "events" and method == "GET":
-        snap = _playback_snapshot(router, user_id=ctx.user_id, devid=devid)
-        payload = json.dumps({"type": "snapshot", "devid": devid, "playback": snap}, ensure_ascii=False)
-        sse_body = f"retry: 3000\nevent: snapshot\ndata: {payload}\n\n".encode("utf-8")
+        env = _playback_envelope(router, user_id=ctx.user_id, devid=devid)
+        once = ((qparams.get("once") or [""])[0]).strip().lower() in ("1", "true", "yes")
+        if once or bus is None:
+            sse_body = b"retry: 3000\n" + format_sse_snapshot(env, event="snapshot")
+            return PortalHttpResponse(
+                status=200,
+                body=sse_body,
+                content_type="text/event-stream; charset=utf-8",
+                headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+            )
+        last_eid = _get_header(headers, "Last-Event-ID") or (qparams.get("last_event_id") or [""])[0].strip() or None
+        stream_iter = bus.subscribe(devid, last_event_id=last_eid, initial_snapshot=env)
         return PortalHttpResponse(
             status=200,
-            body=sse_body,
+            body=b"",
             content_type="text/event-stream; charset=utf-8",
-            headers={"Cache-Control": "no-cache"},
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "Connection": "close"},
+            stream=stream_iter,
         )
 
     _require_entitled(ctx)
-    if mq is None:
+    if mq is None and actor is None:
         raise PortalError("MEDIA_QUEUE_UNAVAILABLE", "播放佇列服務尚未啟用", http_status=503)
 
     if action == "play" and method == "POST":
@@ -268,73 +296,137 @@ def _handle_playback_routes(
             tracks = [MediaTrack.from_dict({"video_id": it["video_id"], "title": it["title"], "author": it.get("channel_title") or "", "length_seconds": it.get("duration_sec") or 0, "thumbnail": it.get("thumb_url") or ""}) for it in pl["items"]]
             if not tracks:
                 raise PortalValidationError("PORTAL_INVALID_INPUT", "播放清單內尚無歌曲")
-            tr, _tok, has_next = mq.set_queue(devid, tracks, playlist_id=pid, playlist_title=pl["name"], play_mode=mode, current_index=idx, play_state="playing")
+            if actor is not None:
+                res = actor.set_queue(devid, tracks, playlist_id=pid, playlist_title=pl["name"], play_mode=mode, current_index=idx, play_state="playing", source="portal_play")
+                tr, has_next, raw_snap = res.track, res.has_next, res.snapshot
+            else:
+                tr, _tok, has_next = mq.set_queue(devid, tracks, playlist_id=pid, playlist_title=pl["name"], play_mode=mode, current_index=idx, play_state="playing")
+                raw_snap = None
         elif isinstance(p.get("tracks"), list) and p["tracks"]:
             tracks = [_parse_track(x) for x in p["tracks"]]
-            tr, _tok, has_next = mq.set_queue(devid, tracks, playlist_title=str(p.get("playlist_title") or ""), play_mode=mode, current_index=idx, play_state="playing")
+            if actor is not None:
+                res = actor.set_queue(devid, tracks, playlist_title=str(p.get("playlist_title") or ""), play_mode=mode, current_index=idx, play_state="playing", source="portal_play")
+                tr, has_next, raw_snap = res.track, res.has_next, res.snapshot
+            else:
+                tr, _tok, has_next = mq.set_queue(devid, tracks, playlist_title=str(p.get("playlist_title") or ""), play_mode=mode, current_index=idx, play_state="playing")
+                raw_snap = None
         elif p.get("video_id") or p.get("videoId"):
-            tr, _tok, has_next = mq.set_queue(devid, [_parse_track(p)], play_mode=mode, current_index=0, play_state="playing")
+            one = [_parse_track(p)]
+            if actor is not None:
+                res = actor.set_queue(devid, one, play_mode=mode, current_index=0, play_state="playing", source="portal_play")
+                tr, has_next, raw_snap = res.track, res.has_next, res.snapshot
+            else:
+                tr, _tok, has_next = mq.set_queue(devid, one, play_mode=mode, current_index=0, play_state="playing")
+                raw_snap = None
         else:
-            cur = mq.current_track(devid)
-            if cur is None:
-                raise PortalValidationError("PORTAL_INVALID_INPUT", "目前無播放佇列")
-            tr, _tok, has_next = cur
-            mq.set_play_state(devid, "playing")
+            if actor is not None:
+                res = actor.play(devid, play_mode=mode, source="portal_play")
+                if not res.committed or res.track is None:
+                    raise PortalValidationError("PORTAL_INVALID_INPUT", "目前無播放佇列")
+                tr, has_next, raw_snap = res.track, res.has_next, res.snapshot
+            else:
+                cur = mq.current_track(devid)
+                if cur is None:
+                    raise PortalValidationError("PORTAL_INVALID_INPUT", "目前無播放佇列")
+                tr, _tok, has_next = cur
+                raw_snap = mq.set_play_state(devid, "playing")
+        assert tr is not None
         src_kind = "browser" if target == "browser" else "speaker"
         store.record_history(ctx.user_id, video_id=tr.video_id, title=tr.title, devid=devid, channel_title=tr.author, duration_sec=tr.length_seconds, source=src_kind)
         push_res = {"pushed": False, "reason": "browser_target"} if target == "browser" else _push_speaker_track(router.runtime, devid=devid, track=tr, has_next=has_next)
-        return json_resp_fn(200, {"ok": True, "devid": devid, "track": tr.to_dict(), "preview_url": f"/api/portal/media/preview/{tr.video_id}.m4a", "mqtt_push": push_res, "playback": mq.snapshot(devid, hydrate=False)})
+        snap = _playback_snapshot(router, user_id=ctx.user_id, devid=devid, base_snap=raw_snap)
+        return json_resp_fn(200, {"ok": True, "devid": devid, "server_boot_id": snap.get("server_boot_id", ""), "track": tr.to_dict(), "preview_url": f"/api/portal/media/preview/{tr.video_id}.m4a", "mqtt_push": push_res, "playback": snap})
 
     if action in ("next", "prev") and method == "POST":
-        stepped = mq.next_track(devid) if action == "next" else mq.prev_track(devid)
+        if actor is not None:
+            res = actor.next_track(devid, source="portal_next") if action == "next" else actor.prev_track(devid, source="portal_prev")
+            stepped = (res.track, res.token, res.has_next) if (res.committed and res.track is not None) else None
+            raw_snap = res.snapshot if stepped is not None else None
+        else:
+            stepped = mq.next_track(devid) if action == "next" else mq.prev_track(devid)
+            raw_snap = None
         if stepped is None:
             raise PortalValidationError("PORTAL_INVALID_INPUT", "已是佇列底端或尚無播放佇列")
         tr, _tok, has_next = stepped
         store.record_history(ctx.user_id, video_id=tr.video_id, title=tr.title, devid=devid, channel_title=tr.author, duration_sec=tr.length_seconds, source="speaker")
         push_res = _push_speaker_track(router.runtime, devid=devid, track=tr, has_next=has_next)
-        return json_resp_fn(200, {"ok": True, "devid": devid, "track": tr.to_dict(), "mqtt_push": push_res, "playback": mq.snapshot(devid, hydrate=False)})
+        snap = _playback_snapshot(router, user_id=ctx.user_id, devid=devid, base_snap=raw_snap)
+        return json_resp_fn(200, {"ok": True, "devid": devid, "server_boot_id": snap.get("server_boot_id", ""), "track": tr.to_dict(), "mqtt_push": push_res, "playback": snap})
 
     if action in ("pause", "resume", "stop") and method == "POST":
-        st = "paused" if action == "pause" else ("playing" if action == "resume" else "stopped")
-        snap = mq.set_play_state(devid, st)
+        if actor is not None:
+            raw_snap = actor.pause(devid, source="portal_pause") if action == "pause" else (actor.resume(devid, source="portal_resume") if action == "resume" else actor.stop(devid, source="portal_stop"))
+        else:
+            st = "paused" if action == "pause" else ("playing" if action == "resume" else "stopped")
+            raw_snap = mq.set_play_state(devid, st)
         push_res = _push_speaker_inv(router.runtime, devid=devid, command="play" if action == "resume" else "pause")
-        return json_resp_fn(200, {"ok": True, "devid": devid, "mqtt_push": push_res, "playback": snap})
+        snap = _playback_snapshot(router, user_id=ctx.user_id, devid=devid, base_snap=raw_snap)
+        return json_resp_fn(200, {"ok": True, "devid": devid, "server_boot_id": snap.get("server_boot_id", ""), "mqtt_push": push_res, "playback": snap})
 
     if action == "jump" and method == "POST":
         p = parse_json_fn(body, headers, required=True)
         try:
-            tr, _tok, has_next = mq.jump_to(devid, int(p.get("index")))
+            idx = int(p.get("index"))
+            if actor is not None:
+                res = actor.jump_to(devid, idx, source="portal_jump")
+                if not res.committed or res.track is None:
+                    raise ValueError(res.reason or "invalid jump index")
+                tr, has_next, raw_snap = res.track, res.has_next, res.snapshot
+            else:
+                tr, _tok, has_next = mq.jump_to(devid, idx)
+                raw_snap = None
         except (TypeError, ValueError, IndexError) as exc:
             raise PortalValidationError("PORTAL_INVALID_INPUT", str(exc)) from exc
         store.record_history(ctx.user_id, video_id=tr.video_id, title=tr.title, devid=devid, channel_title=tr.author, duration_sec=tr.length_seconds, source="speaker")
         push_res = _push_speaker_track(router.runtime, devid=devid, track=tr, has_next=has_next)
-        return json_resp_fn(200, {"ok": True, "devid": devid, "track": tr.to_dict(), "mqtt_push": push_res, "playback": mq.snapshot(devid, hydrate=False)})
+        snap = _playback_snapshot(router, user_id=ctx.user_id, devid=devid, base_snap=raw_snap)
+        return json_resp_fn(200, {"ok": True, "devid": devid, "server_boot_id": snap.get("server_boot_id", ""), "track": tr.to_dict(), "mqtt_push": push_res, "playback": snap})
 
     if action == "mode" and method in ("POST", "PATCH"):
         p = parse_json_fn(body, headers, required=True)
         try:
-            snap = router.runtime.set_device_play_mode(devid, str(p.get("play_mode") or ""))
+            raw_snap = router.runtime.set_device_play_mode(devid, str(p.get("play_mode") or ""))
         except ValueError as exc:
             raise PortalValidationError("PORTAL_INVALID_INPUT", str(exc)) from exc
-        return json_resp_fn(200, {"ok": True, "devid": devid, "playback": snap})
+        snap = _playback_snapshot(router, user_id=ctx.user_id, devid=devid, base_snap=raw_snap)
+        return json_resp_fn(200, {"ok": True, "devid": devid, "server_boot_id": snap.get("server_boot_id", ""), "playback": snap})
 
     if action == "queue" and method == "POST":
         p = parse_json_fn(body, headers, required=True)
         op = str(p.get("action") or "").strip().lower()
+        push_res: dict[str, Any] | None = None
         try:
             if op == "insert_next":
-                snap = mq.insert_next(devid, [_parse_track(x) for x in (p.get("tracks") or [p])])
+                tracks = [_parse_track(x) for x in (p.get("tracks") or [p])]
+                raw_snap = actor.insert_next(devid, tracks, source="portal_queue") if actor is not None else mq.insert_next(devid, tracks)
             elif op == "append":
-                snap = mq.append(devid, [_parse_track(x) for x in (p.get("tracks") or [p])])
+                tracks = [_parse_track(x) for x in (p.get("tracks") or [p])]
+                raw_snap = actor.append(devid, tracks, source="portal_queue") if actor is not None else mq.append(devid, tracks)
             elif op == "reorder":
-                snap = mq.reorder(devid, int(p["from_index"]), int(p["to_index"]))
+                fi, ti = int(p["from_index"]), int(p["to_index"])
+                raw_snap = actor.reorder(devid, fi, ti, source="portal_queue") if actor is not None else mq.reorder(devid, fi, ti)
             elif op == "remove":
-                snap = mq.remove(devid, int(p["index"]))
+                ri = int(p["index"])
+                raw_snap = actor.remove(devid, ri, source="portal_queue") if actor is not None else mq.remove(devid, ri)
+            elif op == "clear":
+                pre_snap = actor.get_snapshot(devid, hydrate=True) if actor is not None else mq.snapshot(devid, hydrate=True)
+                was_active = str(pre_snap.get("media_state") or pre_snap.get("play_state") or "") in ("playing", "interrupted")
+                if actor is not None:
+                    raw_snap = actor.clear_queue(devid, source="portal_queue")
+                else:
+                    mq.clear_device(devid)
+                    raw_snap = mq.snapshot(devid, hydrate=False)
+                if was_active:
+                    push_res = _push_speaker_inv(router.runtime, devid=devid, command="pause")
             else:
                 raise PortalValidationError("PORTAL_INVALID_INPUT", f"unsupported queue action {op!r}")
         except (KeyError, TypeError, ValueError, IndexError) as exc:
             raise PortalValidationError("PORTAL_INVALID_INPUT", str(exc)) from exc
-        return json_resp_fn(200, {"ok": True, "devid": devid, "playback": snap})
+        snap = _playback_snapshot(router, user_id=ctx.user_id, devid=devid, base_snap=raw_snap)
+        out: dict[str, Any] = {"ok": True, "devid": devid, "server_boot_id": snap.get("server_boot_id", ""), "playback": snap}
+        if push_res is not None:
+            out["mqtt_push"] = push_res
+        return json_resp_fn(200, out)
 
     if action == "set-alarm" and method == "POST":
         p = parse_json_fn(body, headers, required=True)
@@ -371,7 +463,7 @@ def handle_playlist_api(
         )
     if path.startswith("/api/portal/devices/") and "/playback" in path:
         return _handle_playback_routes(
-            router, ctx, method, path, body, headers,
+            router, ctx, method, path, qparams, body, headers,
             parse_json_fn=parse_json_fn, json_resp_fn=json_resp_fn,
         )
     return None

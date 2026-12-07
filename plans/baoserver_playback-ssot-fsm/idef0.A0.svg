@@ -1,0 +1,58 @@
+<svg width="1059.1" height="814.9" viewBox="-140.3 -127.5 1059.1 814.9" xmlns="http://www.w3.org/2000/svg">
+<defs>
+<marker id="arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="black" /></marker>
+<marker id="call_arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 M 0 2 L 6 5 L 0 8" fill="none" stroke="black" stroke-width="1" /></marker>
+</defs>
+<rect x="-140.3" y="-127.5" width="1059.1" height="814.9" fill="white" />
+<rect x="130.0" y="205.8" width="200.0" height="120.0" stroke="black" fill="white" stroke-width="1.5" data-id="A1" />
+<text x="230.0" y="241.0" text-anchor="middle" font-size="21" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A1" >A1</text>
+<text x="230.0" y="281.0" text-anchor="middle" font-size="23" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A1" >擷取控制與</text>
+<text x="230.0" y="309.8" text-anchor="middle" font-size="23" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A1" >遙測事件</text>
+<rect x="448.6" y="205.8" width="200.0" height="120.0" stroke="black" fill="white" stroke-width="1.5" data-id="A2" />
+<text x="548.6" y="241.0" text-anchor="middle" font-size="21" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A2" >A2</text>
+<text x="548.6" y="281.0" text-anchor="middle" font-size="23" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A2" >仲裁單一</text>
+<text x="548.6" y="309.8" text-anchor="middle" font-size="23" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A2" >真值狀態機</text>
+<rect x="130.0" y="441.6" width="200.0" height="120.0" stroke="black" fill="white" stroke-width="1.5" data-id="A3" />
+<text x="230.0" y="476.8" text-anchor="middle" font-size="21" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A3" >A3</text>
+<text x="230.0" y="516.8" text-anchor="middle" font-size="23" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A3" >原子持久化與</text>
+<text x="230.0" y="545.6" text-anchor="middle" font-size="23" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A3" >派送副作用</text>
+<rect x="448.6" y="441.6" width="200.0" height="120.0" stroke="black" fill="white" stroke-width="1.5" data-id="A4" />
+<text x="548.6" y="476.8" text-anchor="middle" font-size="21" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A4" >A4</text>
+<text x="548.6" y="516.8" text-anchor="middle" font-size="23" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A4" >發布持久串</text>
+<text x="548.6" y="545.6" text-anchor="middle" font-size="23" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A4" >流與同步前端</text>
+<rect x="40.0" y="90.0" width="698.6" height="587.4" stroke="black" fill="none" stroke-width="2" />
+<rect x="211.3" y="-117.5" width="356.0" height="117.5" stroke="black" fill="white" stroke-width="1.5" data-id="A0" />
+<text x="389.3" y="-83.5" text-anchor="middle" font-size="21" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A0" >A0</text>
+<text x="389.3" y="-43.5" text-anchor="middle" font-size="23" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A0" >BAOSERVER SSOT 播</text>
+<text x="389.3" y="-14.7" text-anchor="middle" font-size="23" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A0" >放狀態機與即時同步系統</text>
+<line x1="211.3" y1="-117.5" x2="40.0" y2="90.0" stroke="red" stroke-dasharray="5,5" stroke-width="1.0" opacity="0.6" />
+<line x1="567.3" y1="-117.5" x2="738.6" y2="90.0" stroke="red" stroke-dasharray="5,5" stroke-width="1.0" opacity="0.6" />
+<path d="M 330.0 265.8 L 448.6 265.8" stroke="black" stroke-width="1.2" data-arrow-id="AR8" data-waypoints="330.0,265.8 448.6,265.8" marker-end="url(#arrow)" fill="none" />
+<path d="M 330.0 481.6 L 448.6 481.6" stroke="black" stroke-width="1.2" data-arrow-id="AR10" data-waypoints="330.0,481.6 448.6,481.6" marker-end="url(#arrow)" fill="none" />
+<path d="M 648.6 265.8 L 678.6 265.8 Q 688.6 265.8 688.6 275.8 L 688.6 391.6 Q 688.6 401.6 678.6 401.6 L 100.0 401.6 Q 90.0 401.6 90.0 411.6 L 90.0 491.6 Q 90.0 501.6 100.0 501.6 L 130.0 501.6" stroke="black" stroke-width="1.2" data-arrow-id="AR9" data-waypoints="648.6,265.8 688.6,265.8 688.6,401.6 90.0,401.6 90.0,501.6 130.0,501.6" marker-end="url(#arrow)" fill="none" />
+<path d="M -10.0 265.8 L 130.0 265.8" stroke="black" stroke-width="1.2" data-arrow-id="AR1" data-waypoints="-10.0,265.8 130.0,265.8" marker-end="url(#arrow)" fill="none" />
+<path d="M 230.0 361.6 L 230.0 325.8" stroke="black" stroke-width="1.2" data-arrow-id="AR4" data-waypoints="230.0,361.6 230.0,325.8" marker-end="url(#arrow)" fill="none" />
+<path d="M 548.6 361.6 L 548.6 325.8" stroke="black" stroke-width="1.2" data-arrow-id="AR5" data-waypoints="548.6,361.6 548.6,325.8" marker-end="url(#arrow)" fill="none" />
+<path d="M 230.0 597.4 L 230.0 561.6" stroke="black" stroke-width="1.2" data-arrow-id="AR6" data-waypoints="230.0,597.4 230.0,561.6" marker-end="url(#arrow)" fill="none" />
+<path d="M 548.6 597.4 L 548.6 561.6" stroke="black" stroke-width="1.2" data-arrow-id="AR7" data-waypoints="548.6,597.4 548.6,561.6" marker-end="url(#arrow)" fill="none" />
+<path d="M 330.0 521.6 L 379.3 521.6 Q 389.3 521.6 389.3 531.6 L 389.3 627.4 Q 389.3 637.4 399.3 637.4 L 788.6 637.4" stroke="black" stroke-width="1.2" data-arrow-id="AR11" data-waypoints="330.0,521.6 389.3,521.6 389.3,637.4 788.6,637.4" marker-end="url(#arrow)" fill="none" />
+<path d="M 648.6 501.6 L 788.6 501.6" stroke="black" stroke-width="1.2" data-arrow-id="AR12" data-waypoints="648.6,501.6 788.6,501.6" marker-end="url(#arrow)" fill="none" />
+<path d="M 581.9 170.0 L 581.9 205.8" stroke="black" stroke-width="1.2" data-arrow-id="_merged_A2_control" data-waypoints="581.9,170.0 581.9,205.8" marker-end="url(#arrow)" fill="none" />
+<text x="230.0" y="390.6" font-size="23" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR4">NLU與Proxy介面</text>
+<text x="548.6" y="390.6" font-size="23" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR5">裝置Actor與鎖</text>
+<text x="230.0" y="626.4" font-size="23" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR6">SQLite與MQTT</text>
+<text x="548.6" y="626.4" font-size="23" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR7">EventBus與SSE</text>
+<text x="581.9" y="127.9" font-size="23" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR2">雙通道搶佔策略</text>
+<text x="581.9" y="157.4" font-size="23" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR2">、4.5s死線閘門</text>
+<text x="389.3" y="257.6" font-size="23" font-weight="bold" fill="black" text-anchor="middle" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR8">正規化</text>
+<text x="389.3" y="289.3" font-size="23" font-weight="bold" fill="black" text-anchor="middle" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR8">狀態事件</text>
+<text x="389.3" y="473.4" font-size="23" font-weight="bold" fill="black" text-anchor="middle" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR10">原子快</text>
+<text x="389.3" y="505.1" font-size="23" font-weight="bold" fill="black" text-anchor="middle" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR10">照與序號</text>
+<text x="181.3" y="430.6" font-size="23" font-weight="bold" fill="black" text-anchor="middle" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR9">已核准狀態遷移</text>
+<text x="-14.0" y="255.9" font-size="23" text-anchor="end" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR1">控制與</text>
+<text x="-14.0" y="284.9" font-size="23" text-anchor="end" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR1">遙測輸入</text>
+<text x="792.6" y="627.5" font-size="23" text-anchor="start" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR11">音箱</text>
+<text x="792.6" y="656.5" font-size="23" text-anchor="start" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR11">MQTT推播</text>
+<text x="792.6" y="491.7" font-size="23" text-anchor="start" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR12">前端即時</text>
+<text x="792.6" y="520.7" font-size="23" text-anchor="start" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR12">狀態UI</text>
+</svg>

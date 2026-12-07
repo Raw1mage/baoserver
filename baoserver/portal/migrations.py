@@ -417,13 +417,39 @@ def apply_v12_migration(db: Any) -> None:
     db.execute("CREATE INDEX IF NOT EXISTS idx_alarm_nag_state_dev_status ON alarm_nag_state(devid, status, next_nag_at)")
 
 
+def apply_v13_migration(db: Any) -> None:
+    """Apply idempotent v13 SSOT playback state columns on device_playback_state."""
+    cols = table_columns(db, "device_playback_state")
+    if not cols:
+        return
+    media_added = "media_state" not in cols
+    for col, spec in (
+        ("media_state", "TEXT NOT NULL DEFAULT 'idle' CHECK(media_state IN ('idle','playing','paused','stopped','interrupted','error'))"),
+        ("state_seq", "INTEGER NOT NULL DEFAULT 0"),
+        ("epoch_id", "INTEGER NOT NULL DEFAULT 0"),
+        ("interrupt_state", "TEXT NOT NULL DEFAULT 'none' CHECK(interrupt_state IN ('none','wakeup','alarm_local','alarm_nag','tts_broadcast','mcp_voice'))"),
+        ("interrupted_by", "TEXT NULL"),
+        ("resume_eligible", "INTEGER NOT NULL DEFAULT 0"),
+        ("last_intent_id", "TEXT NULL"),
+        ("last_source", "TEXT NULL"),
+        ("last_speaker_report_at", "REAL NULL"),
+        ("error_code", "TEXT NULL"),
+    ):
+        if col not in cols:
+            db.execute(f"ALTER TABLE device_playback_state ADD COLUMN {col} {spec}")
+    if media_added:
+        db.execute(
+            "UPDATE device_playback_state SET media_state = play_state WHERE play_state IN ('playing','paused','stopped')"
+        )
+
+
 def _apply_v1_migration(db: Any) -> None:
     for stmt in MIGRATION_V1_STATEMENTS:
         db.execute(stmt)
 
 
 def run_migrations(db: Any, *, utc_now_iso_fn: Callable[[], str] | None = None) -> int:
-    """Apply idempotent schema migrations v1..v12 and restrict DB file mode to 0640."""
+    """Apply idempotent schema migrations v1..v13 and restrict DB file mode to 0640."""
     now_fn = utc_now_iso_fn or _default_utc_now_iso
     steps: tuple[tuple[int, Callable[[Any], None]], ...] = (
         (1, _apply_v1_migration),
@@ -438,6 +464,7 @@ def run_migrations(db: Any, *, utc_now_iso_fn: Callable[[], str] | None = None) 
         (10, apply_v10_migration),
         (11, apply_v11_migration),
         (12, apply_v12_migration),
+        (13, apply_v13_migration),
     )
     with db.transaction():
         db.execute(
@@ -461,6 +488,7 @@ __all__ = [
     "apply_v10_migration",
     "apply_v11_migration",
     "apply_v12_migration",
+    "apply_v13_migration",
     "apply_v7_migration",
     "apply_v8_migration",
     "apply_v9_migration",

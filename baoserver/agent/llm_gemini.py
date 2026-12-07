@@ -158,6 +158,9 @@ def run_gemini_generate(
         cname, cargs = fc["name"], fc["args"]
         if cname == "play_audio_program":
             return agent._execute_play_audio_program(cargs, device_id=request.device.id, request=request)
+        if cname in ("media_control", "playback") and callable(getattr(agent, "_execute_media_control", None)):
+            if (mc_reply := agent._execute_media_control(cargs, device_id=request.device.id, request=request)) is not None:
+                return mc_reply
         if cname == "get_weather":
             needs_followup = True
             wdata = agent._execute_get_weather(cargs, default_county=default_county)

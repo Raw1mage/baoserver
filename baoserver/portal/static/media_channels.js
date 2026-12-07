@@ -161,9 +161,16 @@
           const devid = (typeof getActiveDevid === "function" && getActiveDevid()) || (selEl && selEl.value) || "";
           if (!devid) { setChannelFeedback("請先在頁面頂端選擇要投放的音箱。", true); return; }
           try {
-            await apiJson(`/api/portal/devices/${encodeURIComponent(devid)}/playback/play`, {
+            const res = await apiJson(`/api/portal/devices/${encodeURIComponent(devid)}/playback/play`, {
               method: "POST", body: { tracks: mappedTracks, index: idx, playlist_title: chName },
             });
+            const pb = res && res.playback;
+            const bootId = (res && res.server_boot_id) || (pb && pb.server_boot_id) || "";
+            if (typeof window !== "undefined" && typeof window.dispatchEvent === "function" && typeof globalThis.CustomEvent === "function") {
+              window.dispatchEvent(new globalThis.CustomEvent("bao:playback-updated", { detail: { devid, playback: pb, server_boot_id: bootId } }));
+            } else if (globalThis.BaoGlobalDock && pb) {
+              globalThis.BaoGlobalDock.renderSnapshot(pb, bootId);
+            }
             setChannelFeedback(`已投放「${tr.title}」至音箱。`);
           } catch (err) {
             setChannelFeedback(err.message || "投放音箱失敗", true);

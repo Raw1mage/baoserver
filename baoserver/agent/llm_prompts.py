@@ -150,7 +150,7 @@ MEDIA_CONTROL_DECLARATION: dict[str, Any] = {
         "properties": {
             "action": {
                 "type": "string",
-                "enum": ["play", "pause", "stop", "next", "previous"],
+                "enum": ["play", "resume", "pause", "stop", "next", "previous"],
                 "description": "播放控制動作",
             }
         },
@@ -213,10 +213,12 @@ _BT_ACTION_MAP: dict[str, tuple[str, str]] = {
 
 _MEDIA_ACTION_MAP: dict[str, tuple[str, str]] = {
     "play": ("play", "繼續播放"),
+    "resume": ("play", "繼續播放"),
     "pause": ("pause", "已暫停"),
     "stop": ("stop", "已停止"),
     "next": ("next", "下一首"),
     "previous": ("previous", "上一首"),
+    "prev": ("previous", "上一首"),
 }
 
 _CN_VOL = ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十"]

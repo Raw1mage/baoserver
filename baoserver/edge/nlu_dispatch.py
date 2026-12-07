@@ -138,6 +138,7 @@ def _dispatch_agent_turn(
         setattr(turn_req, "_llm_execution_target", llm_target)
     cancel_ev = threading.Event()
     setattr(turn_req, "_cancel_event", cancel_ev)
+    setattr(turn_req, "_deadline_monotonic", time.monotonic() + (eff_deadline_ms / 1000.0))
     turn_id = agent.submit(turn_req, store)
 
     if conv is not None:
@@ -214,24 +215,43 @@ def dispatch_turn_with_state(
             return empty_nav
 
     t_turn_start = time.monotonic()
+    actor = getattr(state.PORTAL, "playback_actor", None) if state.PORTAL is not None else None
     sched = getattr(state.PORTAL, "alarm_scheduler", None) if state.PORTAL is not None else None
+    nag_ack_meta: dict[str, Any] = {}
     if clean_text.strip() and sched is not None and sched.has_active_nags(eff_device_id):
         if is_alarm_ack_utterance(clean_text):
-            sched.ack_active_nags_for_device(eff_device_id, reason="asr_ack")
+            ack_cnt = int(sched.ack_active_nags_for_device(eff_device_id, reason="asr_ack") or 0)
             policy = state.PORTAL.before_turn(device_id=eff_device_id, sid=sid)
             ack_reply = TurnReply(speak_text="好的，已停止提醒。", commands=[], session="end_session", domain=FREEFORM_DOMAIN, intent=FREEFORM_INTENT)
             mapped = state.MAPPER.map_with_meta(ack_reply, sid=sid, transcript=clean_text)
             _record_portal_turn(state.PORTAL, policy, mapped, turn_id=None, sid=sid, clean_text=clean_text, t_start=t_turn_start, stt_ms=stt_ms, cmds=ack_reply.commands)
-            return mapped.intent_protocol, _mapped_meta(mapped, turn_id=None, turn_status="alarm_nag_ack", adapter="zero_ai_rules")
-        sched.ack_active_nags_for_device(eff_device_id, reason="asr_speech")
+            if actor is not None:
+                try:
+                    actor.interrupt_end(eff_device_id, "wakeup")
+                except Exception:
+                    pass
+            return mapped.intent_protocol, _mapped_meta(mapped, turn_id=None, turn_status="alarm_nag_ack", adapter="zero_ai_rules", nag_ack_count=ack_cnt, nag_ack_reason=("asr_ack" if ack_cnt > 0 else None))
+        ack_cnt = int(sched.ack_active_nags_for_device(eff_device_id, reason="asr_speech") or 0)
+        if ack_cnt > 0:
+            nag_ack_meta = {"nag_ack_count": ack_cnt, "nag_ack_reason": "asr_speech"}
+
+    def _finish_non_media_wakeup(ip_out: dict[str, Any], meta_out: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+        if nag_ack_meta:
+            meta_out.update(nag_ack_meta)
+        if actor is not None and meta_out.get("reply_kind") != "play":
+            try:
+                actor.interrupt_end(eff_device_id, "wakeup")
+            except Exception:
+                pass
+        return ip_out, meta_out
 
     if (nav_action := _match_queue_nav(clean_text)) is not None:
         if (nav_reply := queue_nav_reply(state, eff_device_id, nav_action)) is not None:
             mapped = state.MAPPER.map_with_meta(nav_reply, sid=sid, transcript=clean_text)
-            return mapped.intent_protocol, _mapped_meta(mapped, turn_id=None, turn_status="media_queue", adapter="media_queue")
+            return _finish_non_media_wakeup(mapped.intent_protocol, _mapped_meta(mapped, turn_id=None, turn_status="media_queue", adapter="media_queue"))
 
     if state.PORTAL is not None and is_pairing_utterance(clean_text):
-        return _dispatch_pairing(state, sid=sid, clean_text=clean_text, eff_device_id=eff_device_id)
+        return _finish_non_media_wakeup(*_dispatch_pairing(state, sid=sid, clean_text=clean_text, eff_device_id=eff_device_id))
 
     policy = state.PORTAL.before_turn(device_id=eff_device_id, sid=sid) if state.PORTAL is not None else None
     local_reply = (
@@ -242,7 +262,7 @@ def dispatch_turn_with_state(
     if local_reply is not None:
         mapped = state.MAPPER.map_with_meta(local_reply, sid=sid, transcript=clean_text)
         _record_portal_turn(state.PORTAL, policy, mapped, turn_id=None, sid=sid, clean_text=clean_text, t_start=t_turn_start, stt_ms=stt_ms, cmds=local_reply.commands)
-        return mapped.intent_protocol, _mapped_meta(mapped, turn_id=None, turn_status="local_handled", adapter="zero_ai_rules")
+        return _finish_non_media_wakeup(mapped.intent_protocol, _mapped_meta(mapped, turn_id=None, turn_status="local_handled", adapter="zero_ai_rules"))
 
     llm_target = None
     if state.PORTAL is not None and clean_text.strip():
@@ -258,19 +278,28 @@ def dispatch_turn_with_state(
             quota_reply = TurnReply(speak_text=q_msg, commands=[], session="end_session", domain=FREEFORM_DOMAIN, intent=FREEFORM_INTENT)
             mapped = state.MAPPER.map_with_meta(quota_reply, sid=sid, transcript=clean_text)
             _record_portal_turn(state.PORTAL, policy, mapped, turn_id=None, sid=sid, clean_text=clean_text, t_start=t_turn_start, stt_ms=stt_ms, is_error=True, error_code=q_code, reply_text_override=q_msg)
-            return mapped.intent_protocol, _mapped_meta(mapped, turn_id=None, turn_status="quota_denied", adapter="portal_quota", error_code=q_code)
+            return _finish_non_media_wakeup(mapped.intent_protocol, _mapped_meta(mapped, turn_id=None, turn_status="quota_denied", adapter="portal_quota", error_code=q_code))
 
     if state.AGENT is not None:
-        return _dispatch_agent_turn(
-            state, sid=sid, clean_text=clean_text, eff_device_id=eff_device_id, stt_provider=stt_provider,
-            audio_ms=audio_ms, elapsed_ms=elapsed_ms, deadline_ms=deadline_ms, stt_ms=stt_ms, policy=policy,
-            llm_target=llm_target, t_turn_start=t_turn_start,
-        )
+        try:
+            ip_ag, meta_ag = _dispatch_agent_turn(
+                state, sid=sid, clean_text=clean_text, eff_device_id=eff_device_id, stt_provider=stt_provider,
+                audio_ms=audio_ms, elapsed_ms=elapsed_ms, deadline_ms=deadline_ms, stt_ms=stt_ms, policy=policy,
+                llm_target=llm_target, t_turn_start=t_turn_start,
+            )
+            return _finish_non_media_wakeup(ip_ag, meta_ag)
+        except Exception:
+            if actor is not None:
+                try:
+                    actor.interrupt_end(eff_device_id, "wakeup")
+                except Exception:
+                    pass
+            raise
 
     if state.HOOK is not None:
         raw_reply = state.HOOK.handle(make_utterance(sid, source, clean_text, None))
         mapped = state.MAPPER.map_with_meta(raw_reply, sid=sid, transcript=clean_text)
         _record_portal_turn(state.PORTAL, policy, mapped, turn_id=None, sid=sid, clean_text=clean_text, t_start=t_turn_start, stt_ms=stt_ms)
-        return mapped.intent_protocol, _mapped_meta(mapped, turn_id=None, turn_status="legacy_hook", adapter="legacy_hook")
+        return _finish_non_media_wakeup(mapped.intent_protocol, _mapped_meta(mapped, turn_id=None, turn_status="legacy_hook", adapter="legacy_hook"))
 
     raise make_agent_error("not_initialized", "neither AGENT nor HOOK is configured")

@@ -1,0 +1,152 @@
+{
+  "diagram_title": "baoserver SSOT 播放狀態機與即時同步系統",
+  "node_reference": "A0",
+  "activities": [
+    {
+      "id": "A1",
+      "title": "擷取控制與遙測事件",
+      "description": "統一擷取 Portal API、語音 LLM 工具、原始 MQTT 控制、NLU reportStatus/updateStatus 遙測、RangeAudioProxy 串流錯誤與 MQTT CONNECT 重連事件。",
+      "decomposition": {},
+      "modules": [
+        { "path": "baoserver/edge/nlu.py", "responsibility": "Extract real method names from intent_raw[0]['intent'] for BizInverseControl.reportStatus & BizSpeaker.updateStatus" },
+        { "path": "baoserver/edge/nlu_transport.py", "responsibility": "Parse slots[0].action ('0'/'1'), action_key, volume, mic_status and route telemetry to DevicePlaybackActor" },
+        { "path": "baoserver/providers/media/range_proxy.py", "responsibility": "Bind stream token to (devid, epoch_id) and invoke DevicePlaybackActor.report_stream_error on 502/504/410" },
+        { "path": "baoserver/edge/mqtt_server.py", "responsibility": "Trigger DevicePlaybackActor.on_mqtt_connect(devid) on fresh MQTT CONNECT session" }
+      ]
+    },
+    {
+      "id": "A2",
+      "title": "仲裁單一真值狀態機",
+      "description": "在單一裝置 RLock 內執行雙通道搶佔 (media_channel vs interrupt_channel)、4.5s 死線 abort-before-commit 檢查、以及意圖感知防抖 BoxStatus 對帳。",
+      "decomposition": {},
+      "modules": [
+        { "path": "baoserver/core/playback_actor.py", "responsibility": "Single-writer per-device RLock FSM, dual-channel preemption/resume, 4.5s abort-before-commit gate, and 2.5s debounced BoxStatus reconciliation" },
+        { "path": "baoserver/core/media_models.py", "responsibility": "Define VALID_MEDIA_STATES, VALID_INTERRUPT_STATES, and monotonic state_seq/epoch_id PlaybackSnapshot" },
+        { "path": "baoserver/core/conversation.py", "responsibility": "Propagate cancel_ev and 4.5s deadline margin into voice play commit gate" },
+        { "path": "baoserver/agent/ytlite_tool.py", "responsibility": "Commit voice play_audio_program inside DevicePlaybackActor gate checking cancel_ev before mutation" },
+        { "path": "baoserver/agent/llm_prompts.py", "responsibility": "Map LLM media_control tool calls to DevicePlaybackActor actions" },
+        { "path": "baoserver/agent/llm_gemini.py", "responsibility": "Route Gemini media_control tool calls through DevicePlaybackActor" },
+        { "path": "baoserver/agent/llm_openai.py", "responsibility": "Route OpenAI media_control tool calls through DevicePlaybackActor" },
+        { "path": "baoserver/agent/llm_slot_dispatch.py", "responsibility": "Report mcp_voice interrupt start/end to DevicePlaybackActor" }
+      ]
+    },
+    {
+      "id": "A3",
+      "title": "原子持久化與派送副作用",
+      "description": "原子寫入 SQLite device_playback_state (v13)、遞增單調 state_seq 與 epoch_id，並以非阻塞方式派送帶 epoch 驗證的 MQTT/音訊指令。",
+      "decomposition": {},
+      "modules": [
+        { "path": "baoserver/core/media_queue.py", "responsibility": "Hold _lock across RAM + SQLite persist and prevent _evict_locked from resurrecting playing state" },
+        { "path": "baoserver/portal/migrations.py", "responsibility": "Idempotent v13 migration adding state_seq, epoch_id, media_state, interrupt_state, resume_eligible columns" },
+        { "path": "baoserver/portal/playlists.py", "responsibility": "Atomic device_playback_state v13 persistence invoked inside actor lock" },
+        { "path": "baoserver/edge/h2tts.py", "responsibility": "Bind _PENDING_YT_PREVIEWS to (devid, epoch_id), omit open_mic flags on answer.type='A', and emit DD-8a/DD-8c TTS prompts & logs" },
+        { "path": "baoserver/edge/h2asr.py", "responsibility": "Emit DD-8c structured logs for ptc and asr_speech nag ack outcomes" },
+        { "path": "baoserver/portal/alarm_scheduler.py", "responsibility": "Signal alarm_local/alarm_nag interrupt_start and interrupt_end to DevicePlaybackActor" },
+        { "path": "baoserver/portal/mqtt_routes.py", "responsibility": "Route raw /mqtt/control playback commands through DevicePlaybackActor" }
+      ]
+    },
+    {
+      "id": "A4",
+      "title": "發布持久串流與同步前端",
+      "description": "透過每裝置 PlaybackEventBus 發布原子快照至持久 resp.stream SSE，並由 Portal 前端單調 state_seq reducer 驅動 UI 同步。",
+      "decomposition": {},
+      "modules": [
+        { "path": "baoserver/core/playback_event_bus.py", "responsibility": "Per-device pub/sub EventBus with bounded subscriber queues, 15s keepalive, and Last-Event-ID replay" },
+        { "path": "baoserver/portal/playlist_routes.py", "responsibility": "Serve persistent resp.stream SSE on GET /playback/events and implement POST /playback/queue clear" },
+        { "path": "baoserver/portal/http_server.py", "responsibility": "Stream SSE chunks via resp.stream with X-Accel-Buffering: no and clean BrokenPipeError exit" },
+        { "path": "baoserver/portal/static/global_playback_dock.js", "responsibility": "Monotonic state_seq reducer, remove playMap latch, fix track badges, and sequence-guard volume slider" },
+        { "path": "baoserver/portal/static/playback_studio.js", "responsibility": "Monotonic state_seq reducer and remove devicePlayMap latch" },
+        { "path": "baoserver/portal/static/ytlite_curation.js", "responsibility": "Dispatch bao:playback-updated consistently with state_seq" },
+        { "path": "baoserver/portal/static/media_channels.js", "responsibility": "Dispatch bao:playback-updated consistently with state_seq" },
+        { "path": "baoserver/portal/static/box_controls.js", "responsibility": "Sync box playback controls via monotonic state_seq snapshots" },
+        { "path": "baoserver/portal/static/box_alarms.js", "responsibility": "Route alarm preview stop through SSOT playback actor" }
+      ]
+    }
+  ],
+  "arrows": [
+    {
+      "id": "AR1",
+      "source": "EXTERNAL",
+      "target": "A1:input",
+      "type": "input",
+      "label": "控制與遙測輸入"
+    },
+    {
+      "id": "AR2",
+      "source": "EXTERNAL",
+      "target": "A2:control",
+      "type": "control",
+      "label": "雙通道搶佔策略"
+    },
+    {
+      "id": "AR3",
+      "source": "EXTERNAL",
+      "target": "A2:control",
+      "type": "control",
+      "label": "4.5s死線閘門"
+    },
+    {
+      "id": "AR4",
+      "source": "EXTERNAL",
+      "target": "A1:mechanism",
+      "type": "mechanism",
+      "label": "NLU與Proxy介面"
+    },
+    {
+      "id": "AR5",
+      "source": "EXTERNAL",
+      "target": "A2:mechanism",
+      "type": "mechanism",
+      "label": "裝置Actor與鎖"
+    },
+    {
+      "id": "AR6",
+      "source": "EXTERNAL",
+      "target": "A3:mechanism",
+      "type": "mechanism",
+      "label": "SQLite與MQTT"
+    },
+    {
+      "id": "AR7",
+      "source": "EXTERNAL",
+      "target": "A4:mechanism",
+      "type": "mechanism",
+      "label": "EventBus與SSE"
+    },
+    {
+      "id": "AR8",
+      "source": "A1:output",
+      "target": "A2:input",
+      "type": "input",
+      "label": "正規化狀態事件"
+    },
+    {
+      "id": "AR9",
+      "source": "A2:output",
+      "target": "A3:input",
+      "type": "input",
+      "label": "已核准狀態遷移"
+    },
+    {
+      "id": "AR10",
+      "source": "A3:output",
+      "target": "A4:input",
+      "type": "input",
+      "label": "原子快照與序號"
+    },
+    {
+      "id": "AR11",
+      "source": "A3:output",
+      "target": "EXTERNAL",
+      "type": "output",
+      "label": "音箱MQTT推播"
+    },
+    {
+      "id": "AR12",
+      "source": "A4:output",
+      "target": "EXTERNAL",
+      "type": "output",
+      "label": "前端即時狀態UI"
+    }
+  ]
+}

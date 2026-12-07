@@ -1,0 +1,38 @@
+[
+  {
+    "id": "TV-01",
+    "name": "Voice 4.5s deadline abort-before-commit",
+    "input": { "action": "LLM_PLAY", "devid": "dev-1", "cancel_ev_set": true },
+    "expected": { "committed": false, "media_state": "stopped", "state_seq_delta": 0, "error": "PLAYBACK_DEADLINE_ABORTED" }
+  },
+  {
+    "id": "TV-02",
+    "name": "Wakeup preempts playing music and resumes on no-op end",
+    "input": { "initial_state": "playing", "events": ["INTERRUPT_START:wakeup", "INTERRUPT_END:wakeup"] },
+    "expected": { "mid_state": "interrupted", "mid_interrupt": "wakeup", "final_state": "playing", "final_interrupt": "none" }
+  },
+  {
+    "id": "TV-03",
+    "name": "BoxStatus action=0 suppressed during 2.5s wakeup grace window",
+    "input": { "initial_state": "playing", "recent_wakeup_age_s": 1.2, "event": "BOX_STATUS:action=0" },
+    "expected": { "media_state": "playing", "outcome": "suppressed" }
+  },
+  {
+    "id": "TV-04",
+    "name": "RangeAudioProxy 502 error transitions bound epoch to error",
+    "input": { "initial_state": "playing", "epoch_id": 4, "proxy_error": { "status": 502, "epoch_id": 4 } },
+    "expected": { "media_state": "error", "error_code": "PLAYBACK_UPSTREAM_502", "state_seq_delta": 1 }
+  },
+  {
+    "id": "TV-05",
+    "name": "MQTT CONNECT resets stale playing to stopped preserving queue",
+    "input": { "initial_state": "playing", "queue_len": 3, "current_index": 1, "event": "MQTT_CONNECT_READY" },
+    "expected": { "media_state": "stopped", "queue_len": 3, "current_index": 1, "state_seq_delta": 1 }
+  },
+  {
+    "id": "TV-06",
+    "name": "Frontend monotonic state_seq rejects stale HTTP response",
+    "input": { "last_applied_seq": 11, "incoming_payload": { "state_seq": 10, "media_state": "stopped" } },
+    "expected": { "applied": false, "last_applied_seq": 11 }
+  }
+]

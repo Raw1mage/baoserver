@@ -34,9 +34,48 @@
     const histRoot = document.getElementById("studio-history-root");
 
     let playlists = [], activePlaylist = null, discoveryTracks = [], omniCtrl = null;
-    const selectedIndices = new Set();
+    const selectedIndices = new Set(), seqMap = new Map(), bootMap = new Map();
     let lastAnchorIdx = -1, selectModeActive = false;
     let omniHost = null, plBody = null;
+
+    function shouldApplyPlayback(devid, playback, bootIdRaw = "") {
+      const seqRaw = playback && playback.state_seq;
+      if (seqRaw === undefined || seqRaw === null) return true;
+      const seq = Number(seqRaw);
+      if (!Number.isFinite(seq) || seq < 0) return true;
+      const dev = devid || "_default";
+      const bootId = String(bootIdRaw || (playback && playback.server_boot_id) || "");
+      const prevBoot = bootMap.get(dev) || "";
+      if (bootId && prevBoot && bootId !== prevBoot) {
+        bootMap.set(dev, bootId);
+        seqMap.set(dev, seq);
+        return true;
+      }
+      if (bootId && !prevBoot) bootMap.set(dev, bootId);
+      const prevSeq = seqMap.has(dev) ? seqMap.get(dev) : -1;
+      if (seq <= prevSeq) return false;
+      seqMap.set(dev, seq);
+      return true;
+    }
+
+    function emitPlaybackUpdated(devid, res) {
+      const pb = res && res.playback;
+      const bootId = (res && res.server_boot_id) || (pb && pb.server_boot_id) || "";
+      if (pb && !shouldApplyPlayback(devid, pb, bootId)) return false;
+      if (typeof window !== "undefined" && typeof window.dispatchEvent === "function" && typeof globalThis.CustomEvent === "function") {
+        window.dispatchEvent(new globalThis.CustomEvent("bao:playback-updated", { detail: { devid, playback: pb, server_boot_id: bootId } }));
+      } else if (globalThis.BaoGlobalDock && pb) {
+        globalThis.BaoGlobalDock.renderSnapshot(pb, bootId);
+      }
+      return true;
+    }
+
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      window.addEventListener("bao:playback-updated", (ev) => {
+        const det = (ev && ev.detail) || {};
+        if (det.devid && det.playback) shouldApplyPlayback(det.devid, det.playback, det.server_boot_id);
+      });
+    }
 
     const previewInBrowser = (tr, list = null, idx = 0) => {
       const dock = globalThis.BaoGlobalDock || globalThis.BaoStickyPlayer;
@@ -50,11 +89,7 @@
       if (!devid) { setBanner(statusEl, "請先配對並選擇要投放的音箱。", true); return; }
       try {
         const res = await apiJson(`/api/portal/devices/${encodeURIComponent(devid)}/playback/play`, { method: "POST", body: JSON.stringify(payload) });
-        if (typeof window !== "undefined" && typeof window.dispatchEvent === "function" && typeof globalThis.CustomEvent === "function") {
-          window.dispatchEvent(new globalThis.CustomEvent("bao:playback-updated", { detail: { devid, playback: res && res.playback } }));
-        } else if (globalThis.BaoGlobalDock && res && res.playback) {
-          globalThis.BaoGlobalDock.renderSnapshot(res.playback);
-        }
+        emitPlaybackUpdated(devid, res);
         setBanner(statusEl, `已投放「${(res.track && res.track.title) || ""}」至音箱。`);
       } catch (err) {
         setBanner(statusEl, err.message || "投放音箱失敗", true);
@@ -199,7 +234,8 @@
           const nextBtn = Object.assign(el("button", "btn btn-sm", "下一首插播"), { type: "button" });
           nextBtn.addEventListener("click", async () => {
             const devid = getActiveDevid(); if (!devid) return;
-            await apiJson(`/api/portal/devices/${encodeURIComponent(devid)}/playback/queue`, { method: "POST", body: JSON.stringify({ action: "insert_next", tracks: chosen() }) });
+            const res = await apiJson(`/api/portal/devices/${encodeURIComponent(devid)}/playback/queue`, { method: "POST", body: JSON.stringify({ action: "insert_next", tracks: chosen() }) });
+            emitPlaybackUpdated(devid, res);
             setBanner(statusEl, "已將所選曲目插入下一首。");
           });
           const alarmBtn = Object.assign(el("button", "btn btn-sm", "設為鬧鐘鈴聲"), { type: "button" });

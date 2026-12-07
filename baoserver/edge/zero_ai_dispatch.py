@@ -135,6 +135,8 @@ def _sync_voice_playback(
     carrier: dict[str, Any], *, device_id: str, policy: Any, portal: Any, media_queue: Any
 ) -> TurnReply | None:
     mq = media_queue if media_queue is not None else getattr(portal, "media_queue", None)
+    actor = getattr(portal, "playback_actor", None) if portal is not None else None
+    use_actor = actor is not None and (mq is None or actor.media_queue is mq)
     intent = str(carrier.get("intent") or "")
     slots = carrier.get("slots") if isinstance(carrier.get("slots"), dict) else {}
     if mq is not None:
@@ -143,7 +145,9 @@ def _sync_voice_playback(
 
     if intent in ("pause", "stop"):
         next_state = "paused" if intent == "pause" else "stopped"
-        if has_q:
+        if use_actor:
+            actor.pause(device_id, source="zero_ai") if intent == "pause" else actor.stop(device_id, source="zero_ai")
+        elif has_q:
             mq.set_play_state(device_id, next_state)
         elif portal is not None and callable(getattr(portal, "sync_playback_status", None)):
             portal.sync_playback_status(device_id, {"play_state": next_state})
@@ -152,17 +156,20 @@ def _sync_voice_playback(
     if intent == "set_play_mode":
         eff_mode = _ZERO_AI_PLAY_MODE_MAP.get(str(slots.get("play_mode") or "").strip().lower())
         if eff_mode:
-            if has_q:
-                mq.set_play_mode(device_id, eff_mode)
-            if portal is not None and callable(getattr(portal, "set_device_play_mode", None)):
-                if getattr(portal, "media_queue", None) is not mq or not has_q:
-                    portal.set_device_play_mode(device_id, eff_mode)
+            if use_actor and has_q:
+                actor.set_play_mode(device_id, eff_mode, source="zero_ai")
+            else:
+                if has_q:
+                    mq.set_play_mode(device_id, eff_mode)
+                if portal is not None and callable(getattr(portal, "set_device_play_mode", None)):
+                    if getattr(portal, "media_queue", None) is not mq or not has_q:
+                        portal.set_device_play_mode(device_id, eff_mode)
         return None
 
     if intent == "what_are_playing" and has_q:
-        snap = mq.snapshot(device_id, hydrate=False)
+        snap = actor.get_snapshot(device_id, hydrate=False) if use_actor else mq.snapshot(device_id, hydrate=False)
         cur_tr = snap.get("current_track") if isinstance(snap, dict) else None
-        cur_state = snap.get("play_state") if isinstance(snap, dict) else ""
+        cur_state = snap.get("media_state") or snap.get("play_state") if isinstance(snap, dict) else ""
         if cur_tr and cur_state in ("playing", "paused"):
             verb = "正在播放" if cur_state == "playing" else "已暫停"
             carrier["text"] = f"目前{verb}「{cur_tr.get('title') or ''}」。"
@@ -174,10 +181,13 @@ def _sync_voice_playback(
                 speak_text="目前沒有可播放的音樂，請告訴我想聽的歌曲或播放清單。",
                 commands=[], session="end_session", domain=FREEFORM_DOMAIN, intent=FREEFORM_INTENT,
             )
-        snap = mq.snapshot(device_id, hydrate=False)
-        cur_state = snap.get("play_state") if isinstance(snap, dict) else "stopped"
-        if cur_state == "paused":
-            mq.set_play_state(device_id, "playing")
+        snap = actor.get_snapshot(device_id, hydrate=False) if use_actor else mq.snapshot(device_id, hydrate=False)
+        cur_state = snap.get("media_state") or snap.get("play_state") if isinstance(snap, dict) else "stopped"
+        if cur_state in ("paused", "interrupted"):
+            if use_actor:
+                actor.resume(device_id, source="zero_ai")
+            else:
+                mq.set_play_state(device_id, "playing")
             return None
         coord = getattr(portal, "ytlite_coordinator", None) if portal is not None else None
         pub_base, announce_title = "http://192.168.50.12", False
@@ -192,7 +202,13 @@ def _sync_voice_playback(
             pub_base = (pol.public_base_url or pub_base).strip().rstrip("/")
             announce_title = bool(pol.announce_track_title)
         try:
-            track, token, has_next = mq.jump_to(device_id, int(snap.get("current_index") or 0))
+            if use_actor:
+                p_res = actor.jump_to(device_id, int(snap.get("current_index") or 0), source="zero_ai")
+                if not p_res.committed or p_res.track is None or not p_res.token:
+                    return None
+                track, token, has_next = p_res.track, p_res.token, p_res.has_next
+            else:
+                track, token, has_next = mq.jump_to(device_id, int(snap.get("current_index") or 0))
         except Exception:
             return None
         owner_uid = str(getattr(policy, "owner_user_id", "") or "").strip()

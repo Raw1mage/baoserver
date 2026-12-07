@@ -116,6 +116,13 @@
       const devid = typeof getActiveDevid === "function" ? getActiveDevid() : "";
       if (!devid) { banner("請先選擇要投放的音箱。", true); return; }
       const res = await apiJson(`/api/portal/devices/${encodeURIComponent(devid)}/playback/play`, { method: "POST", body: JSON.stringify({ tracks: list, index: idx, playlist_title: title }) });
+      const pb = res && res.playback;
+      const bootId = (res && res.server_boot_id) || (pb && pb.server_boot_id) || "";
+      if (typeof window !== "undefined" && typeof window.dispatchEvent === "function" && typeof globalThis.CustomEvent === "function") {
+        window.dispatchEvent(new globalThis.CustomEvent("bao:playback-updated", { detail: { devid, playback: pb, server_boot_id: bootId } }));
+      } else if (globalThis.BaoGlobalDock && pb) {
+        globalThis.BaoGlobalDock.renderSnapshot(pb, bootId);
+      }
       banner(`已投放至音箱：${(res && res.track && res.track.title) || tr.title}`);
     }
 

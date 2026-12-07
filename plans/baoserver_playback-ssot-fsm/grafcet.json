@@ -1,0 +1,113 @@
+[
+  {
+    "StepNumber": 0,
+    "StepType": "initial",
+    "StepAction": "IDLE_STOPPED: wait for playback/interrupt event or MQTT CONNECT reset",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [5],
+    "LinkOutputNumber": [1],
+    "LinkOutputType": "track",
+    "Condition": ["event_received"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 1,
+    "StepType": "normal",
+    "StepAction": "ACTOR_COMMIT_GATE: acquire device RLock and check cancel_ev / 4.5s deadline",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [0],
+    "LinkOutputNumber": [2, 3],
+    "LinkOutputType": "divergence_or",
+    "Condition": ["gate_ok AND NOT deadline_expired", "deadline_expired OR cancel_ev_set"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 2,
+    "StepType": "sub_grafcet",
+    "StepAction": "APPLY_DUAL_CHANNEL_FSM: update media_channel and interrupt_channel",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [1],
+    "LinkOutputNumber": [4],
+    "LinkOutputType": "track",
+    "Condition": ["X23"],
+    "SubGrafcet": [
+      {
+        "StepNumber": 20,
+        "StepType": "initial",
+        "StepAction": "",
+        "LinkInputType": ["track"],
+        "LinkInputNumber": [23],
+        "LinkOutputNumber": [21, 22],
+        "LinkOutputType": "divergence_or",
+        "Condition": ["X2 AND interrupt_event", "X2 AND NOT interrupt_event"],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 21,
+        "StepType": "normal",
+        "StepAction": "PREEMPT_OR_RESUME: transition media_channel <-> interrupted with policy",
+        "LinkInputType": ["track"],
+        "LinkInputNumber": [20],
+        "LinkOutputNumber": [23],
+        "LinkOutputType": "track",
+        "Condition": ["=1"],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 22,
+        "StepType": "normal",
+        "StepAction": "RECONCILE_MEDIA: apply play/pause/stop/eof/error or debounced BoxStatus",
+        "LinkInputType": ["track"],
+        "LinkInputNumber": [20],
+        "LinkOutputNumber": [23],
+        "LinkOutputType": "track",
+        "Condition": ["=1"],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 23,
+        "StepType": "normal",
+        "StepAction": "BUMP_SEQ_EPOCH: increment state_seq and epoch_id atomically",
+        "LinkInputType": ["convergence_or"],
+        "LinkInputNumber": [21, 22],
+        "LinkOutputNumber": [20],
+        "LinkOutputType": "track",
+        "Condition": ["NOT X2"],
+        "SubGrafcet": []
+      }
+    ]
+  },
+  {
+    "StepNumber": 3,
+    "StepType": "normal",
+    "StepAction": "ABORT_COMMIT: skip DB/queue mutation so speaker filler matches SSOT",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [1],
+    "LinkOutputNumber": [4],
+    "LinkOutputType": "track",
+    "Condition": ["=1"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 4,
+    "StepType": "normal",
+    "StepAction": "PERSIST_AND_PUBLISH: commit SQLite v13 row and push snapshot to EventBus SSE",
+    "LinkInputType": ["convergence_or"],
+    "LinkInputNumber": [2, 3],
+    "LinkOutputNumber": [5],
+    "LinkOutputType": "track",
+    "Condition": ["persisted_and_published"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 5,
+    "StepType": "normal",
+    "StepAction": "DISPATCH_SIDE_EFFECT: emit non-blocking MQTT/audio push with epoch_id guard",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [4],
+    "LinkOutputNumber": [0],
+    "LinkOutputType": "track",
+    "Condition": ["dispatched_or_skipped"],
+    "SubGrafcet": []
+  }
+]

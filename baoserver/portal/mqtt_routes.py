@@ -158,7 +158,7 @@ def send_device_mqtt_control(
             raise PortalError(exc.code, exc.message, http_status=exc.http_status) from exc
 
     if cmd == "tts_broadcast":
-        h2tts.register_pending_tts_broadcast(str((data.get("value") or {}).get("text") or ""))
+        h2tts.register_pending_tts_broadcast(str((data.get("value") or {}).get("text") or ""), devid=devid)
     try:
         res = broker.publish_push_protocol(devid, domain=dom, intent=intent, data=data)
     except MqttBrokerError as exc:
@@ -168,7 +168,57 @@ def send_device_mqtt_control(
     raw_delta = body.get("delta", 1)
     parsed_delta = int(raw_delta) if raw_delta is not None and str(raw_delta).strip().isdigit() else 1
     ctrl_state = runtime.mqtt_store.record_control_state(devid, cmd, volume=parsed_vol, delta=parsed_delta)
-    return {"command": cmd, **res, "mic_muted": ctrl_state["mic_muted"], "volume": ctrl_state["volume"]}
+    actor = getattr(runtime, "playback_actor", None)
+    pb_snap: dict[str, Any] | None = None
+    actor_handled = False
+    if actor is not None:
+        try:
+            if cmd == "play":
+                pb_res = actor.play(devid, source="mqtt_control")
+                pb_snap = pb_res.snapshot
+                actor_handled = bool(pb_res.committed)
+            elif cmd == "pause":
+                pb_snap = actor.pause(devid, source="mqtt_control")
+                actor_handled = True
+            elif cmd == "stop":
+                pb_snap = actor.stop(devid, source="mqtt_control")
+                actor_handled = True
+            elif cmd == "next":
+                pb_snap = actor.next_track(devid, source="mqtt_control").snapshot
+                actor_handled = True
+            elif cmd in ("prev", "previous"):
+                pb_snap = actor.prev_track(devid, source="mqtt_control").snapshot
+                actor_handled = True
+            elif cmd == "tts_broadcast":
+                pb_snap = actor.interrupt_start(devid, "tts_broadcast", source="mqtt_control")
+                actor.mark_preload_window(devid)
+                actor_handled = True
+        except Exception:
+            pass
+    if not actor_handled and cmd in ("vol_set", "vol_up", "vol_down", "mic_mute", "mic_unmute", "play"):
+        pub_fn = getattr(runtime, "publish_device_bus_snapshot", None)
+        if callable(pub_fn):
+            try:
+                pb_snap = pub_fn(devid, source="mqtt_control")
+            except Exception:
+                pass
+    if pb_snap is None and actor is not None:
+        try:
+            pb_snap = actor.get_snapshot(devid, hydrate=True)
+        except Exception:
+            pb_snap = None
+    out: dict[str, Any] = {
+        "command": cmd,
+        **res,
+        "mic_muted": ctrl_state["mic_muted"],
+        "volume": ctrl_state["volume"],
+        "server_boot_id": getattr(runtime, "server_boot_id", ""),
+    }
+    if pb_snap is not None:
+        if out["server_boot_id"]:
+            pb_snap = {**pb_snap, "server_boot_id": out["server_boot_id"]}
+        out["playback"] = pb_snap
+    return out
 
 
 def try_push_alarm(
@@ -257,8 +307,10 @@ def trigger_alarm_ringtone_preview(
         token = media_queue.issue_preview_token(vid, ttl_s=300.0)
         audio_url, label_out = f"{pub_base}/ainirobot/yt/{token}.m4a", str(ringtone_title or vid).strip()
 
+    actor = getattr(runtime, "playback_actor", None)
+    epoch_id = actor.current_epoch_id(devid) if actor is not None else None
     sentinel = f"{h2tts.YT_PREVIEW_SENTINEL_PREFIX}{secrets.token_urlsafe(12)}"
-    h2tts.register_pending_yt_preview(sentinel, audio_url, title=label_out, ttl_s=30.0)
+    h2tts.register_pending_yt_preview(sentinel, audio_url, title=label_out, ttl_s=30.0, devid=devid, epoch_id=epoch_id)
     dom, intent, data = build_inverse_control_push("tts_broadcast", text=sentinel)
     try:
         push_res = broker.publish_push_protocol(devid, domain=dom, intent=intent, data=data)

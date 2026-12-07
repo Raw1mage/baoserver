@@ -1,0 +1,36 @@
+{
+  "version": "1",
+  "plan": "baoserver_playback-ssot-fsm",
+  "state": "planned",
+  "profile": [],
+  "module_contract": {
+    "version": "1",
+    "leaf_target_lines": 500
+  },
+  "updated_at": "2026-12-07T21:46:30+08:00",
+  "history": [
+    {
+      "at": "2026-12-07T21:46:30+08:00",
+      "event": "created",
+      "to": "proposed",
+      "by": "baoserver-plan-architect"
+    },
+    {
+      "from": "proposed",
+      "to": "designed",
+      "at": "2026-12-07T13:48:37.651Z",
+      "by": "pkcs12",
+      "mode": "promote",
+      "reason": "IDEF0, GRAFCET, spec, design, data-schema, sequence, errors authored"
+    },
+    {
+      "from": "designed",
+      "to": "planned",
+      "at": "2026-12-07T13:48:37.780Z",
+      "by": "pkcs12",
+      "mode": "promote",
+      "reason": "Milestones M1..M4, handoff, observability, and test vectors authored"
+    }
+  ],
+  "schema_version": 1
+}

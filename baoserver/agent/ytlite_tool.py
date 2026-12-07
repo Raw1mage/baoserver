@@ -387,12 +387,23 @@ def execute_play_audio_program(
     record_denial_fn: Callable[[str], None] | None = None,
     record_history_fn: Callable[..., Any] | None = None,
     is_cancelled_fn: Callable[[], bool] | None = None,
+    cancel_ev: Any = None,
+    deadline_monotonic: float | None = None,
+    playback_actor: Any = None,
     clean_spoken_fn: Callable[[str], str] | None = None,
     log_fn: Callable[[dict[str, Any]], None] | None = None,
 ) -> TurnReply:
     """Execute play_audio_program with playlist/play-mode synergy, RSS/topic routing, and blocklist port."""
     def _cancelled() -> bool:
+        if cancel_ev is not None and cancel_ev.is_set():
+            return True
+        if deadline_monotonic is not None and time.monotonic() > float(deadline_monotonic):
+            return True
         return bool(is_cancelled_fn is not None and is_cancelled_fn())
+
+    class _CancelBridge:
+        def is_set(self) -> bool:
+            return _cancelled()
 
     def _timeout_abort_reply() -> TurnReply:
         if log_fn is not None:
@@ -437,10 +448,18 @@ def execute_play_audio_program(
 
     query = raw_playlist or raw_query
     if eff_mode is not None and not query:
-        if callable(getattr(media_queue, "has_active_queue", None)) and media_queue.has_active_queue(device_id) and callable(getattr(media_queue, "set_play_mode", None)):
-            media_queue.set_play_mode(device_id, eff_mode)
-        if play_mode_fn is not None:
-            play_mode_fn(device_id, eff_mode)
+        if _cancelled():
+            return _timeout_abort_reply()
+        if playback_actor is not None:
+            if playback_actor.get_snapshot(device_id, hydrate=True).get("track_count"):
+                playback_actor.set_play_mode(device_id, eff_mode, source="voice")
+            elif play_mode_fn is not None:
+                play_mode_fn(device_id, eff_mode)
+        else:
+            if callable(getattr(media_queue, "has_active_queue", None)) and media_queue.has_active_queue(device_id) and callable(getattr(media_queue, "set_play_mode", None)):
+                media_queue.set_play_mode(device_id, eff_mode)
+            if play_mode_fn is not None:
+                play_mode_fn(device_id, eff_mode)
         return TurnReply(speak_text=f"已切換為{PLAY_MODE_SPOKEN[eff_mode]}。", commands=[], session="end_session", domain="music", intent="set_play_mode")
 
     if not query:
@@ -506,12 +525,22 @@ def execute_play_audio_program(
         else:
             queue_play_mode = "sequential"
 
-    track, token, has_next = _call_with_supported_kwargs(
-        media_queue.set_queue, device_id, filtered_tracks,
-        playlist_id=playlist_id or None, playlist_title=playlist_title or None, play_mode=queue_play_mode,
-    )
-    if eff_mode is not None and play_mode_fn is not None:
-        play_mode_fn(device_id, eff_mode)
+    if playback_actor is not None:
+        eff_cancel = cancel_ev if cancel_ev is not None else (_CancelBridge() if (is_cancelled_fn is not None or deadline_monotonic is not None) else None)
+        p_res = playback_actor.commit_voice_queue(
+            device_id, filtered_tracks, cancel_ev=eff_cancel, deadline_monotonic=deadline_monotonic,
+            playlist_id=playlist_id or "", playlist_title=playlist_title or "", play_mode=queue_play_mode, source="voice",
+        )
+        if not p_res.committed or p_res.track is None or not p_res.token:
+            return _timeout_abort_reply()
+        track, token, has_next = p_res.track, p_res.token, p_res.has_next
+    else:
+        track, token, has_next = _call_with_supported_kwargs(
+            media_queue.set_queue, device_id, filtered_tracks,
+            playlist_id=playlist_id or None, playlist_title=playlist_title or None, play_mode=queue_play_mode,
+        )
+        if eff_mode is not None and play_mode_fn is not None:
+            play_mode_fn(device_id, eff_mode)
     if record_history_fn is not None and policy.owner_user_id:
         try:
             _call_with_supported_kwargs(

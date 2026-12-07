@@ -61,13 +61,17 @@ def ytlite_media_proxy(req):
         if YTLITE_COORDINATOR is not None:
             YTLITE_COORDINATOR.record_stream(False, 503, "", "YTLITE_DISABLED")
         return json_resp({"code": "503", "error": "YTLITE_DISABLED", "desc": "ytlite media proxy disabled"}, 503)
-    video_id = MEDIA_QUEUE.resolve_token(req.path[len("/ainirobot/yt/") : -len(".m4a")])
-    if not video_id:
+    tok = req.path[len("/ainirobot/yt/") : -len(".m4a")]
+    ctx = MEDIA_QUEUE.resolve_token_context(tok)
+    if not ctx:
         return json_resp({"code": "404", "desc": "media token not found or expired"}, 404)
+    video_id, tok_devid, tok_epoch_id = ctx
     return stream_ytlite_video(
         req, video_id,
         ytlite_client=YTLITE_CLIENT, coordinator=YTLITE_COORDINATOR, allow_chime_fallback=False,
         shared_store=SHARED_MEDIA_STORE, ingest_worker=MEDIA_INGEST, cache_on_play=CACHE_ON_PLAY,
+        devid=tok_devid, epoch_id=tok_epoch_id, stream_token=tok,
+        playback_actor=getattr(PORTAL_RUNTIME, "playback_actor", None),
     )
 
 
@@ -90,10 +94,12 @@ def alarm_ringtone_proxy(req):
     vid = str(alarm.get("ringtone_video_id") or "").strip()
     if not vid:
         return serve_fallback_alarm_chime_wav(req)
+    sched = getattr(PORTAL_RUNTIME, "alarm_scheduler", None)
     return stream_ytlite_video(
         req, vid,
         ytlite_client=YTLITE_CLIENT, coordinator=YTLITE_COORDINATOR, allow_chime_fallback=True,
         shared_store=SHARED_MEDIA_STORE, ingest_worker=MEDIA_INGEST, cache_on_play=CACHE_ON_PLAY,
+        on_stream_eof=(lambda info: sched.on_alarm_audio_eof(alarm_id, info)) if sched is not None else None,
     )
 
 
@@ -193,6 +199,18 @@ def _start_listeners(cfg: BaoConfig, role_ports: dict[str, int], log: JsonlLog, 
     return listeners, role_ports
 
 
+def _on_mqtt_device_ready(portal_runtime: PortalRuntime, devid: str) -> None:
+    portal_runtime.playback_actor.handle_mqtt_connect_reset(devid)
+    portal_runtime.publish_device_bus_snapshot(devid, source="mqtt_ready")
+    resync_device_alarms_on_ready(portal_runtime, devid)
+
+
+def _on_mqtt_session_state(portal_runtime: PortalRuntime, devid: str, online: bool, connected: bool) -> None:
+    portal_runtime.mqtt_store.mark_session_state(devid, online=online, connected=connected)
+    if connected or not online:
+        portal_runtime.publish_device_bus_snapshot(devid, source="mqtt_session")
+
+
 def _wire_portal_and_mqtt(cfg: BaoConfig, log: JsonlLog, tracker: HealthTracker, tts_provider, ytlite_client, media_queue, agent):
     global YTLITE_COORDINATOR, PORTAL_RUNTIME, SHARED_MEDIA_STORE, MEDIA_INGEST
     if not cfg.portal.enabled:
@@ -218,6 +236,7 @@ def _wire_portal_and_mqtt(cfg: BaoConfig, log: JsonlLog, tracker: HealthTracker,
             denial_telemetry_fn=portal_runtime.ytlite_coordinator.record_denial,
             record_history_fn=portal_runtime.playlists.record_history,
             log_fn=log.write,
+            playback_actor=portal_runtime.playback_actor,
         )
     if hasattr(agent, "set_voice_bridge"):
         agent.set_voice_bridge(portal_runtime.voice_broker)
@@ -233,9 +252,10 @@ def _wire_portal_and_mqtt(cfg: BaoConfig, log: JsonlLog, tracker: HealthTracker,
         mqtt_broker = MqttDownlinkBroker(
             bind=cfg.mqtt_broker.bind, port=cfg.mqtt_broker.port, cert_file=m_cert, key_file=m_key,
             auth_fn=lambda cid, user, pwd: portal_runtime.mqtt_store.verify_connect_auth(client_id=cid, username=user, password=pwd),
-            session_state_fn=lambda d, online, conn: portal_runtime.mqtt_store.mark_session_state(d, online=online, connected=conn),
+            session_state_fn=lambda d, online, conn: _on_mqtt_session_state(portal_runtime, d, online, conn),
             on_subscribe_fn=lambda d, topics: portal_runtime.mqtt_store.mark_subscribed(d, topics),
-            on_device_ready_fn=lambda d: resync_device_alarms_on_ready(portal_runtime, d),
+            on_device_connect_fn=lambda d: portal_runtime.playback_actor.handle_mqtt_connect_reset(d),
+            on_device_ready_fn=lambda d: _on_mqtt_device_ready(portal_runtime, d),
             product_key=cfg.mqtt_broker.product_key, keepalive_s=cfg.mqtt_broker.keepalive_s,
             allow_insecure_dev=cfg.portal.allow_insecure_http_dev, log_fn=log.write,
         )

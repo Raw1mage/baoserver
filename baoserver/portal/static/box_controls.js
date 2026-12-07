@@ -78,7 +78,9 @@
     let currentDevid = "";
     const deviceVolMap = new Map();
     const deviceMicMap = new Map();
-    const devicePlayMap = new Map();
+    const devicePlaybackMap = new Map();
+    const playbackSeqMap = new Map();
+    const playbackBootMap = new Map();
     let volReqSeq = 0;
     let volThrottleTimer = null;
     let lastSentVol = null;
@@ -88,6 +90,39 @@
     let playToggleBtn = null;
 
     const clampVol = (v) => Math.max(0, Math.min(10, Math.round(Number(v) || 0)));
+    const getMediaState = (snap) => String((snap && (snap.media_state || snap.play_state)) || "idle").toLowerCase();
+
+    function applyPlaybackState(devid, snap, bootIdRaw = "") {
+      if (!devid || !snap) return false;
+      const seqRaw = snap.state_seq;
+      if (seqRaw !== undefined && seqRaw !== null && Number.isFinite(Number(seqRaw))) {
+        const seq = Number(seqRaw);
+        const bootId = String(bootIdRaw || snap.server_boot_id || "");
+        const prevBoot = playbackBootMap.get(devid) || "";
+        if (bootId && prevBoot && bootId !== prevBoot) {
+          playbackBootMap.set(devid, bootId);
+          playbackSeqMap.set(devid, seq);
+        } else {
+          if (bootId && !prevBoot) playbackBootMap.set(devid, bootId);
+          const prevSeq = playbackSeqMap.has(devid) ? playbackSeqMap.get(devid) : -1;
+          if (seq <= prevSeq) return false;
+          playbackSeqMap.set(devid, seq);
+        }
+      }
+      devicePlaybackMap.set(devid, snap);
+      if (devid === currentDevid) syncPlayToggleUi(getMediaState(snap) === "paused");
+      return true;
+    }
+
+    function dispatchPlaybackSnapshot(devid, resOrPb, bootId = "") {
+      const pb = (resOrPb && resOrPb.playback) || resOrPb;
+      if (!pb || typeof pb !== "object") return;
+      const effBoot = bootId || (resOrPb && resOrPb.server_boot_id) || pb.server_boot_id || "";
+      applyPlaybackState(devid, pb, effBoot);
+      if (typeof window !== "undefined" && typeof window.dispatchEvent === "function" && typeof globalThis.CustomEvent === "function") {
+        window.dispatchEvent(new globalThis.CustomEvent("bao:playback-updated", { detail: { devid, playback: pb, server_boot_id: effBoot } }));
+      }
+    }
 
     function syncVolUi(val) {
       const v = clampVol(val);
@@ -135,11 +170,14 @@
       if (!currentDevid) return null;
       if (mqttStatusEl) setBanner(mqttStatusEl, "");
       try {
-        const res = await apiJson(`/api/portal/devices/${encodeURIComponent(currentDevid)}/mqtt/control`, {
+        const devidAtSend = currentDevid;
+        const res = await apiJson(`/api/portal/devices/${encodeURIComponent(devidAtSend)}/mqtt/control`, {
           method: "POST",
           body: JSON.stringify(Object.assign({ command }, extra || {})),
         });
         const deliv = res.delivery || {};
+        const pb = (res && res.playback) || deliv.playback;
+        if (pb) dispatchPlaybackSnapshot(devidAtSend, pb, (res && res.server_boot_id) || deliv.server_boot_id || "");
         const mid = deliv.message_id ? ` · ${String(deliv.message_id).slice(0, 8)}` : "";
         if (mqttStatusEl) setBanner(mqttStatusEl, `指令「${command}」已推播${mid}`);
         return res;
@@ -235,14 +273,9 @@
       playToggleBtn = Object.assign(el("button", "btn btn-sm btn-primary"), { type: "button", id: "mqtt-play-toggle-btn" });
       syncPlayToggleUi(false);
       playToggleBtn.addEventListener("click", async () => {
-        const paused = Boolean(devicePlayMap.get(currentDevid));
-        const cmd = paused ? "play" : "pause";
-        const res = await sendMqttControl(cmd);
-        if (res && currentDevid) {
-          const nextPaused = cmd === "pause";
-          devicePlayMap.set(currentDevid, nextPaused);
-          syncPlayToggleUi(nextPaused);
-        }
+        const snap = currentDevid ? devicePlaybackMap.get(currentDevid) : null;
+        const cmd = getMediaState(snap) === "paused" ? "play" : "pause";
+        await sendMqttControl(cmd);
       });
 
       const nextBtn = Object.assign(el("button", "btn btn-sm btn-icon"), { type: "button", title: "下一首" });
@@ -419,6 +452,19 @@
     buildRemoteScaffold();
     renderMqttStatus({ online: false });
 
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      window.addEventListener("bao:playback-updated", (ev) => {
+        const det = (ev && ev.detail) || {};
+        if (det.devid && det.playback) applyPlaybackState(det.devid, det.playback, det.server_boot_id);
+      });
+      window.addEventListener("bao:device-telemetry", (ev) => {
+        const det = (ev && ev.detail) || {};
+        if (det.devid && det.playback) applyPlaybackState(det.devid, det.playback, det.server_boot_id);
+        if (!det.devid || det.devid !== currentDevid) return;
+        if (det.mqtt) renderMqttStatus(det.mqtt);
+      });
+    }
+
     async function loadForDevice(devid) {
       clearVolTimer();
       lastSentVol = null;
@@ -426,16 +472,18 @@
       if (!currentDevid) return;
       syncVolUi(deviceVolMap.has(currentDevid) ? deviceVolMap.get(currentDevid) : 5);
       syncMicToggleUi(Boolean(deviceMicMap.get(currentDevid)));
-      syncPlayToggleUi(Boolean(devicePlayMap.get(currentDevid)));
+      syncPlayToggleUi(getMediaState(devicePlaybackMap.get(currentDevid)) === "paused");
       if (alarmsCtrl) alarmsCtrl.setDevid(currentDevid);
       if (timersCtrl) timersCtrl.setDevid(currentDevid);
       try {
-        const [aRes, tRes, mRes] = await Promise.all([
+        const [aRes, tRes, mRes, pRes] = await Promise.all([
           apiJson(`/api/portal/devices/${encodeURIComponent(currentDevid)}/alarms`),
           apiJson(`/api/portal/devices/${encodeURIComponent(currentDevid)}/timers`),
           apiJson(`/api/portal/devices/${encodeURIComponent(currentDevid)}/mqtt/status`).catch(() => null),
+          apiJson(`/api/portal/devices/${encodeURIComponent(currentDevid)}/playback`).catch(() => null),
         ]);
         if (mRes && mRes.mqtt) renderMqttStatus(mRes.mqtt);
+        if (pRes && pRes.playback) applyPlaybackState(currentDevid, pRes.playback, pRes.server_boot_id);
         if (alarmsCtrl) alarmsCtrl.renderAlarms(aRes.alarms || [], aRes.active_nags || []);
         if (timersCtrl) timersCtrl.renderTimers(tRes.timers || []);
       } catch (err) {

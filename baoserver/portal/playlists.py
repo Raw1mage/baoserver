@@ -6,7 +6,14 @@ import re
 import uuid
 from typing import Any, Callable, Sequence
 
-from baoserver.core.media_models import MediaTrack, VALID_PLAY_MODES, VALID_PLAY_STATES
+from baoserver.core.media_models import (
+    MediaTrack,
+    VALID_INTERRUPT_STATES,
+    VALID_MEDIA_STATES,
+    VALID_PLAY_MODES,
+    VALID_PLAY_STATES,
+    project_legacy_play_state,
+)
 from baoserver.portal.db import (
     PortalConflictError,
     PortalDatabase,
@@ -14,6 +21,7 @@ from baoserver.portal.db import (
     PortalValidationError,
     utc_now_iso,
 )
+from baoserver.portal.migrations import table_columns
 
 MAX_PLAYLIST_ITEMS = 500
 MAX_PLAY_HISTORY_LIMIT = 200
@@ -110,6 +118,16 @@ class PlaylistStore:
         self._shared_store = shared_store
         self._ingest_worker = ingest_worker
         self._log_fn = log_fn
+        self._has_v13_cols = False
+
+    def _has_v13_playback_columns(self) -> bool:
+        if self._has_v13_cols:
+            return True
+        cols = table_columns(self.db, "device_playback_state")
+        if "media_state" in cols and "state_seq" in cols and "epoch_id" in cols:
+            self._has_v13_cols = True
+            return True
+        return False
 
     def configure_shared_cache(self, *, store: Any = None, ingest_worker: Any = None) -> None:
         self._shared_store = store
@@ -430,7 +448,13 @@ class PlaylistStore:
             if self.db.fetchone("SELECT playlist_id FROM media_playlists WHERE playlist_id = ?", (raw_pid,)) is None:
                 raw_pid = None
         play_mode = _normalize_mode(snapshot.get("play_mode") or "sequential")
-        play_state = _normalize_state(snapshot.get("play_state") or "stopped")
+        raw_media_state = str(snapshot.get("media_state") or "").strip().lower()
+        if raw_media_state in VALID_MEDIA_STATES:
+            media_state = raw_media_state
+            play_state = project_legacy_play_state(media_state)
+        else:
+            play_state = _normalize_state(snapshot.get("play_state") or "stopped")
+            media_state = play_state
         cur_idx = max(0, int(snapshot.get("current_index") or 0))
         cur_track = snapshot.get("current_track") if isinstance(snapshot.get("current_track"), dict) else {}
         cur_vid = str(snapshot.get("current_video_id") or cur_track.get("video_id") or "").strip()
@@ -439,27 +463,77 @@ class PlaylistStore:
         implicit_tracks = list(snapshot.get("tracks") or []) if raw_pid is None else []
         implicit_json = json.dumps(implicit_tracks, ensure_ascii=False)
         now_iso = utc_now_iso()
+        raw_intr = str(snapshot.get("interrupt_state") or "none").strip().lower()
+        intr_state = raw_intr if raw_intr in VALID_INTERRUPT_STATES else "none"
+        state_seq = max(0, int(snapshot.get("state_seq") or 0))
+        epoch_id = max(0, int(snapshot.get("epoch_id") or 0))
+        interrupted_by = str(snapshot["interrupted_by"]).strip() if snapshot.get("interrupted_by") else None
+        resume_eligible = 1 if snapshot.get("resume_eligible") else 0
+        last_intent_id = str(snapshot["last_intent_id"]).strip() if snapshot.get("last_intent_id") else None
+        last_source = str(snapshot["last_source"]).strip() if snapshot.get("last_source") else None
+        raw_rep_at = snapshot.get("last_speaker_report_at")
+        last_speaker_report_at = float(raw_rep_at) if raw_rep_at is not None else None
+        error_code = str(snapshot["error_code"]).strip() if snapshot.get("error_code") else None
         with self.db.transaction():
-            self.db.execute(
-                """
-                INSERT INTO device_playback_state (
-                    devid, user_id, playlist_id, current_index, play_mode, play_state,
-                    shuffle_order_json, implicit_queue_json, current_video_id, current_title, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(devid) DO UPDATE SET
-                    user_id = excluded.user_id,
-                    playlist_id = excluded.playlist_id,
-                    current_index = excluded.current_index,
-                    play_mode = excluded.play_mode,
-                    play_state = excluded.play_state,
-                    shuffle_order_json = excluded.shuffle_order_json,
-                    implicit_queue_json = excluded.implicit_queue_json,
-                    current_video_id = excluded.current_video_id,
-                    current_title = excluded.current_title,
-                    updated_at = excluded.updated_at
-                """,
-                (dev, eff_uid, raw_pid, cur_idx, play_mode, play_state, shuffle_json, implicit_json, cur_vid, cur_title, now_iso),
-            )
+            if self._has_v13_playback_columns():
+                self.db.execute(
+                    """
+                    INSERT INTO device_playback_state (
+                        devid, user_id, playlist_id, current_index, play_mode, play_state,
+                        shuffle_order_json, implicit_queue_json, current_video_id, current_title, updated_at,
+                        media_state, state_seq, epoch_id, interrupt_state, interrupted_by,
+                        resume_eligible, last_intent_id, last_source, last_speaker_report_at, error_code
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(devid) DO UPDATE SET
+                        user_id = excluded.user_id,
+                        playlist_id = excluded.playlist_id,
+                        current_index = excluded.current_index,
+                        play_mode = excluded.play_mode,
+                        play_state = excluded.play_state,
+                        shuffle_order_json = excluded.shuffle_order_json,
+                        implicit_queue_json = excluded.implicit_queue_json,
+                        current_video_id = excluded.current_video_id,
+                        current_title = excluded.current_title,
+                        updated_at = excluded.updated_at,
+                        media_state = excluded.media_state,
+                        state_seq = excluded.state_seq,
+                        epoch_id = excluded.epoch_id,
+                        interrupt_state = excluded.interrupt_state,
+                        interrupted_by = excluded.interrupted_by,
+                        resume_eligible = excluded.resume_eligible,
+                        last_intent_id = excluded.last_intent_id,
+                        last_source = excluded.last_source,
+                        last_speaker_report_at = excluded.last_speaker_report_at,
+                        error_code = excluded.error_code
+                    """,
+                    (
+                        dev, eff_uid, raw_pid, cur_idx, play_mode, play_state,
+                        shuffle_json, implicit_json, cur_vid, cur_title, now_iso,
+                        media_state, state_seq, epoch_id, intr_state, interrupted_by,
+                        resume_eligible, last_intent_id, last_source, last_speaker_report_at, error_code,
+                    ),
+                )
+            else:
+                self.db.execute(
+                    """
+                    INSERT INTO device_playback_state (
+                        devid, user_id, playlist_id, current_index, play_mode, play_state,
+                        shuffle_order_json, implicit_queue_json, current_video_id, current_title, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(devid) DO UPDATE SET
+                        user_id = excluded.user_id,
+                        playlist_id = excluded.playlist_id,
+                        current_index = excluded.current_index,
+                        play_mode = excluded.play_mode,
+                        play_state = excluded.play_state,
+                        shuffle_order_json = excluded.shuffle_order_json,
+                        implicit_queue_json = excluded.implicit_queue_json,
+                        current_video_id = excluded.current_video_id,
+                        current_title = excluded.current_title,
+                        updated_at = excluded.updated_at
+                    """,
+                    (dev, eff_uid, raw_pid, cur_idx, play_mode, play_state, shuffle_json, implicit_json, cur_vid, cur_title, now_iso),
+                )
         return self.get_playback_state(dev)
 
     def get_playback_state(self, devid: str, *, user_id: str | None = None) -> dict[str, Any] | None:
@@ -491,6 +565,16 @@ class PlaylistStore:
             "current_video_id": str(row.get("current_video_id") or ""),
             "current_title": str(row.get("current_title") or ""),
             "updated_at": str(row.get("updated_at") or ""),
+            "media_state": str(row.get("media_state") or row.get("play_state") or "idle"),
+            "state_seq": int(row.get("state_seq") or 0),
+            "epoch_id": int(row.get("epoch_id") or 0),
+            "interrupt_state": str(row.get("interrupt_state") or "none"),
+            "interrupted_by": row.get("interrupted_by"),
+            "resume_eligible": bool(row.get("resume_eligible")),
+            "last_intent_id": row.get("last_intent_id"),
+            "last_source": row.get("last_source"),
+            "last_speaker_report_at": row.get("last_speaker_report_at"),
+            "error_code": row.get("error_code"),
         }
 
     def hydrate_device_queue(self, devid: str) -> dict[str, Any] | None:
@@ -523,7 +607,27 @@ class PlaylistStore:
             "current_index": state["current_index"],
             "shuffle_order": state["shuffle_order"],
             "tracks": tracks,
+            "media_state": state.get("media_state", state["play_state"]),
+            "state_seq": int(state.get("state_seq") or 0),
+            "epoch_id": int(state.get("epoch_id") or 0),
+            "interrupt_state": str(state.get("interrupt_state") or "none"),
+            "interrupted_by": state.get("interrupted_by"),
+            "resume_eligible": bool(state.get("resume_eligible")),
+            "last_intent_id": state.get("last_intent_id"),
+            "last_source": state.get("last_source"),
+            "last_speaker_report_at": state.get("last_speaker_report_at"),
+            "error_code": state.get("error_code"),
         }
+
+    def hydrate_actor_state(self, devid: str) -> dict[str, Any] | None:
+        """Build cold-start hydration dict for `DevicePlaybackActor`, including monotonic counters when queue is empty."""
+        state = self.get_playback_state(devid)
+        if state is None:
+            return None
+        full = self.hydrate_device_queue(devid)
+        if full is not None:
+            return full
+        return {**state, "playlist_title": "", "tracks": []}
 
     def hydrate_media_queue(self, devid: str, queue_manager: Any) -> dict[str, Any] | None:
         """Hydrate `queue_manager` from SQLite playback state and return updated snapshot."""

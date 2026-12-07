@@ -6,6 +6,7 @@ from typing import Any
 import urllib.parse
 
 from baoserver.agent.base import AgentError, TurnReply, TurnRequest
+from baoserver.core.media_models import MediaTrack
 from baoserver.core.turns import CommandAction, MAX_SPEAK_TEXT_CHARS, SESSION_POLICIES, TurnContractError
 from baoserver.core.voice_bridge import VoiceTurnRequest
 from baoserver.providers.vertex_auth import mint_gcp_sa_access_token
@@ -154,6 +155,13 @@ def try_voice_bridge_turn(agent: Any, request: TurnRequest) -> TurnReply | None:
     bridge = getattr(agent, "_voice_bridge", None)
     if bridge is None or not bridge.has_active_lease(request.device.id):
         return None
+    devid = request.device.id
+    actor = getattr(agent, "_playback_actor", None)
+    if actor is not None:
+        try:
+            actor.interrupt_start(devid, "mcp_voice")
+        except Exception:
+            pass
     deadline_ms = int(getattr(request.context, "deadline_ms", 8000) or 8000)
     raw_cap = getattr(agent, "voice_bridge_timeout_s", None)
     timeout_s = max(0.05, min(float(raw_cap) if raw_cap is not None else (deadline_ms / 1000.0), 8.0))
@@ -161,7 +169,7 @@ def try_voice_bridge_turn(agent: Any, request: TurnRequest) -> TurnReply | None:
     owner_uid = str(getattr(policy, "owner_user_id", "") or "")
     vreq = VoiceTurnRequest(
         turn_id=request.turn_id,
-        devid=request.device.id,
+        devid=devid,
         session_id=request.session.id,
         user_id=owner_uid,
         transcript=request.transcript.text,
@@ -169,17 +177,48 @@ def try_voice_bridge_turn(agent: Any, request: TurnRequest) -> TurnReply | None:
         locale=request.device.locale,
         deadline_s=timeout_s,
     )
-    resp = bridge.dispatch_turn(vreq, timeout_s=timeout_s)
+    try:
+        resp = bridge.dispatch_turn(vreq, timeout_s=timeout_s)
+    except Exception:
+        if actor is not None:
+            try:
+                actor.interrupt_end(devid, "mcp_voice", resume_media=False)
+            except Exception:
+                pass
+        raise
     if resp is None:
+        if actor is not None:
+            try:
+                actor.interrupt_end(devid, "mcp_voice", resume_media=False)
+            except Exception:
+                pass
         return None
     cmds: list[CommandAction] = []
+    act_name = ""
     if isinstance(resp.action, dict) and resp.action.get("name"):
+        act_name = str(resp.action.get("name") or "").strip().lower()
         try:
             cmds.append(CommandAction.from_dict(resp.action))
         except TurnContractError:
             pass
     eff_session = resp.session_policy if resp.session_policy in SESSION_POLICIES else "end_session"
     speak = str(resp.speak_text or "")[:MAX_SPEAK_TEXT_CHARS]
+    if actor is not None:
+        try:
+            if resp.play_url:
+                tr = MediaTrack(video_id=f"mcp:{resp.turn_id}"[:64], title=speak or "MCP Voice", author="mcp", length_seconds=0)
+                actor.set_queue(devid, [tr], playlist_title="MCP Voice", play_state="playing", source="mcp_voice")
+            elif act_name == "pause":
+                actor.pause(devid, source="mcp_voice")
+            elif act_name == "stop":
+                actor.stop(devid, source="mcp_voice")
+            else:
+                want_resume = bool(getattr(resp, "resume_media", False)) or act_name == "resume" or (
+                    isinstance(resp.action, dict) and bool(resp.action.get("resume_media"))
+                )
+                actor.interrupt_end(devid, "mcp_voice", resume_media=want_resume)
+        except Exception:
+            pass
     return TurnReply(
         speak_text=speak,
         commands=cmds,

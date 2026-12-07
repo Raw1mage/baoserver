@@ -211,7 +211,7 @@ class Wave5aPlaylistRoutesAndFlatIaTest(unittest.TestCase):
                 self.assertEqual(r_next.status, 200)
                 self.assertEqual(json.loads(r_next.body)["track"]["video_id"], "dQw4w9WgXcQ")
 
-                r_sse = router.handle("GET", f"/api/portal/devices/{dev_a}/playback/events", headers={"Cookie": f"bao_sid={tok_a}"})
+                r_sse = router.handle("GET", f"/api/portal/devices/{dev_a}/playback/events?once=1", headers={"Cookie": f"bao_sid={tok_a}"})
                 self.assertEqual(r_sse.status, 200)
                 self.assertIn("text/event-stream", r_sse.content_type)
                 sse_text = r_sse.body.decode("utf-8")

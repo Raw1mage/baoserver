@@ -17,9 +17,11 @@ from baoserver.edge.ports import alarm_uuid_to_int_id
 _TAIPEI_TZ = timezone(timedelta(hours=8))
 _SIMPLE_INV_ACTIONS: dict[str, tuple[str, dict[str, Any] | None]] = {
     "pause": ("0", None),
+    "stop": ("0", None),
     "play": ("1", None),
     "next": ("4", {"domain": "general_command", "intent": "next_command"}),
     "prev": ("5", {"domain": "general_command", "intent": "previous_command"}),
+    "previous": ("5", {"domain": "general_command", "intent": "previous_command"}),
     "mic_unmute": ("6", None),
     "mic_mute": ("7", None),
 }
@@ -191,6 +193,7 @@ def build_dnd_push(dnd_config: dict[str, Any]) -> tuple[str, str, dict[str, Any]
 def push_audio_to_speaker(
     broker: Any, devid: str, audio_url: str, *, title: str = "", has_next: bool = False,
     open_mic: bool = False, ttl_s: float = 30.0, register_sentinel_fn: Callable[..., Any] | None = None,
+    epoch_id: int | None = None,
 ) -> dict[str, Any]:
     """Push any direct audio URL to a live speaker via action=13 + /text-asr/v1 sentinel."""
     clean_url = (audio_url or "").strip()
@@ -203,6 +206,11 @@ def push_audio_to_speaker(
     reg_kw: dict[str, Any] = {"title": str(title or "").strip(), "ttl_s": ttl_s, "has_next": bool(has_next)}
     if open_mic:
         reg_kw["open_mic"] = True
+    if register_sentinel_fn is None:
+        if devid:
+            reg_kw["devid"] = devid
+        if epoch_id is not None:
+            reg_kw["epoch_id"] = int(epoch_id)
     reg_fn(sentinel, clean_url, **reg_kw)
     dom, intent, data = build_inverse_control_push("tts_broadcast", text=sentinel)
     push_res = broker.publish_push_protocol(devid, domain=dom, intent=intent, data=data)
@@ -211,6 +219,7 @@ def push_audio_to_speaker(
 
 def push_tts_to_speaker(
     broker: Any, devid: str, text: str, *, open_mic: bool = False, ttl_s: float = 60.0,
+    source_kind: str = "tts_broadcast",
 ) -> dict[str, Any]:
     """Push a direct TTS broadcast (`action=13` -> `/text-asr/v1` speak) with optional QuerySession open-mic."""
     if broker is None:
@@ -220,6 +229,6 @@ def push_tts_to_speaker(
         clean_t = clean_t.replace("确认", "確認")
     dom, intent, data = build_inverse_control_push("tts_broadcast", text=clean_t)
     spoken = str((data.get("value") or {}).get("text") or clean_t)
-    register_pending_tts_broadcast(spoken, ttl_s=ttl_s, open_mic=bool(open_mic))
+    register_pending_tts_broadcast(spoken, ttl_s=ttl_s, open_mic=bool(open_mic), devid=devid, source_kind=source_kind)
     push_res = broker.publish_push_protocol(devid, domain=dom, intent=intent, data=data)
     return {"pushed": True, "text": spoken, "open_mic": bool(open_mic), **push_res}

@@ -1,0 +1,54 @@
+{
+  "schema_version": "1.0",
+  "migration": {
+    "target_version": 13,
+    "table": "device_playback_state",
+    "idempotent": true,
+    "additive_columns": [
+      { "name": "media_state", "type": "TEXT NOT NULL DEFAULT 'stopped'", "enum": ["idle", "playing", "paused", "stopped", "interrupted", "error"] },
+      { "name": "state_seq", "type": "INTEGER NOT NULL DEFAULT 0" },
+      { "name": "epoch_id", "type": "INTEGER NOT NULL DEFAULT 0" },
+      { "name": "interrupt_state", "type": "TEXT NOT NULL DEFAULT 'none'", "enum": ["none", "wakeup", "alarm_local", "alarm_nag", "tts_broadcast", "mcp_voice"] },
+      { "name": "interrupted_by", "type": "TEXT NOT NULL DEFAULT ''" },
+      { "name": "resume_eligible", "type": "INTEGER NOT NULL DEFAULT 0", "notes": "0=false, 1=true" },
+      { "name": "last_intent_id", "type": "TEXT NOT NULL DEFAULT ''" },
+      { "name": "last_source", "type": "TEXT NOT NULL DEFAULT ''" },
+      { "name": "last_speaker_report_at", "type": "TEXT NOT NULL DEFAULT ''" },
+      { "name": "error_code", "type": "TEXT NOT NULL DEFAULT ''" }
+    ],
+    "legacy_compat": "play_state column retains CHECK(play_state IN ('playing','paused','stopped')) and stores 'paused' when media_state='interrupted', 'stopped' when media_state IN ('idle','stopped','error')."
+  },
+  "sse_snapshot_envelope": {
+    "event": "snapshot",
+    "id_field": "state_seq",
+    "fields": {
+      "type": "string ('snapshot')",
+      "devid": "string",
+      "state_seq": "integer (monotonic per devid)",
+      "epoch_id": "integer (monotonic per queue/stream epoch)",
+      "playback": {
+        "devid": "string",
+        "media_state": "idle|playing|paused|stopped|interrupted|error",
+        "play_state": "playing|paused|stopped (legacy compat)",
+        "play_mode": "sequential|repeat_all|repeat_one|shuffle",
+        "current_index": "integer",
+        "track_count": "integer",
+        "current_track": "object|null",
+        "tracks": "array<object>",
+        "error_code": "string"
+      },
+      "interrupt": {
+        "state": "none|wakeup|alarm_local|alarm_nag|tts_broadcast|mcp_voice",
+        "interrupted_by": "string",
+        "resume_eligible": "boolean"
+      },
+      "mqtt": {
+        "online": "boolean",
+        "subscribed": "boolean",
+        "volume": "integer|null",
+        "mic_muted": "boolean"
+      },
+      "active_nags": "array<object>"
+    }
+  }
+}

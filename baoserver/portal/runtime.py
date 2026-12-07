@@ -4,10 +4,13 @@ from __future__ import annotations
 import os
 import threading
 import time
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
+import uuid
 
 from baoserver.core.config import BaoConfig
 from baoserver.core.media_queue import MediaQueueManager
+from baoserver.core.playback_actor import DevicePlaybackActor
+from baoserver.core.playback_event_bus import PlaybackEventBus
 from baoserver.portal.agents import AgentStore
 from baoserver.portal.alarm_scheduler import AlarmNagScheduler
 from baoserver.portal.alarm_tts_cache import AlarmTtsCache
@@ -66,12 +69,16 @@ class PortalRuntime:
         ytlite_client: YtliteClient | None = None,
         ytlite_bridge: YtliteCoreBridge | None = None,
         media_queue: MediaQueueManager | None = None,
+        playback_actor: DevicePlaybackActor | None = None,
+        playback_event_bus: PlaybackEventBus | None = None,
         shared_media_store: SharedMediaStore | None = None,
         media_ingest: MediaIngestWorker | None = None,
         media_gc: MediaGarbageCollector | None = None,
         alarm_tts_cache: AlarmTtsCache | None = None,
+        server_boot_id: str | None = None,
         log_fn: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
+        self.server_boot_id = (server_boot_id or "").strip() or uuid.uuid4().hex[:12]
         self.cfg = cfg
         eff_db_path = db_path or cfg.portal.db_path
         self.db = PortalDatabase(eff_db_path)
@@ -139,6 +146,14 @@ class PortalRuntime:
             log_fn=log_fn,
         )
         self.media_queue = eff_media_queue
+        self.playback_event_bus = playback_event_bus or (playback_actor.event_bus if playback_actor is not None else PlaybackEventBus())
+        self.playback_actor = playback_actor or DevicePlaybackActor(
+            media_queue=eff_media_queue,
+            event_bus=self.playback_event_bus,
+            persist_fn=self.playlists.save_playback_state,
+            hydration_fn=self.playlists.hydrate_actor_state,
+        )
+        self.playback_event_bus.set_enricher(self._enrich_bus_payload)
         self.ytlite_store = YtliteSettingsStore(
             self.db,
             cfg.ytlite,
@@ -286,18 +301,97 @@ class PortalRuntime:
         return self.playlists.hydrate_device_queue(device_id)
 
     def sync_playback_status(self, device_id: str, status_payload: dict[str, Any]) -> dict[str, Any] | None:
-        return self.playlists.sync_playback_status(device_id, status_payload)
+        """Route playback status report through SSOT `DevicePlaybackActor` (atomic RAM + SQLite + SSE)."""
+        dev = (device_id or "").strip()
+        if not dev or not isinstance(status_payload, dict):
+            return None
+        is_update = bool(status_payload.get("is_update_status"))
+        debounce = (
+            bool(status_payload.get("debounce"))
+            if "debounce" in status_payload
+            else (status_payload.get("action") is not None and not is_update)
+        )
+        return self.playback_actor.reconcile_box_status(
+            dev,
+            status_payload,
+            is_update_status=is_update,
+            debounce=debounce,
+        )
 
     def set_device_play_mode(self, device_id: str, play_mode: str) -> dict[str, Any] | None:
         """Update active queue and persisted playback state for `device_id`."""
         dev = (device_id or "").strip()
         if not dev:
             return None
-        if self.media_queue is not None and self.media_queue.has_active_queue(dev):
-            return self.media_queue.set_play_mode(dev, play_mode)
-        cur = self.playlists.get_playback_state(dev) or {"play_mode": play_mode}
-        cur["play_mode"] = play_mode
-        return self.playlists.save_playback_state(dev, cur)
+        return self.playback_actor.set_play_mode(dev, play_mode, source="play_mode")
+
+    def _device_mqtt_summary(self, devid: str) -> dict[str, Any]:
+        broker = getattr(self, "mqtt_broker", None)
+        online = bool(broker.is_device_online(devid)) if broker is not None else False
+        sub_fn = getattr(broker, "is_device_subscribed", None)
+        subscribed = bool(online and (sub_fn(devid) if callable(sub_fn) else True))
+        ctrl = self.mqtt_store.get_control_state(devid)
+        return {
+            "online": online,
+            "subscribed": subscribed,
+            "volume": ctrl.get("volume"),
+            "mic_muted": bool(ctrl.get("mic_muted", False)),
+        }
+
+    def _enrich_playback_snapshot(self, devid: str, raw_snap: Mapping[str, Any]) -> dict[str, Any]:
+        pb = dict(raw_snap)
+        pb.setdefault("devid", devid)
+        pb["server_boot_id"] = self.server_boot_id
+        vb = getattr(self, "voice_broker", None)
+        if vb is not None and "voice_agent_bound" not in pb:
+            try:
+                lease = vb.get_active_lease(devid)
+            except Exception:
+                lease = None
+            pb["voice_agent_bound"] = lease is not None
+            pb["voice_agent_name"] = str((lease or {}).get("display_name") or "")
+        return pb
+
+    def _enrich_bus_payload(self, devid: str, payload: Mapping[str, Any]) -> dict[str, Any]:
+        if isinstance(payload, Mapping) and "playback" in payload and "server_boot_id" in payload:
+            return dict(payload)
+        return self.build_playback_envelope(devid, snap=payload)
+
+    def build_playback_envelope(
+        self,
+        devid: str,
+        snap: Mapping[str, Any] | None = None,
+        *,
+        user_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Build unified SSE/REST envelope with boot ID, monotonic seq, MQTT state, and active nags."""
+        clean_dev = (devid or "").strip()
+        raw_snap = snap if snap is not None else self.playback_actor.get_snapshot(clean_dev, hydrate=True)
+        pb = self._enrich_playback_snapshot(clean_dev, raw_snap)
+        sched = getattr(self, "alarm_scheduler", None)
+        active_nags: list[dict[str, Any]] = []
+        if sched is not None and clean_dev:
+            try:
+                active_nags = sched.list_active_nags(devid=clean_dev, user_id=user_id)
+            except Exception:
+                active_nags = []
+        return {
+            "type": "snapshot",
+            "devid": clean_dev,
+            "server_boot_id": self.server_boot_id,
+            "state_seq": int(pb.get("state_seq") or 0),
+            "epoch_id": int(pb.get("epoch_id") or 0),
+            "playback": pb,
+            "mqtt": self._device_mqtt_summary(clean_dev),
+            "active_nags": active_nags,
+        }
+
+    def publish_device_bus_snapshot(self, devid: str, *, source: str | None = "telemetry") -> dict[str, Any] | None:
+        """Emit an updated monotonic SSE snapshot after non-actor MQTT or nag state changes."""
+        clean_dev = (devid or "").strip()
+        if not clean_dev:
+            return None
+        return self.playback_actor.publish_state_ping(clean_dev, source=source)
 
     def before_turn(self, *, device_id: str, sid: str = "") -> EffectiveDevicePolicy:
         """Ensure device registration and resolve EffectiveDevicePolicy."""
@@ -426,6 +520,11 @@ class PortalRuntime:
         if getattr(self, "mcp_server", None) is not None:
             try:
                 self.mcp_server.close()
+            except Exception:
+                pass
+        if getattr(self, "playback_actor", None) is not None:
+            try:
+                self.playback_actor.shutdown()
             except Exception:
                 pass
         if self.mqtt_broker is not None:

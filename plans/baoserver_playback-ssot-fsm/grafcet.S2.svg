@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="700" viewBox="12.00 -2.00 35.98 35.00" role="img">
+<style>
+.step{fill:#fff;stroke:#111;stroke-width:.14}.step-inner{fill:none;stroke:#111;stroke-width:.08}
+.action{fill:#fff;stroke:#111;stroke-width:.14}.action-inner{fill:none;stroke:#111;stroke-width:.08}.gate{stroke:#111;stroke-width:.16}
+.edge{fill:none;stroke:#111;stroke-width:.05;stroke-linecap:round;stroke-linejoin:round}.edge-arrow{marker-end:url(#arrow)}
+.flyover-mask{stroke:#fff;stroke-width:.12;stroke-linecap:round}
+.flyover{fill:none;stroke:#111;stroke-width:.05;stroke-linecap:round}
+.junction{fill:#111;stroke:#111;stroke-width:0}.branch-junction{fill:#fff;stroke:#111;stroke-width:.08}
+.assoc{stroke:#111;stroke-width:.05}.label-leader{fill:none;stroke:#111;stroke-width:.03;stroke-linecap:round}.label{font:bold .7px 'DFKai-SB', '標楷體', 'Noto Serif CJK TC', 'Noto Sans CJK TC', 'Times New Roman', serif;text-anchor:middle;dominant-baseline:middle}
+.action-label{font:.55px 'DFKai-SB', '標楷體', 'Noto Serif CJK TC', 'Noto Sans CJK TC', 'Times New Roman', serif;text-anchor:middle;dominant-baseline:middle}.gate-label{font:italic .55px 'DFKai-SB', '標楷體', 'Noto Serif CJK TC', 'Noto Sans CJK TC', 'Times New Roman', serif;text-anchor:start;dominant-baseline:middle}.gate-label-left{font:italic .55px 'DFKai-SB', '標楷體', 'Noto Serif CJK TC', 'Noto Sans CJK TC', 'Times New Roman', serif;text-anchor:end;dominant-baseline:middle}
+.gate-id{font:.36px Arial, Helvetica, sans-serif;fill:#555;text-anchor:start;dominant-baseline:middle}.gate-id-left{text-anchor:end}
+</style>
+<defs><marker id="arrow" markerWidth="0.4" markerHeight="0.4" refX="0.36" refY="0.2" orient="auto" markerUnits="userSpaceOnUse"><path d="M 0 0 L 0.4 0.2 L 0 0.4 z" fill="#111"/></marker></defs>
+<rect x="12.00" y="-2.00" width="35.98" height="35.00" fill="white"/>
+<path class="edge edge-arrow" data-edge-id="edge:S20O1G1I1" data-segment-ids="S20O1G1I1:1S" d="M 20.00 7.00 L 20.00 9.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:G1O1S21I1" data-segment-ids="G1O1S21I1:1S" d="M 20.00 9.00 L 20.00 13.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:G1O2S22I1" data-segment-ids="G1O2S22I1:1S" d="M 33.49 9.00 L 33.49 13.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:S21O1G2I1" data-segment-ids="S21O1G2I1:1S" d="M 20.00 16.00 L 20.00 20.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:G2O1S23I1" data-segment-ids="G2O1S23I1:1S" d="M 20.00 20.00 L 20.00 22.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:S22O1G2I2" data-segment-ids="S22O1G2I2:1S" d="M 33.49 16.00 L 33.49 20.00"/>
+<path class="edge edge-arrow" data-edge-id="edge:S23O1S20I1" data-segment-ids="S23O1S20I1:1S S23O1S20I1:2W S23O1S20I1:3N S23O1S20I1:4E S23O1S20I1:5S" d="M 20.00 25.00 L 20.00 28.50 Q 20.00 29.00 19.50 29.00 L 16.50 29.00 Q 16.00 29.00 16.00 28.50 L 16.00 2.50 Q 16.00 2.00 16.50 2.00 L 19.50 2.00 Q 20.00 2.00 20.00 2.50 L 20.00 4.00"/>
+<rect class="step" x="18.00" y="4.00" width="4.00" height="3.00" rx="0.35" ry="0.35"/>
+<text class="label" x="17.55" y="4.45">*</text>
+<text class="label" x="20.00" y="5.50">20</text>
+<rect class="step" x="18.00" y="13.00" width="4.00" height="3.00" rx="0.35" ry="0.35"/>
+<text class="label" x="20.00" y="14.50">21</text>
+<rect class="step" x="31.49" y="13.00" width="4.00" height="3.00" rx="0.35" ry="0.35"/>
+<text class="label" x="33.49" y="14.50">22</text>
+<rect class="step" x="18.00" y="22.00" width="4.00" height="3.00" rx="0.35" ry="0.35"/>
+<text class="label" x="20.00" y="23.50">23</text>
+<line class="assoc" x1="22.00" y1="14.50" x2="23.00" y2="14.50"/>
+<rect class="action" x="23.00" y="13.07" width="7.49" height="2.86"/>
+<text class="action-label" x="26.75" y="13.68"><tspan x="26.75" dy="0">PREEMPT_OR_RESUME:</tspan><tspan x="26.75" dy="0.82">transition media_channel</tspan><tspan x="26.75" dy="0.82">&lt;-&gt; interrupted with policy</tspan></text>
+<line class="assoc" x1="35.49" y1="14.50" x2="36.49" y2="14.50"/>
+<rect class="action" x="36.49" y="13.07" width="7.49" height="2.86"/>
+<text class="action-label" x="40.24" y="13.68"><tspan x="40.24" dy="0">RECONCILE_MEDIA: apply</tspan><tspan x="40.24" dy="0.82">play/pause/stop/eof/error</tspan><tspan x="40.24" dy="0.82">or debounced BoxStatus</tspan></text>
+<line class="assoc" x1="22.00" y1="23.50" x2="23.00" y2="23.50"/>
+<rect class="action" x="23.00" y="22.07" width="7.49" height="2.86"/>
+<text class="action-label" x="26.75" y="22.68"><tspan x="26.75" dy="0">BUMP_SEQ_EPOCH:</tspan><tspan x="26.75" dy="0.82">increment state_seq</tspan><tspan x="26.75" dy="0.82">and epoch_id atomically</tspan></text>
+<line class="gate" x1="18.00" y1="9.00" x2="35.49" y2="9.00"/>
+<line class="gate" x1="18.00" y1="20.00" x2="35.49" y2="20.00"/>
+<line class="gate" x1="19.00" y1="11.00" x2="21.00" y2="11.00" data-label-kind="condition-stub" data-edge-id="edge:G1O1S21I1" data-arrow-id="condition_stub:T1" data-transition-id="T1" data-condition-stub-id="condition_stub:T1"/>
+<text class="gate-label" x="21.40" y="11.00" data-label-kind="condition-stub" data-edge-id="edge:G1O1S21I1" data-arrow-id="condition_stub:T1" data-transition-id="T1" data-condition-stub-id="condition_stub:T1"><tspan x="21.40" dy="0">X2 AND interrupt_event</tspan></text>
+<line class="gate" x1="32.49" y1="11.00" x2="34.49" y2="11.00" data-label-kind="condition-stub" data-edge-id="edge:G1O2S22I1" data-arrow-id="condition_stub:T2" data-transition-id="T2" data-condition-stub-id="condition_stub:T2"/>
+<text class="gate-label" x="34.89" y="11.00" data-label-kind="condition-stub" data-edge-id="edge:G1O2S22I1" data-arrow-id="condition_stub:T2" data-transition-id="T2" data-condition-stub-id="condition_stub:T2"><tspan x="34.89" dy="0">X2 AND NOT interrupt_event</tspan></text>
+<line class="gate" x1="19.00" y1="18.00" x2="21.00" y2="18.00" data-label-kind="condition-stub" data-edge-id="edge:S21O1G2I1" data-arrow-id="condition_stub:T3" data-transition-id="T3" data-condition-stub-id="condition_stub:T3"/>
+<text class="gate-label-left" x="18.60" y="18.00" data-label-kind="condition-stub" data-edge-id="edge:S21O1G2I1" data-arrow-id="condition_stub:T3" data-transition-id="T3" data-condition-stub-id="condition_stub:T3"><tspan x="18.60" dy="0">=1</tspan></text>
+<line class="gate" x1="32.49" y1="18.00" x2="34.49" y2="18.00" data-label-kind="condition-stub" data-edge-id="edge:S22O1G2I2" data-arrow-id="condition_stub:T4" data-transition-id="T4" data-condition-stub-id="condition_stub:T4"/>
+<text class="gate-label" x="34.89" y="18.00" data-label-kind="condition-stub" data-edge-id="edge:S22O1G2I2" data-arrow-id="condition_stub:T4" data-transition-id="T4" data-condition-stub-id="condition_stub:T4"><tspan x="34.89" dy="0">=1</tspan></text>
+<line class="gate" x1="19.00" y1="27.00" x2="21.00" y2="27.00" data-label-kind="condition-stub" data-edge-id="edge:S23O1S20I1" data-arrow-id="condition_stub:T5" data-transition-id="T5" data-condition-stub-id="condition_stub:T5"/>
+<text class="gate-label" x="21.40" y="27.00" data-label-kind="condition-stub" data-edge-id="edge:S23O1S20I1" data-arrow-id="condition_stub:T5" data-transition-id="T5" data-condition-stub-id="condition_stub:T5"><tspan x="21.40" dy="0">NOT X2</tspan></text>
+<text class="gate-id gate-id-left" x="17.80" y="9.00" data-label-kind="gate-id" data-gate-id="gate:G1" data-gate-id-side="left">G1</text>
+<text class="gate-id gate-id-left" x="17.80" y="20.00" data-label-kind="gate-id" data-gate-id="gate:G2" data-gate-id-side="left">G2</text>
+</svg>
