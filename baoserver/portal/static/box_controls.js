@@ -429,7 +429,7 @@
 
     if (mqttRefreshBtn) {
       mqttRefreshBtn.addEventListener("click", () => runBusy(mqttRefreshBtn, "檢查中…", async () => {
-        const devEl = document.getElementById("device-select");
+        const devEl = document.getElementById("dock-dev-select") || document.getElementById("device-select");
         const targetDevid = currentDevid || (devEl && devEl.value) || "";
         if (!targetDevid) {
           if (mqttStatusEl) setBanner(mqttStatusEl, "尚未選擇音箱。", true);

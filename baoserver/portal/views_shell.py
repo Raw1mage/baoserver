@@ -357,12 +357,22 @@ def render_shell(
                 open_default=active_nav in ("settings", "admin", "info"),
             ),
         ])
+        tts_icon = svg_icon(("M4.9 19.1C1 15.2 1 8.8 4.9 4.9", "M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5", "M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5", "M19.1 4.9C23 8.8 23 15.2 19.1 19.1", "M12 12a1 1 0 1 0 0-.01z"), 16)
         topbar = (
             '<header class="portal-topbar">'
+            '<div class="topbar-left">'
             '<button type="button" id="sidebar-toggle-btn" class="sidebar-toggle-btn" '
             'aria-expanded="false" aria-controls="portal-sidebar" aria-label="切換導航側邊欄" data-tooltip="切換導航側邊欄">'
             f'{svg_icon(("M3 6h18", "M3 12h18", "M3 18h18"), 18)}</button>'
             f"{brand_link}"
+            '<select id="dock-dev-select" class="dock-device-select" aria-label="目前控制音箱">'
+            '<option value="">載入中…</option></select>'
+            "</div>"
+            '<form id="dock-tts-form" class="topbar-tts-form tts-broadcast-row">'
+            '<input id="dock-tts-input" class="tts-broadcast-input" type="text" maxlength="200" '
+            'placeholder="文字廣播（例如：吃晚餐囉）" aria-label="文字廣播內容">'
+            f'<button type="submit" id="dock-tts-send" class="btn btn-sm btn-primary topbar-tts-btn">{tts_icon}<span>文字廣播</span></button>'
+            "</form>"
             "</header>"
         )
         global_dock = (
@@ -390,7 +400,10 @@ def render_shell(
             f'{svg_icon(("M12 17v5", "M9 3h6l-1 6 3 3v2H7v-2l3-3-1-6z"), 15)}<span>固定側邊欄</span></button></div>'
             f'<nav class="nav sidebar-nav" aria-label="主導覽">{nav_sections}</nav>{sidebar_tail}'
         )
-        content_html = f'{topbar}\n{global_dock}\n<div class="portal-shell">{sidebar}<div id="portal-main-region" class="portal-main flex-1 min-w-0">{body_html}</div></div>\n'
+        content_html = (
+            f'<div class="portal-sticky-chrome">{topbar}\n{global_dock}</div>\n'
+            f'<div class="portal-shell">{sidebar}<div id="portal-main-region" class="portal-main flex-1 min-w-0">{body_html}</div></div>\n'
+        )
 
     manifest = get_asset_manifest()
     manifest_json = json.dumps(manifest, separators=(",", ":"), sort_keys=True)

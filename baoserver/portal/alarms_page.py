@@ -4,17 +4,15 @@ from __future__ import annotations
 from baoserver.portal.views_shell import svg_icon
 
 
-def render_alarms_body_html(*, select_html: str) -> str:
-    """Render purified alarms, timers & DND workspace with zero duplicate playback controls."""
+def render_alarms_body_html(*, select_html: str = "") -> str:
+    """Render purified alarms, timers & DND workspace with zero duplicate device/playback controls."""
+    del select_html
     alarm_ic = svg_icon(("M12 22a8 8 0 1 0 0-16 8 8 0 0 0 0 16z", "M12 10v4l2.5 1.5", "M5 3L2 6", "M19 3l3 3"), 18)
     save_ic = svg_icon(("M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z", "M17 21v-8H7v8", "M7 3v5h8"), 16)
     return (
         '<main class="container">'
         "<h1>鬧鐘與排程</h1>"
         '<div id="alarms-status" class="status-banner hidden"></div>'
-        '<section class="card card-compact">'
-        f'<div class="field"><label for="device-select">選擇音箱</label>{select_html}</div>'
-        "</section>"
         '<section id="panel-mqtt" class="card">'
         f'<h2 class="icon-heading">{alarm_ic}<span>鬧鐘與勿擾</span></h2>'
         '<section id="box-alarms-timers-card">'

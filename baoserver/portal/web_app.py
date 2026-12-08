@@ -215,13 +215,12 @@ class PortalRouter:
             if path in ("/portal", "/portal/"):
                 return self._page_resp(ctx, title="我的小豹音箱 · 小豹音箱管理", page="dashboard", body_html=render_dashboard_body_html(ctx))
             if path == "/portal/alarms":
-                sel = self._selected_device_select(ctx, qparams, "device-select")
                 return self._page_resp(
                     ctx,
                     title="鬧鐘與排程 · 小豹音箱管理",
                     page="alarms",
                     active_nav="alarms",
-                    body_html=render_alarms_body_html(select_html=sel),
+                    body_html=render_alarms_body_html(),
                 )
             if path == "/portal/remote":
                 return _redirect("/portal/alarms")

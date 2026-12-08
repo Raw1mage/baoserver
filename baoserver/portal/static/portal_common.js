@@ -55,7 +55,12 @@ function isRawBodyPayload(body) {
 async function withButtonBusy(btn, busyText, fn) {
   if (!btn) return fn();
   if (btn.disabled) return undefined;
-  const hasBusyText = busyText !== undefined && busyText !== null;
+  const isIconOnly = Boolean(
+    btn.classList &&
+    typeof btn.classList.contains === "function" &&
+    (btn.classList.contains("btn-icon") || btn.classList.contains("btn-icon-only"))
+  );
+  const hasBusyText = !isIconOnly && busyText !== undefined && busyText !== null;
   const origText = hasBusyText ? btn.textContent : "";
   btn.disabled = true;
   if (typeof btn.setAttribute === "function") {

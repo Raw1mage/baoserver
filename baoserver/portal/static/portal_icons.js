@@ -27,6 +27,8 @@
     unmute: ["M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z", "M19 10v2a7 7 0 0 1-14 0v-2", "M12 19v3"],
     sun: ["M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8z", "M12 2v2", "M12 20v2", "M4.9 4.9l1.4 1.4", "M17.7 17.7l1.4 1.4", "M2 12h2", "M20 12h2"],
     moon: ["M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"],
+    chevronDown: ["M6 9l6 6 6-6"],
+    chevronUp: ["M18 15l-6-6-6 6"],
   };
   let bound = false, activeLongPress = null, pressTimer = null, pressOrigin = null;
 
@@ -46,8 +48,17 @@
 
   function syncTooltipAlign(el) {
     if (!el || typeof el.getBoundingClientRect !== "function" || typeof window === "undefined") return;
-    const r = el.getBoundingClientRect(), vw = Number(window.innerWidth || 1280);
-    el.setAttribute("data-tooltip-align", r.right > vw - 130 ? "end" : r.left < 130 ? "start" : "center");
+    const r = el.getBoundingClientRect(), vw = Number(window.innerWidth || 1280), vh = Number(window.innerHeight || 800);
+    const txt = typeof el.getAttribute === "function" ? String(el.getAttribute("data-tooltip") || "") : "";
+    const estWidth = Math.max(150, Math.min(270, txt.length * 13 + 24));
+    const half = Math.ceil(estWidth / 2);
+    const rowGroup = typeof el.closest === "function" ? el.closest(".history-row-actions, .preview-track-row .actions, td.col-act") : null;
+    const align = (r.right + half > vw - 12 || (rowGroup && r.right - estWidth >= 12)) ? "end" : r.left - half < 12 ? "start" : "center";
+    el.setAttribute("data-tooltip-align", align);
+    if (r.bottom !== undefined && r.top !== undefined) {
+      if (r.bottom + 44 > vh && r.top > 48) el.setAttribute("data-tooltip-pos", "top");
+      else if (typeof el.removeAttribute === "function") el.removeAttribute("data-tooltip-pos");
+    }
   }
 
   function clearLongPress() {
@@ -101,8 +112,11 @@
     if (!el || !label) return el;
     initGlobalBindings();
     const txt = String(label);
+    const prevTip = typeof el.getAttribute === "function" ? el.getAttribute("data-tooltip") : null;
+    const curAria = typeof el.getAttribute === "function" ? el.getAttribute("aria-label") : null;
+    if (typeof el.removeAttribute === "function") el.removeAttribute("title");
     el.setAttribute("data-tooltip", txt);
-    if (!el.getAttribute("aria-label")) el.setAttribute("aria-label", txt);
+    if (!curAria || (prevTip && curAria === prevTip)) el.setAttribute("aria-label", txt);
     return el;
   }
 
@@ -124,6 +138,7 @@
     const sum = document.createElement("summary");
     sum.className = "action-overflow-trigger";
     sum.setAttribute("aria-label", label);
+    sum.setAttribute("data-tooltip-align", "end");
     attachTooltip(sum, label);
     sum.appendChild(createIcon("more", 16));
     const menu = document.createElement("div");

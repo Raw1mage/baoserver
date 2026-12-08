@@ -106,7 +106,8 @@
       const addItemsToPlaylist = async (items, triggerBtn) => {
         const pid = String(plSelect.value || "").trim();
         if (!pid) { setChannelFeedback("請先建立或選擇目標播放清單。", true); return; }
-        await withButtonBusy(triggerBtn, "加入中…", async () => {
+        const isIcon = Boolean(triggerBtn && triggerBtn.classList && (triggerBtn.classList.contains("btn-icon") || triggerBtn.classList.contains("btn-icon-only")));
+        await withButtonBusy(triggerBtn, isIcon ? null : "加入中…", async () => {
           try {
             const res = await apiJson(`/api/portal/playlists/${encodeURIComponent(pid)}/items`, { method: "POST", body: { items } });
             setChannelFeedback(`已加入 ${res.added_count ?? items.length} 部影片至播放清單。`);
@@ -148,17 +149,24 @@
         meta.appendChild(txtWrap);
 
         const acts = el("div", "actions"), ic = globalThis.BaoPortalIcons;
-        const setIcBtn = (b, name, lbl) => (ic && typeof ic.setIconButton === "function" ? ic.setIconButton(b, name, lbl, 15) : Object.assign(b, { textContent: lbl }));
-        const prevPlayBtn = setIcBtn(Object.assign(el("button", "btn btn-sm"), { type: "button" }), "headphones", "試聽");
+        const setIcBtn = (b, name, lbl) => (ic && typeof ic.setIconButton === "function" ? ic.setIconButton(b, name, lbl, 16) : Object.assign(b, { textContent: lbl || "" }));
+        const attachTip = (b, lbl) => {
+          if (ic && typeof ic.attachTooltip === "function") return ic.attachTooltip(b, lbl);
+          b.setAttribute("aria-label", lbl); b.setAttribute("data-tooltip", lbl); return b;
+        };
+        const prevPlayBtn = attachTip(setIcBtn(Object.assign(el("button", "btn btn-sm btn-icon btn-icon-only"), { type: "button" }), "headphones", ""), "網頁試聽");
+        prevPlayBtn.setAttribute("data-tooltip-align", "end");
         prevPlayBtn.addEventListener("click", () => {
           if (globalThis.BaoStickyPlayer && typeof globalThis.BaoStickyPlayer.playBrowserTrack === "function") {
             globalThis.BaoStickyPlayer.playBrowserTrack(tr, mappedTracks, idx);
           }
         });
-        const spkBtn = setIcBtn(Object.assign(el("button", "btn btn-sm"), { type: "button" }), "play", "投放音箱");
-        spkBtn.addEventListener("click", () => withButtonBusy(spkBtn, "投放中…", async () => {
-          const selEl = document.getElementById("studio-device-select");
-          const devid = (typeof getActiveDevid === "function" && getActiveDevid()) || (selEl && selEl.value) || "";
+        const spkBtn = attachTip(setIcBtn(Object.assign(el("button", "btn btn-sm btn-icon btn-icon-only"), { type: "button" }), "broadcast", ""), "機上播放（投放音箱）");
+        spkBtn.setAttribute("data-tooltip-align", "end");
+        spkBtn.addEventListener("click", () => withButtonBusy(spkBtn, null, async () => {
+          const dock = globalThis.BaoGlobalDock || globalThis.BaoStickyPlayer;
+          const dockSel = document.getElementById("dock-dev-select");
+          const devid = (typeof getActiveDevid === "function" && getActiveDevid()) || (dock && typeof dock.getActiveDevid === "function" && dock.getActiveDevid()) || (dockSel && dockSel.value) || "";
           if (!devid) { setChannelFeedback("請先在頁面頂端選擇要投放的音箱。", true); return; }
           try {
             const res = await apiJson(`/api/portal/devices/${encodeURIComponent(devid)}/playback/play`, {
@@ -174,10 +182,22 @@
             setChannelFeedback(`已投放「${tr.title}」至音箱。`);
           } catch (err) {
             setChannelFeedback(err.message || "投放音箱失敗", true);
+          } finally {
+            setIcBtn(spkBtn, "broadcast", "");
+            attachTip(spkBtn, "機上播放（投放音箱）");
           }
         }));
-        const addOneBtn = Object.assign(el("button", "btn btn-sm btn-primary", "＋ 加入清單"), { type: "button", disabled: !playlists.length });
-        addOneBtn.addEventListener("click", () => addItemsToPlaylist([tr], addOneBtn));
+        const addTip = !playlists.length ? "尚無播放清單，請先建立播放清單" : "加入選擇的播放清單";
+        const addOneBtn = attachTip(setIcBtn(Object.assign(el("button", "btn btn-sm btn-primary btn-icon btn-icon-only"), { type: "button", disabled: !playlists.length }), "plus", ""), addTip);
+        addOneBtn.setAttribute("data-tooltip-align", "end");
+        addOneBtn.addEventListener("click", async () => {
+          try {
+            await addItemsToPlaylist([tr], addOneBtn);
+          } finally {
+            setIcBtn(addOneBtn, "plus", "");
+            attachTip(addOneBtn, addTip);
+          }
+        });
 
         for (const b of [prevPlayBtn, spkBtn, addOneBtn]) acts.appendChild(b);
         row.appendChild(meta);

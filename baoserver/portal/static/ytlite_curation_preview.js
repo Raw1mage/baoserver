@@ -14,6 +14,13 @@
     btn.textContent = textLabel || "";
     return btn;
   }
+  function attachTip(btn, lbl) {
+    const api = iconApi();
+    if (api && typeof api.attachTooltip === "function") return api.attachTooltip(btn, lbl);
+    btn.setAttribute("aria-label", lbl);
+    btn.setAttribute("data-tooltip", lbl);
+    return btn;
+  }
 
   const _NOISE_ATOM = "(?:official(?:\\s+(?:music\\s+)?(?:video|m/?v|mv|audio|lyric(?:s)?(?:\\s+video)?|visualizer|channel))?|music\\s+video|lyric(?:s)?(?:\\s*(?:video|mv))?|m/?v|mv|audio|visualizer|live(?:\\s*(?:版|version|ver\\.?))?|純享版?|完整版|歌詞版?|動態歌詞|拼音歌詞|字幕版?|中字(?:幕)?|高音質|無損(?:音質)?|乾淨無廣告版?|無廣告版?|hd|hq|4k|uhd|1080p|720p|full\\s*(?:ver\\.?|version)|pure(?:\\s*version)?|topic)";
   const _NOISE_FULL_RX = new RegExp(`^${_NOISE_ATOM}(?:[\\s/|·•\\-–—_,+]+${_NOISE_ATOM})*$`);
@@ -139,10 +146,21 @@
     if (inTarget) meta.appendChild(setBtn(el("span", "badge badge-ok"), "check", "已加入"));
 
     const acts = el("div", "actions");
-    const addBtn = setBtn(Object.assign(el("button", "btn btn-sm btn-primary"), { type: "button" }), "plus", existingPid ? `加入「${targetName}」` : "建立並加入");
-    addBtn.addEventListener("click", () => runBusy(addBtn, "加入中…", () => onAdd([tr])));
-    const prevBtn = setBtn(Object.assign(el("button", isPrevPlaying ? "btn btn-sm btn-primary" : "btn btn-sm"), { type: "button" }), isPrevPlaying ? "stop" : "headphones", isPrevPlaying ? "停止" : "網頁試聽");
+    const addTip = existingPid ? `加到《${targetName}》` : "建立並加到新播放清單";
+    const addBtn = attachTip(setBtn(Object.assign(el("button", "btn btn-sm btn-primary btn-icon btn-icon-only"), { type: "button" }), "plus", ""), addTip);
+    addBtn.setAttribute("data-tooltip-align", "end");
+    addBtn.addEventListener("click", () => runBusy(addBtn, null, async () => {
+      try {
+        await onAdd([tr]);
+      } finally {
+        setBtn(addBtn, "plus", "");
+        attachTip(addBtn, addTip);
+      }
+    }));
+    const prevTip = isPrevPlaying ? "停止試聽" : "網頁試聽";
+    const prevBtn = attachTip(setBtn(Object.assign(el("button", isPrevPlaying ? "btn btn-sm btn-primary btn-icon btn-icon-only" : "btn btn-sm btn-icon btn-icon-only"), { type: "button" }), isPrevPlaying ? "stop" : "headphones", ""), prevTip);
     prevBtn.setAttribute("aria-label", isPrevPlaying ? `停止試聽 ${tr.title}` : `網頁試聽 ${tr.title}`);
+    prevBtn.setAttribute("data-tooltip-align", "end");
     prevBtn.addEventListener("click", () => onPreview(tr));
 
     const api = iconApi();

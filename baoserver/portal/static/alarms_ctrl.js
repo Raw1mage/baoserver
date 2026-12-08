@@ -22,7 +22,24 @@
     const alarmsPanel = document.getElementById("box-alarms-panel");
     const timersPanel = document.getElementById("box-timers-panel");
     const dndHint = document.getElementById("dnd-sync-hint");
-    let alarmsCtrl = null, timersCtrl = null, dirtyCtrl = null;
+    let alarmsCtrl = null, timersCtrl = null, dirtyCtrl = null, loadedDevid = "";
+
+    const resolveActiveDevid = () => {
+      const dock = globalThis.BaoGlobalDock || globalThis.BaoStickyPlayer;
+      if (dock && typeof dock.getActiveDevid === "function") {
+        const d = dock.getActiveDevid();
+        if (d) return d;
+      }
+      const dockSel = document.getElementById("dock-dev-select");
+      if (dockSel && dockSel.value) return dockSel.value;
+      if (selectEl && selectEl.value) return selectEl.value;
+      try {
+        if (typeof window !== "undefined" && window.location && window.location.search) {
+          return String(new URLSearchParams(window.location.search).get("devid") || "").trim();
+        }
+      } catch {}
+      return "";
+    };
 
     const formatPushNote = (res) => {
       const p = res && res.mqtt_push;
@@ -33,6 +50,7 @@
 
     async function loadDeviceAlarms(devid) {
       if (!devid) return;
+      loadedDevid = devid;
       if (statusEl) setBanner(statusEl, "");
       if (alarmsCtrl) alarmsCtrl.setDevid(devid);
       if (timersCtrl) timersCtrl.setDevid(devid);
@@ -79,7 +97,7 @@
         dirtyCtrl = globalThis.createSettingsDirtyController({
           form, actionsEl: document.getElementById("box-settings-actions"), hintEl: document.getElementById("settings-dirty-hint"),
           cancelBtn: document.getElementById("box-settings-cancel-btn"), saveBtn: document.getElementById("box-settings-save-btn"),
-          statusEl, selectEl, setVisible, setBanner,
+          statusEl, selectEl: selectEl || document.getElementById("dock-dev-select"), setVisible, setBanner,
         });
       }
       if (typeof globalThis.initBoxAlarms === "function" && alarmsPanel) {
@@ -88,7 +106,15 @@
       if (typeof globalThis.initBoxTimers === "function" && timersPanel) {
         timersCtrl = globalThis.initBoxTimers({ timersPanel, statusEl: ctrlStatusEl || statusEl, apiJson, setBanner, onReload: loadDeviceAlarms });
       }
-      if (selectEl && selectEl.value) await loadDeviceAlarms(selectEl.value);
+      const initDev = resolveActiveDevid();
+      if (initDev) await loadDeviceAlarms(initDev);
+    }
+
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      window.addEventListener("bao:device-changed", (ev) => {
+        const d = (ev && ev.detail && ev.detail.devid) || resolveActiveDevid();
+        if (d && d !== loadedDevid) loadDeviceAlarms(d);
+      });
     }
 
     if (selectEl) {
@@ -100,11 +126,11 @@
       });
     }
 
-    if (form && selectEl) {
+    if (form) {
       const saveBtn = document.getElementById("box-settings-save-btn") || form.querySelector('button[type="submit"]');
       form.addEventListener("submit", async (ev) => {
         ev.preventDefault();
-        const devid = selectEl.value;
+        const devid = resolveActiveDevid();
         if (!devid || !dirtyCtrl) return;
         if (statusEl) setBanner(statusEl, "");
         const run = typeof withButtonBusy === "function" ? withButtonBusy : (_b, _t, fn) => fn();

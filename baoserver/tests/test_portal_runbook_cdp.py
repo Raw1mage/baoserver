@@ -168,8 +168,13 @@ class PortalRunbookM3CdpTests(unittest.TestCase):
                             self.assertEqual(m["theme"], theme, f"{tag}/{rname}")
                             self.assertEqual(m["overflowX"], 0, f"{tag}/{rname} overflowX={m['overflowX']}")
                             self.assertGreater(m["headerH"], 0)
-                            self.assertLessEqual(m["headerH"], 64, f"{tag}/{rname} headerH={m['headerH']}")
-                            self.assertLessEqual(m["topChromeH"], 140, f"{tag}/{rname} topChromeH={m['topChromeH']}")
+                            if vw >= 768:
+                                self.assertLessEqual(m["headerH"], 64, f"{tag}/{rname} headerH={m['headerH']}")
+                                self.assertLessEqual(m["topChromeH"], 140, f"{tag}/{rname} topChromeH={m['topChromeH']}")
+                            else:
+                                # Narrow mobile wraps Row 1 TTS form onto a second sub-row so TTS stays always visible
+                                self.assertLessEqual(m["headerH"], 114, f"{tag}/{rname} headerH={m['headerH']}")
+                                self.assertLessEqual(m["topChromeH"], 172, f"{tag}/{rname} topChromeH={m['topChromeH']}")
                             self.assertGreaterEqual(m["h1Top"], m["topChromeH"], f"{tag}/{rname}")
                             self.assertGreaterEqual(m["minTouch"], 44, f"{tag}/{rname} minTouch={m['minTouch']}")
                             self.assertGreaterEqual(m["playW"], 52, f"{tag}/{rname} playW={m['playW']}")
@@ -183,17 +188,27 @@ class PortalRunbookM3CdpTests(unittest.TestCase):
                             surface_bgs[theme].add(m["bodyBg"])
 
                             if (vname, theme, rname) == ("desktop_1440", "light", "media"):
+                                self.assertIsNone(pg.query_selector("#studio-device-select"))
+                                self.assertTrue(pg.is_visible("#dock-dev-select"))
+                                self.assertTrue(pg.is_visible("#dock-tts-input"))
+                                self.assertTrue(pg.is_visible("#studio-playlist-select"))
+                                self.assertTrue(pg.locator("tr.track-row").count() >= 1)
                                 pg.screenshot(path=os.path.join(out_dir, "desktop_1440_light_media.png"))
                                 shots_saved.append("desktop_1440_light_media.png")
                             elif (vname, theme, rname) == ("desktop_1440", "dark", "media"):
+                                pg.click("#media-tab-history")
+                                pg.wait_for_timeout(80)
+                                self.assertEqual(pg.get_attribute("#history-collapse-btn", "aria-expanded"), "true")
                                 pg.screenshot(path=os.path.join(out_dir, "desktop_1440_dark_media.png"))
                                 shots_saved.append("desktop_1440_dark_media.png")
                             elif (vname, theme, rname) == ("desktop_1280", "dark", "alarms"):
-                                pg.click("#dock-expand-btn")
-                                pg.wait_for_timeout(80)
+                                self.assertIsNone(pg.query_selector("#dock-expand-btn"))
+                                self.assertIsNone(pg.query_selector("#device-select"))
+                                self.assertTrue(pg.is_visible("#dock-dev-select"))
+                                self.assertTrue(pg.is_visible("#dock-tts-input"))
                                 self.assertEqual(_audit(pg)["overflowX"], 0)
-                                pg.screenshot(path=os.path.join(out_dir, "desktop_1280_dark_dock_expanded.png"))
-                                shots_saved.append("desktop_1280_dark_dock_expanded.png")
+                                pg.screenshot(path=os.path.join(out_dir, "desktop_1280_dark_alarms.png"))
+                                shots_saved.append("desktop_1280_dark_alarms.png")
                             elif (vname, theme, rname) == ("tablet_820", "dark", "alarms"):
                                 pg.screenshot(path=os.path.join(out_dir, "tablet_820_dark_alarms.png"))
                                 shots_saved.append("tablet_820_dark_alarms.png")

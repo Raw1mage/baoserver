@@ -113,7 +113,9 @@
 
     async function playOnSpeaker(tr, idx, list = tracks, title = "探索動態佇列") {
       if (typeof onSpeakerPlay === "function") return onSpeakerPlay({ tracks: list, index: idx, playlist_title: title });
-      const devid = typeof getActiveDevid === "function" ? getActiveDevid() : "";
+      const dock = globalThis.BaoGlobalDock || globalThis.BaoStickyPlayer;
+      const dockSel = document.getElementById("dock-dev-select");
+      const devid = (typeof getActiveDevid === "function" && getActiveDevid()) || (dock && typeof dock.getActiveDevid === "function" && dock.getActiveDevid()) || (dockSel && dockSel.value) || "";
       if (!devid) { banner("請先選擇要投放的音箱。", true); return; }
       const res = await apiJson(`/api/portal/devices/${encodeURIComponent(devid)}/playback/play`, { method: "POST", body: JSON.stringify({ tracks: list, index: idx, playlist_title: title }) });
       const pb = res && res.playback;
@@ -128,7 +130,9 @@
 
     async function bindAlarm(tr) {
       if (typeof onSetAlarm === "function") return onSetAlarm(tr);
-      const devid = typeof getActiveDevid === "function" ? getActiveDevid() : "";
+      const dock = globalThis.BaoGlobalDock || globalThis.BaoStickyPlayer;
+      const dockSel = document.getElementById("dock-dev-select");
+      const devid = (typeof getActiveDevid === "function" && getActiveDevid()) || (dock && typeof dock.getActiveDevid === "function" && dock.getActiveDevid()) || (dockSel && dockSel.value) || "";
       if (!devid) { banner("請先選擇要設定鬧鐘的音箱。", true); return; }
       await apiJson(`/api/portal/devices/${encodeURIComponent(devid)}/playback/set-alarm`, { method: "POST", body: JSON.stringify({ video_id: tr.video_id, title: tr.title, time_hhmm: "07:30", label: String(tr.title || "").slice(0, 32) }) });
       banner(`已將「${tr.title}」設為 07:30 鬧鐘鈴聲。`);

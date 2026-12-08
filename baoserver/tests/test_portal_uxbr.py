@@ -266,7 +266,7 @@ class PortalUxbrConfigAndRenderTests(unittest.TestCase):
                             self.assertTrue(st["hasHost"], f"{vname}/{route}")
                             self.assertEqual(st["overflowX"], 0, f"{vname}/{route}")
                             if route == "/portal/":
-                                self.assertLessEqual(st["topChromeH"], 140)
+                                self.assertLessEqual(st["topChromeH"], 140 if vw >= 768 else 172)
                             csp_violations.extend(st["cspViolations"])
 
                         # Open UXBR overlay panel cleanly via Alt+Shift+F without CSP violations

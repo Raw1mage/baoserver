@@ -167,17 +167,22 @@ class PortalAudienceIaTests(unittest.TestCase):
                 self.assertIn('data-ytlite-entitled="0"', dash_mno)
                 self.assertNotIn('id="playback-mini-player"', dash_mno)
 
-                # TV-2: All 7 canonical pages carry #global-playback-dock and ZERO duplicate sub-page playback decks
+                # TV-2: All 7 canonical pages carry Row 1 #dock-dev-select + #dock-tts-input + slim #global-playback-dock and ZERO duplicate sub-page playback/device decks
                 canonical_paths = ["/portal/", "/portal/alarms", "/portal/media", "/portal/history", "/portal/settings", "/portal/admin", "/portal/info"]
                 for p in canonical_paths:
                     html = router.handle("GET", p, {"Cookie": f"bao_sid={tok_own}"}).body.decode("utf-8")
                     self.assertIn('id="global-playback-dock"', html, p)
-                    for forbidden in ('id="playback-mini-player"', 'id="box-playback-deck"', 'id="box-mqtt-remote-card"', 'id="ytlite-curation-card"'):
+                    self.assertIn('id="dock-dev-select"', html, p)
+                    self.assertIn('id="dock-tts-input"', html, p)
+                    self.assertIn('id="dock-tts-send"', html, p)
+                    for forbidden in ('id="playback-mini-player"', 'id="box-playback-deck"', 'id="box-mqtt-remote-card"', 'id="ytlite-curation-card"', 'id="studio-device-select"'):
                         self.assertNotIn(forbidden, html, f"{forbidden} found in {p}")
+                alm_html = router.handle("GET", "/portal/alarms", {"Cookie": f"bao_sid={tok_own}"}).body.decode("utf-8")
+                self.assertNotIn('id="device-select"', alm_html)
 
                 # TV-2/TV-4: Tabbed /portal/media, /portal/settings, /portal/admin, /portal/info
                 med_html = router.handle("GET", "/portal/media", {"Cookie": f"bao_sid={tok_own}"}).body.decode("utf-8")
-                for needle in ('id="media-tabs"', "歌單", "探索", "頻道過濾", "紀錄"):
+                for needle in ('id="media-tabs"', "佇列與歌單", "探索", "頻道過濾", "紀錄"):
                     self.assertIn(needle, med_html)
                 set_html = router.handle("GET", "/portal/settings", {"Cookie": f"bao_sid={tok_own}"}).body.decode("utf-8")
                 for needle in ('id="settings-tabs"', "音箱能力與語音", "AI 模型與金鑰", "AI 代理 (MCP)", 'id="agents-wizard-mount"'):
@@ -332,13 +337,25 @@ const rf = globalThis.fetch;
 globalThis.fetch = (u, opts={}) => rf(String(u).startsWith('http')?u:baseUrl+u, { ...opts, headers: { ...(opts.headers||{}), Cookie: 'bao_sid=' + curAuth.token } });
 globalThis.window = { location: { pathname: '/portal/info', search: '?section=media', hash: '#media', replace: () => {} }, addEventListener: () => {}, history: { replaceState: () => {} }, scrollTo: () => {} };
 
+function buildRow1Header() {
+  const hdr = new El('header', 'portal-topbar');
+  const devSel = new El('select', 'dock-dev-select');
+  const ttsForm = new El('form', 'dock-tts-form');
+  const ttsInp = new El('input', 'dock-tts-input');
+  const ttsBtn = new El('button', 'dock-tts-send');
+  ttsForm.appendChild(ttsInp); ttsForm.appendChild(ttsBtn);
+  hdr.appendChild(devSel); hdr.appendChild(ttsForm);
+  return hdr;
+}
+
 (async () => {
-  // 1) Global Dock for entitled owner: starts collapsed, expands, casts playlist & sends TTS broadcast
+  // 1) Row 1 header (#dock-dev-select + #dock-tts-form) + Slim Global Dock (no drawer) for entitled owner
+  const hdrOwn = buildRow1Header();
   const dockHost = new El('section', 'global-playback-dock');
   dockHost.setAttribute('data-ytlite-entitled', '1');
   globalThis.document = {
     body: new El('body'), createElement: (t) => new El(t), createElementNS: (_ns, t) => new El(t),
-    getElementById: (id) => id === 'global-playback-dock' ? dockHost : findAll(dockHost, (x) => x.id === id)[0] || null,
+    getElementById: (id) => id === 'global-playback-dock' ? dockHost : findAll(hdrOwn, (x) => x.id === id)[0] || findAll(dockHost, (x) => x.id === id)[0] || null,
     querySelector: (s) => s === 'meta[name="csrf-token"]' ? { getAttribute: () => curAuth.csrf } : null,
     querySelectorAll: () => [],
   };
@@ -346,27 +363,27 @@ globalThis.window = { location: { pathname: '/portal/info', search: '?section=me
   new Function(fs.readFileSync(path.join(staticDir, 'global_playback_dock.js'), 'utf8'))();
   globalThis.initGlobalPlaybackDock({});
   await new Promise((r) => setTimeout(r, 80));
-  const expBtn = findAll(dockHost, (x) => x.id === 'dock-expand-btn')[0];
-  const expPanel = findAll(dockHost, (x) => x.id === 'dock-expanded-panel')[0];
-  assert(expBtn.getAttribute('aria-expanded') === 'false' && expPanel.classList.contains('hidden'), 'dock starts collapsed');
-  await expBtn.trigger('click');
-  assert(expBtn.getAttribute('aria-expanded') === 'true' && !expPanel.classList.contains('hidden'), 'dock toggles expanded');
-  assert(Boolean(findAll(dockHost, (x) => x.id === 'dock-queue-panel')[0]), 'entitled owner sees queue panel');
-  const ttsInp = findAll(dockHost, (x) => x.id === 'dock-tts-input')[0];
-  const ttsForm = findAll(dockHost, (x) => x.id === 'dock-tts-form')[0];
+  assert(!findAll(dockHost, (x) => x.id === 'dock-expand-btn')[0], 'slim dock has NO expand drawer button');
+  assert(!findAll(dockHost, (x) => x.id === 'dock-expanded-panel')[0], 'slim dock has NO expanded drawer panel');
+  assert(!findAll(dockHost, (x) => x.id === 'dock-queue-panel')[0], 'slim dock has NO duplicate queue panel');
+  const devSel = findAll(hdrOwn, (x) => x.id === 'dock-dev-select')[0];
+  assert(devSel && devSel.value === devOwn, 'Row 1 #dock-dev-select bound to owner device');
+  const ttsInp = findAll(hdrOwn, (x) => x.id === 'dock-tts-input')[0];
+  const ttsForm = findAll(hdrOwn, (x) => x.id === 'dock-tts-form')[0];
   ttsInp.value = '早安你好';
   await ttsForm.trigger('submit');
   assert(findAll(dockHost, (x) => x.id === 'dock-status')[0].textContent.includes('文字廣播'), 'TTS broadcast succeeded');
 
-  // 2) Global Dock for non-entitled member: hides queue panel, keeps transport + TTS active
+  // 2) Row 1 + Slim Global Dock for non-entitled member: keeps transport + Row 1 TTS active
   curAuth = authMem;
+  const hdrMem = buildRow1Header();
   const dockMem = new El('section', 'global-playback-dock');
   dockMem.setAttribute('data-ytlite-entitled', '0');
-  globalThis.document.getElementById = (id) => id === 'global-playback-dock' ? dockMem : findAll(dockMem, (x) => x.id === id)[0] || null;
+  globalThis.document.getElementById = (id) => id === 'global-playback-dock' ? dockMem : findAll(hdrMem, (x) => x.id === id)[0] || findAll(dockMem, (x) => x.id === id)[0] || null;
   globalThis.initGlobalPlaybackDock({});
   await new Promise((r) => setTimeout(r, 60));
   assert(!findAll(dockMem, (x) => x.id === 'dock-queue-panel')[0], 'non-entitled member has NO queue panel');
-  assert(Boolean(findAll(dockMem, (x) => x.id === 'dock-tts-form')[0]), 'non-entitled member still gets TTS broadcast');
+  assert(Boolean(findAll(hdrMem, (x) => x.id === 'dock-tts-form')[0]), 'non-entitled member still gets Row 1 TTS broadcast');
   assert(Boolean(findAll(dockMem, (x) => x.id === 'dock-play-btn')[0]), 'non-entitled member still gets transport play button');
 
   // 3) info_ctrl.js renders #devices + owner #media cleanly
@@ -631,7 +648,7 @@ const fakeDoc = {
 const fireDoc = async (ev, evObj) => { for (const fn of docListeners[ev] || []) await fn(evObj); };
 
 (async () => {
-  globalThis.window = { innerWidth: 390, addEventListener: () => {} };
+  globalThis.window = { innerWidth: 390, innerHeight: 800, addEventListener: () => {} };
   globalThis.document = fakeDoc;
   globalThis.location = { pathname: '/portal/alarms', hash: '' };
   globalThis.Option = function (t = '', v = '') { const o = new El('option'); o.textContent = String(t); o.value = String(v); return o; };
@@ -642,10 +659,17 @@ const fireDoc = async (ev, evObj) => { for (const fn of docListeners[ev] || []) 
     assert(svg.ns === 'http://www.w3.org/2000/svg' && svg.getAttribute('data-icon') === name && svg.children.length >= 1, `svg icon ${name}`);
   }
 
-  // Long-press 460ms opens tooltip; Escape / outside click closes overflow
+  // Long-press 460ms opens tooltip; Escape / outside click closes overflow; right/bottom edge aligns cleanly
   const tipBtn = reg('button');
+  tipBtn.setAttribute('title', 'dup-native');
   icons.attachTooltip(tipBtn, '刪除項目');
-  assert(tipBtn.getAttribute('aria-label') === '刪除項目' && tipBtn.getAttribute('data-tooltip') === '刪除項目', 'tooltip mirrors aria-label');
+  assert(tipBtn.getAttribute('aria-label') === '刪除項目' && tipBtn.getAttribute('data-tooltip') === '刪除項目' && tipBtn.getAttribute('title') === null, 'tooltip mirrors aria-label and strips native title');
+  const rightEdgeBtn = reg('button');
+  rightEdgeBtn.getBoundingClientRect = () => ({ left: 330, right: 374, top: 760, bottom: 790, width: 44, height: 30 });
+  icons.attachTooltip(rightEdgeBtn, '加到《測試播放清單》');
+  await fireDoc('pointerenter', { target: rightEdgeBtn });
+  assert(rightEdgeBtn.getAttribute('data-tooltip-align') === 'end', 'right-edge button aligns tooltip to end');
+  assert(rightEdgeBtn.getAttribute('data-tooltip-pos') === 'top', 'bottom-edge button flips tooltip upward');
   await fireDoc('touchstart', { target: tipBtn, touches: [{ clientX: 10, clientY: 10 }] });
   await new Promise((r) => setTimeout(r, 490));
   assert(tipBtn.getAttribute('data-tooltip-open') === '1', 'long-press >=450ms opens data-tooltip-open');

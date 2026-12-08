@@ -124,8 +124,10 @@ class Wave5aPlaylistRoutesAndFlatIaTest(unittest.TestCase):
                 self.assertNotIn('id="box-mqtt-remote-card"', alm_html)
 
                 media_html = router.handle("GET", "/portal/media", {"Cookie": f"bao_sid={tok_own}"}).body.decode("utf-8")
-                for sec in ('id="playlists"', 'id="discover"', 'id="play-history"', 'id="prefs"', 'id="studio-device-select"', 'id="media-tabs"'):
+                for sec in ('id="playlists"', 'id="discover"', 'id="play-history"', 'id="prefs"', 'id="media-tabs"', 'id="dock-dev-select"', 'id="dock-tts-input"', "佇列與歌單"):
                     self.assertIn(sec, media_html)
+                self.assertNotIn('id="studio-device-select"', media_html)
+                self.assertNotIn("播放操控請使用頂部播放列", media_html)
 
                 for asset in ("style.css", "style_tokens.css", "style_base.css", "style_studio.css", "theme_preload.js", "portal_toast.js"):
                     resp = router.handle("GET", f"/portal/static/{asset}")

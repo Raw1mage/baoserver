@@ -66,7 +66,15 @@
       window.addEventListener("hashchange", syncMediaHashSection);
     }
     const statusEl = document.getElementById("media-status");
-    const devSelect = document.getElementById("studio-device-select");
+    const getActiveDevid = () => {
+      const dock = globalThis.BaoGlobalDock || globalThis.BaoStickyPlayer;
+      if (dock && typeof dock.getActiveDevid === "function") {
+        const d = dock.getActiveDevid();
+        if (d) return d;
+      }
+      const dockSel = document.getElementById("dock-dev-select");
+      return (dockSel && dockSel.value) || "";
+    };
     const blForm = document.getElementById("media-block-form");
     const blType = document.getElementById("mb-type");
     const blPattern = document.getElementById("mb-pattern");
@@ -74,12 +82,12 @@
     const blList = document.getElementById("media-blocks-list");
 
     const studioCtrl = typeof globalThis.initPlaybackStudio === "function"
-      ? globalThis.initPlaybackStudio({ statusEl, apiJson, setBanner, confirmModal, withButtonBusy, getActiveDevid: () => (devSelect && devSelect.value) || "" })
+      ? globalThis.initPlaybackStudio({ statusEl, apiJson, setBanner, confirmModal, withButtonBusy, getActiveDevid })
       : null;
     const channelsCtrl = typeof globalThis.initMediaChannels === "function"
       ? globalThis.initMediaChannels({
           statusEl, apiJson, setBanner, confirmModal, withButtonBusy,
-          getActiveDevid: () => (devSelect && devSelect.value) || "",
+          getActiveDevid,
           onPlaylistMutated: () => studioCtrl && typeof studioCtrl.reloadPlaylists === "function" ? studioCtrl.reloadPlaylists() : undefined,
           onReload: () => loadPrefs(),
         })
@@ -88,12 +96,11 @@
       ? globalThis.initMediaTopics({ statusEl, apiJson, setBanner, withButtonBusy, onReload: () => loadPrefs() })
       : null;
 
-    if (devSelect) {
-      devSelect.addEventListener("change", () => {
-        const dock = globalThis.BaoGlobalDock || globalThis.BaoStickyPlayer;
-        if (dock && typeof dock.bindDevice === "function") dock.bindDevice(devSelect.value);
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      window.addEventListener("bao:device-changed", (ev) => {
+        const devid = (ev && ev.detail && ev.detail.devid) || getActiveDevid();
         if (studioCtrl && typeof studioCtrl.onDeviceChange === "function") {
-          studioCtrl.onDeviceChange(devSelect.value);
+          studioCtrl.onDeviceChange(devid);
         }
       });
     }

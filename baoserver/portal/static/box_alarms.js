@@ -566,15 +566,32 @@
     }
 
     buildAlarmScaffold();
+    const resolveFallbackDevid = () => {
+      const dock = globalThis.BaoGlobalDock || globalThis.BaoStickyPlayer;
+      if (dock && typeof dock.getActiveDevid === "function") {
+        const d = dock.getActiveDevid();
+        if (d) return d;
+      }
+      const dockSel = document.getElementById("dock-dev-select");
+      return (dockSel && dockSel.value) || "";
+    };
+    const setDevid = (devid) => {
+      const next = devid || "";
+      if (next !== currentDevid) {
+        clearActivePreviewLocal({ onlyBodyRow: false });
+        stopBrowserPreview({ notify: false, onlyBodyRow: false });
+      }
+      currentDevid = next;
+    };
+    if (!currentDevid) currentDevid = resolveFallbackDevid();
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      window.addEventListener("bao:device-changed", (ev) => {
+        const d = (ev && ev.detail && ev.detail.devid) || resolveFallbackDevid();
+        if (d) setDevid(d);
+      });
+    }
     return {
-      setDevid(devid) {
-        const next = devid || "";
-        if (next !== currentDevid) {
-          clearActivePreviewLocal({ onlyBodyRow: false });
-          stopBrowserPreview({ notify: false, onlyBodyRow: false });
-        }
-        currentDevid = next;
-      },
+      setDevid,
       renderAlarms(alarms, activeNags = []) {
         const u = nagUi();
         if (u && typeof u.renderActiveNagBanner === "function") {

@@ -623,10 +623,12 @@ await chCtrl.renderPreview(
 );
 assert(!previewBox.classList.contains('hidden') && previewBox.scrolled >= 1, 'preview box open & scrolled into view');
 assert(findAll(previewBox, (n) => n.tagName === 'DETAILS').length === 0, 'no collapsed details wrapper in preview');
-const prevPlay = findAll(previewBox, (n) => n.tagName === 'BUTTON' && n.textContent.includes('試聽'))[0];
+const prevPlay = findAll(previewBox, (n) => n.tagName === 'BUTTON' && (n.getAttribute('data-tooltip') || '').includes('網頁試聽'))[0];
+assert(Boolean(prevPlay) && prevPlay.textContent.trim() === '', 'preview audio button is icon-only');
 await prevPlay.trigger('click');
 assert(playedTrack && playedTrack.video_id === 'dQw4w9WgXcQ', 'preview audio button works');
-const addOne = findAll(previewBox, (n) => n.tagName === 'BUTTON' && n.textContent.includes('加入清單'))[0];
+const addOne = findAll(previewBox, (n) => n.tagName === 'BUTTON' && (n.getAttribute('data-tooltip') || '').includes('加入選擇的播放清單'))[0];
+assert(Boolean(addOne) && addOne.textContent.trim() === '', 'channel preview add-one button is icon-only');
 await addOne.trigger('click');
 assert(playlistMutatedCount >= 1, 'onPlaylistMutated triggered after adding video to playlist');
 

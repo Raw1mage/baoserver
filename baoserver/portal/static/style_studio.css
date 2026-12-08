@@ -144,4 +144,17 @@ details.action-overflow[open] > summary[data-tooltip]::after { display: none; }
 .omni-browser-player-ctrl { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: 1 1 240px; justify-content: flex-end; min-width: 0; }
 .omni-browser-player audio { width: 100%; max-width: 300px; min-width: 180px; height: 36px; }
 .history-track-title { flex: 1 1 210px; min-width: 0; word-break: break-word; }
-.history-row-actions { flex: 0 0 auto; }
+.history-row-actions { flex: 0 0 auto; gap: 8px; flex-wrap: nowrap; }
+.studio-queue-panel { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; background: var(--surface-tint); min-width: 0; }
+.studio-queue-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.studio-queue-summary { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.dock-queue-list { display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow-y: auto; }
+.studio-playlist-bar { margin-top: 2px; }
+.studio-history-body[hidden] { display: none; }
+.history-collapse-btn { min-height: 44px; white-space: nowrap; }
+#studio-history-root.is-collapsed .card-head { margin-bottom: 0; }
+.excel-sheet td.col-act .actions { flex-wrap: nowrap; gap: 6px; justify-content: flex-end; }
+.history-row-actions [data-tooltip]:not([data-tooltip-align="start"]):not([data-tooltip-align="center"])::after,
+.preview-track-row .actions [data-tooltip]:not([data-tooltip-align="start"]):not([data-tooltip-align="center"])::after,
+td.col-act [data-tooltip]:not([data-tooltip-align="start"]):not([data-tooltip-align="center"])::after { left: auto; right: 0; transform: none; }
+.excel-sheet-wrap tbody tr:last-child td.col-act [data-tooltip]:not([data-tooltip-pos="bottom"])::after { top: auto; bottom: calc(100% + 6px); }

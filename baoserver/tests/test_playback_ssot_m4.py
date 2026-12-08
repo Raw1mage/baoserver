@@ -485,7 +485,7 @@ async function main() {
   assert(createdSources.length === 1 && createdSources[0].url === '/api/portal/devices/dev1/playback/events', 'EventSource bound');
   const es = createdSources[0];
   const nowEl = document.getElementById('dock-now-playing');
-  const qEl = document.getElementById('dock-queue-list');
+  const qEl = () => document.getElementById('studio-queue-list');
   const boxPlayBtn = document.getElementById('mqtt-play-toggle-btn');
 
   // 0. Unknown volume renders "--" instead of fake "50%", and BT badge starts hidden
@@ -502,7 +502,7 @@ async function main() {
     playback: { devid: 'dev1', server_boot_id: 'boot1', state_seq: 2, media_state: 'playing', play_state: 'playing', play_mode: 'sequential', current_track: baseTracks[0], tracks: baseTracks },
   });
   assert(nowEl.textContent.startsWith('播放中 · Track Alpha'), 'playing prefix: ' + nowEl.textContent);
-  assert(qEl.textContent.includes('播放中 · Track Alpha'), 'queue row playing prefix');
+  assert(qEl() && qEl().textContent.includes('播放中 · Track Alpha'), 'queue row playing prefix');
   assert(document.getElementById('dock-vol-slider-top').value === '6', 'SSE mqtt volume synced live');
   assert(document.getElementById('dock-mute-btn').getAttribute('aria-pressed') === 'true', 'SSE mqtt mic synced live');
   assert(!btBadge.hidden && btBadge.textContent === 'BT' && btBadge.title.includes('藍牙音訊輸出中'), 'BT badge shown on bluetooth_connected=true');
@@ -515,7 +515,7 @@ async function main() {
   });
   assert(btBadge.hidden === true, 'BT badge hides cleanly on bluetooth_connected=false');
   assert(nowEl.textContent.startsWith('已暫停 · Track Alpha'), 'paused prefix: ' + nowEl.textContent);
-  assert(!qEl.textContent.includes('播放中 · '), 'paused must NOT show 播放中');
+  assert(qEl() && !qEl().textContent.includes('播放中 · '), 'paused must NOT show 播放中');
   assert(boxPlayBtn.getAttribute('data-mqtt-cmd') === 'play', 'box_controls shows resume when paused');
 
   es.emit('snapshot', {
@@ -577,8 +577,8 @@ async function main() {
   await new Promise((r) => setTimeout(r, 20));
   assert(nowEl.textContent.includes('Curation Track'), 'ytlite_curation dispatched bao:playback-updated cleanly');
 
-  // 6. clear queue button invokes queue { action: clear } and sets idle
-  const clearBtn = document.getElementById('dock-clear-queue-btn');
+  // 6. clear queue button inside merged 佇列與歌單 invokes queue { action: clear } and sets idle
+  const clearBtn = document.getElementById('studio-clear-queue-btn');
   await clearBtn.trigger('click');
   await new Promise((r) => setTimeout(r, 20));
   assert(nowEl.textContent === '尚未播放', 'queue.clear reset dock to idle: ' + nowEl.textContent);

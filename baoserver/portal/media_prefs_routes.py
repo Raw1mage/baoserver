@@ -8,7 +8,7 @@ import urllib.parse
 from baoserver.portal.db import PortalError, PortalNotFoundError, PortalValidationError
 from baoserver.portal.media_prefs import CHANNEL_ID_RX, validate_uc_channel_id
 from baoserver.portal.sessions import SessionContext
-from baoserver.portal.views_pages import device_select_html, render_media_body_html
+from baoserver.portal.views_pages import render_media_body_html
 from baoserver.portal.views_shell import _esc
 from baoserver.portal.ytlite_routes import require_ytlite_entitled
 from baoserver.providers.media.ytlite import YtliteError
@@ -28,16 +28,7 @@ def handle_media_page(
     query_params: dict[str, list[str]] | None = None,
 ) -> Any:
     """Render authenticated user's /portal/media SSR page."""
-    devices = [d.to_dict() for d in router.runtime.telemetry.list_devices_dashboard(user_id=ctx.user_id)]
-    requested_devid = ((query_params or {}).get("devid") or [""])[0].strip()
-    selected = requested_devid if any(d["devid"] == requested_devid for d in devices) else (
-        devices[0]["devid"] if devices else ""
-    )
-    select_html = device_select_html(
-        select_id="studio-device-select",
-        devices=devices,
-        selected_devid=selected,
-    )
+    del router
     raw_sec = ((query_params or {}).get("section") or ["playlists"])[0].strip().lower()
     active_section = raw_sec if raw_sec in ("playlists", "discover", "play-history", "prefs") else "playlists"
     return html_resp_fn(
@@ -45,7 +36,7 @@ def handle_media_page(
         render_shell_fn(
             title="音樂與歌單 · 小豹音箱管理",
             page="media",
-            body_html=render_media_body_html(ctx, select_html=select_html, active_section=active_section),
+            body_html=render_media_body_html(ctx, active_section=active_section),
             csrf_token=ctx.csrf_token,
             username=ctx.username,
             active_nav="media",

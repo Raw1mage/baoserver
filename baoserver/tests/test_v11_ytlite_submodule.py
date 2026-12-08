@@ -453,13 +453,14 @@ async function run() {
   assert(nodes['studio-discover-root'].textContent.includes('兒歌 熱門合輯'), 'rendered public playlists');
   assert(nodes['studio-discover-root'].textContent.includes('兒歌 One p1'), 'rendered search results');
 
-  // Verify in-browser preview button directly on track row (not buried in overflow) + toggle stop without speaker side-effects
-  const prevBtn = findAll(nodes['studio-discover-root'], (n) => n.tagName === 'BUTTON' && n.textContent.includes('網頁試聽'))[0];
-  assert(Boolean(prevBtn), 'rendered ▶ 網頁試聽 button on track row');
+  // Verify in-browser preview button directly on track row (icon-only with tooltip) + toggle stop without speaker side-effects
+  const prevBtn = findAll(nodes['studio-discover-root'], (n) => n.tagName === 'BUTTON' && (n.getAttribute('data-tooltip') || '').includes('網頁試聽'))[0];
+  assert(Boolean(prevBtn) && prevBtn.textContent.trim() === '' && String(prevBtn.className || '').split(/\s+/).includes('btn-icon-only'), 'rendered icon-only 網頁試聽 button on track row');
   await prevBtn.trigger('click');
   const prevAudio = findAll(nodes['studio-discover-root'], (n) => n.tagName === 'AUDIO')[0];
   assert(Boolean(prevAudio && String(prevAudio.src || '').includes('/api/portal/ytlite/preview/')), 'persistent inline <audio> wired to /api/portal/ytlite/preview/');
-  assert(nodes['studio-discover-root'].textContent.includes('停止'), 'toggle shows ⏹ 停止 while previewing');
+  const activeStopRowBtn = findAll(nodes['studio-discover-root'], (n) => n.tagName === 'BUTTON' && n.getAttribute('data-tooltip') === '停止試聽')[0];
+  assert(Boolean(activeStopRowBtn) && activeStopRowBtn.textContent.trim() === '', 'toggle shows icon-only stop tooltip while previewing');
   const stopBtn = findAll(nodes['studio-discover-root'], (n) => n.id === 'cur-preview-stop')[0];
   assert(Boolean(stopBtn), 'rendered persistent #cur-preview-stop');
   await stopBtn.trigger('click');
@@ -477,8 +478,8 @@ async function run() {
   const beforePls = await c.apiJson('/api/portal/playlists');
   discSel.value = '__new__';
   await discSel.trigger('change');
-  const addNewEmpty = findAll(nodes['studio-discover-root'], (n) => n.tagName === 'BUTTON' && n.textContent.includes('建立並加入'))[0];
-  assert(Boolean(addNewEmpty), 'selecting __new__ shows ＋ 建立並加入 button');
+  const addNewEmpty = findAll(nodes['studio-discover-root'], (n) => n.tagName === 'BUTTON' && n.getAttribute('data-tooltip') === '建立並加到新播放清單')[0];
+  assert(Boolean(addNewEmpty) && addNewEmpty.textContent.trim() === '', 'selecting __new__ shows icon-only 建立並加到新播放清單 button');
   await addNewEmpty.trigger('click');
   const afterPls = await c.apiJson('/api/portal/playlists');
   assert(afterPls.playlists.length === beforePls.playlists.length, 'must not auto-create playlist when __new__ name is blank');
@@ -488,8 +489,8 @@ async function run() {
   assert(Boolean(xixiOpt), 'target playlist option 希希歌單 exists');
   discSel.value = xixiOpt.value;
   await discSel.trigger('change');
-  const addBtn = findAll(nodes['studio-discover-root'], (n) => n.tagName === 'BUTTON' && n.textContent.includes('加入「希希歌單」'))[0];
-  assert(Boolean(addBtn), 'rendered + 加入「希希歌單」');
+  const addBtn = findAll(nodes['studio-discover-root'], (n) => n.tagName === 'BUTTON' && n.getAttribute('data-tooltip') === '加到《希希歌單》')[0];
+  assert(Boolean(addBtn) && addBtn.textContent.trim() === '', 'rendered icon-only + button with tooltip 加到《希希歌單》');
   await addBtn.trigger('click');
   await new Promise((r) => setTimeout(r, 40));
   assert(nodes['studio-discover-root'].textContent.includes('已加入'), 'rendered 已加入 badge');

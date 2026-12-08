@@ -188,23 +188,22 @@ def render_media_body_html(
     cls_hi = "card card-compact" if sec == "play-history" else "card card-compact hidden"
     hid_hi = "" if sec == "play-history" else " hidden"
     cls_pr = "" if sec == "prefs" else " class=\"hidden\" hidden"
-    dev_picker = f'<div class="field"><label for="studio-device-select">投放音箱</label>{select_html}</div>' if select_html else ""
+    del select_html
     return (
         '<main class="container">'
         f"{warn_html}"
         '<div id="media-status" class="status-banner hidden"></div>'
         '<div class="media-page-head">'
         "<h1>音樂與歌單</h1>"
-        '<p class="muted">管理播放清單、搜尋 YouTube 曲目／頻道、檢視播放紀錄與設定過濾規則（播放操控請使用頂部播放列）。</p>'
-        f"{dev_picker}"
+        '<p class="muted">管理播放佇列與歌單、探索 YouTube 曲目／頻道、設定過濾規則與檢視播放紀錄。</p>'
         "</div>"
         '<div id="media-tabs" class="portal-tabs" role="tablist" aria-label="音樂與歌單分頁">'
-        f'<button type="button" id="media-tab-playlists" class="portal-tab-btn" role="tab" data-media-tab="playlists" aria-controls="playlists" aria-selected="{"true" if sec == "playlists" else "false"}">歌單</button>'
+        f'<button type="button" id="media-tab-playlists" class="portal-tab-btn" role="tab" data-media-tab="playlists" aria-controls="playlists" aria-selected="{"true" if sec == "playlists" else "false"}">佇列與歌單</button>'
         f'<button type="button" id="media-tab-discover" class="portal-tab-btn" role="tab" data-media-tab="discover" aria-controls="discover" aria-selected="{"true" if sec == "discover" else "false"}">探索</button>'
         f'<button type="button" id="media-tab-prefs" class="portal-tab-btn" role="tab" data-media-tab="prefs" aria-controls="prefs" aria-selected="{"true" if sec == "prefs" else "false"}">頻道過濾</button>'
         f'<button type="button" id="media-tab-history" class="portal-tab-btn" role="tab" data-media-tab="play-history" aria-controls="play-history" aria-selected="{"true" if sec == "play-history" else "false"}">紀錄</button>'
         "</div>"
-        f'<section id="playlists" class="{cls_pl}"{hid_pl}><div id="studio-playlists-root"><h2>我的播放清單</h2></div></section>'
+        f'<section id="playlists" class="{cls_pl}"{hid_pl}><div id="studio-playlists-root"><h2>佇列與歌單</h2></div></section>'
         f'<section id="discover" class="{cls_di}"{hid_di}><div id="studio-discover-root"><h2>探索與搜尋</h2></div></section>'
         f'<section id="play-history" class="{cls_hi}"{hid_hi}><div id="studio-history-root"><h2>播放紀錄</h2></div></section>'
         f'<div id="prefs"{cls_pr}>'
