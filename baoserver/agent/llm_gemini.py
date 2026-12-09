@@ -221,7 +221,7 @@ def run_gemini_generate(
     return TurnReply(
         speak_text=spoken2,
         commands=commands,
-        session=session_policy,
+        session="end_session" if (commands or session_policy == "end_session") else session_policy,
         domain="" if commands else FREEFORM_DOMAIN,
         intent="" if commands else FREEFORM_INTENT,
     )

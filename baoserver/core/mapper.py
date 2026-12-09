@@ -58,6 +58,40 @@ FREEFORM_DOMAIN = "chat"
 FREEFORM_INTENT = "chat_reply"
 DEVICE_COMMAND_DOMAIN = "general_command"
 
+# Stage 1 continuous dialog uses the stock APK QuerySession 10s window (is_middle_result=1, is_timeout=1).
+# Stage 2 APK mods can override timeout_flag (e.g. 60) via this constant/helper without refactoring callers.
+DEFAULT_OPEN_MIC_MIDDLE_RESULT = 1
+DEFAULT_OPEN_MIC_TIMEOUT_FLAG = 1
+_SESSION_END_COMMAND_INTENTS = frozenset({"pause", "stop", "power_off", "go_to_sleep"})
+
+
+def apply_open_mic_protocol_flags(
+    ip: dict[str, Any],
+    *,
+    session: str,
+    reply_kind: str,
+    timeout_flag: int = DEFAULT_OPEN_MIC_TIMEOUT_FLAG,
+) -> bool:
+    """Attach QuerySession open-mic flags strictly for spoken answer.type=='T' replies with session=='continue'."""
+    if session != "continue" or reply_kind == "play":
+        return False
+    if reply_kind == "command" and str(ip.get("intent") or "") in _SESSION_END_COMMAND_INTENTS:
+        return False
+    ans = ip.get("answer")
+    if not isinstance(ans, dict):
+        return False
+    if str(ans.get("type") or "").strip().upper() != "T":
+        return False
+    text = str(ans.get("text") or "")
+    if not text.strip():
+        return False
+    # Guard against APK ContentPlayHelper.e() regex `(购买)*(确认)` hijacking QuerySession into Voiceprint.
+    if "确认" in text:
+        ans["text"] = text.replace("确认", "確認")
+    ip["is_middle_result"] = DEFAULT_OPEN_MIC_MIDDLE_RESULT
+    ip["is_timeout"] = int(timeout_flag)
+    return True
+
 
 @dataclass(frozen=True)
 class MappedProtocol:
@@ -189,6 +223,7 @@ class ReplyMapper:
             ip["intent"] = intent
             ip["slots"] = slots
             ip["answer"] = {"type": "T", "text": tr.speak_text}
+            apply_open_mic_protocol_flags(ip, session=tr.session, reply_kind="command")
             return MappedProtocol(
                 intent_protocol=ip,
                 reply_kind="command",
@@ -220,6 +255,7 @@ class ReplyMapper:
             ip["domain"] = dom
             ip["intent"] = intent
             ip["answer"] = {"type": "T", "text": tr.speak_text}
+            apply_open_mic_protocol_flags(ip, session=tr.session, reply_kind="speak")
             return MappedProtocol(intent_protocol=ip, reply_kind="speak")
 
         if tr.domain:

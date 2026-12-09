@@ -32,6 +32,7 @@ FORBIDDEN_VERTEX_LLM_MODELS: frozenset[str] = frozenset(FORBIDDEN_MODELS) | froz
 DEFAULT_SYSTEM_PROMPT_BASE = (
     "你是小豹語音助理，使用自然口語繁體中文回答。"
     "回答簡短直接（預設兩到三句話，除非使用者明確要求講故事或詳細說明），不要使用 Markdown 符號、項目符號或表情符號。"
+    "當使用者道別或表示結束對話（如再見、掰掰、先這樣、沒事了），請呼叫 end_conversation 工具。"
 )
 DEFAULT_SYSTEM_PROMPT = (
     DEFAULT_SYSTEM_PROMPT_BASE

@@ -27,6 +27,22 @@ from baoserver.edge.ports import (
 from baoserver.edge.zero_ai_dispatch import is_alarm_ack_utterance, try_zero_ai_turn
 
 _FALLBACK_TURN_STORE = TurnStore()
+_DEVICE_OWNER_LOCK = threading.Lock()
+_LAST_DEVICE_OWNER: dict[str, str] = {}
+
+
+def _sync_conversation_tenant(conv: Any, device_id: str, policy: Any) -> None:
+    """Isolate ConversationManager rolling history if a device changes tenant owner."""
+    if conv is None or policy is None:
+        return
+    owner_uid = str(getattr(policy, "owner_user_id", "") or "").strip()
+    if not owner_uid:
+        return
+    with _DEVICE_OWNER_LOCK:
+        prev = _LAST_DEVICE_OWNER.get(device_id)
+        _LAST_DEVICE_OWNER[device_id] = owner_uid
+    if prev and prev != owner_uid and callable(getattr(conv, "clear_history", None)):
+        conv.clear_history(device_id)
 
 
 def _coerce_turn_reply(answer: Any) -> TurnReply:
@@ -147,11 +163,11 @@ def _dispatch_agent_turn(
         def _await_agent() -> TurnReply:
             rec = store.await_reply(turn_id, timeout_s=capture_wait_s)
             if rec is None:
-                raise EdgeAgentError("turn_missing", f"turn {turn_id} disappeared", adapter=agent.name)
+                raise make_agent_error("turn_missing", f"turn {turn_id} disappeared", adapter=agent.name)
             if rec.status == "failed":
-                raise EdgeAgentError("turn_failed", rec.error or "agent execution failed", adapter=agent.name)
+                raise make_agent_error("turn_failed", rec.error or "agent execution failed", adapter=agent.name)
             if rec.reply is None:
-                raise EdgeAgentError("turn_incomplete", f"turn {turn_id} ended without reply", adapter=agent.name)
+                raise make_agent_error("turn_incomplete", f"turn {turn_id} ended without reply", adapter=agent.name)
             return rec.reply
 
         try:
@@ -254,6 +270,7 @@ def dispatch_turn_with_state(
         return _finish_non_media_wakeup(*_dispatch_pairing(state, sid=sid, clean_text=clean_text, eff_device_id=eff_device_id))
 
     policy = state.PORTAL.before_turn(device_id=eff_device_id, sid=sid) if state.PORTAL is not None else None
+    _sync_conversation_tenant(state.CONVERSATION, eff_device_id, policy)
     local_reply = (
         try_zero_ai_turn(clean_text, device_id=eff_device_id, policy=policy, portal=state.PORTAL, media_queue=state.MEDIA_QUEUE)
         if (state.PORTAL is not None or state.MEDIA_QUEUE is not None)

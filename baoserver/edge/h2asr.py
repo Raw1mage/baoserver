@@ -187,6 +187,19 @@ def _audio_stats(audio):
     }
 
 
+def _enforce_h2asr_open_mic_fences(ip: dict | None, rkind: str | None) -> None:
+    """Ensure open-mic flags never leak on media, empty/error, or non-'T' /streaming-asr replies."""
+    if not isinstance(ip, dict):
+        return
+    ans = ip.get("answer")
+    ans_type = str(ans.get("type") or "").strip().upper() if isinstance(ans, dict) else ""
+    ans_text = str(ans.get("text") or "").strip() if isinstance(ans, dict) else ""
+    blocked_kind = rkind in ("agent_error", "filler_filtered", "unrecognized", "insufficient_audio", "wakeup_ack", "play")
+    if blocked_kind or ans_type != "T" or not ans_text:
+        ip.pop("is_middle_result", None)
+        ip.pop("is_timeout", None)
+
+
 def result_json(sid, ip, nbest_text):
     return {
         "asr_param": {
@@ -324,6 +337,7 @@ def respond_packets(pk, backend=None, min_bytes=MIN_AUDIO_BYTES, min_rms=MIN_OPU
             ip, text, rkind = None, "", "unrecognized"
     else:
         ip, text, rkind = None, "", "insufficient_audio"
+    _enforce_h2asr_open_mic_fences(ip, rkind)
     if ptc != "200" and actor is not None and rkind != "play":
         try:
             actor.interrupt_end(devid, "wakeup")
@@ -346,6 +360,7 @@ def respond_packets(pk, backend=None, min_bytes=MIN_AUDIO_BYTES, min_rms=MIN_OPU
         "audio_lens": [p["audio_len"] for p in pk][:50],
         "header_errors": sorted({p["header_err"] for p in pk if p["header_err"]}),
         "reply_kind": rkind,
+        "open_mic": bool(isinstance(ip, dict) and ip.get("is_middle_result") == 1 and ip.get("is_timeout")),
         "turn_id": turn_id,
         "turn_status": turn_status,
         "agent_adapter": agent_adapter,
