@@ -21,17 +21,48 @@ _ZERO_AI_PLAY_MODE_MAP: dict[str, str] = {
 
 _TAIPEI_TZ = ZoneInfo("Asia/Taipei")
 _WEEKDAY_ZH = ("星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日")
-_TIME_STRIP_PUNCT_RX = re.compile(r"[\s,，.。!！?？、~～]+")
+_TIME_STRIP_PUNCT_RX = re.compile(r"[\s,，.。!！?？、~～…·\-—'\"「」『』]+")
 _ALARM_ACK_PHRASES = frozenset({
-    "知道了", "我知道了", "收到", "好", "好的", "好了", "好啦",
-    "停", "停止", "停止提醒", "閉嘴", "闭嘴", "我起來了", "我起来了",
+    # Conversational acknowledgement particles & short confirmations (TW & CN)
+    "嗯", "嗯嗯", "嗯啊", "嗯好", "喔", "哦", "喔喔", "哦哦", "欸", "對", "对",
+    "好", "好的", "好了", "好啦", "好喔", "好哦", "好啊", "好呀", "好吧", "好滴", "好嘞", "好咧",
+    "可以", "可以了", "行", "行了", "沒問題", "没问题", "ok", "okay",
+    # Explicit knowledge / receipt acknowledgements (TW & CN)
+    "知道", "知道啦", "知道囉", "知道啰", "知道了",
+    "我知道", "我知道啦", "我知道囉", "我知道啰", "我知道了", "有知道",
+    "收到", "收到了", "收到啦",
+    "明白", "明白了", "我明白了",
+    "了解", "了解了", "我了解了",
+    "曉得了", "晓得了",
+    # Immediate compliance / action acknowledgements (TW & CN)
+    "馬上", "马上", "馬上去", "马上去", "我馬上去", "我马上去",
+    "現在去", "现在去", "現在就去", "现在就去", "我現在就去", "我现在就去",
+    "這就去", "这就去", "我這就去", "我这就去", "馬上做", "马上做",
+    "去做了", "處理了", "处理了", "弄好了", "我起來了", "我起来了", "起來了", "起来了", "起床了",
+    # Explicit stop / close / cancel reminder & alarm commands (TW & CN)
+    "停", "停止", "停掉", "停了", "停下來", "停下来",
+    "停止提醒", "關掉", "关掉", "關閉", "关闭",
+    "關閉提醒", "关闭提醒", "關掉提醒", "关掉提醒", "關提醒", "关提醒", "取消提醒",
+    "取消鬧鐘", "取消闹钟", "關鬧鐘", "关闹钟", "關掉鬧鐘", "关掉闹钟", "關閉鬧鐘", "关闭闹钟", "停止鬧鐘", "停止闹钟",
+    "別叫了", "别叫了", "不要叫了", "不要再叫了", "別再叫了", "别再叫了",
+    "別提醒了", "别提醒了", "不要提醒了", "不用提醒了", "不用再提醒了", "不要再提醒了",
+    "別響了", "别响了", "不要響了", "不要响了", "不要再響了", "不要再响了",
+    "不用了", "好了不用了", "閉嘴", "闭嘴",
 })
+_ALARM_ACK_PREFIX_RX = re.compile(
+    r"^(?:嗯+|喔+|哦+|好(?:的|啦|喔|哦|啊|呀)?|那|請|请|幫我|帮我|麻煩|麻烦)(.+)$"
+)
 
 
 def is_alarm_ack_utterance(text: str) -> bool:
     """Return True when cleaned ASR text matches a crisp Zero-AI alarm nag acknowledgement."""
-    cleaned = _TIME_STRIP_PUNCT_RX.sub("", (text or "").strip())
-    return bool(cleaned and cleaned in _ALARM_ACK_PHRASES)
+    cleaned = _TIME_STRIP_PUNCT_RX.sub("", (text or "").strip()).lower()
+    if not cleaned:
+        return False
+    if cleaned in _ALARM_ACK_PHRASES:
+        return True
+    m = _ALARM_ACK_PREFIX_RX.match(cleaned)
+    return bool(m and m.group(1) in _ALARM_ACK_PHRASES)
 _TIME_QUERY_RX = re.compile(
     r"^(?:请问|請問|帮我查一下|幫我查一下|告訴我|告诉我|查一下)?\s*"
     r"(?:现在|現在|目前)?(?:台灣|臺灣)?(?:的)?(?:时间|時間|[几幾][点點][钟鐘]?(?:[了啦呢呀嗎吗])?|"

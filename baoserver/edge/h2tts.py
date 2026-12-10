@@ -1,8 +1,9 @@
 """h2tts edge handler: jp-h2tts /text2audio (multi-chunk per design §8) and xb.asr /text-asr/v1."""
 from __future__ import annotations
 
-from collections import deque
+from collections import OrderedDict, deque
 from dataclasses import dataclass, field
+import hashlib
 import json
 import re
 import threading
@@ -27,6 +28,10 @@ DEFAULT_FIRST_CHUNK_MAX_CHARS = 28
 DEFAULT_SINGLE_CHUNK_MAX_CHARS = 35
 DEFAULT_CHUNK_LATE_S = 8.0
 DEFAULT_SESSION_TTL_S = 120.0
+DEFAULT_TTS_CACHE_MAX_ENTRIES = 128
+DEFAULT_TTS_CACHE_MAX_BYTES = 16 * 1024 * 1024
+DEFAULT_TTS_CACHE_MAX_CHARS = 256
+DEFAULT_TTS_CACHE_TTL_S = 3600.0
 
 ERR_EMPTY_TEXT = 2004
 ERR_TEXT_TOO_LONG = 2005
@@ -65,6 +70,27 @@ CHUNK_LATE_S = DEFAULT_CHUNK_LATE_S
 SESSION_TTL_S = DEFAULT_SESSION_TTL_S
 POLICY_RESOLVER: Any = None
 PORTAL: Any = None
+TTS_CACHE_ENABLED = True
+TTS_CACHE_MAX_ENTRIES = DEFAULT_TTS_CACHE_MAX_ENTRIES
+TTS_CACHE_MAX_BYTES = DEFAULT_TTS_CACHE_MAX_BYTES
+TTS_CACHE_MAX_CHARS = DEFAULT_TTS_CACHE_MAX_CHARS
+TTS_CACHE_TTL_S = DEFAULT_TTS_CACHE_TTL_S
+
+_TTS_CACHE_LOCK = threading.Lock()
+_TTS_CACHE: OrderedDict[tuple[Any, ...], tuple[bytes, dict[str, Any], float]] = OrderedDict()
+_TTS_CACHE_BYTES = 0
+
+
+def clear_tts_cache() -> None:
+    global _TTS_CACHE_BYTES
+    with _TTS_CACHE_LOCK:
+        _TTS_CACHE.clear()
+        _TTS_CACHE_BYTES = 0
+
+
+def tts_cache_stats() -> dict[str, Any]:
+    with _TTS_CACHE_LOCK:
+        return {"entries": len(_TTS_CACHE), "bytes": _TTS_CACHE_BYTES}
 
 
 @dataclass
@@ -111,6 +137,7 @@ def configure(
     SINGLE_CHUNK_MAX_CHARS = (DEFAULT_SINGLE_CHUNK_MAX_CHARS if CHUNK_MAX_CHARS >= DEFAULT_SINGLE_CHUNK_MAX_CHARS else 0) if single_chunk_max_chars is None else max(0, int(single_chunk_max_chars))
     CHUNK_LATE_S, SESSION_TTL_S = max(0.05, float(chunk_late_s)), max(1.0, float(session_ttl_s))
     clear_sessions()
+    clear_tts_cache()
 
 
 def clear_sessions() -> None:
@@ -237,7 +264,98 @@ def _chunk_ok_response(req: Any, audio: bytes, meta: dict[str, Any], *, sn: str,
     return Response(200, SEP + head + SEP + audio + SEP, "multipart/form-data; boundary=--BD**TTS++LIB")
 
 
+def _is_tts_cache_allowed(chunk_text: str, params: dict[str, Any]) -> bool:
+    if not TTS_CACHE_ENABLED or TTS_CACHE_MAX_ENTRIES <= 0 or TTS_CACHE_MAX_BYTES <= 0:
+        return False
+    if params.get("_probe") or params.get("_bypass_cache"):
+        return False
+    if len((chunk_text or "").strip()) > TTS_CACHE_MAX_CHARS:
+        return False
+    if PORTAL is not None:
+        portal_tts_cfg = getattr(getattr(PORTAL, "cfg", None), "tts", None)
+        if portal_tts_cfg is not None and not bool(getattr(portal_tts_cfg, "cache_enabled", True)):
+            return False
+    tts_mode = str(params.get("_tts_mode") or "")
+    if tts_mode not in ("byok_gemini_ai_studio", "slot_cmsgw_relay", "slot_gcp_vertex"):
+        if BACKEND is not None and getattr(BACKEND, "cache_enabled", True) is False:
+            return False
+    return True
+
+
+def _build_tts_cache_key(chunk_text: str, params: dict[str, Any], chunk_idx: int) -> tuple[Any, ...]:
+    spd_raw = params.get("_speed")
+    try:
+        spd_key = f"{float(spd_raw):.4f}" if spd_raw is not None and spd_raw != "" else ""
+    except (TypeError, ValueError):
+        spd_key = str(spd_raw)
+    byok_key = str(params.get("_byok_api_key") or "").strip()
+    byok_base = str(params.get("_byok_base_url") or "").strip().rstrip("/")
+    byok_scope = hashlib.sha256(f"{byok_key}|{byok_base}".encode("utf-8")).hexdigest()[:16] if byok_key else ""
+    target = params.get("_tts_target")
+    target_scope: tuple[Any, ...] | None = None
+    if target is not None:
+        cred_raw = f"{getattr(target, 'sa_json', '')}|{getattr(target, 'ed25519_private_key_pem', '')}|{getattr(target, 'bearer_token', '')}".encode("utf-8")
+        target_scope = (
+            str(getattr(target, "mode", "") or ""),
+            str(getattr(target, "owner_user_id", "") or ""),
+            str(getattr(target, "provider_id", "") or ""),
+            str(getattr(target, "slot_id", "") or ""),
+            str(getattr(target, "gcp_project", "") or ""),
+            str(getattr(target, "gcp_location", "") or ""),
+            str(getattr(target, "base_url", "") or ""),
+            str(getattr(target, "client_id", "") or ""),
+            str(getattr(target, "auth_mode", "") or ""),
+            str(getattr(target, "account_mode", "") or ""),
+            str(getattr(target, "pinned_account_id", "") or ""),
+            hashlib.sha256(cred_raw).hexdigest()[:16],
+        )
+    backend_scope = (
+        id(BACKEND),
+        str(getattr(BACKEND, "name", "") or ""),
+        str(getattr(BACKEND, "model", "") or ""),
+        str(getattr(BACKEND, "voice", "") or ""),
+        getattr(BACKEND, "tts_speed", None),
+    ) if BACKEND is not None else None
+    return (
+        chunk_text,
+        bool(chunk_idx > 1 and not HEADER_PER_CHUNK),
+        str(params.get("aue") or "2"),
+        str(params.get("rate") or ""),
+        str(params.get("_voice") or params.get("voice") or ""),
+        spd_key,
+        str(params.get("per") or ""),
+        str(params.get("spd") or ""),
+        str(params.get("pit") or ""),
+        str(params.get("vol") or ""),
+        str(params.get("_tts_mode") or ""),
+        str(params.get("_tenant_id") or ""),
+        str(params.get("_resolved_devid") or params.get("deviceid") or params.get("devid") or ""),
+        str(params.get("_tts_provider_id") or ""),
+        str(params.get("_tts_slot_id") or ""),
+        byok_scope,
+        target_scope,
+        backend_scope,
+        bool(params.get("_allow_sherpa_fallback")),
+    )
+
+
 def _synthesize_one(chunk_text: str, params: dict[str, Any], chunk_idx: int) -> tuple[bytes, dict[str, Any]]:
+    global _TTS_CACHE_BYTES
+    can_cache = _is_tts_cache_allowed(chunk_text, params)
+    cache_key = _build_tts_cache_key(chunk_text, params, chunk_idx) if can_cache else None
+    if cache_key is not None:
+        now = time.monotonic()
+        with _TTS_CACHE_LOCK:
+            hit = _TTS_CACHE.get(cache_key)
+            if hit is not None:
+                c_audio, c_meta, c_ts = hit
+                if TTS_CACHE_TTL_S > 0 and (now - c_ts) > TTS_CACHE_TTL_S:
+                    _TTS_CACHE.pop(cache_key, None)
+                    _TTS_CACHE_BYTES = max(0, _TTS_CACHE_BYTES - len(c_audio))
+                else:
+                    _TTS_CACHE.move_to_end(cache_key)
+                    return c_audio, {**c_meta, "tts_cached": True, "tts_ms": 0.0}
+
     tts_mode = str(params.get("_tts_mode") or "")
     if tts_mode in ("slot_cmsgw_relay", "slot_gcp_vertex") and params.get("_byok_portal") is not None:
         try:
@@ -263,7 +381,18 @@ def _synthesize_one(chunk_text: str, params: dict[str, Any], chunk_idx: int) -> 
             audio, meta = BACKEND.synthesize(chunk_text, params), {"tts_engine": getattr(BACKEND, "name", "unknown")}
     if chunk_idx > 1 and not HEADER_PER_CHUNK and audio.startswith(KRATOS_HEADER):
         audio = audio[len(KRATOS_HEADER):]
-    clean_meta = {k: v for k, v in meta.items() if k not in ("_byok_api_key", "_byok_base_url", "_byok_portal", "_tts_target", "_tts_mode", "_allow_sherpa_fallback")}
+    clean_meta = {k: v for k, v in meta.items() if not str(k).startswith("_")}
+    if cache_key is not None and audio and len(audio) <= TTS_CACHE_MAX_BYTES:
+        now = time.monotonic()
+        with _TTS_CACHE_LOCK:
+            if (old := _TTS_CACHE.get(cache_key)) is not None:
+                _TTS_CACHE_BYTES = max(0, _TTS_CACHE_BYTES - len(old[0]))
+            _TTS_CACHE[cache_key] = (audio, dict(clean_meta), now)
+            _TTS_CACHE.move_to_end(cache_key)
+            _TTS_CACHE_BYTES += len(audio)
+            while len(_TTS_CACHE) > TTS_CACHE_MAX_ENTRIES or _TTS_CACHE_BYTES > TTS_CACHE_MAX_BYTES:
+                _, (ev_audio, _, _) = _TTS_CACHE.popitem(last=False)
+                _TTS_CACHE_BYTES = max(0, _TTS_CACHE_BYTES - len(ev_audio))
     return audio, clean_meta
 
 
@@ -307,8 +436,22 @@ def _resolve_req_params(req: Any, form: dict[str, Any], sn: str) -> tuple[dict[s
                 req_params["_voice"] = policy.tts_voice
             if policy.tts_speed is not None and "_speed" not in req_params:
                 req_params["_speed"] = policy.tts_speed
+            if getattr(policy, "owner_user_id", None):
+                req_params["_tenant_id"] = str(policy.owner_user_id)
+            if getattr(policy, "devid", None):
+                req_params["_resolved_devid"] = str(policy.devid)
+            if getattr(policy, "tts_provider", None):
+                req_params["_tts_provider_id"] = str(policy.tts_provider)
+            if getattr(policy, "tts_slot_id", None):
+                req_params["_tts_slot_id"] = str(policy.tts_slot_id)
         if tts_target is not None:
             req_params["_tts_mode"] = tts_target.mode
+            if getattr(tts_target, "owner_user_id", None):
+                req_params["_tenant_id"] = str(tts_target.owner_user_id)
+            if getattr(tts_target, "provider_id", None):
+                req_params["_tts_provider_id"] = str(tts_target.provider_id)
+            if getattr(tts_target, "slot_id", None):
+                req_params["_tts_slot_id"] = str(tts_target.slot_id)
             if tts_target.mode == "byok_gemini_ai_studio":
                 req_params["_byok_api_key"], req_params["_byok_base_url"], req_params["_byok_portal"] = tts_target.api_key, tts_target.base_url, PORTAL
             elif tts_target.mode in ("slot_cmsgw_relay", "slot_gcp_vertex"):

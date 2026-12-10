@@ -90,6 +90,7 @@ class AlarmNagScheduler:
         listen_window_s: float = 12.0,
         audio_followup_delay_s: float = 0.5,
         default_audio_playback_s: float = 15.0,
+        tts_synth_headroom_s: float = 6.0,
     ) -> None:
         self.runtime = runtime
         self._tick_interval_s = max(0.2, float(tick_interval_s))
@@ -98,11 +99,13 @@ class AlarmNagScheduler:
         self._listen_window_s = max(0.0, float(listen_window_s))
         self._audio_followup_delay_s = max(0.0, float(audio_followup_delay_s))
         self._default_audio_playback_s = max(1.0, float(default_audio_playback_s))
+        self._tts_synth_headroom_s = max(0.0, float(tts_synth_headroom_s))
         self._stop_event = threading.Event()
         self._tick_lock = threading.Lock()
         self._phase_lock = threading.Lock()
         self._pending_audio_nags: dict[str, dict[str, Any]] = {}
         self._listen_windows: dict[str, tuple[datetime, datetime, str]] = {}
+        self._nag_retry_counts: dict[str, int] = {}
         self._followup_timers: dict[str, threading.Timer] = {}
         self._thread: threading.Thread | None = None
 
@@ -120,6 +123,7 @@ class AlarmNagScheduler:
             self._followup_timers.clear()
             self._pending_audio_nags.clear()
             self._listen_windows.clear()
+            self._nag_retry_counts.clear()
         for tmr in timers:
             tmr.cancel()
         if self._thread is not None and self._thread.is_alive():
@@ -284,17 +288,66 @@ class AlarmNagScheduler:
                 pass
 
     def _clear_device_nag_state(self, devid: str, *, alarm_id: str | None = None) -> None:
+        clean_dev = (devid or "").strip()
         with self._phase_lock:
-            self._listen_windows.pop(devid, None)
+            self._listen_windows.pop(clean_dev, None)
+            self._nag_retry_counts.pop(clean_dev, None)
             if alarm_id is not None:
                 self._pending_audio_nags.pop(alarm_id, None)
                 if (tmr := self._followup_timers.pop(alarm_id, None)) is not None:
                     tmr.cancel()
             else:
-                for aid in [k for k, v in self._pending_audio_nags.items() if v.get("devid") == devid]:
+                for aid in [k for k, v in self._pending_audio_nags.items() if v.get("devid") == clean_dev]:
                     self._pending_audio_nags.pop(aid, None)
                     if (tmr := self._followup_timers.pop(aid, None)) is not None:
                         tmr.cancel()
+
+    def reset_nag_retry_budget(self, devid: str) -> None:
+        """Reset per-device consecutive nag_retry counter (called on new attempt or ack)."""
+        if clean_dev := (devid or "").strip():
+            with self._phase_lock:
+                self._nag_retry_counts.pop(clean_dev, None)
+
+    def consume_nag_retry_budget(self, devid: str, *, max_retries: int = 2) -> tuple[bool, int]:
+        """Attempt to consume one nag_retry slot; returns (allowed, count_used)."""
+        clean_dev = (devid or "").strip()
+        if not clean_dev or max_retries <= 0 or not self.has_active_nags(clean_dev):
+            return False, 0
+        with self._phase_lock:
+            used = int(self._nag_retry_counts.get(clean_dev, 0))
+            if used >= max_retries:
+                return False, used
+            used += 1
+            self._nag_retry_counts[clean_dev] = used
+            return True, used
+
+    def extend_listen_window(self, devid: str, *, duration_s: float | None = None) -> None:
+        """Extend active QuerySession listen window so nag_retry isn't preempted by short nag_interval_s."""
+        clean_dev = (devid or "").strip()
+        if not clean_dev or not self.has_active_nags(clean_dev):
+            return
+        now_utc = _coerce_utc(self._now_fn())
+        ext_s = float(duration_s) if duration_s is not None else (self._listen_window_s + self._tts_synth_headroom_s)
+        listen_until = now_utc + timedelta(seconds=max(1.0, ext_s))
+        with self._phase_lock:
+            cur = self._listen_windows.get(clean_dev)
+            if cur is None or listen_until > cur[1]:
+                self._listen_windows[clean_dev] = (now_utc, listen_until, "nag_listening")
+        actor = getattr(self.runtime, "playback_actor", None)
+        if actor is not None and callable(getattr(actor, "set_nag_phase", None)):
+            try:
+                actor.set_nag_phase(clean_dev, "nag_listening", listen_until_ts=listen_until.timestamp())
+            except Exception:
+                pass
+        with self.runtime.db.transaction():
+            self.runtime.db.execute(
+                """
+                UPDATE alarm_nag_state
+                SET next_nag_at = ?, updated_at = ?
+                WHERE devid = ? AND status = 'nagging' AND (next_nag_at IS NULL OR next_nag_at < ?)
+                """,
+                (utc_now_iso(listen_until), utc_now_iso(now_utc), clean_dev, utc_now_iso(listen_until)),
+            )
 
     def _end_actor_nag_if_idle(self, devid: str) -> None:
         actor = getattr(self.runtime, "playback_actor", None)
@@ -315,7 +368,7 @@ class AlarmNagScheduler:
         rtype = str(al.get("ringtone_type") or "default").strip().lower()
         if rtype == "youtube":
             return self._default_audio_playback_s
-        return max(2.0, min(20.0, len(build_nag_prompt_text(al)) * 0.25))
+        return max(2.0, min(20.0, len(build_nag_prompt_text(al)) * 0.25)) + self._tts_synth_headroom_s
 
     def _is_listen_window_active(self, devid: str, now_utc: datetime) -> bool:
         if not self.has_active_nags(devid):
@@ -382,10 +435,11 @@ class AlarmNagScheduler:
                 self._emit({"kind": "alarm_scheduler", "outcome": "nag_followup_failed", "alarm_id": clean_aid, "devid": devid, "detail": str(exc)})
                 return False
             now_utc = _coerce_utc(self._now_fn())
-            ftts_s = max(2.0, min(15.0, len(prompt_txt) * 0.25))
+            ftts_s = max(2.0, min(15.0, len(prompt_txt) * 0.25)) + self._tts_synth_headroom_s
             listen_until = now_utc + timedelta(seconds=ftts_s + self._listen_window_s)
             with self._phase_lock:
                 self._listen_windows[devid] = (now_utc, listen_until, "nag_listening")
+                self._nag_retry_counts.pop(devid, None)
             if actor is not None and callable(getattr(actor, "set_nag_phase", None)):
                 actor.set_nag_phase(devid, "nag_listening", listen_until_ts=listen_until.timestamp())
             cur_next = parse_utc_iso(row_now.get("next_nag_at"))
@@ -426,6 +480,7 @@ class AlarmNagScheduler:
         phase = "nag_playing" if rtype == "youtube" else "nag_listening"
         with self._phase_lock:
             self._listen_windows[devid] = (eff_now, listen_until, phase)
+            self._nag_retry_counts.pop(devid, None)
         if actor is not None and callable(getattr(actor, "set_nag_phase", None)):
             actor.set_nag_phase(devid, phase, listen_until_ts=listen_until.timestamp())
         if rtype == "youtube":

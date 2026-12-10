@@ -12,17 +12,24 @@ import struct
 import threading
 import time
 from collections import Counter
+from typing import Any
 
 from baoserver.codec.kratos_opus import decode_opus_rms
+from baoserver.core.mapper import DEFAULT_MAPPER
 from baoserver.core.turns import TurnReply
 from baoserver.edge import http1, nlu
 from baoserver.edge.ports import extract_device_id, is_agent_error
+from baoserver.edge.zero_ai_dispatch import is_alarm_ack_utterance
 
 BOUND = b"--DD**ASR**LIB"
 PKT_END = b"\r\n--DD**ASR**LIB--\r\n"
 MIN_AUDIO_BYTES = int(os.environ.get("REPLICA_ASR_MIN_BYTES", "640"))
 MIN_OPUS_RMS = float(os.environ.get("REPLICA_ASR_MIN_RMS", "30.0"))
 MAX_FILLER_AUDIO_BYTES = int(os.environ.get("BAOSERVER_MAX_FILLER_AUDIO_BYTES", "6000"))
+MAX_NAG_RETRIES = 2
+NAG_RETRY_PROMPT_TEXT = "沒聽清楚，請說知道了關閉提醒。"
+_FALLBACK_NAG_RETRY_LOCK = threading.Lock()
+_FALLBACK_NAG_RETRY_COUNTS: dict[tuple[int, str], int] = {}
 _FILLER_STRIP_RX = re.compile(r"[\s,，.。!！?？、~～…·\-—'\"「」『』]+")
 _GHOST_FILLER_WORDS = frozenset(
     {
@@ -80,6 +87,53 @@ def is_post_wakeup_ghost_filler(text: str | None, audio_bytes: int, max_audio_by
         return False
     norm = _FILLER_STRIP_RX.sub("", text).strip().lower()
     return norm in _GHOST_FILLER_WORDS
+
+
+def _has_active_nag_for_device(portal: Any, devid: str) -> bool:
+    sched = getattr(portal, "alarm_scheduler", None) if portal is not None else None
+    if sched is None or not callable(getattr(sched, "has_active_nags", None)):
+        return False
+    try:
+        active = bool(sched.has_active_nags(devid))
+    except Exception:
+        return False
+    if not active and not callable(getattr(sched, "consume_nag_retry_budget", None)):
+        with _FALLBACK_NAG_RETRY_LOCK:
+            _FALLBACK_NAG_RETRY_COUNTS.pop((id(sched), (devid or "").strip()), None)
+    return active
+
+
+def _reset_fallback_nag_retry(portal: Any, devid: str) -> None:
+    sched = getattr(portal, "alarm_scheduler", None) if portal is not None else None
+    if sched is not None:
+        with _FALLBACK_NAG_RETRY_LOCK:
+            _FALLBACK_NAG_RETRY_COUNTS.pop((id(sched), (devid or "").strip()), None)
+
+
+def _consume_nag_retry_budget(portal: Any, devid: str, *, max_retries: int = MAX_NAG_RETRIES) -> tuple[bool, int]:
+    sched = getattr(portal, "alarm_scheduler", None) if portal is not None else None
+    if sched is None:
+        return False, 0
+    consume_fn = getattr(sched, "consume_nag_retry_budget", None)
+    if callable(consume_fn):
+        try:
+            allowed, used = consume_fn(devid, max_retries=max_retries)
+            if allowed and callable(getattr(sched, "extend_listen_window", None)):
+                try:
+                    sched.extend_listen_window(devid)
+                except Exception:
+                    pass
+            return bool(allowed), int(used or 0)
+        except Exception:
+            return False, 0
+    key = (id(sched), (devid or "").strip())
+    with _FALLBACK_NAG_RETRY_LOCK:
+        used = int(_FALLBACK_NAG_RETRY_COUNTS.get(key, 0))
+        if used >= max_retries:
+            return False, used
+        used += 1
+        _FALLBACK_NAG_RETRY_COUNTS[key] = used
+        return True, used
 PREFACE = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
 
 
@@ -246,9 +300,11 @@ def respond_packets(pk, backend=None, min_bytes=MIN_AUDIO_BYTES, min_rms=MIN_OPU
     replayed = False
     nag_ack_count = 0
     nag_ack_reason: str | None = None
+    nag_retry_count = 0
     portal = getattr(nlu, "PORTAL", None)
     devid = extract_device_id(hdr=hdr, default_id=nlu.DEVICE_ID)
     actor = getattr(portal, "playback_actor", None) if portal is not None else None
+    active_nag = _has_active_nag_for_device(portal, devid)
     if opus is not None:
         non_silent = ast["audio_bytes"] >= min_bytes and opus["audio_rms"] >= min_rms
         gate_desc = "opus_rms>=%.1f (bytes>=%d)" % (min_rms, min_bytes)
@@ -263,6 +319,7 @@ def respond_packets(pk, backend=None, min_bytes=MIN_AUDIO_BYTES, min_rms=MIN_OPU
                 nag_ack_count = int(sched.ack_active_nags_for_device(devid, reason="wake_ptc_200") or 0)
                 if nag_ack_count > 0:
                     nag_ack_reason = "wake_ptc_200"
+                _reset_fallback_nag_retry(portal, devid)
             except Exception:
                 pass
         if actor is not None:
@@ -281,7 +338,7 @@ def respond_packets(pk, backend=None, min_bytes=MIN_AUDIO_BYTES, min_rms=MIN_OPU
             text = None
         recognized = bool(asr_meta.get("recognized"))
         canned = bool(asr_meta.get("canned_asr"))
-        if text and is_post_wakeup_ghost_filler(text, ast["audio_bytes"]):
+        if text and is_post_wakeup_ghost_filler(text, ast["audio_bytes"]) and not (active_nag and is_alarm_ack_utterance(text)):
             ip, text, rkind = None, "", "filler_filtered"
             recognized = False
         elif text:
@@ -310,6 +367,7 @@ def respond_packets(pk, backend=None, min_bytes=MIN_AUDIO_BYTES, min_rms=MIN_OPU
                 if turn_meta.get("nag_ack_count"):
                     nag_ack_count = int(turn_meta.get("nag_ack_count") or 0)
                     nag_ack_reason = turn_meta.get("nag_ack_reason")
+                    _reset_fallback_nag_retry(portal, devid)
             except Exception as exc:
                 if not is_agent_error(exc):
                     raise
@@ -337,6 +395,21 @@ def respond_packets(pk, backend=None, min_bytes=MIN_AUDIO_BYTES, min_rms=MIN_OPU
             ip, text, rkind = None, "", "unrecognized"
     else:
         ip, text, rkind = None, "", "insufficient_audio"
+    if active_nag and ptc != "200" and rkind in ("unrecognized", "insufficient_audio", "filler_filtered"):
+        allowed, retry_num = _consume_nag_retry_budget(portal, devid, max_retries=MAX_NAG_RETRIES)
+        if allowed:
+            mapper = getattr(nlu, "MAPPER", None) or DEFAULT_MAPPER
+            ip = mapper.map(
+                TurnReply(
+                    speak_text=NAG_RETRY_PROMPT_TEXT,
+                    commands=[],
+                    session="continue",
+                ),
+                sid=sid,
+                transcript="",
+            )
+            rkind = "nag_retry"
+            nag_retry_count = retry_num
     _enforce_h2asr_open_mic_fences(ip, rkind)
     if ptc != "200" and actor is not None and rkind != "play":
         try:
@@ -344,10 +417,11 @@ def respond_packets(pk, backend=None, min_bytes=MIN_AUDIO_BYTES, min_rms=MIN_OPU
         except Exception:
             pass
     asr_speech_flag = bool(recognized or canned)
-    if ptc == "200" or ptc == "309" or nag_ack_count > 0 or asr_speech_flag:
+    if ptc == "200" or ptc == "309" or nag_ack_count > 0 or nag_retry_count > 0 or asr_speech_flag:
         http1.LOG.write({
             "kind": "h2asr_nag_observability", "devid": devid, "ptc": ptc or None,
             "asr_speech": asr_speech_flag, "nag_ack_count": nag_ack_count, "nag_ack_reason": nag_ack_reason,
+            "reply_kind": rkind, "nag_retry_count": nag_retry_count,
         })
     cmd_val = ((ip.get("slots") or {}).get("command_value") or [{}])[0].get("value") if ip else None
     summary = {
@@ -374,6 +448,7 @@ def respond_packets(pk, backend=None, min_bytes=MIN_AUDIO_BYTES, min_rms=MIN_OPU
         "asr_speech": asr_speech_flag,
         "nag_ack_count": nag_ack_count,
         "nag_ack_reason": nag_ack_reason,
+        "nag_retry_count": nag_retry_count,
         "asr_engine": asr_meta.get("asr_engine"),
         "asr_ms": asr_meta.get("asr_ms"),
         "asr_text_len": len(text) if text else 0,

@@ -1,8 +1,11 @@
 """WAV/Opus TTS preview synthesizer & BYOK Gemini TTS slot executor (A53)."""
 from __future__ import annotations
 
+from collections import OrderedDict
+import hashlib
 import io
 import re
+import threading
 from typing import Any
 import wave
 
@@ -15,6 +18,8 @@ from baoserver.providers.vertex_transport import resolve_vertex_location
 
 _PREVIEW_CONTROL_CHARS_RX = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 DEFAULT_TTS_PREVIEW_TEXT = "你好，我是小豹，這是目前選擇的語音音色試聽。"
+_SLOT_PROVIDER_POOL_MAX = 32
+_SLOT_PROVIDER_FALLBACK_LOCK = threading.Lock()
 
 
 def pcm16_to_audio_response(audio_bytes: bytes, *, sample_rate: int = SAMPLE_RATE) -> tuple[bytes, str]:
@@ -79,11 +84,16 @@ def get_host_tts_provider(rt: Any) -> Any:
 def _build_slot_gemini_tts_provider(rt: Any, target: Any) -> VertexGeminiTtsProvider:
     tts_loc = resolve_vertex_location(rt.cfg.tts.model, target.gcp_location or "us-central1", default_location="us-central1")
     timeout_s = min(10.0, float(rt.cfg.tts.timeout_s or 8.0))
+    cache_enabled = bool(getattr(rt.cfg.tts, "cache_enabled", True))
+    cache_max_entries = int(getattr(rt.cfg.tts, "cache_max_entries", 128))
+    cache_max_chars = int(getattr(rt.cfg.tts, "cache_max_chars", 40))
     if target.mode == "slot_gcp_vertex":
         return VertexGeminiTtsProvider(
             transport="vertex_sa", project=target.gcp_project or "vertex", location=tts_loc,
             model=rt.cfg.tts.model, voice=rt.cfg.tts.voice, timeout_s=timeout_s,
-            gcp_sa_file="", gcp_sa_json=target.sa_json, strict_project_pin=False, http_post=rt._tts_http_post,
+            gcp_sa_file="", gcp_sa_json=target.sa_json, strict_project_pin=False,
+            cache_enabled=cache_enabled, cache_max_entries=cache_max_entries, cache_max_chars=cache_max_chars,
+            http_post=rt._tts_http_post,
         )
     return VertexGeminiTtsProvider(
         transport="cmsgw_relay", project=target.gcp_project or "", location=tts_loc,
@@ -92,15 +102,55 @@ def _build_slot_gemini_tts_provider(rt: Any, target: Any) -> VertexGeminiTtsProv
         cmsgw_ed25519_key_file="", cmsgw_ed25519_key_pem=target.ed25519_private_key_pem,
         cmsgw_token_file="", cmsgw_bearer_token=target.bearer_token,
         cmsgw_account_mode=target.account_mode, cmsgw_pinned_account_id=target.pinned_account_id,
-        strict_project_pin=False, http_post=rt._tts_http_post,
+        strict_project_pin=False,
+        cache_enabled=cache_enabled, cache_max_entries=cache_max_entries, cache_max_chars=cache_max_chars,
+        http_post=rt._tts_http_post,
     )
+
+
+def _get_slot_gemini_tts_provider(rt: Any, target: Any) -> VertexGeminiTtsProvider:
+    """Reuse a bounded per-slot VertexGeminiTtsProvider so repeated TTS phrases retain in-memory cache."""
+    cred_raw = f"{target.sa_json}|{target.ed25519_private_key_pem}|{target.bearer_token}".encode("utf-8")
+    cred_hash = hashlib.sha256(cred_raw).hexdigest()[:16]
+    pool_key = (
+        str(target.mode or ""),
+        str(target.owner_user_id or ""),
+        str(target.slot_id or ""),
+        str(target.gcp_project or ""),
+        str(target.gcp_location or ""),
+        str(target.base_url or ""),
+        str(target.client_id or ""),
+        str(target.auth_mode or ""),
+        str(target.account_mode or ""),
+        str(target.pinned_account_id or ""),
+        cred_hash,
+        str(rt.cfg.tts.model or ""),
+        str(rt.cfg.tts.voice or ""),
+    )
+    lock = getattr(rt, "_lock", None) or _SLOT_PROVIDER_FALLBACK_LOCK
+    http_post = getattr(rt, "_tts_http_post", None)
+    with lock:
+        pool: OrderedDict[tuple[str, ...], VertexGeminiTtsProvider] | None = getattr(rt, "_slot_gemini_tts_providers", None)
+        if pool is None:
+            pool = OrderedDict()
+            setattr(rt, "_slot_gemini_tts_providers", pool)
+        prov = pool.get(pool_key)
+        if prov is not None and prov._custom_http_post is http_post:
+            pool.move_to_end(pool_key)
+            return prov
+        prov = _build_slot_gemini_tts_provider(rt, target)
+        pool[pool_key] = prov
+        pool.move_to_end(pool_key)
+        while len(pool) > _SLOT_PROVIDER_POOL_MAX:
+            pool.popitem(last=False)
+        return prov
 
 
 def synthesize_byok_gemini_tts(rt: Any, chunk_text: str, params: dict[str, Any]) -> tuple[bytes, dict[str, Any]]:
     """Synthesize a single h2tts chunk through user vault TTS slot (AI Studio / cmsgw / Vertex SA)."""
     target = params.get("_tts_target")
     if target is not None and getattr(target, "mode", "") in ("slot_cmsgw_relay", "slot_gcp_vertex"):
-        return _build_slot_gemini_tts_provider(rt, target).synthesize_tts(chunk_text, params)
+        return _get_slot_gemini_tts_provider(rt, target).synthesize_tts(chunk_text, params)
     return get_byok_gemini_tts_provider(rt).synthesize_tts(chunk_text, params)
 
 
