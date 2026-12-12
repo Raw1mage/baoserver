@@ -15,6 +15,7 @@ _SECRET_FILE_KEYS = {
     "gcp_sa_file",
     "credentials_file",
     "secret_file",
+    "client_secret_file",
     "api_key_file",
     "openai_api_key_file",
 }
@@ -117,6 +118,7 @@ def validate_runtime_secrets(cfg: Any, data: dict[str, Any], base_dir: str) -> N
             key_name == "tls.key_file"
             or (key_name == "portal.tls_key_file" and cfg.portal.enabled)
             or (key_name == "portal.master_key_file" and bool(cfg.portal.master_key_file))
+            or (key_name == "portal.google_oauth.client_secret_file" and cfg.portal.google_oauth.enabled)
             or (key_name == "mqtt_broker.tls_key_file" and cfg.mqtt_broker.enabled)
             or (
                 key_name == "ytlite.token_file"
@@ -133,3 +135,8 @@ def validate_runtime_secrets(cfg: Any, data: dict[str, Any], base_dir: str) -> N
         cfg.secret_files["ytlite.token_file"] = check_secret_file(cfg.ytlite.token_file, required=True)
     elif cfg.ytlite.enabled and cfg.ytlite.token_file and os.path.exists(cfg.ytlite.token_file):
         cfg.secret_files["ytlite.token_file"] = check_secret_file(cfg.ytlite.token_file, required=True)
+
+    if cfg.portal.google_oauth.enabled:
+        cfg.secret_files["portal.google_oauth.client_secret_file"] = check_secret_file(
+            cfg.portal.google_oauth.client_secret_file, required=True
+        )

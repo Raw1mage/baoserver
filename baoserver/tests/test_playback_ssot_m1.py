@@ -57,9 +57,9 @@ class PlaybackSsotM1Test(unittest.TestCase):
         try:
             db = PortalDatabase(os.path.join(td, "portal.db"))
             try:
-                # run_migrations runs through v13
+                # run_migrations runs through v14
                 ver = run_migrations(db)
-                self.assertEqual(ver, 13)
+                self.assertEqual(ver, 14)
                 cols = table_columns(db, "device_playback_state")
                 for col in (
                     "media_state", "state_seq", "epoch_id", "interrupt_state", "interrupted_by",

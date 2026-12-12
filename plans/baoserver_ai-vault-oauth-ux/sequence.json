@@ -1,0 +1,36 @@
+[
+  {
+    "title": "Vertex AI Google OAuth 2.0 + PKCE Slot Linking",
+    "participants": [
+      "Browser",
+      "PortalAPI",
+      "VaultDB",
+      "GoogleOAuth"
+    ],
+    "messages": [
+      { "from": "Browser", "to": "PortalAPI", "label": "POST /api/portal/oauth/google/start (project_id, label)" },
+      { "from": "PortalAPI", "to": "VaultDB", "label": "INSERT oauth_states (state, pkce_verifier, user_id, ttl=600s)" },
+      { "from": "PortalAPI", "to": "Browser", "label": "200 {authorize_url}" },
+      { "from": "Browser", "to": "GoogleOAuth", "label": "User consent (access_type=offline&prompt=consent)" },
+      { "from": "GoogleOAuth", "to": "PortalAPI", "label": "GET /api/portal/oauth/google/callback?code=...&state=..." },
+      { "from": "PortalAPI", "to": "VaultDB", "label": "Verify session user_id == state.user_id & consume used_at" },
+      { "from": "PortalAPI", "to": "GoogleOAuth", "label": "POST /token (code + pkce_verifier + client_secret)" },
+      { "from": "PortalAPI", "to": "VaultDB", "label": "AES-GCM encrypt & upsert user_credentials (vertex_oauth)" },
+      { "from": "PortalAPI", "to": "Browser", "label": "302 /portal/settings?section=ai&oauth=ok&slot_id=..." }
+    ]
+  },
+  {
+    "title": "In-Place Slot Edit Preserving Blank Secrets",
+    "participants": [
+      "Browser",
+      "PortalAPI",
+      "CredentialVault"
+    ],
+    "messages": [
+      { "from": "Browser", "to": "PortalAPI", "label": "PATCH /api/portal/credentials/slots/{slot_id} (metadata only, blank secrets)" },
+      { "from": "PortalAPI", "to": "CredentialVault", "label": "update_slot(user_id, slot_id, ...)" },
+      { "from": "CredentialVault", "to": "CredentialVault", "label": "Decrypt prev payload & preserve non-supplied secrets" },
+      { "from": "CredentialVault", "to": "Browser", "label": "200 {ok: true, slot: MaskedCredential}" }
+    ]
+  }
+]

@@ -51,6 +51,7 @@ from baoserver.agent.llm_prompts import (
 from baoserver.agent.llm_slot_dispatch import (
     dispatch_slot_cmsgw_relay,
     dispatch_slot_gcp_vertex,
+    dispatch_slot_vertex_oauth,
     probe_llm_direct_agent,
     try_voice_bridge_turn,
 )
@@ -475,6 +476,8 @@ class LlmDirectAgent(BaseAgent):
                 return dispatch_slot_cmsgw_relay(self, request, target)
             if mode == "slot_gcp_vertex":
                 return dispatch_slot_gcp_vertex(self, request, target)
+            if mode == "slot_vertex_oauth":
+                return dispatch_slot_vertex_oauth(self, request, target)
             if not getattr(target, "host_quota_entitled", False):
                 raise AgentError("QUOTA_BYOK_REQUIRED", "BYOK API credential required", adapter=self.name)
         return self._handle_vertex(request) if self.api == "vertex" else self._handle_openai(request)

@@ -1,0 +1,75 @@
+{
+  "schema_version": 1,
+  "state": "implementing",
+  "profile": [],
+  "history": [
+    {
+      "from": null,
+      "to": "proposed",
+      "at": "2026-12-12T04:06:25.867Z",
+      "by": "pkcs12",
+      "mode": "new",
+      "reason": "initial spec created via plan-init.ts"
+    },
+    {
+      "from": "proposed",
+      "to": "designed",
+      "at": "2026-12-12T04:10:04.320Z",
+      "by": "pkcs12",
+      "mode": "promote",
+      "reason": "IDEF0 and GRAFCET validated and design.md authored"
+    },
+    {
+      "from": "designed",
+      "to": "planned",
+      "at": "2026-12-12T04:35:35.778Z",
+      "by": "pkcs12",
+      "mode": "promote",
+      "reason": "VANS-GATE-1 Round 3 VERIFIED by ses_d978ae6bcffeMQLtkVgM62Qj0K"
+    },
+    {
+      "from": "planned",
+      "to": "implementing",
+      "at": "2026-12-12T04:36:21.728Z",
+      "by": "pkcs12",
+      "mode": "promote",
+      "reason": "User approved M1+M2 implementation kickoff"
+    }
+  ],
+  "tasks_contract": {
+    "version": "1"
+  },
+  "outcome_contract": {
+    "version": "1"
+  },
+  "contract_epoch": "2026-12-09",
+  "module_contract": {
+    "version": "1",
+    "max_lines": 800,
+    "facade_max_lines": 500,
+    "leaf_target_lines": 800,
+    "source_files": [
+      "baoserver/portal/settings_page.py",
+      "baoserver/portal/static/credentials.js",
+      "baoserver/portal/static/settings_ctrl.js",
+      "baoserver/portal/static/style_base.css",
+      "baoserver/portal/migrations.py",
+      "baoserver/portal/web_app.py",
+      "baoserver/core/config_schema.py",
+      "baoserver/core/config_loader.py",
+      "baoserver/core/config_secrets.py",
+      "baoserver/portal/runtime.py",
+      "baoserver/portal/settings.py",
+      "baoserver/portal/quota.py",
+      "baoserver/agent/llm_slot_dispatch.py",
+      "baoserver/agent/llm_direct.py",
+      "baoserver/portal/runtime_tts.py",
+      "baoserver/providers/tts/vertex_gemini.py",
+      "baoserver/edge/h2tts.py",
+      "baoserver/portal/vault_types.py",
+      "baoserver/portal/crypto.py",
+      "baoserver/portal/credentials_routes.py",
+      "baoserver/portal/runtime_byok.py"
+    ]
+  }
+}

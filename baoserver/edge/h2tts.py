@@ -276,7 +276,7 @@ def _is_tts_cache_allowed(chunk_text: str, params: dict[str, Any]) -> bool:
         if portal_tts_cfg is not None and not bool(getattr(portal_tts_cfg, "cache_enabled", True)):
             return False
     tts_mode = str(params.get("_tts_mode") or "")
-    if tts_mode not in ("byok_gemini_ai_studio", "slot_cmsgw_relay", "slot_gcp_vertex"):
+    if tts_mode not in ("byok_gemini_ai_studio", "slot_cmsgw_relay", "slot_gcp_vertex", "slot_vertex_oauth"):
         if BACKEND is not None and getattr(BACKEND, "cache_enabled", True) is False:
             return False
     return True
@@ -294,7 +294,7 @@ def _build_tts_cache_key(chunk_text: str, params: dict[str, Any], chunk_idx: int
     target = params.get("_tts_target")
     target_scope: tuple[Any, ...] | None = None
     if target is not None:
-        cred_raw = f"{getattr(target, 'sa_json', '')}|{getattr(target, 'ed25519_private_key_pem', '')}|{getattr(target, 'bearer_token', '')}".encode("utf-8")
+        cred_raw = f"{getattr(target, 'sa_json', '')}|{getattr(target, 'ed25519_private_key_pem', '')}|{getattr(target, 'bearer_token', '')}|{getattr(target, 'oauth_cred_hash', '')}".encode("utf-8")
         target_scope = (
             str(getattr(target, "mode", "") or ""),
             str(getattr(target, "owner_user_id", "") or ""),
@@ -357,10 +357,12 @@ def _synthesize_one(chunk_text: str, params: dict[str, Any], chunk_idx: int) -> 
                     return c_audio, {**c_meta, "tts_cached": True, "tts_ms": 0.0}
 
     tts_mode = str(params.get("_tts_mode") or "")
-    if tts_mode in ("slot_cmsgw_relay", "slot_gcp_vertex") and params.get("_byok_portal") is not None:
+    if tts_mode in ("slot_cmsgw_relay", "slot_gcp_vertex", "slot_vertex_oauth") and params.get("_byok_portal") is not None:
         try:
             audio, meta = params["_byok_portal"].synthesize_byok_gemini_tts(chunk_text, params)
-        except TtsProviderError:
+        except TtsProviderError as exc:
+            if getattr(exc, "code", "") == "OAUTH_TOKEN_REVOKED":
+                raise  # DD-3 / REQ-EXEC-02: revoked OAuth fails closed, never Sherpa
             if BACKEND is not None and getattr(BACKEND, "name", "") in ("sherpa_vits", "sherpa_local") and params.get("_allow_sherpa_fallback"):
                 audio, meta = BACKEND.synthesize_tts(chunk_text, params)
             else:
@@ -454,7 +456,7 @@ def _resolve_req_params(req: Any, form: dict[str, Any], sn: str) -> tuple[dict[s
                 req_params["_tts_slot_id"] = str(tts_target.slot_id)
             if tts_target.mode == "byok_gemini_ai_studio":
                 req_params["_byok_api_key"], req_params["_byok_base_url"], req_params["_byok_portal"] = tts_target.api_key, tts_target.base_url, PORTAL
-            elif tts_target.mode in ("slot_cmsgw_relay", "slot_gcp_vertex"):
+            elif tts_target.mode in ("slot_cmsgw_relay", "slot_gcp_vertex", "slot_vertex_oauth"):
                 req_params["_tts_target"], req_params["_byok_portal"] = tts_target, PORTAL
                 if local_sherpa:
                     req_params["_allow_sherpa_fallback"] = True

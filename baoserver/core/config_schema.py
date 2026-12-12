@@ -212,6 +212,22 @@ class HealthConfig:
     cert_warn_days: int = 30
 
 
+DEFAULT_GOOGLE_OAUTH_SCOPES: tuple[str, ...] = (
+    "https://www.googleapis.com/auth/cloud-platform",
+    "openid",
+    "email",
+)
+
+
+@dataclass
+class GoogleOAuthConfig:
+    enabled: bool = False
+    client_id: str = ""
+    client_secret_file: str = ""
+    redirect_uri: str = ""
+    scopes: list[str] = field(default_factory=lambda: list(DEFAULT_GOOGLE_OAUTH_SCOPES))
+
+
 @dataclass
 class PortalConfig:
     enabled: bool = False
@@ -237,6 +253,7 @@ class PortalConfig:
     uxbr_position: str = "bottom-right"
     uxbr_hotkey: str = "Alt+Shift+F"
     uxbr_daemon: str = ""
+    google_oauth: GoogleOAuthConfig = field(default_factory=GoogleOAuthConfig)
 
 
 @dataclass

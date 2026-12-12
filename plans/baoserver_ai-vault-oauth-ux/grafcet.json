@@ -1,0 +1,146 @@
+[
+  {
+    "StepNumber": 0,
+    "StepType": "initial",
+    "StepAction": "IDLE: 等待 AI 設定、OAuth 或語音請求",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [4],
+    "LinkOutputType": "divergence_or",
+    "LinkOutputNumber": [1, 10],
+    "Condition": ["req_oauth", "req_slot_or_exec AND NOT req_oauth"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 1,
+    "StepType": "sub_grafcet",
+    "StepAction": "EXEC_OAUTH: 執行 Google OAuth 授權流程",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [0],
+    "LinkOutputType": "track",
+    "LinkOutputNumber": [4],
+    "Condition": ["X105"],
+    "SubGrafcet": [
+      {
+        "StepNumber": 100,
+        "StepType": "initial",
+        "StepAction": "",
+        "LinkInputType": ["track"],
+        "LinkInputNumber": [105],
+        "LinkOutputType": "track",
+        "LinkOutputNumber": [101],
+        "Condition": ["X1"],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 101,
+        "StepType": "normal",
+        "StepAction": "GEN_PKCE_STATE: 產生 PKCE 與單次 state",
+        "LinkInputType": ["track"],
+        "LinkInputNumber": [100],
+        "LinkOutputType": "track",
+        "LinkOutputNumber": [102],
+        "Condition": ["state_saved"],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 102,
+        "StepType": "normal",
+        "StepAction": "WAIT_CALLBACK: 導向 Google 並等待回呼",
+        "LinkInputType": ["track"],
+        "LinkInputNumber": [101],
+        "LinkOutputType": "divergence_or",
+        "LinkOutputNumber": [103, 104],
+        "Condition": ["callback_received AND code_valid AND NOT state_ttl_expired", "(callback_received AND NOT code_valid) OR state_ttl_expired"],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 103,
+        "StepType": "normal",
+        "StepAction": "EXCHANGE_SAVE: 換取權杖並加密存入槽位",
+        "LinkInputType": ["track"],
+        "LinkInputNumber": [102],
+        "LinkOutputType": "track",
+        "LinkOutputNumber": [105],
+        "Condition": ["slot_saved"],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 104,
+        "StepType": "normal",
+        "StepAction": "REJECT_OAUTH: 記錄錯誤碼並導回設定頁",
+        "LinkInputType": ["track"],
+        "LinkInputNumber": [102],
+        "LinkOutputType": "track",
+        "LinkOutputNumber": [105],
+        "Condition": ["error_redirected"],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 105,
+        "StepType": "normal",
+        "StepAction": "SYNC_PARENT: 完成授權子流程",
+        "LinkInputType": ["convergence_or"],
+        "LinkInputNumber": [103, 104],
+        "LinkOutputType": "track",
+        "LinkOutputNumber": [100],
+        "Condition": ["NOT X1"],
+        "SubGrafcet": []
+      }
+    ]
+  },
+  {
+    "StepNumber": 10,
+    "StepType": "normal",
+    "StepAction": "",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [0],
+    "LinkOutputType": "divergence_or",
+    "LinkOutputNumber": [2, 3],
+    "Condition": ["req_slot_op", "req_exec AND NOT req_slot_op"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 2,
+    "StepType": "normal",
+    "StepAction": "EDIT_OR_TEST_SLOT: 更新槽位並保留空白密鑰或探測",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [10],
+    "LinkOutputType": "track",
+    "LinkOutputNumber": [11],
+    "Condition": ["slot_op_done"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 3,
+    "StepType": "normal",
+    "StepAction": "RESOLVE_EXEC: 解析憑證與自動換發權杖執行",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [10],
+    "LinkOutputType": "track",
+    "LinkOutputNumber": [11],
+    "Condition": ["exec_done"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 11,
+    "StepType": "normal",
+    "StepAction": "",
+    "LinkInputType": ["convergence_or"],
+    "LinkInputNumber": [2, 3],
+    "LinkOutputType": "track",
+    "LinkOutputNumber": [4],
+    "Condition": ["=1"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 4,
+    "StepType": "normal",
+    "StepAction": "RETURN_TO_IDLE: 更新介面狀態並回傳結果",
+    "LinkInputType": ["convergence_or"],
+    "LinkInputNumber": [1, 11],
+    "LinkOutputType": "track",
+    "LinkOutputNumber": [0],
+    "Condition": ["=1"],
+    "SubGrafcet": []
+  }
+]

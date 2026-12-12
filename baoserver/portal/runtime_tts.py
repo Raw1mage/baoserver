@@ -12,6 +12,7 @@ import wave
 from baoserver.codec.kratos_opus import KRATOS_HEADER, SAMPLE_RATE, parse_kratos_frames
 from baoserver.portal.crypto import redact_secret
 from baoserver.portal.db import PortalError, PortalValidationError
+from baoserver.portal.oauth_google import refresh_vertex_oauth_token
 from baoserver.portal.settings import VOICE_RX, normalize_tts_provider
 from baoserver.providers.tts import TtsProviderError, VertexGeminiTtsProvider, build_tts_provider
 from baoserver.providers.vertex_transport import resolve_vertex_location
@@ -95,6 +96,18 @@ def _build_slot_gemini_tts_provider(rt: Any, target: Any) -> VertexGeminiTtsProv
             cache_enabled=cache_enabled, cache_max_entries=cache_max_entries, cache_max_chars=cache_max_chars,
             http_post=rt._tts_http_post,
         )
+    if target.mode == "slot_vertex_oauth":
+        uid, sid = str(target.owner_user_id or ""), str(target.slot_id or "")
+        refresh_fn = getattr(target, "oauth_refresh_fn", None) or (
+            lambda force=False: refresh_vertex_oauth_token(rt, user_id=uid, slot_id=sid, force=force).access_token
+        )
+        return VertexGeminiTtsProvider(
+            transport="vertex_oauth", project=target.gcp_project or "vertex", location=tts_loc,
+            model=rt.cfg.tts.model, voice=rt.cfg.tts.voice, timeout_s=timeout_s,
+            oauth_refresh_fn=refresh_fn, cache_enabled=cache_enabled,
+            cache_max_entries=cache_max_entries, cache_max_chars=cache_max_chars,
+            http_post=rt._tts_http_post,
+        )
     return VertexGeminiTtsProvider(
         transport="cmsgw_relay", project=target.gcp_project or "", location=tts_loc,
         model=rt.cfg.tts.model, voice=rt.cfg.tts.voice, timeout_s=timeout_s,
@@ -110,7 +123,7 @@ def _build_slot_gemini_tts_provider(rt: Any, target: Any) -> VertexGeminiTtsProv
 
 def _get_slot_gemini_tts_provider(rt: Any, target: Any) -> VertexGeminiTtsProvider:
     """Reuse a bounded per-slot VertexGeminiTtsProvider so repeated TTS phrases retain in-memory cache."""
-    cred_raw = f"{target.sa_json}|{target.ed25519_private_key_pem}|{target.bearer_token}".encode("utf-8")
+    cred_raw = f"{target.sa_json}|{target.ed25519_private_key_pem}|{target.bearer_token}|{getattr(target, 'oauth_cred_hash', '')}".encode("utf-8")
     cred_hash = hashlib.sha256(cred_raw).hexdigest()[:16]
     pool_key = (
         str(target.mode or ""),
@@ -149,7 +162,7 @@ def _get_slot_gemini_tts_provider(rt: Any, target: Any) -> VertexGeminiTtsProvid
 def synthesize_byok_gemini_tts(rt: Any, chunk_text: str, params: dict[str, Any]) -> tuple[bytes, dict[str, Any]]:
     """Synthesize a single h2tts chunk through user vault TTS slot (AI Studio / cmsgw / Vertex SA)."""
     target = params.get("_tts_target")
-    if target is not None and getattr(target, "mode", "") in ("slot_cmsgw_relay", "slot_gcp_vertex"):
+    if target is not None and getattr(target, "mode", "") in ("slot_cmsgw_relay", "slot_gcp_vertex", "slot_vertex_oauth"):
         return _get_slot_gemini_tts_provider(rt, target).synthesize_tts(chunk_text, params)
     return get_byok_gemini_tts_provider(rt).synthesize_tts(chunk_text, params)
 
@@ -219,7 +232,7 @@ def synthesize_tts_preview(
             prov = get_byok_gemini_tts_provider(rt)
             res = prov.synthesize_pcm(raw_text, voice=eff_voice, speed=eff_speed, byok_api_key=target.api_key, byok_base_url=target.base_url)
             pcm_bytes, engine_name = res.pcm_s16le_16k, res.engine
-        elif target.mode in ("slot_cmsgw_relay", "slot_gcp_vertex"):
+        elif target.mode in ("slot_cmsgw_relay", "slot_gcp_vertex", "slot_vertex_oauth"):
             prov = _build_slot_gemini_tts_provider(rt, target)
             res = prov.synthesize_pcm(raw_text, voice=eff_voice, speed=eff_speed)
             pcm_bytes, engine_name = res.pcm_s16le_16k, res.engine
@@ -232,7 +245,7 @@ def synthesize_tts_preview(
                 pcm_bytes = prov.synthesize(raw_text, {"_voice": eff_voice, "_speed": eff_speed, "_probe": True})
                 engine_name = getattr(prov, "name", "host")
     except TtsProviderError as exc:
-        safe_msg = redact_secret(exc.message, target.api_key)
+        safe_msg = redact_secret(redact_secret(exc.message, target.api_key), getattr(target, "refresh_token", ""))
         raise PortalError(f"TTS_PREVIEW_{exc.code.upper()}", f"語音試聽合成失敗：{safe_msg}", http_status=502) from exc
 
     audio_bytes, ctype = pcm16_to_audio_response(pcm_bytes, sample_rate=getattr(prov, "sample_rate", SAMPLE_RATE))

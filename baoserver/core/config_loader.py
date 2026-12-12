@@ -9,6 +9,7 @@ from typing import Any, Mapping, Sequence
 from baoserver.core.config_schema import (
     BaoConfig,
     DEFAULT_CONFIG_PATH,
+    DEFAULT_GOOGLE_OAUTH_SCOPES,
     normalize_uxbr_origin,
     normalize_uxbr_position,
 )
@@ -256,6 +257,25 @@ def _populate_portal_mqtt_ytlite(cfg: BaoConfig, data: dict[str, Any], base_dir:
         if pub_origin and not (pub_origin.startswith("https://") or pub_origin.startswith("http://")):
             raise ConfigError(f"invalid portal.public_origin: {pub_origin!r}")
         cfg.portal.public_origin = pub_origin
+    gosec = psec.get("google_oauth")
+    if isinstance(gosec, dict):
+        _apply_section(
+            gosec,
+            cfg.portal.google_oauth,
+            base_dir,
+            strip_strs=("client_id", "redirect_uri"),
+            bools=("enabled",),
+            paths=("client_secret_file",),
+        )
+        raw_redir = cfg.portal.google_oauth.redirect_uri
+        if raw_redir and not (raw_redir.startswith("https://") or raw_redir.startswith("http://")):
+            raise ConfigError(f"invalid portal.google_oauth.redirect_uri: {raw_redir!r}")
+        if "scopes" in gosec and gosec["scopes"] is not None:
+            raw_scopes = gosec["scopes"]
+            if not isinstance(raw_scopes, list):
+                raise ConfigError("portal.google_oauth.scopes must be a list of strings")
+            parsed_scopes = [str(s or "").strip() for s in raw_scopes if str(s or "").strip()]
+            cfg.portal.google_oauth.scopes = parsed_scopes or list(DEFAULT_GOOGLE_OAUTH_SCOPES)
 
     usec = data.get("uxbr") or {}
     if isinstance(usec, dict):

@@ -222,6 +222,7 @@ class CredentialStore:
                     "_v7" in parsed
                     or "ed25519_private_key_pem" in parsed
                     or "sa_json" in parsed
+                    or "refresh_token" in parsed
                     or "api_key" in parsed
                     or "bearer_token" in parsed
                 ):
@@ -395,6 +396,13 @@ class CredentialStore:
                 gcp_project=str(prev.get("gcp_project") or "") if gcp_project is None else gcp_project,
                 gcp_location=str(prev.get("gcp_location") or "") if gcp_location is None else gcp_location,
                 sa_json=str(prev.get("sa_json") or "") if not (sa_json or "").strip() else sa_json,
+                refresh_token=str(prev.get("refresh_token") or ""),
+                access_token=str(prev.get("access_token") or ""),
+                access_token_expires_at=int(prev.get("access_token_expires_at") or 0),
+                token_uri=str(prev.get("token_uri") or "https://oauth2.googleapis.com/token"),
+                scopes=list(prev.get("scopes") or ()),
+                google_email=str(prev.get("google_email") or ""),
+                google_sub=str(prev.get("google_sub") or ""),
             )
             nonce_b64, ct_b64 = crypto.encrypt_secret(
                 user_id=user_id,
@@ -424,7 +432,94 @@ class CredentialStore:
             )
             updated = self.db.fetchone("SELECT * FROM user_credentials WHERE slot_id = ?", (clean_sid,))
         assert updated is not None
+        if self._log_fn is not None:
+            try:
+                self._log_fn({"kind": "portal.byok.updated", "user_id": user_id, "slot_id": clean_sid, "provider_id": built["provider_kind"], "key_masked": built["key_masked"]})
+            except Exception:
+                pass
         return self._masked_from_row(updated, meta=built["secret_payload"])
+
+    def create_oauth_slot(
+        self, *, user_id: str, gcp_project: str, gcp_location: str = "us-central1", label: str = "",
+        default_model: str = "", refresh_token: str = "", access_token: str = "", access_token_expires_at: int = 0,
+        token_uri: str = "https://oauth2.googleapis.com/token", scopes: list[str] | tuple[str, ...] = (),
+        google_email: str = "", google_sub: str = "", slot_id: str = "",
+    ) -> MaskedCredential:
+        """Create or relink an encrypted vertex_oauth slot inside CredentialStore."""
+        crypto = self._require_crypto()
+        clean_sid, now_s = (slot_id or "").strip(), utc_now_iso()
+        with self.db.transaction():
+            if clean_sid:
+                row = self.db.fetchone("SELECT * FROM user_credentials WHERE slot_id = ? AND user_id = ?", (clean_sid, user_id))
+                if row is None:
+                    raise PortalNotFoundError("PORTAL_CREDENTIAL_NOT_FOUND", "credential slot not found")
+                if row["provider_kind"] != "vertex_oauth":
+                    raise PortalValidationError("PORTAL_INVALID_PROVIDER", "slot is not vertex_oauth")
+                prev = self._decrypt_row_payload(user_id=user_id, row=row)
+                eff_label = _validate_label(label) or str(row["label"])
+                eff_model = _validate_default_model(default_model) or str(row.get("default_model") or "")
+                built = build_validated_slot_parts(
+                    provider_kind="vertex_oauth", label=eff_label, default_model=eff_model,
+                    gcp_project=gcp_project or str(prev.get("gcp_project") or ""),
+                    gcp_location=gcp_location or str(prev.get("gcp_location") or "us-central1"),
+                    refresh_token=str(refresh_token or "").strip() or str(prev.get("refresh_token") or "").strip(),
+                    access_token=access_token, access_token_expires_at=access_token_expires_at,
+                    token_uri=token_uri or str(prev.get("token_uri") or "https://oauth2.googleapis.com/token"),
+                    scopes=scopes or list(prev.get("scopes") or ()),
+                    google_email=google_email or str(prev.get("google_email") or ""),
+                    google_sub=google_sub or str(prev.get("google_sub") or ""),
+                )
+                nonce_b64, ct_b64 = crypto.encrypt_secret(user_id=user_id, provider_id=self._aad_scope("vertex_oauth", clean_sid), plaintext=json.dumps(built["secret_payload"], ensure_ascii=False))
+                self.db.execute("UPDATE user_credentials SET label=?, default_model=?, key_masked=?, nonce_b64=?, ciphertext_b64=?, updated_at=? WHERE slot_id=? AND user_id=?", (built["label"], built["default_model"], built["key_masked"], nonce_b64, ct_b64, now_s, clean_sid, user_id))
+                saved = self.db.fetchone("SELECT * FROM user_credentials WHERE slot_id = ?", (clean_sid,))
+                assert saved is not None
+                return self._masked_from_row(saved, meta=built["secret_payload"])
+
+            base_lbl = _validate_label(label) or f"Vertex AI ({gcp_project})"
+            eff_label, idx = base_lbl, 2
+            while self.db.fetchone("SELECT slot_id FROM user_credentials WHERE user_id = ? AND label = ?", (user_id, eff_label)) is not None:
+                eff_label = _validate_label(f"{base_lbl[:56]} #{idx}")
+                idx += 1
+            built = build_validated_slot_parts(
+                provider_kind="vertex_oauth", label=eff_label, default_model=default_model,
+                gcp_project=gcp_project, gcp_location=gcp_location, refresh_token=refresh_token,
+                access_token=access_token, access_token_expires_at=access_token_expires_at,
+                token_uri=token_uri, scopes=scopes, google_email=google_email, google_sub=google_sub,
+            )
+            new_sid = str(uuid.uuid4())
+            nonce_b64, ct_b64 = crypto.encrypt_secret(user_id=user_id, provider_id=self._aad_scope("vertex_oauth", new_sid), plaintext=json.dumps(built["secret_payload"], ensure_ascii=False))
+            self.db.execute(
+                "INSERT INTO user_credentials (slot_id, user_id, provider_kind, label, account_mode, base_url, default_model, key_masked, nonce_b64, ciphertext_b64, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (new_sid, user_id, "vertex_oauth", built["label"], "n/a", "", built["default_model"], built["key_masked"], nonce_b64, ct_b64, now_s, now_s),
+            )
+            saved = self.db.fetchone("SELECT * FROM user_credentials WHERE slot_id = ?", (new_sid,))
+            assert saved is not None
+            return self._masked_from_row(saved, meta=built["secret_payload"])
+
+    def update_oauth_tokens(
+        self, *, user_id: str, slot_id: str, access_token: str, access_token_expires_at: int,
+        refresh_token: str | None = None, google_email: str | None = None, google_sub: str | None = None,
+    ) -> DecryptedCredential:
+        """Persist rotated OAuth tokens for an existing vertex_oauth slot."""
+        crypto, clean_sid = self._require_crypto(), (slot_id or "").strip()
+        with self.db.transaction():
+            row = self.db.fetchone("SELECT * FROM user_credentials WHERE slot_id = ? AND user_id = ?", (clean_sid, user_id))
+            if row is None:
+                raise PortalNotFoundError("PORTAL_CREDENTIAL_NOT_FOUND", "credential slot not found")
+            payload = self._decrypt_row_payload(user_id=user_id, row=row)
+            payload["access_token"], payload["access_token_expires_at"] = str(access_token or "").strip(), int(access_token_expires_at or 0)
+            if refresh_token and str(refresh_token).strip():
+                payload["refresh_token"] = str(refresh_token).strip()
+            if google_email and str(google_email).strip():
+                payload["google_email"] = str(google_email).strip()
+            if google_sub and str(google_sub).strip():
+                payload["google_sub"] = str(google_sub).strip()
+            masked = mask_api_key(str(payload.get("google_email") or "")) if payload.get("google_email") else str(row["key_masked"])
+            nonce_b64, ct_b64 = crypto.encrypt_secret(user_id=user_id, provider_id=self._aad_scope(str(row["provider_kind"]), clean_sid), plaintext=json.dumps(payload, ensure_ascii=False))
+            self.db.execute("UPDATE user_credentials SET key_masked=?, nonce_b64=?, ciphertext_b64=?, updated_at=? WHERE slot_id=? AND user_id=?", (masked, nonce_b64, ct_b64, utc_now_iso(), clean_sid, user_id))
+            updated = self.db.fetchone("SELECT * FROM user_credentials WHERE slot_id = ?", (clean_sid,))
+            assert updated is not None
+        return self._to_decrypted(updated, payload)
 
     def save_credential(
         self,
@@ -485,6 +580,7 @@ class CredentialStore:
             pinned_account_id=str(info.get("pinned_account_id") or ""),
             gcp_project=str(info.get("gcp_project") or ""),
             gcp_location=str(info.get("gcp_location") or ""),
+            google_email=str(info.get("google_email") or ""),
             created_at=r["created_at"],
             updated_at=r["updated_at"],
         )
@@ -601,6 +697,13 @@ class CredentialStore:
             gcp_project=str(payload.get("gcp_project") or ""),
             gcp_location=str(payload.get("gcp_location") or ""),
             sa_json=str(payload.get("sa_json") or ""),
+            refresh_token=str(payload.get("refresh_token") or ""),
+            access_token=str(payload.get("access_token") or ""),
+            access_token_expires_at=int(payload.get("access_token_expires_at") or 0),
+            token_uri=str(payload.get("token_uri") or "https://oauth2.googleapis.com/token"),
+            scopes=tuple(str(s) for s in (payload.get("scopes") or ()) if str(s or "").strip()),
+            google_email=str(payload.get("google_email") or ""),
+            google_sub=str(payload.get("google_sub") or ""),
         )
 
     def resolve_slot(self, *, user_id: str, slot_id: str) -> DecryptedCredential | None:

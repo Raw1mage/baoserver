@@ -22,6 +22,7 @@ from baoserver.portal.migrations import (
     apply_v11_migration,
     apply_v12_migration,
     apply_v13_migration,
+    apply_v14_migration,
     apply_v7_migration,
     apply_v8_migration,
     apply_v9_migration,
@@ -295,6 +296,6 @@ __all__ = [
     "PortalAuthError", "PortalConflictError", "PortalCsrfError", "PortalDatabase",
     "PortalDbError", "PortalError", "PortalForbiddenError", "PortalGoneError",
     "PortalNotFoundError", "PortalQuotaError", "PortalRateLimitError", "PortalValidationError",
-    "apply_v10_migration", "apply_v11_migration", "apply_v12_migration", "apply_v13_migration", "apply_v7_migration", "apply_v8_migration", "apply_v9_migration",
+    "apply_v10_migration", "apply_v11_migration", "apply_v12_migration", "apply_v13_migration", "apply_v14_migration", "apply_v7_migration", "apply_v8_migration", "apply_v9_migration",
     "parse_utc_iso", "run_migrations", "utc_now", "utc_now_iso",
 ]

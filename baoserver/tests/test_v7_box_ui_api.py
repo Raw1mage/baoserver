@@ -615,19 +615,19 @@ async function main() {
   assert(spokeUrl === '/api/portal/devices/box1/mqtt/speak' && spokeBody.text === '早安測試', 'onboarding speak invoked /mqtt/speak');
   assert(dashNodes['onboarding-speak-status'].classList.contains('ok'), 'onboarding speak feedback ok');
 
-  // 5c) Test credentials.js progressive disclosure (#vault-advanced-details)
+  // 5c) Test credentials.js progressive disclosure (#vault-advanced-details & separated tabs)
   const credNodes = {
     'byok-form': new MockNode('form', 'byok-form'),
     'byok-list': new MockNode('div', 'byok-list'),
     'byok-status': new MockNode('div', 'byok-status'),
     'byok_provider': new MockNode('select', 'byok_provider'),
     'byok-test-btn': new MockNode('button', 'byok-test-btn'),
-    'vault-extra-anchor': new MockNode('div', 'vault-extra-anchor'),
     'vault-advanced-details': new MockNode('details', 'vault-advanced-details'),
-    'byok_api_key': new MockNode('input', 'byok_api_key'),
+    'vault-adv-relay-fields': new MockNode('div', 'vault-adv-relay-fields'),
+    'vault-adv-gcp-sa-fields': new MockNode('div', 'vault-adv-gcp-sa-fields'),
     'byok_base_url': new MockNode('input', 'byok_base_url'),
   };
-  credNodes['byok_provider'].value = 'gemini_ai_studio';
+  credNodes['byok_provider'].value = 'cmsgw_relay';
   credNodes['vault-advanced-details'].open = false;
   globalThis.document.getElementById = (id) => credNodes[id] || null;
   globalThis.Option = function(t, v) { return { text: t, value: v }; };
@@ -637,10 +637,11 @@ async function main() {
     setBanner: globalThis.BaoPortalCommon.setBanner,
     confirmModal: async () => true,
   });
-  assert(credNodes['vault-advanced-details'].open === false, 'gemini default keeps advanced collapsed');
-  credNodes['byok_provider'].value = 'cmsgw_relay';
+  assert(credNodes['vault-advanced-details'].open === false, 'advanced details stays collapsed by default');
+  credNodes['byok_provider'].value = 'gcp_vertex';
   await credNodes['byok_provider'].trigger('change');
-  assert(credNodes['vault-advanced-details'].open === true, 'cmsgw_relay opens advanced details automatically');
+  assert(credNodes['vault-advanced-details'].open === true, 'provider switch opens advanced details automatically');
+  assert(credNodes['vault-adv-gcp-sa-fields'].hidden === false && credNodes['vault-adv-relay-fields'].hidden === true, 'gcp_vertex toggles relay vs SA fields');
 
   console.log('LAYPERSON_REDESIGN_JS_OK');
 }
@@ -792,20 +793,18 @@ function mkDoc(nodes) {
 }
 
 async function main() {
-  // Part A: credentials.js test-before-save + withButtonBusy + keep input on failure
+  // Part A: credentials.js test-before-save + withButtonBusy + keep input on failure (separated OpenAI pipeline)
   const cn = {
-    'byok-form': new MockEl('form', 'byok-form'), 'byok-list': new MockEl('div', 'byok-list'),
-    'byok-status': new MockEl('div', 'byok-status'), 'byok_provider': new MockEl('select', 'byok_provider'),
-    'byok_label': new MockEl('input', 'byok_label'), 'byok_api_key': new MockEl('input', 'byok_api_key'),
-    'byok_base_url': new MockEl('input', 'byok_base_url'), 'byok_default_model': new MockEl('input', 'byok_default_model'),
-    'vault-extra-anchor': new MockEl('div', 'vault-extra-anchor'), 'vault-advanced-details': new MockEl('details', 'vault-advanced-details'),
-    'byok-save-btn': new MockEl('button', 'byok-save-btn'), 'byok-test-btn': new MockEl('button', 'byok-test-btn'),
+    'vault-form-openai': new MockEl('form', 'vault-form-openai'), 'byok-list': new MockEl('div', 'byok-list'),
+    'byok-status': new MockEl('div', 'byok-status'),
+    'vault_openai_label': new MockEl('input', 'vault_openai_label'), 'vault_openai_key': new MockEl('input', 'vault_openai_key'),
+    'vault_openai_base_url': new MockEl('input', 'vault_openai_base_url'),
+    'vault-openai-save-btn': new MockEl('button', 'vault-openai-save-btn'), 'vault-openai-test-btn': new MockEl('button', 'vault-openai-test-btn'),
   };
-  cn['byok-save-btn'].textContent = '測試並儲存';
-  cn['byok-test-btn'].textContent = '僅測試連線';
-  cn['byok_provider'].value = 'openai';
-  cn['byok_label'].value = '測試 Key';
-  cn['byok_api_key'].value = 'sk-badfake-invalid-key-1234';
+  cn['vault-openai-save-btn'].textContent = '測試並儲存';
+  cn['vault-openai-test-btn'].textContent = '僅測試連線';
+  cn['vault_openai_label'].value = '測試 Key';
+  cn['vault_openai_key'].value = 'sk-badfake-invalid-key-1234';
   mkDoc(cn);
   new Function(commonSrc)(); new Function(credSrc)();
   const vc = globalThis.initCredentialsVault({
@@ -817,27 +816,27 @@ async function main() {
   let sawSaveBusy = false;
   fetchHook = (u) => {
     seenCalls.push(u);
-    if (u.endsWith('/test') && cn['byok-save-btn'].disabled && cn['byok-save-btn'].getAttribute('aria-busy') === 'true') sawSaveBusy = true;
+    if (u.endsWith('/test') && cn['vault-openai-save-btn'].disabled && cn['vault-openai-save-btn'].getAttribute('aria-busy') === 'true') sawSaveBusy = true;
   };
-  await cn['byok-form'].trigger('submit');
+  await cn['vault-form-openai'].trigger('submit');
   assert(sawSaveBusy, 'saveBtn enters busy during test');
   assert(seenCalls.length === 1 && seenCalls[0].endsWith('/credentials/test'), 'failed test aborts before POST /slots');
   assert(cn['byok-status'].classList.contains('err') && cn['byok-status'].textContent.includes('未儲存金鑰'), 'shows error banner without saving');
-  assert(cn['byok_api_key'].value === 'sk-badfake-invalid-key-1234', 'input retained after test failure');
-  assert(!cn['byok-save-btn'].disabled && cn['byok-save-btn'].textContent === '測試並儲存', 'saveBtn restored');
+  assert(cn['vault_openai_key'].value === 'sk-badfake-invalid-key-1234', 'input retained after test failure');
+  assert(!cn['vault-openai-save-btn'].disabled && cn['vault-openai-save-btn'].textContent === '測試並儲存', 'saveBtn restored');
 
   let sawTestBtnBusy = false;
-  fetchHook = (u) => { if (u.endsWith('/test') && cn['byok-test-btn'].disabled) sawTestBtnBusy = true; };
-  await cn['byok-test-btn'].trigger('click');
-  assert(sawTestBtnBusy && !cn['byok-test-btn'].disabled, 'testBtn busy entered and restored');
+  fetchHook = (u) => { if (u.endsWith('/test') && cn['vault-openai-test-btn'].disabled) sawTestBtnBusy = true; };
+  await cn['vault-openai-test-btn'].trigger('click');
+  assert(sawTestBtnBusy && !cn['vault-openai-test-btn'].disabled, 'testBtn busy entered and restored');
 
-  cn['byok_api_key'].value = 'sk-valid-good-openai-key-9999';
+  cn['vault_openai_key'].value = 'sk-valid-good-openai-key-9999';
   seenCalls.length = 0;
   fetchHook = (u) => { seenCalls.push(u); };
-  await cn['byok-form'].trigger('submit');
+  await cn['vault-form-openai'].trigger('submit');
   assert(seenCalls[0].endsWith('/credentials/test') && seenCalls[1].endsWith('/credentials/slots'), 'passing test then creates slot');
   assert(cn['byok-status'].classList.contains('ok') && cn['byok-status'].textContent.includes('測試通過並已加密儲存'), 'shows success banner');
-  assert(cn['byok_api_key'].value === '', 'secret cleared after save');
+  assert(cn['vault_openai_key'].value === '', 'secret cleared after save');
 
   // Part B: dashboard.js separates voice online from mqtt_online and sanitizes 409 English errors
   const dn = {

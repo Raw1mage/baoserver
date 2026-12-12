@@ -8,6 +8,7 @@ from baoserver.core.config_loader import (
 )
 from baoserver.core.config_schema import (
     DEFAULT_CONFIG_PATH,
+    DEFAULT_GOOGLE_OAUTH_SCOPES,
     DEFAULT_MEDIA_DIR,
     DEFAULT_PORTS_PATH,
     DEFAULT_RULES_PATH,
@@ -18,6 +19,7 @@ from baoserver.core.config_schema import (
     CmsgwConfig,
     DeviceConfig,
     GcpConfig,
+    GoogleOAuthConfig,
     HealthConfig,
     ListenConfig,
     LlmDirectConfig,
@@ -44,6 +46,7 @@ from baoserver.core.config_secrets import (
 
 __all__ = [
     "DEFAULT_CONFIG_PATH",
+    "DEFAULT_GOOGLE_OAUTH_SCOPES",
     "PACKAGE_DIR",
     "REPO_ROOT",
     "DEFAULT_RULES_PATH",
@@ -68,6 +71,7 @@ __all__ = [
     "LogConfig",
     "HealthConfig",
     "PortalConfig",
+    "GoogleOAuthConfig",
     "MqttBrokerConfig",
     "YtliteConfig",
     "BaoConfig",

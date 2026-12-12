@@ -1,7 +1,8 @@
 """Fail-closed per-box QuotaGuard resolving ONLY owner_user_id's own vault slots or sherpa_local (A3/A5)."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+import hashlib
 from typing import Any, Callable
 
 from baoserver.core.config import BaoConfig
@@ -17,7 +18,7 @@ QuotaError = PortalQuotaError
 
 @dataclass(frozen=True)
 class LlmExecutionTarget:
-    mode: str  # "none" | "slot_cmsgw_relay" | "slot_gcp_vertex" | "byok_gemini_ai_studio" | "byok_openai"
+    mode: str  # "none" | "slot_cmsgw_relay" | "slot_gcp_vertex" | "slot_vertex_oauth" | "byok_gemini_ai_studio" | "byok_openai"
     owner_user_id: str | None
     host_quota_entitled: bool
     provider_id: str
@@ -36,6 +37,12 @@ class LlmExecutionTarget:
     gcp_project: str = ""
     gcp_location: str = ""
     sa_json: str = ""
+    refresh_token: str = ""
+    access_token: str = ""
+    access_token_expires_at: int = 0
+    token_uri: str = "https://oauth2.googleapis.com/token"
+    oauth_cred_hash: str = ""
+    oauth_refresh_fn: Callable[[bool], str] | None = field(default=None, repr=False, compare=False)
 
     def __repr__(self) -> str:
         return (
@@ -47,7 +54,7 @@ class LlmExecutionTarget:
 
 @dataclass(frozen=True)
 class TtsExecutionTarget:
-    mode: str  # "sherpa_local" | "slot_cmsgw_relay" | "slot_gcp_vertex" | "byok_gemini_ai_studio"
+    mode: str  # "sherpa_local" | "slot_cmsgw_relay" | "slot_gcp_vertex" | "slot_vertex_oauth" | "byok_gemini_ai_studio"
     owner_user_id: str | None
     host_quota_entitled: bool
     provider_id: str
@@ -65,6 +72,12 @@ class TtsExecutionTarget:
     gcp_project: str = ""
     gcp_location: str = ""
     sa_json: str = ""
+    refresh_token: str = ""
+    access_token: str = ""
+    access_token_expires_at: int = 0
+    token_uri: str = "https://oauth2.googleapis.com/token"
+    oauth_cred_hash: str = ""
+    oauth_refresh_fn: Callable[[bool], str] | None = field(default=None, repr=False, compare=False)
 
     def __repr__(self) -> str:
         return (
@@ -73,16 +86,26 @@ class TtsExecutionTarget:
         )
 
 
+def _oauth_cred_hash(cred: DecryptedCredential) -> str:
+    if cred.provider_kind != "vertex_oauth":
+        return ""
+    raw = f"{cred.refresh_token}|{cred.google_sub}".encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()[:16]
+
+
 def _target_from_credential(cred: DecryptedCredential) -> LlmExecutionTarget:
     pkind = cred.provider_kind
     if pkind == "cmsgw_relay":
         mode = "slot_cmsgw_relay"
     elif pkind == "gcp_vertex":
         mode = "slot_gcp_vertex"
+    elif pkind == "vertex_oauth":
+        mode = "slot_vertex_oauth"
     elif pkind == "gemini_ai_studio":
         mode = "byok_gemini_ai_studio"
     else:
         mode = "byok_openai"
+    masked = mask_api_key(cred.google_email) if (pkind == "vertex_oauth" and cred.google_email) else mask_api_key(cred.api_key or cred.client_id or cred.gcp_project)
     return LlmExecutionTarget(
         mode=mode,
         owner_user_id=cred.user_id,
@@ -92,7 +115,7 @@ def _target_from_credential(cred: DecryptedCredential) -> LlmExecutionTarget:
         base_url=cred.base_url,
         default_model=cred.default_model,
         credential_label=cred.label,
-        key_masked=mask_api_key(cred.api_key or cred.client_id or cred.gcp_project),
+        key_masked=masked,
         slot_id=cred.slot_id,
         account_mode=cred.account_mode,
         client_id=cred.client_id,
@@ -103,6 +126,11 @@ def _target_from_credential(cred: DecryptedCredential) -> LlmExecutionTarget:
         gcp_project=cred.gcp_project,
         gcp_location=cred.gcp_location,
         sa_json=cred.sa_json,
+        refresh_token=cred.refresh_token,
+        access_token=cred.access_token,
+        access_token_expires_at=cred.access_token_expires_at,
+        token_uri=cred.token_uri,
+        oauth_cred_hash=_oauth_cred_hash(cred),
     )
 
 
@@ -112,6 +140,8 @@ def _tts_target_from_credential(cred: DecryptedCredential) -> TtsExecutionTarget
         mode = "slot_cmsgw_relay"
     elif pkind == "gcp_vertex":
         mode = "slot_gcp_vertex"
+    elif pkind == "vertex_oauth":
+        mode = "slot_vertex_oauth"
     elif pkind == "gemini_ai_studio":
         mode = "byok_gemini_ai_studio"
     else:
@@ -120,6 +150,7 @@ def _tts_target_from_credential(cred: DecryptedCredential) -> TtsExecutionTarget
             f"憑證類型 {pkind} 不支援 TTS 語音合成，請選擇 sherpa_local 或相容的 TTS 槽位。",
             http_status=402,
         )
+    masked = mask_api_key(cred.google_email) if (pkind == "vertex_oauth" and cred.google_email) else mask_api_key(cred.api_key or cred.client_id or cred.gcp_project)
     return TtsExecutionTarget(
         mode=mode,
         owner_user_id=cred.user_id,
@@ -128,7 +159,7 @@ def _tts_target_from_credential(cred: DecryptedCredential) -> TtsExecutionTarget
         api_key=cred.api_key,
         base_url=cred.base_url,
         credential_label=cred.label,
-        key_masked=mask_api_key(cred.api_key or cred.client_id or cred.gcp_project),
+        key_masked=masked,
         slot_id=cred.slot_id,
         account_mode=cred.account_mode,
         client_id=cred.client_id,
@@ -139,6 +170,11 @@ def _tts_target_from_credential(cred: DecryptedCredential) -> TtsExecutionTarget
         gcp_project=cred.gcp_project,
         gcp_location=cred.gcp_location,
         sa_json=cred.sa_json,
+        refresh_token=cred.refresh_token,
+        access_token=cred.access_token,
+        access_token_expires_at=cred.access_token_expires_at,
+        token_uri=cred.token_uri,
+        oauth_cred_hash=_oauth_cred_hash(cred),
     )
 
 
@@ -201,7 +237,7 @@ class QuotaGuard:
             return _target_from_credential(cred)
 
         pref = (preferred_provider_id or "").strip().lower()
-        if pref in ("cmsgw_relay", "gcp_vertex", "gemini_ai_studio", "openai", "openai_compat"):
+        if pref in ("cmsgw_relay", "gcp_vertex", "vertex_oauth", "gemini_ai_studio", "openai", "openai_compat"):
             cred = self.credentials.resolve_decrypted_credential(
                 user_id=owner.user_id,
                 preferred_provider_id=pref,

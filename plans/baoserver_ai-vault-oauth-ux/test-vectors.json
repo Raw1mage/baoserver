@@ -1,0 +1,56 @@
+[
+  {
+    "id": "TV-1",
+    "description": "OAuth start fails closed when [portal.google_oauth] is disabled or unconfigured",
+    "input": { "portal.google_oauth.enabled": false, "project_id": "my-proj-123" },
+    "expected": { "http_status": 503, "error_code": "OAUTH_NOT_CONFIGURED" }
+  },
+  {
+    "id": "TV-2",
+    "description": "OAuth callback rejects cross-user or replayed state",
+    "input": { "state_owner": "user_a", "session_user": "user_b", "used_at": null },
+    "expected": { "redirect_error_code": "OAUTH_STATE_INVALID", "slot_created": false }
+  },
+  {
+    "id": "TV-3",
+    "description": "Vertex OAuth runtime refreshes expired token and retries once on HTTP 401",
+    "input": { "access_token_expires_at": 0, "first_vertex_status": 401, "refresh_status": 200, "second_vertex_status": 200 },
+    "expected": { "ok": true, "refresh_calls": 1 }
+  },
+  {
+    "id": "TV-4",
+    "description": "Vertex OAuth invalid_grant fails closed with OAUTH_TOKEN_REVOKED",
+    "input": { "refresh_response": { "error": "invalid_grant" } },
+    "expected": { "error_code": "OAUTH_TOKEN_REVOKED", "fallback_used": false }
+  },
+  {
+    "id": "TV-5",
+    "description": "In-place PATCH preserves encrypted secret when secret field is blank",
+    "input": { "slot_id": "slot-1", "label": "Renamed Slot", "api_key": "" },
+    "expected": { "http_status": 200, "label": "Renamed Slot", "encrypted_secret_preserved": true }
+  },
+  {
+    "id": "TV-6",
+    "description": "Primary pipeline tabs each render <= 3 visible inputs with zero cross-pipeline fields",
+    "input": { "tabs": ["vertex_oauth", "gemini_ai_studio", "openai"] },
+    "expected": { "max_visible_inputs_per_tab": 3, "cmsgw_fields_visible": false, "overflowX": 0 }
+  },
+  {
+    "id": "TV-7",
+    "description": "SQLite v14 rebuilds user_credentials CHECK constraint preserving existing rows and device_settings FKs",
+    "input": { "pre_v14_slot_id": "slot-old", "device_llm_slot_id": "slot-old", "device_tts_slot_id": "slot-old", "insert_provider_kind": "vertex_oauth" },
+    "expected": { "schema_version": 14, "foreign_key_check_errors": 0, "device_llm_slot_id_after": "slot-old", "device_tts_slot_id_after": "slot-old", "vertex_oauth_insert_ok": true }
+  },
+  {
+    "id": "TV-8",
+    "description": "In-place PATCH on vertex_oauth slot updates metadata while preserving encrypted OAuth tokens",
+    "input": { "slot_id": "oauth-slot-1", "provider_kind": "vertex_oauth", "label": "Work Vertex", "gcp_project": "proj-2" },
+    "expected": { "http_status": 200, "label": "Work Vertex", "refresh_token_preserved": true }
+  },
+  {
+    "id": "TV-9",
+    "description": "Re-auth OAuth start/callback rejects cross-user slot_id ownership mismatch",
+    "input": { "session_user": "user_a", "slot_id_owner": "user_b", "slot_id": "oauth-slot-b" },
+    "expected": { "http_status": 403, "error_code": "OAUTH_STATE_INVALID" }
+  }
+]

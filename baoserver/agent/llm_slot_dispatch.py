@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import time
 from typing import Any
 import urllib.parse
 
@@ -9,6 +10,7 @@ from baoserver.agent.base import AgentError, TurnReply, TurnRequest
 from baoserver.core.media_models import MediaTrack
 from baoserver.core.turns import CommandAction, MAX_SPEAK_TEXT_CHARS, SESSION_POLICIES, TurnContractError
 from baoserver.core.voice_bridge import VoiceTurnRequest
+from baoserver.portal.db import PortalError
 from baoserver.providers.vertex_auth import mint_gcp_sa_access_token
 from baoserver.providers.vertex_transport import (
     VertexGenerateContentClient,
@@ -122,6 +124,64 @@ def dispatch_slot_gcp_vertex(agent: Any, request: TurnRequest, target: Any) -> T
         if not isinstance(decoded, dict):
             raise AgentError("bad_payload", "Vertex AI response must be a JSON object", adapter=agent.name)
         return decoded
+
+    return agent._run_gemini_generate(request, generate_fn=_call)
+
+
+def dispatch_slot_vertex_oauth(agent: Any, request: TurnRequest, target: Any) -> TurnReply:
+    """Execute Gemini turn via a user's encrypted vertex_oauth slot with single 401 refresh retry."""
+    project = str(getattr(target, "gcp_project", "") or "").strip()
+    if not project:
+        raise AgentError("invalid_config", "vertex_oauth slot gcp_project missing", adapter=agent.name)
+    policy = agent._resolve_turn_policy(request)
+    policy_model = str(getattr(policy, "llm_model", "") or "").strip() if policy is not None else ""
+    slot_model = str(getattr(target, "default_model", "") or "").strip()
+    eff_model = policy_model or slot_model or agent.model
+    configured_loc = str(getattr(target, "gcp_location", "") or agent.location or "us-central1").strip()
+    url, _loc = build_vertex_generate_content_url(project, eff_model, configured_loc, default_location="us-central1")
+
+    def _acquire_token(force: bool) -> str:
+        refresh_fn = getattr(target, "oauth_refresh_fn", None)
+        if callable(refresh_fn):
+            try:
+                tok_val = str(refresh_fn(force) or "").strip()
+            except PortalError as exc:
+                raise AgentError(exc.code, str(exc), adapter=agent.name) from exc
+            if not tok_val:
+                raise AgentError("OAUTH_TOKEN_REVOKED", "OAuth access token empty", adapter=agent.name)
+            return tok_val
+        cached_tok = str(getattr(target, "access_token", "") or "").strip()
+        exp_at = float(getattr(target, "access_token_expires_at", 0) or 0)
+        if not force and cached_tok and time.time() < (exp_at - 60.0):
+            return cached_tok
+        raise AgentError("OAUTH_TOKEN_REVOKED", "OAuth refresh handler unavailable", adapter=agent.name)
+
+    def _call(payload: dict[str, Any]) -> dict[str, Any]:
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        tok = _acquire_token(False)
+        for attempt in range(2):
+            headers = {
+                "Authorization": f"Bearer {tok}",
+                "Content-Type": "application/json; charset=utf-8",
+                "Accept": "application/json",
+            }
+            status, raw = agent._gemini_http_post(url, body, headers, agent.timeout_s)
+            if status == 401 and attempt == 0:
+                tok = _acquire_token(True)
+                continue
+            if status != 200:
+                detail = raw.decode("utf-8", "replace")[:200]
+                if tok and tok in detail:
+                    detail = detail.replace(tok, "<REDACTED>")
+                raise AgentError(f"http_{status}", f"Vertex AI HTTP {status}: {detail}", adapter=agent.name)
+            try:
+                decoded = json.loads(raw.decode("utf-8"))
+            except Exception as exc:
+                raise AgentError("bad_payload", f"Vertex AI response is not valid JSON: {exc}", adapter=agent.name) from exc
+            if not isinstance(decoded, dict):
+                raise AgentError("bad_payload", "Vertex AI response must be a JSON object", adapter=agent.name)
+            return decoded
+        raise AgentError("http_401", "Vertex AI HTTP 401 after OAuth refresh retry", adapter=agent.name)
 
     return agent._run_gemini_generate(request, generate_fn=_call)
 

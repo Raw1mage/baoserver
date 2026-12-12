@@ -22,6 +22,7 @@ from baoserver.portal.crypto import ALLOWED_BYOK_PROVIDERS, ALLOWED_PROVIDER_KIN
 from baoserver.portal.db import PortalAuthError, PortalError, PortalNotFoundError, PortalValidationError
 from baoserver.portal.media_prefs_routes import handle_media_api, handle_media_page
 from baoserver.portal.mqtt_routes import handle_mqtt_api, try_push_dnd
+from baoserver.portal.oauth_routes import handle_oauth_api, handle_oauth_callback
 from baoserver.portal.playlist_routes import handle_playlist_api
 from baoserver.portal.proxy import ClientOriginContext, resolve_client_context
 from baoserver.portal.runtime import PortalRuntime
@@ -287,6 +288,8 @@ class PortalRouter:
         self, method: str, path: str, qparams: dict[str, list[str]], headers: Mapping[str, str], body: bytes, *, origin: ClientOriginContext,
     ) -> PortalHttpResponse:
         remote_ip = origin.client_ip
+        if (oauth_cb := handle_oauth_callback(self, method, path, qparams, headers)) is not None:
+            return oauth_cb
         if path in ("/api/portal/auth/login", "/api/portal/login") and method == "POST":
             verify_pre_login_csrf(headers, allow_insecure_http_dev=self.runtime.cfg.portal.allow_insecure_http_dev)
             payload = _parse_json_body(body, headers, required=True)
@@ -321,6 +324,7 @@ class PortalRouter:
             (handle_media_api, (qparams,)),
             (handle_ytlite_api, (qparams,)),
             (handle_credentials_api, ()),
+            (handle_oauth_api, ()),
             (handle_box_controls_api, (qparams,)),
             (handle_mqtt_api, ()),
         ):

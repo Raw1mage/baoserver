@@ -1,0 +1,22 @@
+{
+  "version": "1",
+  "entries": [],
+  "milestones": [
+    {
+      "gate_id": "VANS-GATE-1",
+      "status": "verified",
+      "by": "ses_d978ae6bcffeMQLtkVgM62Qj0K",
+      "at": "2026-12-12T04:35:24.010Z",
+      "evidence_ref": "ses_d978ae6bcffeMQLtkVgM62Qj0K | VANS-GATE-1 R3 VERIFIED; Minor: test_playback_ssot_m1.py:62 unmapped",
+      "sha256": "f989af8f2566439fa5e2d75084f8bff8eb6a7a567cad42e34175b06f959defe1"
+    },
+    {
+      "gate_id": "VANS-GATE-2",
+      "status": "verified",
+      "by": "ses_d978ae6bcffeMQLtkVgM62Qj0K",
+      "at": "2026-12-12T05:36:43.975Z",
+      "evidence_ref": "ses_d978ae6bcffeMQLtkVgM62Qj0K | VANS-GATE-2 R2 VERIFIED (M1+M2 scope; M3 unmeasured): F1 h2tts.py:363-365 fixed, m1-m4 discriminating, suite 310p/1s exit0",
+      "sha256": "c5c92902ea4f8d5ff4ba0003ff45f42a6f7da09b966bd339d056c7255aa3de64"
+    }
+  ]
+}

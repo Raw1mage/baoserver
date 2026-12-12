@@ -21,6 +21,7 @@ _DEFAULT_ZERO_AI_CONTROLS_JSON = (
 )
 _DEFAULT_DND_CONFIG_JSON = '{"enabled":false,"start_hhmm":"23:00","end_hhmm":"07:00"}'
 _V7_CREDENTIAL_KINDS = frozenset({"cmsgw_relay", "gcp_vertex", "gemini_ai_studio", "openai", "openai_compat"})
+_V14_CREDENTIAL_KINDS = _V7_CREDENTIAL_KINDS | frozenset({"vertex_oauth"})
 
 
 def _default_utc_now_iso() -> str:
@@ -443,13 +444,79 @@ def apply_v13_migration(db: Any) -> None:
         )
 
 
+def apply_v14_migration(db: Any) -> None:
+    """Rebuild user_credentials CHECK constraint to allow vertex_oauth and create oauth_states."""
+    if table_columns(db, "user_credentials"):
+        kinds_sql = ",".join(f"'{k}'" for k in sorted(_V14_CREDENTIAL_KINDS))
+        db.execute("DROP TABLE IF EXISTS user_credentials_new")
+        db.execute(
+            f"""
+            CREATE TABLE user_credentials_new (
+                slot_id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+                provider_kind TEXT NOT NULL CHECK(provider_kind IN ({kinds_sql})),
+                label TEXT NOT NULL,
+                account_mode TEXT NOT NULL DEFAULT 'pinned' CHECK(account_mode IN ('pinned','gemini_cli_pool','n/a')),
+                base_url TEXT NOT NULL DEFAULT '',
+                default_model TEXT NOT NULL DEFAULT '',
+                key_masked TEXT NOT NULL,
+                nonce_b64 TEXT NOT NULL,
+                ciphertext_b64 TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                UNIQUE(user_id, label)
+            )
+            """
+        )
+        db.execute(
+            """
+            INSERT INTO user_credentials_new (
+                slot_id, user_id, provider_kind, label, account_mode,
+                base_url, default_model, key_masked, nonce_b64, ciphertext_b64,
+                created_at, updated_at
+            )
+            SELECT
+                slot_id, user_id, provider_kind, label, account_mode,
+                base_url, default_model, key_masked, nonce_b64, ciphertext_b64,
+                created_at, updated_at
+            FROM user_credentials
+            """
+        )
+        db.execute("DROP TABLE user_credentials")
+        db.execute("ALTER TABLE user_credentials_new RENAME TO user_credentials")
+        db.execute("CREATE INDEX IF NOT EXISTS idx_user_creds_user ON user_credentials(user_id)")
+
+    db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS oauth_states (
+            state TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+            provider_kind TEXT NOT NULL DEFAULT 'vertex_oauth',
+            slot_id TEXT NOT NULL DEFAULT '',
+            pkce_verifier TEXT NOT NULL,
+            project_id TEXT NOT NULL,
+            gcp_location TEXT NOT NULL DEFAULT 'us-central1',
+            label TEXT NOT NULL DEFAULT '',
+            return_to TEXT NOT NULL DEFAULT '/portal/settings?section=ai',
+            created_at TEXT NOT NULL,
+            expires_at TEXT NOT NULL,
+            used_at TEXT NULL
+        )
+        """
+    )
+    db.execute("CREATE INDEX IF NOT EXISTS idx_oauth_states_user_exp ON oauth_states(user_id, expires_at)")
+    fk_errors = db.fetchall("PRAGMA foreign_key_check")
+    if fk_errors:
+        raise RuntimeError(f"v14 migration foreign_key_check failed: {fk_errors}")
+
+
 def _apply_v1_migration(db: Any) -> None:
     for stmt in MIGRATION_V1_STATEMENTS:
         db.execute(stmt)
 
 
 def run_migrations(db: Any, *, utc_now_iso_fn: Callable[[], str] | None = None) -> int:
-    """Apply idempotent schema migrations v1..v13 and restrict DB file mode to 0640."""
+    """Apply idempotent schema migrations v1..v14 and restrict DB file mode to 0640."""
     now_fn = utc_now_iso_fn or _default_utc_now_iso
     steps: tuple[tuple[int, Callable[[Any], None]], ...] = (
         (1, _apply_v1_migration),
@@ -476,6 +543,17 @@ def run_migrations(db: Any, *, utc_now_iso_fn: Callable[[], str] | None = None) 
                 step_fn(db)
                 db.execute("INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)", (ver, now_fn()))
                 cur_ver = ver
+    if cur_ver < 14:
+        db.execute("PRAGMA foreign_keys = OFF")
+        db.execute("PRAGMA legacy_alter_table = ON")
+        try:
+            with db.transaction():
+                apply_v14_migration(db)
+                db.execute("INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)", (14, now_fn()))
+                cur_ver = 14
+        finally:
+            db.execute("PRAGMA legacy_alter_table = OFF")
+            db.execute("PRAGMA foreign_keys = ON")
     if not db.is_memory and os.path.isfile(db.db_path):
         try:
             os.chmod(db.db_path, 0o640)
@@ -489,6 +567,7 @@ __all__ = [
     "apply_v11_migration",
     "apply_v12_migration",
     "apply_v13_migration",
+    "apply_v14_migration",
     "apply_v7_migration",
     "apply_v8_migration",
     "apply_v9_migration",

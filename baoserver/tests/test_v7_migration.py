@@ -68,10 +68,10 @@ class V7MigrationTest(unittest.TestCase):
                         """
                     )
 
-                self.assertEqual(run_migrations(db), 13)
-                self.assertEqual(run_migrations(db), 13)
+                self.assertEqual(run_migrations(db), 14)
+                self.assertEqual(run_migrations(db), 14)
                 vers = [r["version"] for r in db.fetchall("SELECT version FROM schema_migrations ORDER BY version")]
-                self.assertEqual(vers, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13])
+                self.assertEqual(vers, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14])
 
                 uc = db.fetchone("SELECT * FROM user_credentials WHERE slot_id = 'cred-1'")
                 self.assertIsNotNone(uc)
@@ -126,7 +126,7 @@ class V7MigrationTest(unittest.TestCase):
 
             db = PortalDatabase(db_path)
             try:
-                self.assertEqual(run_migrations(db), 13)
+                self.assertEqual(run_migrations(db), 14)
                 r_conn = db.fetchone("SELECT last_subscribed_at FROM mqtt_devices WHERE devid = 'dev-conn'")
                 r_fresh = db.fetchone("SELECT last_subscribed_at FROM mqtt_devices WHERE devid = 'dev-fresh'")
                 self.assertEqual(r_conn["last_subscribed_at"], "2026-12-04T10:00:00Z")

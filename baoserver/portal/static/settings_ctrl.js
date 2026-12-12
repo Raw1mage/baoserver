@@ -233,14 +233,18 @@ function initSettingsPage() {
         const parseFn = globalThis.parseCurlCommand;
         const maskFn = globalThis.maskKeyNotice || (() => "***");
         const parsed = parseFn(curlInput.value);
-        const provEl = document.getElementById("byok_provider");
-        const urlEl = document.getElementById("byok_base_url");
-        const keyEl = document.getElementById("byok_api_key");
-        const modelEl = document.getElementById("byok_default_model");
-        if (provEl) { provEl.value = parsed.providerId; provEl.dispatchEvent(new Event("change")); }
-        if (urlEl) urlEl.value = parsed.baseUrl || "";
-        if (keyEl && parsed.apiKey) keyEl.value = parsed.apiKey;
-        if (modelEl && parsed.model) modelEl.value = parsed.model;
+        if (vaultCtrl && typeof vaultCtrl.applyParsedCurl === "function") {
+          vaultCtrl.applyParsedCurl(parsed);
+        } else {
+          const provEl = document.getElementById("byok_provider");
+          const urlEl = document.getElementById("byok_base_url");
+          const keyEl = document.getElementById("byok_api_key");
+          const modelEl = document.getElementById("byok_default_model");
+          if (provEl) { provEl.value = parsed.providerId; provEl.dispatchEvent(new Event("change")); }
+          if (urlEl) urlEl.value = parsed.baseUrl || "";
+          if (keyEl && parsed.apiKey) keyEl.value = parsed.apiKey;
+          if (modelEl && parsed.model) modelEl.value = parsed.model;
+        }
         curlInput.value = "";
         const summary = [`提供者: ${parsed.providerId}`, `URL: ${parsed.baseUrl || "(預設)"}`, `金鑰: ${maskFn(parsed.apiKey)}`];
         if (parsed.model) summary.push(`預設模型: ${parsed.model}`);
@@ -387,7 +391,7 @@ function initSettingsPage() {
     if (search.includes("section=agents") || hash === "#agents") target = "agents";
     else if (search.includes("section=ai") || hash === "#ai" || hash === "#byok-card" || hash === "#panel-llm") target = "ai";
     applySettingsTab(target, false);
-    if (hash === "#byok-card" || hash === "#panel-llm") {
+    if (hash === "#byok-card" || hash === "#panel-llm" || search.includes("oauth=")) {
       const det = document.getElementById("legacy-manual-api-details");
       if (det) det.open = true;
     }

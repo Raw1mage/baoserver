@@ -17,20 +17,14 @@ _TTS_PROVIDER_LABELS: dict[str, str] = {
     "vertex_cmsgw": "進階：指定 Vertex AI 中繼語音",
 }
 
-_CONSUMER_PROVIDER_ORDER: tuple[str, ...] = (
-    "gemini_ai_studio",
-    "openai",
-    "openai_compat",
+_ADVANCED_PROVIDER_ORDER: tuple[str, ...] = (
     "cmsgw_relay",
     "gcp_vertex",
 )
 
-_BYOK_PROVIDER_LABELS: dict[str, str] = {
-    "gemini_ai_studio": "Google Gemini API 金鑰（推薦）",
-    "openai": "OpenAI API 金鑰",
-    "openai_compat": "進階：OpenAI 相容端點（自架／第三方）",
-    "cmsgw_relay": "進階／企業：CMSAI Gateway 中繼 (cmsgw_relay)",
-    "gcp_vertex": "進階／企業：GCP Vertex AI (Service Account JSON)",
+_ADVANCED_PROVIDER_LABELS: dict[str, str] = {
+    "cmsgw_relay": "CMSAI Gateway 中繼 (cmsgw_relay)",
+    "gcp_vertex": "GCP Vertex AI (Service Account JSON)",
 }
 
 
@@ -50,10 +44,9 @@ def render_settings_body_html(*, select_html: str, esc_fn: Callable[[Any], str],
     voice_opts = "".join(
         f'<option value="{esc_fn(vid)}">{esc_fn(vlabel)}</option>' for vid, vlabel in GEMINI_TTS_VOICES
     ) + '<option value="__custom__">自訂音色名稱…</option>'
-    ordered_kinds = [p for p in _CONSUMER_PROVIDER_ORDER if p in ALLOWED_PROVIDER_KINDS]
-    ordered_kinds.extend(p for p in ALLOWED_PROVIDER_KINDS if p not in ordered_kinds)
-    byok_opts = "".join(
-        f'<option value="{esc_fn(p)}">{esc_fn(_BYOK_PROVIDER_LABELS.get(p, p))}</option>' for p in ordered_kinds
+    ordered_adv = [p for p in _ADVANCED_PROVIDER_ORDER if p in ALLOWED_PROVIDER_KINDS]
+    adv_opts = "".join(
+        f'<option value="{esc_fn(p)}">{esc_fn(_ADVANCED_PROVIDER_LABELS.get(p, p))}</option>' for p in ordered_adv
     )
     return (
         '<main class="container">'
@@ -159,27 +152,104 @@ def render_settings_body_html(*, select_html: str, esc_fn: Callable[[Any], str],
         "<h2>帳號金鑰保管庫（BYOK · 全帳號共用）</h2>"
         '<p class="muted">此區金鑰屬於<strong>您的個人帳號</strong>（所有音箱皆可選用）。不用連接 AI 服務也可直接使用免費本機語音與日常控制。</p>'
         '<div id="byok-status" class="status-banner hidden"></div>'
-        '<form id="byok-form">'
-        '<div class="field"><label for="byok_provider">選擇 AI 服務</label>'
-        f'<select id="byok_provider">{byok_opts}</select></div>'
-        '<div class="field"><label for="byok_label">這組連線的名稱（選填）</label>'
-        '<input id="byok_label" type="text" maxlength="64" placeholder="例如：家裡的 Gemini"></div>'
-        '<div class="field"><label for="byok_api_key">API 金鑰</label>'
-        '<input id="byok_api_key" type="password" autocomplete="off" placeholder="貼上您的 API Key（將加密儲存）"></div>'
+        '<div id="vault-tabs" class="portal-tabs" role="tablist" aria-label="選擇 AI 服務">'
+        '<button type="button" id="vault-tab-vertex_oauth" class="portal-tab-btn" role="tab" data-vault-tab="vertex_oauth" value="vertex_oauth" aria-controls="vault-panel-vertex_oauth" aria-selected="true">Vertex AI (Google 授權)</button>'
+        '<button type="button" id="vault-tab-gemini_ai_studio" class="portal-tab-btn" role="tab" data-vault-tab="gemini_ai_studio" value="gemini_ai_studio" aria-controls="vault-panel-gemini_ai_studio" aria-selected="false">Gemini API Key</button>'
+        '<button type="button" id="vault-tab-openai" class="portal-tab-btn" role="tab" data-vault-tab="openai" value="openai" aria-controls="vault-panel-openai" aria-selected="false">OpenAI / 相容</button>'
+        '<button type="button" id="vault-tab-advanced" class="portal-tab-btn" role="tab" data-vault-tab="advanced" value="advanced" aria-controls="vault-panel-advanced" aria-selected="false">進階／自架中繼</button>'
+        "</div>"
+        '<div id="vault-tab-panels" class="vault-tab-panels">'
+        '<div id="vault-panel-vertex_oauth" class="vault-tab-panel" role="tabpanel" aria-labelledby="vault-tab-vertex_oauth">'
+        '<form id="vault-form-vertex-oauth" class="vault-pipeline-form">'
+        '<p id="vault-oauth-hint" class="muted vault-tab-hint">透過 Google 帳號安全授權存取 Vertex AI，無須匯出私鑰 JSON。</p>'
+        '<div class="vault-fields-stack">'
+        '<div class="field"><label for="vault_vertex_project">GCP Project ID</label>'
+        '<input id="vault_vertex_project" type="text" maxlength="128" placeholder="例如：my-gcp-project-id" required></div>'
+        '<div class="field"><label for="vault_vertex_label">連線名稱（選填）</label>'
+        '<input id="vault_vertex_label" type="text" maxlength="64" placeholder="例如：家裡的 Vertex AI"></div>'
+        "</div>"
+        '<div class="actions vault-panel-actions">'
+        '<button type="submit" id="vault-oauth-connect-btn" class="btn btn-primary">連結 Google 帳號</button>'
+        "</div></form></div>"
+        '<div id="vault-panel-gemini_ai_studio" class="vault-tab-panel hidden" role="tabpanel" aria-labelledby="vault-tab-gemini_ai_studio" hidden>'
+        '<form id="vault-form-gemini" class="vault-pipeline-form">'
+        '<p class="muted vault-tab-hint">貼上 Google AI Studio 的 Gemini API 金鑰，即可啟用對話與雲端語音。</p>'
+        '<div class="vault-fields-stack">'
+        '<div class="field"><label for="vault_gemini_key">API 金鑰</label>'
+        '<input id="vault_gemini_key" type="password" autocomplete="off" placeholder="貼上 AIza... API Key（將加密儲存）" required></div>'
+        '<div class="field"><label for="vault_gemini_label">連線名稱（選填）</label>'
+        '<input id="vault_gemini_label" type="text" maxlength="64" placeholder="例如：家裡的 Gemini"></div>'
+        "</div>"
+        '<div class="actions vault-panel-actions">'
+        '<button type="submit" id="vault-gemini-save-btn" class="btn btn-primary">測試並儲存</button>'
+        '<button type="button" id="vault-gemini-test-btn" class="btn">僅測試連線</button>'
+        "</div></form></div>"
+        '<div id="vault-panel-openai" class="vault-tab-panel hidden" role="tabpanel" aria-labelledby="vault-tab-openai" hidden>'
+        '<form id="vault-form-openai" class="vault-pipeline-form">'
+        '<p class="muted vault-tab-hint">使用 OpenAI 官方金鑰，或選填自訂 Base URL 連接相容端點。</p>'
+        '<div class="vault-fields-openai">'
+        '<div class="field"><label for="vault_openai_key">API 金鑰</label>'
+        '<input id="vault_openai_key" type="password" autocomplete="off" placeholder="貼上 sk-... API Key（將加密儲存）" required></div>'
+        '<div class="field"><label for="vault_openai_label">連線名稱（選填）</label>'
+        '<input id="vault_openai_label" type="text" maxlength="64" placeholder="例如：我的 OpenAI"></div>'
+        '<div class="field vault-field-span-2"><label for="vault_openai_base_url">自訂網址 Base URL（選填）</label>'
+        '<input id="vault_openai_base_url" type="url" placeholder="留空使用 OpenAI 官方；相容端點請填 https://.../v1"></div>'
+        "</div>"
+        '<div class="actions vault-panel-actions">'
+        '<button type="submit" id="vault-openai-save-btn" class="btn btn-primary">測試並儲存</button>'
+        '<button type="button" id="vault-openai-test-btn" class="btn">僅測試連線</button>'
+        "</div></form></div>"
+        '<div id="vault-panel-advanced" class="vault-tab-panel hidden" role="tabpanel" aria-labelledby="vault-tab-advanced" hidden>'
+        '<p class="muted vault-tab-hint">供開發者與企業維運：貼上 cURL 快速匯入，或設定 cmsgw_relay / GCP Service Account。</p>'
         '<details id="vault-advanced-details" class="legacy-details section-gap-sm">'
         "<summary>進階／開發者自架與企業連線選項</summary>"
         '<div class="curl-box section-gap-sm"><label for="byok_curl_input">貼上 curl 指令快速解析（只在本機瀏覽器解析並立刻清除）</label>'
         '<textarea id="byok_curl_input" placeholder="貼上 curl https://api.openai.com/v1/chat/completions -H \'Authorization: Bearer sk-...\' -d \'{\"model\":\"gpt-4o-mini\"}\'"></textarea>'
         '<div class="actions"><button type="button" id="byok-curl-parse-btn" class="btn btn-sm">解析 curl 並填入</button></div></div>'
-        '<div class="field"><label for="byok_base_url">自訂網址 Base URL（僅自架／企業中繼需要）</label>'
-        '<input id="byok_base_url" type="url" placeholder="https://api.openai.com/v1"></div>'
-        '<div class="field"><label for="byok_default_model">預設模型（選填，例如 gemini-3-flash-preview、gpt-4o-mini）</label>'
-        '<input id="byok_default_model" type="text" maxlength="128" placeholder="選填：未覆寫裝置模型時自動使用"></div>'
-        '<div id="vault-extra-anchor"></div></details>'
+        '<form id="byok-form" class="section-gap-sm">'
+        '<div class="field"><label for="byok_provider">選擇進階服務</label>'
+        f'<select id="byok_provider">{adv_opts}</select></div>'
+        '<div class="grid-2">'
+        '<div class="field"><label for="byok_label">這組連線的名稱（選填）</label>'
+        '<input id="byok_label" type="text" maxlength="64" placeholder="例如：Host cmsgw Slot"></div>'
+        '<div class="field"><label for="byok_default_model">預設模型（選填）</label>'
+        '<input id="byok_default_model" type="text" maxlength="128" placeholder="選填：例如 gemini-3-flash-preview"></div>'
+        "</div>"
+        '<div id="vault-adv-relay-fields">'
+        '<div class="field"><label for="byok_base_url">自訂網址 Base URL（cmsgw_relay 必填）</label>'
+        '<input id="byok_base_url" type="url" placeholder="http://192.168.50.10:1080"></div>'
+        '<div class="grid-2">'
+        '<div class="field"><label for="byok_client_id">cmsgw Client ID</label>'
+        '<input id="byok_client_id" type="text" placeholder="baoserver"></div>'
+        '<div class="field"><label for="byok_account_mode">cmsgw 帳號模式</label>'
+        '<select id="byok_account_mode"><option value="pinned">pinned · 指定固定帳號</option>'
+        '<option value="gemini_cli_pool">gemini_cli_pool · 共用帳號池 (Opt-in)</option></select></div>'
+        "</div>"
+        '<div id="byok-pinned-wrap" class="field"><label for="byok_pinned_account_id">Pinned Account ID（pinned 模式必填）</label>'
+        '<input id="byok_pinned_account_id" type="text" placeholder="gemini-cli-subscription-..."></div>'
+        '<div class="field"><label for="byok_auth_mode">cmsgw 認證方式</label>'
+        '<select id="byok_auth_mode"><option value="ed25519">Ed25519 私鑰 PEM（AES-GCM 內嵌加密儲存）</option>'
+        '<option value="bearer">Bearer Token</option></select></div>'
+        '<div id="byok-pem-wrap" class="field"><label for="byok_ed25519_pem">Ed25519 私鑰 PEM 內容</label>'
+        '<textarea id="byok_ed25519_pem" rows="4" placeholder="-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----"></textarea></div>'
+        '<div id="byok-bearer-wrap" class="field hidden" hidden><label for="byok_bearer_token">Bearer Token</label>'
+        '<input id="byok_bearer_token" type="password" autocomplete="off" placeholder="貼上 Bearer Token"></div>'
+        "</div>"
+        '<div id="vault-adv-gcp-sa-fields" class="hidden" hidden>'
+        '<div class="field"><label for="byok_sa_json">GCP Service Account JSON</label>'
+        '<textarea id="byok_sa_json" rows="4" placeholder=\'{"type":"service_account","project_id":...}\'></textarea></div>'
+        "</div>"
+        '<div class="grid-2">'
+        '<div class="field"><label for="byok_gcp_project">GCP Project ID</label>'
+        '<input id="byok_gcp_project" type="text" placeholder="my-gcp-project-id"></div>'
+        '<div class="field"><label for="byok_gcp_location">GCP Location</label>'
+        '<input id="byok_gcp_location" type="text" value="us-central1" placeholder="us-central1"></div>'
+        "</div>"
         '<div class="actions section-gap-sm">'
         '<button type="submit" id="byok-save-btn" class="btn btn-primary">測試並儲存</button>'
         '<button type="button" id="byok-test-btn" class="btn">僅測試連線</button>'
-        '</div></form><div id="byok-list" class="section-gap"></div></section></details></div>'
+        "</div></form></details></div>"
+        '</div><div id="byok-list" class="section-gap"></div></section></details></div>'
         f'<div id="settings-section-agents"{ag_cls}>{render_agents_panel_html()}</div>'
         '<form id="settings-form" class="settings-save-bar" novalidate>'
         '<span id="settings-dirty-hint" class="muted hidden">有尚未儲存的設定變更（按下儲存後立即套用到這台音箱）。</span>'

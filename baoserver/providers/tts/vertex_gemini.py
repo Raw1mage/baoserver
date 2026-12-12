@@ -40,7 +40,7 @@ DEFAULT_VERTEX_MODEL = "gemini-2.5-flash-preview-tts"
 DEFAULT_VERTEX_VOICE = "Kore"
 DEFAULT_GCP_SA_FILE = "/etc/baoserver/gcp-sa.json"
 DEFAULT_TTS_TRANSPORT = "vertex_sa"
-ALLOWED_TTS_TRANSPORTS: tuple[str, ...] = ("cmsgw_relay", "vertex_sa")
+ALLOWED_TTS_TRANSPORTS: tuple[str, ...] = ("cmsgw_relay", "vertex_sa", "vertex_oauth")
 OAUTH_SCOPE = "https://www.googleapis.com/auth/cloud-platform"
 DEFAULT_TOKEN_URI = "https://oauth2.googleapis.com/token"
 
@@ -98,6 +98,7 @@ class VertexGeminiTtsProvider(BaseTtsProvider):
         cmsgw_endpoint_template: str = DEFAULT_ENDPOINT_TEMPLATE, cmsgw_max_response_bytes: int = DEFAULT_MAX_RESPONSE_BYTES,
         vertex_client: VertexGenerateContentClient | None = None, cache_enabled: bool = True,
         cache_max_entries: int = 128, cache_max_chars: int = 40,
+        oauth_refresh_fn: Callable[[bool], str] | None = None,
         http_post: Callable[[str, bytes, dict[str, str], float], tuple[int, bytes]] | None = None,
     ) -> None:
         eff_transport = ("cmsgw_relay" if (vertex_client is not None or (cmsgw_base_url or "").strip()) else DEFAULT_TTS_TRANSPORT) if transport is None else (transport or "").strip().lower()
@@ -128,6 +129,7 @@ class VertexGeminiTtsProvider(BaseTtsProvider):
         self.cache_max_entries = max(0, int(cache_max_entries))
         self.cache_max_chars = max(0, int(cache_max_chars))
         self._custom_http_post = http_post
+        self._oauth_refresh_fn = oauth_refresh_fn
         self._http_post = http_post or _default_http_post
         self._token_lock, self._access_token, self._token_expires_at = threading.Lock(), None, 0.0
         self._cache_lock = threading.Lock()
@@ -161,10 +163,26 @@ class VertexGeminiTtsProvider(BaseTtsProvider):
         try:
             if self.transport == "cmsgw_relay":
                 return self._get_vertex_client().probe()
+            if self.transport == "vertex_oauth":
+                self._get_oauth_token(force=False)
+                return True, None
             self._load_service_account()
             return True, None
         except Exception as e:
             return False, str(e)
+
+    def _get_oauth_token(self, force: bool = False) -> str:
+        if not callable(self._oauth_refresh_fn):
+            raise TtsProviderError("OAUTH_TOKEN_REVOKED", "OAuth token refresh handler unavailable", provider=self.name, http_status=401)
+        try:
+            tok = str(self._oauth_refresh_fn(force) or "").strip()
+        except Exception as exc:
+            code = str(getattr(exc, "code", "") or "OAUTH_EXCHANGE_FAILED")
+            http_st = getattr(exc, "http_status", None)
+            raise TtsProviderError(code, str(exc), provider=self.name, http_status=http_st) from exc
+        if not tok:
+            raise TtsProviderError("OAUTH_TOKEN_REVOKED", "OAuth access token is empty", provider=self.name, http_status=401)
+        return tok
 
     def endpoint_url(self) -> str:
         eff_loc = resolve_vertex_location(self.model, self.location, default_location=DEFAULT_VERTEX_LOCATION)
@@ -237,6 +255,23 @@ class VertexGeminiTtsProvider(BaseTtsProvider):
                 return self._get_vertex_client().generate_content(req_obj, location=eff_loc, model=self.model, timeout_s=self.timeout_s)
             except VertexTransportError as e:
                 raise TtsProviderError(e.code, str(e), provider=self.name, http_status=e.http_status) from e
+        if self.transport == "vertex_oauth":
+            token = self._get_oauth_token(force=False)
+            body_bytes = json.dumps(req_obj, ensure_ascii=False).encode("utf-8")
+            for attempt in range(2):
+                hdrs = {"Authorization": f"Bearer {token}", "Content-Type": "application/json; charset=utf-8"}
+                status, raw = self._http_post(self.endpoint_url(), body_bytes, hdrs, self.timeout_s)
+                if status == 401 and attempt == 0:
+                    token = self._get_oauth_token(force=True)
+                    continue
+                if status != 200:
+                    detail = raw.decode("utf-8", "replace")[:240].replace(token, "<REDACTED>")
+                    raise TtsProviderError(f"http_{status}", f"Vertex TTS HTTP {status}: {detail}", provider=self.name, http_status=status)
+                try:
+                    return json.loads(raw.decode("utf-8"))
+                except Exception as e:
+                    raise TtsProviderError("bad_payload", f"Vertex TTS response is not valid JSON: {e}", provider=self.name) from e
+            raise TtsProviderError("http_401", "Vertex TTS HTTP 401 after OAuth refresh retry", provider=self.name, http_status=401)
         token = self._get_access_token()
         hdrs = {"Authorization": f"Bearer {token}", "Content-Type": "application/json; charset=utf-8"}
         status, raw = self._http_post(self.endpoint_url(), json.dumps(req_obj, ensure_ascii=False).encode("utf-8"), hdrs, self.timeout_s)
@@ -261,6 +296,8 @@ class VertexGeminiTtsProvider(BaseTtsProvider):
         if clean_byok_key:
             key_scope = f"byok:{hashlib.sha256(clean_byok_key.encode('utf-8')).hexdigest()[:16]}:{eff_byok_base}"
             engine_label = f"gemini_ai_studio:{self.model}"
+        elif self.transport == "vertex_oauth":
+            key_scope, engine_label = f"oauth:{self.project}:{self.location}", f"vertex_gemini:{self.model}"
         else:
             key_scope, engine_label = "host", f"vertex_gemini:{self.model}"
         eff_voice = (voice or self.voice).strip() or DEFAULT_VERTEX_VOICE

@@ -1,0 +1,57 @@
+{
+  "schemas": [
+    {
+      "name": "user_credentials_v14",
+      "kind": "table",
+      "fields": [
+        { "name": "slot_id", "type": "TEXT PRIMARY KEY", "notes": "Preserved across v14 table rebuild (PRAGMA foreign_keys=OFF executed outside with db.transaction(): before rebuild and restored in finally:); referenced by device_settings.llm_slot_id/tts_slot_id" },
+        { "name": "provider_kind", "type": "TEXT NOT NULL", "notes": "CHECK(provider_kind IN ('cmsgw_relay','gcp_vertex','gemini_ai_studio','openai','openai_compat','vertex_oauth'))" }
+      ]
+    },
+    {
+      "name": "oauth_states",
+      "kind": "table",
+      "fields": [
+        { "name": "state", "type": "TEXT PRIMARY KEY", "notes": "48-byte URL-safe random CSRF token" },
+        { "name": "user_id", "type": "TEXT NOT NULL", "notes": "FK users(user_id) ON DELETE CASCADE" },
+        { "name": "provider_kind", "type": "TEXT NOT NULL", "notes": "Default 'vertex_oauth'" },
+        { "name": "slot_id", "type": "TEXT NOT NULL", "notes": "Empty for new slot, or existing slot_id for re-auth" },
+        { "name": "pkce_verifier", "type": "TEXT NOT NULL", "notes": "64-byte URL-safe PKCE code_verifier" },
+        { "name": "project_id", "type": "TEXT NOT NULL", "notes": "Target GCP Project ID" },
+        { "name": "gcp_location", "type": "TEXT NOT NULL", "notes": "Default 'us-central1'" },
+        { "name": "label", "type": "TEXT NOT NULL", "notes": "Optional slot label" },
+        { "name": "return_to", "type": "TEXT NOT NULL", "notes": "Default '/portal/settings?section=ai'" },
+        { "name": "created_at", "type": "TEXT NOT NULL", "notes": "ISO-8601 UTC" },
+        { "name": "expires_at", "type": "TEXT NOT NULL", "notes": "ISO-8601 UTC (+600s)" },
+        { "name": "used_at", "type": "TEXT NULL", "notes": "Set atomically on single-use callback consumption" }
+      ]
+    },
+    {
+      "name": "vertex_oauth_secret_payload",
+      "kind": "json",
+      "fields": [
+        { "name": "_v7", "type": "integer", "notes": "Always 1 so _decrypt_row_payload parses JSON" },
+        { "name": "gcp_project", "type": "string", "notes": "GCP Project ID" },
+        { "name": "gcp_location", "type": "string", "notes": "Default 'us-central1'" },
+        { "name": "refresh_token", "type": "string", "notes": "AES-GCM encrypted Google OAuth refresh token" },
+        { "name": "access_token", "type": "string", "notes": "AES-GCM encrypted cached access token" },
+        { "name": "access_token_expires_at", "type": "integer", "notes": "Unix epoch seconds" },
+        { "name": "token_uri", "type": "string", "notes": "https://oauth2.googleapis.com/token" },
+        { "name": "scopes", "type": "array<string>", "notes": "Granted OAuth scopes" },
+        { "name": "google_email", "type": "string", "notes": "From userinfo; surfaced in MaskedCredential" },
+        { "name": "google_sub", "type": "string", "notes": "Stable Google subject ID" }
+      ]
+    },
+    {
+      "name": "portal.google_oauth",
+      "kind": "config",
+      "fields": [
+        { "name": "enabled", "type": "boolean", "notes": "Default false; fail-closed when false" },
+        { "name": "client_id", "type": "string", "notes": "Google Cloud OAuth Web Client ID" },
+        { "name": "client_secret_file", "type": "string", "notes": "Path to 0600/0640 secret file (never in git)" },
+        { "name": "redirect_uri", "type": "string", "notes": "https://baoserver.example.com/api/portal/oauth/google/callback" },
+        { "name": "scopes", "type": "array<string>", "notes": "Default ['https://www.googleapis.com/auth/cloud-platform','openid','email']" }
+      ]
+    }
+  ]
+}

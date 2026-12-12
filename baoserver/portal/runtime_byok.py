@@ -1,7 +1,9 @@
 """Live BYOK credential connection tester for PortalRuntime (A53)."""
 from __future__ import annotations
 
+import json
 import socket
+import time
 from typing import Any
 import urllib.error
 import urllib.request
@@ -12,9 +14,10 @@ from baoserver.portal.crypto import (
     _validate_default_model,
     build_validated_slot_parts,
 )
-from baoserver.portal.db import PortalNotFoundError
-from baoserver.portal.vault_types import probe_byok_http_endpoint
-from baoserver.providers.vertex_transport import resolve_vertex_location
+from baoserver.portal.db import PortalNotFoundError, PortalValidationError
+from baoserver.portal.oauth_google import refresh_vertex_oauth_token
+from baoserver.portal.vault_types import probe_byok_http_endpoint, redact_secret
+from baoserver.providers.vertex_transport import build_vertex_generate_content_url, resolve_vertex_location
 
 
 def default_byok_http(
@@ -59,6 +62,47 @@ def _slot_vertex_ok(clean_pid: str, cred: Any, raw_url: str, clean_model: str, r
     }
 
 
+def _probe_vertex_oauth_slot(rt: Any, *, user_id: str, cred: Any, clean_model: str, raw_loc: str) -> dict[str, Any]:
+    t0 = time.monotonic()
+    refreshed = refresh_vertex_oauth_token(rt, user_id=user_id, slot_id=cred.slot_id, cfg=rt.cfg, http_fn=rt._byok_http_fn)
+    eff_model = clean_model or cred.default_model or "gemini-2.5-flash"
+    url, eff_loc = build_vertex_generate_content_url(
+        cred.gcp_project, eff_model, raw_loc or cred.gcp_location, default_location="us-central1"
+    )
+    body = json.dumps(
+        {"contents": [{"role": "user", "parts": [{"text": "ping"}]}], "generationConfig": {"maxOutputTokens": 1}},
+        ensure_ascii=False,
+    ).encode("utf-8")
+    tok = refreshed.access_token
+    status_code, raw = 0, b""
+    for attempt in range(2):
+        hdrs = {"Authorization": f"Bearer {tok}", "Content-Type": "application/json; charset=utf-8", "Accept": "application/json"}
+        status_code, raw = rt._byok_http_fn("POST", url, hdrs, body, 10.0)
+        if status_code == 401 and attempt == 0:
+            refreshed = refresh_vertex_oauth_token(rt, user_id=user_id, slot_id=cred.slot_id, cfg=rt.cfg, force=True, http_fn=rt._byok_http_fn)
+            tok = refreshed.access_token
+            continue
+        break
+    latency_ms = int(round(max(0.0, (time.monotonic() - t0) * 1000.0)))
+    ok = 200 <= status_code < 300
+    detail = redact_secret(redact_secret(raw.decode("utf-8", "replace")[:200], tok), refreshed.refresh_token)
+    msg = f"Vertex AI OAuth 連線成功（{cred.google_email or cred.gcp_project}）。" if ok else f"HTTP {status_code}: {detail}"
+    res: dict[str, Any] = {
+        "ok": ok,
+        "provider_id": "vertex_oauth",
+        "slot_id": cred.slot_id,
+        "endpoint": url,
+        "model": eff_model,
+        "location": eff_loc,
+        "latency_ms": latency_ms,
+        "status_code": status_code,
+        "message": msg,
+    }
+    if not ok:
+        res["detail"] = msg
+    return res
+
+
 def test_byok_credential(
     rt: Any,
     *,
@@ -97,6 +141,8 @@ def test_byok_credential(
         eff_key = cred.api_key
         eff_url = _validate_base_url(clean_pid, raw_url) if raw_url else cred.base_url
         eff_model = clean_model or cred.default_model
+        if clean_pid == "vertex_oauth":
+            return _probe_vertex_oauth_slot(rt, user_id=user_id, cred=cred, clean_model=clean_model, raw_loc=raw_loc)
         if clean_pid in ("cmsgw_relay", "gcp_vertex"):
             return _slot_vertex_ok(
                 clean_pid, cred, raw_url, clean_model, raw_loc,
@@ -104,6 +150,13 @@ def test_byok_credential(
             )
     else:
         clean_pid = rt.credentials._validate_provider_id(provider_id)
+        if clean_pid == "vertex_oauth":
+            if inline_only:
+                raise PortalValidationError("OAUTH_NOT_CONFIGURED", "vertex_oauth 需先完成 Google 帳號授權連結")
+            cred = rt.credentials.resolve_decrypted_credential(user_id=user_id, preferred_provider_id="vertex_oauth")
+            if cred is None:
+                raise PortalNotFoundError("PORTAL_CREDENTIAL_NOT_FOUND", "credential slot not found")
+            return _probe_vertex_oauth_slot(rt, user_id=user_id, cred=cred, clean_model=clean_model, raw_loc=raw_loc)
         if clean_pid in ("cmsgw_relay", "gcp_vertex"):
             if not inline_only and not has_inline_secret and not has_inline_meta:
                 cred = rt.credentials.resolve_decrypted_credential(user_id=user_id, preferred_provider_id=clean_pid)

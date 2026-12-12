@@ -107,7 +107,7 @@ ALLOWED_TTS_PROVIDERS: tuple[str, ...] = (
     "vertex_cmsgw",
     "gemini_ai_studio",
 )
-_TTS_SLOT_KINDS: frozenset[str] = frozenset({"cmsgw_relay", "gcp_vertex", "gemini_ai_studio"})
+_TTS_SLOT_KINDS: frozenset[str] = frozenset({"cmsgw_relay", "gcp_vertex", "gemini_ai_studio", "vertex_oauth"})
 
 
 def normalize_tts_provider(raw: str | None, *, strict: bool = True) -> str:

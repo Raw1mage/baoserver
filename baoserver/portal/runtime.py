@@ -1,6 +1,7 @@
 """Coordinated portal runtime facade linking SQLite stores with live voice pipeline hooks (A53)."""
 from __future__ import annotations
 
+from dataclasses import replace as _dc_replace
 import os
 import threading
 import time
@@ -23,6 +24,7 @@ from baoserver.portal.history import HistoryStore
 from baoserver.portal.mcp_server import McpServer
 from baoserver.portal.media_prefs import MediaPrefsStore
 from baoserver.portal.mqtt_store import MqttDeviceStore
+from baoserver.portal.oauth_google import refresh_vertex_oauth_token
 from baoserver.portal.pairing import PairingService
 from baoserver.portal.playlists import PlaylistStore
 from baoserver.portal.quota import LlmExecutionTarget, QuotaGuard, TtsExecutionTarget
@@ -409,10 +411,20 @@ class PortalRuntime:
                     self._sid_to_devid.pop(k, None)
         return policy
 
+    def _bind_oauth_refresh(self, target: Any) -> Any:
+        if getattr(target, "mode", "") != "slot_vertex_oauth" or not getattr(target, "owner_user_id", None) or not getattr(target, "slot_id", None):
+            return target
+        uid, sid = str(target.owner_user_id), str(target.slot_id)
+        return _dc_replace(
+            target,
+            oauth_refresh_fn=lambda force=False: refresh_vertex_oauth_token(self, user_id=uid, slot_id=sid, force=force).access_token,
+        )
+
     def resolve_llm_execution(self, device_id: str, *, policy: EffectiveDevicePolicy | None = None) -> LlmExecutionTarget:
         pref = policy.llm_provider if (policy is not None and policy.llm_provider in ("gemini_ai_studio", "openai", "openai_compat")) else None
         llm_slot_id = getattr(policy, "llm_slot_id", None) if policy is not None else None
-        return self.quota.resolve_box_execution(device_id, llm_slot_id=llm_slot_id, preferred_provider_id=pref)
+        target = self.quota.resolve_box_execution(device_id, llm_slot_id=llm_slot_id, preferred_provider_id=pref)
+        return self._bind_oauth_refresh(target)
 
     def resolve_policy_for_device(self, device_id: str) -> EffectiveDevicePolicy:
         return self.settings.resolve_effective(device_id, ensure_device_row=False)
@@ -438,7 +450,7 @@ class PortalRuntime:
         devid = self._resolve_devid_for_tts(form=form)
         policy = self.settings.resolve_effective(devid, ensure_device_row=False)
         target = self.quota.resolve_tts_target(devid, requested_provider=policy.tts_provider, tts_slot_id=policy.tts_slot_id)
-        return policy, target
+        return policy, self._bind_oauth_refresh(target)
 
     def _get_byok_gemini_tts_provider(self) -> VertexGeminiTtsProvider:
         return get_byok_gemini_tts_provider(self)

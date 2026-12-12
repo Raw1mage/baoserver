@@ -1,0 +1,79 @@
+<svg width="1252.0" height="1182.6" viewBox="-134.0 -161.4 1252.0 1182.6" xmlns="http://www.w3.org/2000/svg">
+<defs>
+<marker id="arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="black" /></marker>
+<marker id="call_arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 M 0 2 L 6 5 L 0 8" fill="none" stroke="black" stroke-width="1" /></marker>
+</defs>
+<rect x="-134.0" y="-161.4" width="1252.0" height="1182.6" fill="white" />
+<rect x="130.0" y="247.8" width="242.0" height="200.0" stroke="black" fill="white" stroke-width="1.5" data-id="A1" />
+<text x="251.0" y="337.2" text-anchor="middle" font-size="22" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A1" >A1</text>
+<text x="251.0" y="378.7" text-anchor="middle" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A1" >渲染分離式管道表單</text>
+<rect x="572.0" y="247.8" width="242.0" height="200.0" stroke="black" fill="white" stroke-width="1.5" data-id="A2" />
+<text x="693.0" y="322.2" text-anchor="middle" font-size="22" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A2" >A2</text>
+<text x="693.0" y="363.7" text-anchor="middle" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A2" >執行 GOOGLE</text>
+<text x="693.0" y="393.7" text-anchor="middle" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A2" >OAUTH 授權流程</text>
+<rect x="130.0" y="663.4" width="242.0" height="200.0" stroke="black" fill="white" stroke-width="1.5" data-id="A3" />
+<text x="251.0" y="737.8" text-anchor="middle" font-size="22" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A3" >A3</text>
+<text x="251.0" y="779.3" text-anchor="middle" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A3" >自動更新與</text>
+<text x="251.0" y="809.3" text-anchor="middle" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A3" >解析執行憑證</text>
+<rect x="572.0" y="663.4" width="242.0" height="200.0" stroke="black" fill="white" stroke-width="1.5" data-id="A4" />
+<text x="693.0" y="737.8" text-anchor="middle" font-size="22" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A4" >A4</text>
+<text x="693.0" y="779.3" text-anchor="middle" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A4" >管理槽位 CRUD</text>
+<text x="693.0" y="809.3" text-anchor="middle" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A4" >與連線測試</text>
+<rect x="80.0" y="60.0" width="824.0" height="951.2" stroke="black" fill="none" stroke-width="2" />
+<rect x="298.5" y="-151.4" width="387.0" height="121.4" stroke="black" fill="white" stroke-width="1.5" data-id="A0" />
+<text x="492.0" y="-116.3" text-anchor="middle" font-size="22" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A0" >A0</text>
+<text x="492.0" y="-74.9" text-anchor="middle" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A0" >AI 金鑰保管庫分離式介面</text>
+<text x="492.0" y="-44.9" text-anchor="middle" font-size="24" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A0" >與 VERTEX OAUTH 系統</text>
+<line x1="298.5" y1="-151.4" x2="80.0" y2="60.0" stroke="red" stroke-dasharray="5,5" stroke-width="1.0" opacity="0.6" />
+<line x1="685.5" y1="-151.4" x2="904.0" y2="60.0" stroke="red" stroke-dasharray="5,5" stroke-width="1.0" opacity="0.6" />
+<path d="M 372.0 381.1 L 572.0 381.1" stroke="black" stroke-width="1.2" data-arrow-id="AR13" data-waypoints="372.0,381.1 572.0,381.1" marker-end="url(#arrow)" fill="none" />
+<path d="M 372.0 397.8 L 482.0 397.8 Q 492.0 397.8 492.0 407.8 L 492.0 753.4 Q 492.0 763.4 502.0 763.4 L 572.0 763.4" stroke="black" stroke-width="1.2" data-arrow-id="AR14" data-waypoints="372.0,397.8 492.0,397.8 492.0,763.4 572.0,763.4" marker-end="url(#arrow)" fill="none" />
+<path d="M 814.0 381.1 L 844.0 381.1 Q 854.0 381.1 854.0 391.1 L 854.0 545.6 Q 854.0 555.6 844.0 555.6 L 542.0 555.6 Q 532.0 555.6 532.0 565.6 L 532.0 703.4 Q 532.0 713.4 542.0 713.4 L 572.0 713.4" stroke="black" stroke-width="1.2" data-arrow-id="AR16" data-waypoints="814.0,381.1 854.0,381.1 854.0,555.6 532.0,555.6 532.0,713.4 572.0,713.4" marker-end="url(#arrow)" fill="none" />
+<path d="M 30.0 347.8 L 130.0 347.8" stroke="black" stroke-width="1.2" data-arrow-id="AR1" data-waypoints="30.0,347.8 130.0,347.8" marker-end="url(#arrow)" fill="none" />
+<path d="M 30.0 140.0 L 442.0 140.0 Q 452.0 140.0 452.0 150.0 L 452.0 304.5 Q 452.0 314.5 462.0 314.5 L 572.0 314.5" stroke="black" stroke-width="1.2" data-arrow-id="AR2" data-waypoints="30.0,140.0 452.0,140.0 452.0,314.5 572.0,314.5" marker-end="url(#arrow)" fill="none" />
+<path d="M 30.0 763.4 L 130.0 763.4" stroke="black" stroke-width="1.2" data-arrow-id="AR3" data-waypoints="30.0,763.4 130.0,763.4" marker-end="url(#arrow)" fill="none" />
+<path d="M 30.0 555.6 L 442.0 555.6 Q 452.0 555.6 452.0 565.6 L 452.0 803.4 Q 452.0 813.4 462.0 813.4 L 572.0 813.4" stroke="black" stroke-width="1.2" data-arrow-id="AR4" data-waypoints="30.0,555.6 452.0,555.6 452.0,813.4 572.0,813.4" marker-end="url(#arrow)" fill="none" />
+<path d="M 251.0 212.0 L 251.0 247.8" stroke="black" stroke-width="1.2" data-arrow-id="AR5" data-waypoints="251.0,212.0 251.0,247.8" marker-end="url(#arrow)" fill="none" />
+<path d="M 693.0 212.0 L 693.0 247.8" stroke="black" stroke-width="1.2" data-arrow-id="AR6" data-waypoints="693.0,212.0 693.0,247.8" marker-end="url(#arrow)" fill="none" />
+<path d="M 693.0 627.6 L 693.0 663.4" stroke="black" stroke-width="1.2" data-arrow-id="AR8" data-waypoints="693.0,627.6 693.0,663.4" marker-end="url(#arrow)" fill="none" />
+<path d="M 251.0 483.6 L 251.0 447.8" stroke="black" stroke-width="1.2" data-arrow-id="AR9" data-waypoints="251.0,483.6 251.0,447.8" marker-end="url(#arrow)" fill="none" />
+<path d="M 693.0 483.6 L 693.0 447.8" stroke="black" stroke-width="1.2" data-arrow-id="AR10" data-waypoints="693.0,483.6 693.0,447.8" marker-end="url(#arrow)" fill="none" />
+<path d="M 251.0 899.2 L 251.0 863.4" stroke="black" stroke-width="1.2" data-arrow-id="AR11" data-waypoints="251.0,899.2 251.0,863.4" marker-end="url(#arrow)" fill="none" />
+<path d="M 693.0 899.2 L 693.0 863.4" stroke="black" stroke-width="1.2" data-arrow-id="AR12" data-waypoints="693.0,899.2 693.0,863.4" marker-end="url(#arrow)" fill="none" />
+<path d="M 372.0 297.8 L 402.0 297.8 Q 412.0 297.8 412.0 287.8 L 412.0 110.0 Q 412.0 100.0 422.0 100.0 L 954.0 100.0" stroke="black" stroke-width="1.2" data-arrow-id="AR15" data-waypoints="372.0,297.8 412.0,297.8 412.0,100.0 954.0,100.0" marker-end="url(#arrow)" fill="none" />
+<path d="M 814.0 314.5 L 954.0 314.5" stroke="black" stroke-width="1.2" data-arrow-id="AR17" data-waypoints="814.0,314.5 954.0,314.5" marker-end="url(#arrow)" fill="none" />
+<path d="M 814.0 763.4 L 954.0 763.4" stroke="black" stroke-width="1.2" data-arrow-id="AR19" data-waypoints="814.0,763.4 954.0,763.4" marker-end="url(#arrow)" fill="none" />
+<path d="M 372.0 763.4 L 402.0 763.4 Q 412.0 763.4 412.0 773.4 L 412.0 961.2 Q 412.0 971.2 422.0 971.2 L 954.0 971.2" stroke="black" stroke-width="1.2" data-arrow-id="AR20" data-waypoints="372.0,763.4 412.0,763.4 412.0,971.2 954.0,971.2" marker-end="url(#arrow)" fill="none" />
+<path d="M 291.3 627.6 L 291.3 663.4" stroke="black" stroke-width="1.2" data-arrow-id="_merged_A3_control" data-waypoints="291.3,627.6 291.3,663.4" marker-end="url(#arrow)" fill="none" />
+<text x="251.0" y="168.3" font-size="24" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR5">三欄位上限與</text>
+<text x="251.0" y="199.1" font-size="24" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR5">CSP 規範</text>
+<text x="693.0" y="168.3" font-size="24" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR6">OAuth</text>
+<text x="693.0" y="199.1" font-size="24" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR6">用戶端與 PKCE</text>
+<text x="693.0" y="614.7" font-size="24" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR8">空白密鑰保留規則</text>
+<text x="251.0" y="513.6" font-size="24" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR9">Portal 前端 DOM</text>
+<text x="693.0" y="513.6" font-size="24" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR10">Google</text>
+<text x="693.0" y="544.5" font-size="24" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR10">OAuth2 端點</text>
+<text x="251.0" y="929.2" font-size="24" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR11">PortalRuntime</text>
+<text x="251.0" y="960.1" font-size="24" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR11">執行器</text>
+<text x="693.0" y="929.2" font-size="24" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR12">AES-256-GCM 保管庫</text>
+<text x="291.3" y="583.9" font-size="24" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR7">多租戶隔離與不降級</text>
+<text x="291.3" y="614.7" font-size="24" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR7">、已解密槽位憑證</text>
+<text x="472.0" y="366.3" font-size="24" font-weight="bold" fill="black" text-anchor="middle" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR13">OAuth 啟動請求</text>
+<text x="462.0" y="546.7" font-size="22" font-weight="bold" fill="black" text-anchor="end" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR14">槽位更新與測試負載</text>
+<text x="759.7" y="583.6" font-size="22" font-weight="bold" fill="black" text-anchor="middle" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR16">授權權杖槽位負載</text>
+<text x="26.0" y="337.6" font-size="24" text-anchor="end" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR1">使用者輸</text>
+<text x="26.0" y="367.6" font-size="24" text-anchor="end" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR1">入與點擊</text>
+<text x="26.0" y="144.8" font-size="24" text-anchor="end" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR2">授權碼與 state</text>
+<text x="26.0" y="753.2" font-size="24" text-anchor="end" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR3">裝置語音</text>
+<text x="26.0" y="783.2" font-size="24" text-anchor="end" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR3">對話請求</text>
+<text x="26.0" y="545.4" font-size="24" text-anchor="end" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR4">槽位編修</text>
+<text x="26.0" y="575.4" font-size="24" text-anchor="end" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR4">與測試請求</text>
+<text x="958.0" y="89.8" font-size="24" text-anchor="start" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR15">分離式</text>
+<text x="958.0" y="119.8" font-size="24" text-anchor="start" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR15">Vault 介面</text>
+<text x="958.0" y="304.3" font-size="24" text-anchor="start" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR17">OAuth 授</text>
+<text x="958.0" y="334.3" font-size="24" text-anchor="start" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR17">權結果導向</text>
+<text x="958.0" y="753.2" font-size="24" text-anchor="start" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR19">遮罩槽位</text>
+<text x="958.0" y="783.2" font-size="24" text-anchor="start" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR19">與探測結果</text>
+<text x="958.0" y="961.0" font-size="24" text-anchor="start" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR20">已授權語</text>
+<text x="958.0" y="991.0" font-size="24" text-anchor="start" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="AR20">音對話回應</text>
+</svg>

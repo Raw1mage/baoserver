@@ -15,11 +15,12 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from baoserver.portal.db import PortalValidationError
 
 ALLOWED_PROVIDER_KINDS: tuple[str, ...] = (
-    "cmsgw_relay",
-    "gcp_vertex",
+    "vertex_oauth",
     "gemini_ai_studio",
     "openai",
     "openai_compat",
+    "cmsgw_relay",
+    "gcp_vertex",
 )
 ALLOWED_BYOK_PROVIDERS: tuple[str, ...] = ALLOWED_PROVIDER_KINDS
 ALLOWED_ACCOUNT_MODES: tuple[str, ...] = ("pinned", "gemini_cli_pool", "n/a")
@@ -209,6 +210,13 @@ def build_validated_slot_parts(
     gcp_project: str = "",
     gcp_location: str = "",
     sa_json: str = "",
+    refresh_token: str = "",
+    access_token: str = "",
+    access_token_expires_at: int = 0,
+    token_uri: str = "https://oauth2.googleapis.com/token",
+    scopes: list[str] | tuple[str, ...] = (),
+    google_email: str = "",
+    google_sub: str = "",
 ) -> dict[str, Any]:
     clean_kind = validate_provider_kind(provider_kind)
     clean_label = _validate_label(label) or clean_kind
@@ -287,6 +295,41 @@ def build_validated_slot_parts(
             "secret_payload": secret_payload,
         }
 
+    if clean_kind == "vertex_oauth":
+        clean_proj = _CONTROL_CHARS_RX.sub("", (gcp_project or "")).strip()
+        if not clean_proj or not _CRED_MODEL_RX.match(clean_proj):
+            raise PortalValidationError("PORTAL_INVALID_INPUT", "valid gcp_project is required for vertex_oauth")
+        clean_loc = _CONTROL_CHARS_RX.sub("", (gcp_location or "")).strip() or "us-central1"
+        clean_refresh = str(refresh_token or "").strip()
+        if not clean_refresh:
+            raise PortalValidationError("OAUTH_REFRESH_TOKEN_MISSING", "refresh_token is required for vertex_oauth")
+        clean_email = _CONTROL_CHARS_RX.sub("", str(google_email or "")).strip()
+        clean_sub = _CONTROL_CHARS_RX.sub("", str(google_sub or "")).strip()
+        clean_tok_uri = str(token_uri or "https://oauth2.googleapis.com/token").strip() or "https://oauth2.googleapis.com/token"
+        clean_scopes = [str(s).strip() for s in (scopes or ()) if str(s or "").strip()]
+        masked = mask_api_key(clean_email) if clean_email else f"oauth:{clean_proj}"
+        secret_payload = {
+            "_v7": 1,
+            "gcp_project": clean_proj,
+            "gcp_location": clean_loc,
+            "refresh_token": clean_refresh,
+            "access_token": str(access_token or "").strip(),
+            "access_token_expires_at": int(access_token_expires_at or 0),
+            "token_uri": clean_tok_uri,
+            "scopes": clean_scopes,
+            "google_email": clean_email,
+            "google_sub": clean_sub,
+        }
+        return {
+            "provider_kind": clean_kind,
+            "label": clean_label,
+            "account_mode": "n/a",
+            "base_url": clean_url,
+            "default_model": clean_model,
+            "key_masked": masked,
+            "secret_payload": secret_payload,
+        }
+
     clean_key = _validate_api_key(api_key)
     return {
         "provider_kind": clean_kind,
@@ -316,6 +359,7 @@ class MaskedCredential:
     pinned_account_id: str = ""
     gcp_project: str = ""
     gcp_location: str = ""
+    google_email: str = ""
 
     @property
     def slot_id(self) -> str:
@@ -342,6 +386,7 @@ class MaskedCredential:
             "pinned_account_id": self.pinned_account_id,
             "gcp_project": self.gcp_project,
             "gcp_location": self.gcp_location,
+            "google_email": self.google_email,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
         }
@@ -368,6 +413,13 @@ class DecryptedCredential:
     gcp_project: str = ""
     gcp_location: str = ""
     sa_json: str = ""
+    refresh_token: str = ""
+    access_token: str = ""
+    access_token_expires_at: int = 0
+    token_uri: str = "https://oauth2.googleapis.com/token"
+    scopes: tuple[str, ...] = ()
+    google_email: str = ""
+    google_sub: str = ""
 
     @property
     def slot_id(self) -> str:

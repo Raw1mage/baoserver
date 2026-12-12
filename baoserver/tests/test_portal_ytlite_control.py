@@ -219,10 +219,10 @@ class PortalYtliteControlTest(unittest.TestCase):
 
             db = PortalDatabase(db_path)
             try:
-                self.assertEqual(run_migrations(db), 13)
-                self.assertEqual(run_migrations(db), 13)
+                self.assertEqual(run_migrations(db), 14)
+                self.assertEqual(run_migrations(db), 14)
                 vers = [r["version"] for r in db.fetchall("SELECT version FROM schema_migrations ORDER BY version")]
-                self.assertEqual(vers, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13])
+                self.assertEqual(vers, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14])
                 tables = {r["name"] for r in db.fetchall("SELECT name FROM sqlite_master WHERE type = 'table'")}
                 self.assertIn("ytlite_settings", tables)
                 self.assertIn("ytlite_audit_log", tables)

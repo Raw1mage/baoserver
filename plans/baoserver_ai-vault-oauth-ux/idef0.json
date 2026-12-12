@@ -1,0 +1,79 @@
+{
+  "diagram_title": "AI 金鑰保管庫分離式介面與 Vertex OAuth 系統",
+  "node_reference": "A0",
+  "activities": [
+    {
+      "id": "A1",
+      "title": "渲染分離式管道表單",
+      "description": "Render per-pipeline Vault tabs (<=3 visible fields per primary pipeline), advanced cmsgw/SA isolation, and in-place slot edit UI",
+      "modules": [
+        { "path": "baoserver/portal/settings_page.py", "responsibility": "Render separated <=3-field pipeline tabs and collapsed advanced section" },
+        { "path": "baoserver/portal/static/credentials.js", "responsibility": "Manage separated Vault tabs, OAuth trigger, and in-place slot edit" },
+        { "path": "baoserver/portal/static/settings_ctrl.js", "responsibility": "Bind settings tab state and cURL parser integration" },
+        { "path": "baoserver/portal/static/style_base.css", "responsibility": "Enforce 0px tab height jump, >=44px touch targets, and overflowX=0" }
+      ]
+    },
+    {
+      "id": "A2",
+      "title": "執行 Google OAuth 授權流程",
+      "description": "Start PKCE S256 + DB-backed single-use CSRF state, handle callback code exchange, and upsert vertex_oauth slot",
+      "modules": [
+        { "path": "baoserver/portal/oauth_google.py", "responsibility": "Generate PKCE S256, exchange code, fetch userinfo, and refresh tokens" },
+        { "path": "baoserver/portal/oauth_routes.py", "responsibility": "Serve /api/portal/oauth/google/{status,start,callback} endpoints" },
+        { "path": "baoserver/portal/migrations.py", "responsibility": "Apply SQLite v14 oauth_states table migration" },
+        { "path": "baoserver/portal/web_app.py", "responsibility": "Dispatch OAuth API routes in PortalRouter" },
+        { "path": "baoserver/core/config_schema.py", "responsibility": "Define GoogleOAuthConfig dataclass under PortalConfig" },
+        { "path": "baoserver/core/config_loader.py", "responsibility": "Parse [portal.google_oauth] section from TOML" },
+        { "path": "baoserver/core/config_secrets.py", "responsibility": "Validate portal.google_oauth.client_secret_file permissions" }
+      ]
+    },
+    {
+      "id": "A3",
+      "title": "自動更新與解析執行憑證",
+      "description": "Resolve device LLM/TTS execution target, thread-safe refresh expired access_token, and retry once on HTTP 401",
+      "modules": [
+        { "path": "baoserver/portal/runtime.py", "responsibility": "Resolve device LLM/TTS execution policy with vertex_oauth support" },
+        { "path": "baoserver/portal/settings.py", "responsibility": "Add vertex_oauth to _TTS_SLOT_KINDS for device TTS slot binding" },
+        { "path": "baoserver/portal/quota.py", "responsibility": "Map vertex_oauth slots to slot_vertex_oauth LLM/TTS targets" },
+        { "path": "baoserver/agent/llm_slot_dispatch.py", "responsibility": "Dispatch slot_vertex_oauth LLM turn with single 401 refresh retry" },
+        { "path": "baoserver/agent/llm_direct.py", "responsibility": "Route slot_vertex_oauth execution mode to dispatch_slot_vertex_oauth" },
+        { "path": "baoserver/portal/runtime_tts.py", "responsibility": "Build and pool VertexGeminiTtsProvider for slot_vertex_oauth" },
+        { "path": "baoserver/providers/tts/vertex_gemini.py", "responsibility": "Support vertex_oauth transport with token refresh and 401 retry" },
+        { "path": "baoserver/edge/h2tts.py", "responsibility": "Isolate TTS cache keys per tenant and slot_vertex_oauth" }
+      ]
+    },
+    {
+      "id": "A4",
+      "title": "管理槽位 CRUD 與連線測試",
+      "description": "Create/update/delete encrypted Vault slots (preserving blank secrets on PATCH/PUT) and run live connectivity probes",
+      "modules": [
+        { "path": "baoserver/portal/vault_types.py", "responsibility": "Define vertex_oauth provider kind and masked/decrypted DTOs" },
+        { "path": "baoserver/portal/crypto.py", "responsibility": "Encrypt/decrypt vertex_oauth payloads and preserve blank secrets on update" },
+        { "path": "baoserver/portal/credentials_routes.py", "responsibility": "Handle /api/portal/credentials/slots* CRUD and test routes" },
+        { "path": "baoserver/portal/runtime_byok.py", "responsibility": "Run live connectivity probe for vertex_oauth and existing slots" }
+      ]
+    }
+  ],
+  "arrows": [
+    { "id": "AR1", "source": "EXTERNAL", "target": "A1:input", "type": "input", "label": "使用者輸入與點擊" },
+    { "id": "AR2", "source": "EXTERNAL", "target": "A2:input", "type": "input", "label": "授權碼與 state" },
+    { "id": "AR3", "source": "EXTERNAL", "target": "A3:input", "type": "input", "label": "裝置語音對話請求" },
+    { "id": "AR4", "source": "EXTERNAL", "target": "A4:input", "type": "input", "label": "槽位編修與測試請求" },
+    { "id": "AR5", "source": "EXTERNAL", "target": "A1:control", "type": "control", "label": "三欄位上限與 CSP 規範" },
+    { "id": "AR6", "source": "EXTERNAL", "target": "A2:control", "type": "control", "label": "OAuth 用戶端與 PKCE" },
+    { "id": "AR7", "source": "EXTERNAL", "target": "A3:control", "type": "control", "label": "多租戶隔離與不降級" },
+    { "id": "AR8", "source": "EXTERNAL", "target": "A4:control", "type": "control", "label": "空白密鑰保留規則" },
+    { "id": "AR9", "source": "EXTERNAL", "target": "A1:mechanism", "type": "mechanism", "label": "Portal 前端 DOM" },
+    { "id": "AR10", "source": "EXTERNAL", "target": "A2:mechanism", "type": "mechanism", "label": "Google OAuth2 端點" },
+    { "id": "AR11", "source": "EXTERNAL", "target": "A3:mechanism", "type": "mechanism", "label": "PortalRuntime 執行器" },
+    { "id": "AR12", "source": "EXTERNAL", "target": "A4:mechanism", "type": "mechanism", "label": "AES-256-GCM 保管庫" },
+    { "id": "AR13", "source": "A1:output", "target": "A2:input", "type": "input", "label": "OAuth 啟動請求" },
+    { "id": "AR14", "source": "A1:output", "target": "A4:input", "type": "input", "label": "槽位更新與測試負載" },
+    { "id": "AR15", "source": "A1:output", "target": "EXTERNAL", "type": "output", "label": "分離式 Vault 介面" },
+    { "id": "AR16", "source": "A2:output", "target": "A4:input", "type": "input", "label": "授權權杖槽位負載" },
+    { "id": "AR17", "source": "A2:output", "target": "EXTERNAL", "type": "output", "label": "OAuth 授權結果導向" },
+    { "id": "AR18", "source": "A4:output", "target": "A3:control", "type": "control", "label": "已解密槽位憑證" },
+    { "id": "AR19", "source": "A4:output", "target": "EXTERNAL", "type": "output", "label": "遮罩槽位與探測結果" },
+    { "id": "AR20", "source": "A3:output", "target": "EXTERNAL", "type": "output", "label": "已授權語音對話回應" }
+  ]
+}
