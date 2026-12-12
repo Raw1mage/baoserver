@@ -93,7 +93,17 @@ def _oauth_cred_hash(cred: DecryptedCredential) -> str:
     return hashlib.sha256(raw).hexdigest()[:16]
 
 
+def _require_oauth_project(cred: DecryptedCredential) -> None:
+    if cred.provider_kind == "vertex_oauth" and not str(cred.gcp_project or "").strip():
+        raise PortalQuotaError(
+            "OAUTH_PROJECT_REQUIRED",
+            "Vertex AI 槽位尚未選定 GCP 專案，請到管理後台 AI 設定選擇專案。",
+            http_status=409,
+        )
+
+
 def _target_from_credential(cred: DecryptedCredential) -> LlmExecutionTarget:
+    _require_oauth_project(cred)
     pkind = cred.provider_kind
     if pkind == "cmsgw_relay":
         mode = "slot_cmsgw_relay"
@@ -135,6 +145,7 @@ def _target_from_credential(cred: DecryptedCredential) -> LlmExecutionTarget:
 
 
 def _tts_target_from_credential(cred: DecryptedCredential) -> TtsExecutionTarget:
+    _require_oauth_project(cred)
     pkind = cred.provider_kind
     if pkind == "cmsgw_relay":
         mode = "slot_cmsgw_relay"

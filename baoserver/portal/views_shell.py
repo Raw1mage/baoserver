@@ -28,6 +28,7 @@ _ALLOWED_STATIC: dict[str, str] = {
     "admin_ctrl.js": "application/javascript; charset=utf-8",
     "info_ctrl.js": "application/javascript; charset=utf-8",
     "credentials.js": "application/javascript; charset=utf-8",
+    "credentials_project_picker.js": "application/javascript; charset=utf-8",
     "curl_parser.js": "application/javascript; charset=utf-8",
     "settings_ctrl.js": "application/javascript; charset=utf-8",
     "box_controls.js": "application/javascript; charset=utf-8",

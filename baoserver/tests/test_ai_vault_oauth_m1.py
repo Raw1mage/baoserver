@@ -23,6 +23,8 @@ from baoserver.edge import h2tts
 from baoserver.edge.http1 import Request
 from baoserver.portal.db import PortalDatabase, PortalError, run_migrations
 from baoserver.portal.oauth_google import refresh_vertex_oauth_token
+from baoserver.portal.oauth_projects import list_accessible_projects
+from baoserver.portal.quota import LlmExecutionTarget, TtsExecutionTarget
 from baoserver.portal.runtime import PortalRuntime
 from baoserver.portal.sessions import SESSION_COOKIE_DEV
 from baoserver.portal.web_app import PortalRouter
@@ -223,7 +225,7 @@ class AiVaultOAuthM1Tests(unittest.TestCase):
                     "POST",
                     "/api/portal/oauth/google/start",
                     headers={"Cookie": cookie_off, "X-CSRF-Token": csrf_off, "Content-Type": "application/json"},
-                    body=json.dumps({"project_id": "my-proj-123"}).encode(),
+                    body=json.dumps({}).encode(),
                 )
                 self.assertEqual(start_off.status, 503)
                 self.assertEqual(json.loads(start_off.body)["error"]["code"], "OAUTH_NOT_CONFIGURED")
@@ -252,6 +254,8 @@ class AiVaultOAuthM1Tests(unittest.TestCase):
                         ).encode()
                     if url.startswith("https://openidconnect.googleapis.com/v1/userinfo"):
                         return 200, json.dumps({"email": "alice@example.com", "sub": "sub-alice-1"}).encode()
+                    if url.startswith("https://cloudresourcemanager.googleapis.com/v3/projects:search"):
+                        return 200, json.dumps({"projects": [{"projectId": "proj-only", "state": "ACTIVE"}]}).encode()
                     raise AssertionError(f"unexpected URL {url}")
 
                 cfg = _make_cfg(td2, oauth_enabled=True)
@@ -272,7 +276,7 @@ class AiVaultOAuthM1Tests(unittest.TestCase):
                         "POST",
                         "/api/portal/oauth/google/start",
                         headers={"Cookie": cookie_a, "X-CSRF-Token": csrf_a, "Content-Type": "application/json"},
-                        body=json.dumps({"project_id": "my-proj-123", "label": "My Vertex"}).encode(),
+                        body=json.dumps({"label": "My Vertex"}).encode(),
                     )
                     self.assertEqual(start_resp.status, 200)
                     auth_url = json.loads(start_resp.body)["authorize_url"]
@@ -337,7 +341,7 @@ class AiVaultOAuthM1Tests(unittest.TestCase):
                         "POST",
                         "/api/portal/oauth/google/start",
                         headers={"Cookie": cookie_b, "X-CSRF-Token": csrf_b, "Content-Type": "application/json"},
-                        body=json.dumps({"project_id": "my-proj-123", "slot_id": slot_a_id}).encode(),
+                        body=json.dumps({"slot_id": slot_a_id}).encode(),
                     )
                     self.assertEqual(bad_reauth.status, 403)
                     self.assertEqual(json.loads(bad_reauth.body)["error"]["code"], "OAUTH_STATE_INVALID")
@@ -348,7 +352,7 @@ class AiVaultOAuthM1Tests(unittest.TestCase):
                         "POST",
                         "/api/portal/oauth/google/start",
                         headers={"Cookie": cookie_b, "X-CSRF-Token": csrf_b, "Content-Type": "application/json"},
-                        body=json.dumps({"project_id": "proj-b"}).encode(),
+                        body=json.dumps({}).encode(),
                     )
                     st_b = urllib.parse.parse_qs(urllib.parse.urlsplit(json.loads(start_no_ref.body)["authorize_url"]).query)["state"][0]
                     cb_no_ref = router.handle(
@@ -372,7 +376,7 @@ class AiVaultOAuthM1Tests(unittest.TestCase):
                         "POST",
                         "/api/portal/oauth/google/start",
                         headers={"Cookie": cookie_a, "X-CSRF-Token": csrf_a, "Content-Type": "application/json"},
-                        body=json.dumps({"project_id": "my-proj-123"}).encode(),
+                        body=json.dumps({}).encode(),
                     )
                     st_exp = urllib.parse.parse_qs(urllib.parse.urlsplit(json.loads(start_exp.body)["authorize_url"]).query)["state"][0]
                     with rt.db.transaction():
@@ -850,6 +854,296 @@ class AiVaultOAuthGate2FixTests(unittest.TestCase):
         finally:
             rt.close()
             shutil.rmtree(td, ignore_errors=True)
+
+
+class _M4Http:
+    """Mock Google endpoints: token, userinfo, Cloud Resource Manager projects:search, Vertex generateContent."""
+
+    def __init__(self, rows: list[dict] | None = None, crm_status: int = 200, crm_body: bytes | None = None) -> None:
+        self.rows, self.crm_status, self.crm_body = rows or [], crm_status, crm_body
+        self.urls: list[str] = []
+
+    def count(self, needle: str) -> int:
+        return sum(1 for u in self.urls if needle in u)
+
+    def __call__(self, method: str, url: str, headers: dict[str, str], body: bytes | None, timeout_s: float):
+        self.urls.append(url)
+        if url.startswith("https://oauth2.googleapis.com/token"):
+            return 200, json.dumps({"access_token": "ya29.m4-access", "refresh_token": "1//m4-refresh", "expires_in": 3600}).encode()
+        if url.startswith("https://openidconnect.googleapis.com/v1/userinfo"):
+            return 200, json.dumps({"email": "m4@example.com", "sub": "sub-m4"}).encode()
+        if url.startswith("https://cloudresourcemanager.googleapis.com/v3/projects:search"):
+            if self.crm_body is not None:
+                return self.crm_status, self.crm_body
+            return self.crm_status, json.dumps({"projects": self.rows}).encode()
+        if ":generateContent" in url:
+            return 200, json.dumps({"candidates": [{"content": {"parts": [{"text": "ok"}]}}]}).encode()
+        raise AssertionError(f"unexpected URL {url}")
+
+
+def _hdr(cookie: str, csrf: str | None = None) -> dict[str, str]:
+    h = {"Cookie": cookie, "Content-Type": "application/json"}
+    if csrf:
+        h["X-CSRF-Token"] = csrf
+    return h
+
+
+class AiVaultOAuthM4ProjectSelectionTests(unittest.TestCase):
+    TOKEN_MARKERS = ("ya29.", "1//", "refresh_token", "access_token")
+
+    def _setup(self, tag: str, http: _M4Http, **rt_kw):
+        td = _scratch_dir(tag)
+        self.addCleanup(shutil.rmtree, td, True)
+        rt = PortalRuntime(_make_cfg(td), master_key=os.urandom(32), byok_http_fn=http, **rt_kw)
+        self.addCleanup(rt.close)
+        return rt, PortalRouter(rt)
+
+    def _link(self, router, cookie, csrf, *, slot_id: str = "", label: str = "") -> str:
+        body = {"label": label}
+        if slot_id:
+            body["slot_id"] = slot_id
+        st = router.handle("POST", "/api/portal/oauth/google/start", headers=_hdr(cookie, csrf), body=json.dumps(body).encode())
+        self.assertEqual(st.status, 200)
+        state = urllib.parse.parse_qs(urllib.parse.urlsplit(json.loads(st.body)["authorize_url"]).query)["state"][0]
+        cb = router.handle("GET", f"/api/portal/oauth/google/callback?code=c-m4&state={state}", headers={"Cookie": cookie})
+        self.assertEqual(cb.status, 302)
+        return cb.headers["Location"]
+
+    def _assert_no_token(self, body: bytes) -> None:
+        txt = body.decode("utf-8", "replace")
+        for marker in self.TOKEN_MARKERS:
+            self.assertNotIn(marker, txt)
+
+    def test_tv10_start_without_project_id_stores_empty_project(self) -> None:
+        rt, router = self._setup("tv10", _M4Http())
+        _uid, cookie, csrf = _create_user_session(rt, "alice", role="owner")
+        for body in ({"label": "My Vertex"}, {"label": "Old Client", "project_id": "ignored-proj"}):
+            resp = router.handle("POST", "/api/portal/oauth/google/start", headers=_hdr(cookie, csrf), body=json.dumps(body).encode())
+            self.assertEqual(resp.status, 200)
+            state = urllib.parse.parse_qs(urllib.parse.urlsplit(json.loads(resp.body)["authorize_url"]).query)["state"][0]
+            row = rt.db.fetchone("SELECT project_id FROM oauth_states WHERE state = ?", (state,))
+            self.assertEqual(row["project_id"], "")
+        self.assertEqual(rt.db.fetchone("SELECT max(version) AS v FROM schema_migrations")["v"], 14)
+
+    def test_tv11_callback_single_active_project_auto_fills_and_ignores_deleted(self) -> None:
+        http = _M4Http([{"projectId": "proj-a", "state": "ACTIVE"}, {"projectId": "proj-old", "state": "DELETE_REQUESTED"}])
+        rt, router = self._setup("tv11", http)
+        uid, cookie, csrf = _create_user_session(rt, "alice", role="owner")
+        loc = self._link(router, cookie, csrf)
+        q = urllib.parse.parse_qs(urllib.parse.urlsplit(loc).query)
+        self.assertEqual((q["oauth"][0], q["project"][0]), ("ok", "auto"))
+        self.assertEqual(rt.credentials.resolve_slot(user_id=uid, slot_id=q["slot_id"][0]).gcp_project, "proj-a")
+
+    def test_tv12_callback_several_projects_stores_empty_and_pick(self) -> None:
+        http = _M4Http([{"projectId": "proj-a", "state": "ACTIVE"}, {"projectId": "proj-b", "state": "ACTIVE"}])
+        rt, router = self._setup("tv12", http)
+        uid, cookie, csrf = _create_user_session(rt, "alice", role="owner")
+        q = urllib.parse.parse_qs(urllib.parse.urlsplit(self._link(router, cookie, csrf)).query)
+        self.assertEqual(q["project"][0], "pick")
+        self.assertEqual(rt.credentials.resolve_slot(user_id=uid, slot_id=q["slot_id"][0]).gcp_project, "")
+
+    def test_tv13_callback_zero_projects_keeps_slot_with_none(self) -> None:
+        rt, router = self._setup("tv13", _M4Http([]))
+        uid, cookie, csrf = _create_user_session(rt, "alice", role="owner")
+        q = urllib.parse.parse_qs(urllib.parse.urlsplit(self._link(router, cookie, csrf)).query)
+        self.assertEqual((q["oauth"][0], q["project"][0]), ("ok", "none"))
+        self.assertEqual(rt.credentials.resolve_slot(user_id=uid, slot_id=q["slot_id"][0]).gcp_project, "")
+
+    def test_tv14_crm_disabled_maps_to_error_redirect_and_503_on_get(self) -> None:
+        body = json.dumps({"error": {"code": 403, "status": "PERMISSION_DENIED", "details": [{"reason": "SERVICE_DISABLED"}]}}).encode()
+        http = _M4Http(crm_status=403, crm_body=body)
+        rt, router = self._setup("tv14", http)
+        uid, cookie, csrf = _create_user_session(rt, "alice", role="owner")
+        q = urllib.parse.parse_qs(urllib.parse.urlsplit(self._link(router, cookie, csrf)).query)
+        self.assertEqual((q["oauth"][0], q["project"][0]), ("ok", "error"))
+        sid = q["slot_id"][0]
+        self.assertEqual(rt.credentials.resolve_slot(user_id=uid, slot_id=sid).gcp_project, "")
+        got = router.handle("GET", f"/api/portal/oauth/google/slots/{sid}/projects", headers={"Cookie": cookie})
+        self.assertEqual(got.status, 503)
+        self.assertEqual(json.loads(got.body)["error"]["code"], "OAUTH_PROJECT_API_DISABLED")
+        self._assert_no_token(got.body)
+        # a generic non-200 is OAUTH_PROJECT_LIST_FAILED / 502, not DISABLED
+        http.crm_status, http.crm_body = 500, b"boom"
+        got2 = router.handle("GET", f"/api/portal/oauth/google/slots/{sid}/projects", headers={"Cookie": cookie})
+        self.assertEqual((got2.status, json.loads(got2.body)["error"]["code"]), (502, "OAUTH_PROJECT_LIST_FAILED"))
+
+    def test_tv15_empty_project_fails_closed_on_llm_tts_and_probe(self) -> None:
+        http = _M4Http()
+        tts_calls = {"n": 0}
+
+        def _tts_http(url, body, headers, timeout_s):
+            tts_calls["n"] += 1
+            return 200, _pcm_24k_payload()
+
+        rt, router = self._setup("tv15", http, tts_http_post=_tts_http)
+        uid, cookie, csrf = _create_user_session(rt, "alice", role="owner")
+        slot = rt.credentials.create_oauth_slot(
+            user_id=uid, gcp_project="", label="Pending", refresh_token="1//pend", access_token="ya29.pend",
+            access_token_expires_at=int(time.time()) + 3600, google_email="p@example.com", google_sub="sub-p",
+        )
+        self.assertEqual(slot.gcp_project, "")
+        rt.registry.register_or_touch("dev-p")
+        rt.db.execute("UPDATE devices SET owner_user_id = ? WHERE devid = 'dev-p'", (uid,))
+        rt.settings.update_settings(user_id=uid, devid="dev-p", updates={"llm_slot_id": slot.slot_id, "tts_provider": "slot", "tts_slot_id": slot.slot_id})
+
+        # LLM: quota resolver refuses, and the dispatcher refuses even for a hand-built target
+        with self.assertRaises(PortalError) as qctx:
+            rt.resolve_llm_execution("dev-p")
+        self.assertEqual((qctx.exception.code, qctx.exception.http_status), ("OAUTH_PROJECT_REQUIRED", 409))
+        llm_posts: list[str] = []
+        agent = LlmDirectAgent(fast_path_rules=False, gemini_http_post=lambda u, b, h, t: (llm_posts.append(u), (200, b"{}"))[1])
+        req = TurnRequest.new(text="你好", device_id="dev-p")
+        setattr(req, "_llm_execution_target", LlmExecutionTarget(
+            mode="slot_vertex_oauth", owner_user_id=uid, host_quota_entitled=False, provider_id="vertex_oauth", slot_id=slot.slot_id, gcp_project=""))
+        with self.assertRaises(AgentError) as actx:
+            agent.handle(req)
+        self.assertEqual(actx.exception.code, "OAUTH_PROJECT_REQUIRED")
+        self.assertEqual(llm_posts, [])
+
+        # TTS: quota resolver refuses; Sherpa backend never used; h2tts._synthesize_one re-raises
+        with self.assertRaises(PortalError) as tctx:
+            rt.resolve_tts_execution(form={"devid": "dev-p"})
+        self.assertEqual((tctx.exception.code, tctx.exception.http_status), ("OAUTH_PROJECT_REQUIRED", 409))
+        prev_backend, prev_portal = h2tts.BACKEND, h2tts.PORTAL
+        sherpa = _FakeSherpa()
+        try:
+            h2tts.configure(sherpa, portal=rt)
+            _params, err = h2tts._resolve_req_params(Request("tts", "jp-h2tts.ainirobot.com", "POST", "/text2audio", {}, {}, b"", "", {}), {"devid": "dev-p"}, "sn-p")
+            self.assertIsNotNone(err)  # fail closed, not a Sherpa-fallback params dict
+            hand_target = TtsExecutionTarget(
+                mode="slot_vertex_oauth", owner_user_id=uid, host_quota_entitled=False, provider_id="vertex_oauth", slot_id=slot.slot_id, gcp_project="")
+            hand = {"_tts_mode": "slot_vertex_oauth", "_tts_target": hand_target, "_byok_portal": rt, "_allow_sherpa_fallback": True}
+            with self.assertRaises(TtsProviderError) as sctx:
+                h2tts._synthesize_one("吃藥囉", hand, 1)
+            self.assertEqual(sctx.exception.code, "OAUTH_PROJECT_REQUIRED")
+            self.assertEqual(sherpa.calls, 0)
+        finally:
+            h2tts.configure(prev_backend, portal=prev_portal)
+        self.assertEqual(tts_calls["n"], 0)
+
+        # Probe: 409 before any outbound Vertex or token call
+        probe = router.handle("POST", "/api/portal/credentials/test", headers=_hdr(cookie, csrf), body=json.dumps({"slot_id": slot.slot_id, "provider_id": "vertex_oauth"}).encode())
+        self.assertEqual(probe.status, 409)
+        self.assertEqual(json.loads(probe.body)["error"]["code"], "OAUTH_PROJECT_REQUIRED")
+        self.assertEqual(http.count(":generateContent"), 0)
+        self.assertEqual(http.count("oauth2.googleapis.com"), 0)
+        self._assert_no_token(probe.body)
+
+    def test_tv16_select_rejects_project_not_in_fresh_list_and_accepts_listed(self) -> None:
+        http = _M4Http([{"projectId": "proj-a", "state": "ACTIVE"}, {"projectId": "proj-b", "state": "ACTIVE"}])
+        rt, router = self._setup("tv16", http)
+        uid, cookie, csrf = _create_user_session(rt, "alice", role="owner")
+        sid = urllib.parse.parse_qs(urllib.parse.urlsplit(self._link(router, cookie, csrf)).query)["slot_id"][0]
+        url = f"/api/portal/oauth/google/slots/{sid}/project"
+        bad = router.handle("POST", url, headers=_hdr(cookie, csrf), body=json.dumps({"project_id": "proj-evil"}).encode())
+        self.assertEqual(bad.status, 400)
+        self.assertEqual(json.loads(bad.body)["error"]["code"], "OAUTH_PROJECT_NOT_ACCESSIBLE")
+        self.assertEqual(rt.credentials.resolve_slot(user_id=uid, slot_id=sid).gcp_project, "")
+        fmt = router.handle("POST", url, headers=_hdr(cookie, csrf), body=json.dumps({"project_id": "bad id!"}).encode())
+        self.assertEqual((fmt.status, json.loads(fmt.body)["error"]["code"]), (400, "PORTAL_INVALID_INPUT"))
+        ok = router.handle("POST", url, headers=_hdr(cookie, csrf), body=json.dumps({"project_id": "proj-b"}).encode())
+        self.assertEqual(ok.status, 200)
+        self.assertEqual(json.loads(ok.body)["slot"]["gcp_project"], "proj-b")
+        self._assert_no_token(ok.body)
+        dec = rt.credentials.resolve_slot(user_id=uid, slot_id=sid)
+        self.assertEqual((dec.gcp_project, dec.refresh_token, dec.google_email), ("proj-b", "1//m4-refresh", "m4@example.com"))
+
+    def test_tv17_list_and_select_are_tenant_isolated_csrf_protected_and_token_free(self) -> None:
+        http = _M4Http([{"projectId": "proj-a", "state": "ACTIVE"}, {"projectId": "proj-b", "state": "ACTIVE", "displayName": "B"}])
+        rt, router = self._setup("tv17", http)
+        uid_a, cookie_a, csrf_a = _create_user_session(rt, "alice", role="owner")
+        _uid_b, cookie_b, csrf_b = _create_user_session(rt, "bob", role="member")
+        sid = urllib.parse.parse_qs(urllib.parse.urlsplit(self._link(router, cookie_a, csrf_a)).query)["slot_id"][0]
+        n_before = http.count("cloudresourcemanager")
+        cross_get = router.handle("GET", f"/api/portal/oauth/google/slots/{sid}/projects", headers={"Cookie": cookie_b})
+        self.assertEqual((cross_get.status, json.loads(cross_get.body)["error"]["code"]), (404, "PORTAL_CREDENTIAL_NOT_FOUND"))
+        cross_post = router.handle("POST", f"/api/portal/oauth/google/slots/{sid}/project", headers=_hdr(cookie_b, csrf_b), body=json.dumps({"project_id": "proj-a"}).encode())
+        self.assertEqual((cross_post.status, json.loads(cross_post.body)["error"]["code"]), (404, "PORTAL_CREDENTIAL_NOT_FOUND"))
+        self.assertEqual(http.count("cloudresourcemanager"), n_before)  # no Google call for a foreign slot
+        self.assertEqual(rt.credentials.resolve_slot(user_id=uid_a, slot_id=sid).gcp_project, "")
+        no_csrf = router.handle("POST", f"/api/portal/oauth/google/slots/{sid}/project", headers=_hdr(cookie_a), body=json.dumps({"project_id": "proj-a"}).encode())
+        self.assertEqual((no_csrf.status, json.loads(no_csrf.body)["error"]["code"]), (403, "PORTAL_CSRF_INVALID"))
+        own = router.handle("GET", f"/api/portal/oauth/google/slots/{sid}/projects", headers={"Cookie": cookie_a})
+        self.assertEqual(own.status, 200)
+        data = json.loads(own.body)
+        self.assertEqual([r["project_id"] for r in data["projects"]], ["proj-a", "proj-b"])
+        self.assertEqual((data["count"], data["truncated"], data["current_project"]), (2, False, ""))
+        self.assertEqual(own.headers.get("Cache-Control"), "no-store")
+        self._assert_no_token(own.body)
+        # an openai slot is not a vertex_oauth slot: 404, no existence leak
+        oa = rt.credentials.create_slot(user_id=uid_a, provider_kind="openai", label="oa", api_key="sk-x-1234567890")
+        wrong = router.handle("GET", f"/api/portal/oauth/google/slots/{oa.slot_id}/projects", headers={"Cookie": cookie_a})
+        self.assertEqual(wrong.status, 404)
+
+    def test_tv18_reauth_keeps_existing_project_without_listing(self) -> None:
+        http = _M4Http([{"projectId": "proj-other", "state": "ACTIVE"}])
+        rt, router = self._setup("tv18", http)
+        uid, cookie, csrf = _create_user_session(rt, "alice", role="owner")
+        slot = rt.credentials.create_oauth_slot(
+            user_id=uid, gcp_project="proj-keep", label="Keep", refresh_token="1//old", access_token="ya29.old",
+            access_token_expires_at=0, google_email="k@example.com", google_sub="sub-k",
+        )
+        loc = self._link(router, cookie, csrf, slot_id=slot.slot_id)
+        q = urllib.parse.parse_qs(urllib.parse.urlsplit(loc).query)
+        self.assertEqual(q["oauth"][0], "ok")
+        self.assertNotIn("project", q)
+        self.assertEqual(http.count("cloudresourcemanager"), 0)
+        dec = rt.credentials.resolve_slot(user_id=uid, slot_id=slot.slot_id)
+        self.assertEqual((dec.gcp_project, dec.refresh_token), ("proj-keep", "1//m4-refresh"))
+        # re-auth of a pending slot (empty project) behaves like a new link
+        pend = rt.credentials.create_oauth_slot(
+            user_id=uid, gcp_project="", label="Pend", refresh_token="1//old2", access_token="ya29.old2",
+            access_token_expires_at=0, google_email="k2@example.com", google_sub="sub-k2",
+        )
+        q2 = urllib.parse.parse_qs(urllib.parse.urlsplit(self._link(router, cookie, csrf, slot_id=pend.slot_id)).query)
+        self.assertEqual(q2["project"][0], "auto")
+        self.assertEqual(http.count("cloudresourcemanager"), 1)
+        self.assertEqual(rt.credentials.resolve_slot(user_id=uid, slot_id=pend.slot_id).gcp_project, "proj-other")
+
+    def test_tv19_listing_follows_next_page_token_up_to_five_pages_then_truncates(self) -> None:
+        calls: list[str] = []
+
+        def _http(method, url, headers, body, timeout_s):
+            calls.append(url)
+            n = len(calls)
+            return 200, json.dumps({"projects": [{"projectId": f"p-{n}", "state": "ACTIVE"}], "nextPageToken": f"t{n}"}).encode()
+
+        out = list_accessible_projects(access_token="ya29.t", http_fn=_http)
+        self.assertEqual((len(calls), out["truncated"], out["count"]), (5, True, 5))
+        self.assertIn("pageToken=t4", calls[4])
+        self.assertTrue(all("query=state%3AACTIVE" in u and "pageSize=200" in u for u in calls))
+        calls.clear()
+
+        def _http_two(method, url, headers, body, timeout_s):
+            calls.append(url)
+            return 200, json.dumps({"projects": [], **({"nextPageToken": "t"} if len(calls) == 1 else {})}).encode()
+
+        out2 = list_accessible_projects(access_token="ya29.t", http_fn=_http_two)
+        self.assertEqual((len(calls), out2["truncated"], out2["count"]), (2, False, 0))
+
+    def test_listing_401_forces_one_refresh_then_revoked(self) -> None:
+        http = _M4Http()
+        statuses: list[int] = []
+
+        class _Unauth(_M4Http):
+            def __call__(self, method, url, headers, body, timeout_s):
+                if url.startswith("https://cloudresourcemanager.googleapis.com"):
+                    self.urls.append(url)
+                    statuses.append(401)
+                    return 401, b"{}"
+                return super().__call__(method, url, headers, body, timeout_s)
+
+        http = _Unauth()
+        rt, router = self._setup("l401", http)
+        uid, cookie, csrf = _create_user_session(rt, "alice", role="owner")
+        slot = rt.credentials.create_oauth_slot(
+            user_id=uid, gcp_project="", label="U", refresh_token="1//u", access_token="ya29.u",
+            access_token_expires_at=int(time.time()) + 3600, google_email="u@example.com", google_sub="sub-u",
+        )
+        got = router.handle("GET", f"/api/portal/oauth/google/slots/{slot.slot_id}/projects", headers={"Cookie": cookie})
+        self.assertEqual((got.status, json.loads(got.body)["error"]["code"]), (401, "OAUTH_TOKEN_REVOKED"))
+        self.assertEqual(len(statuses), 2)  # first try + exactly one retry after forced refresh
+        self.assertEqual(http.count("oauth2.googleapis.com/token"), 1)
 
 
 if __name__ == "__main__":

@@ -361,8 +361,8 @@ def _synthesize_one(chunk_text: str, params: dict[str, Any], chunk_idx: int) -> 
         try:
             audio, meta = params["_byok_portal"].synthesize_byok_gemini_tts(chunk_text, params)
         except TtsProviderError as exc:
-            if getattr(exc, "code", "") == "OAUTH_TOKEN_REVOKED":
-                raise  # DD-3 / REQ-EXEC-02: revoked OAuth fails closed, never Sherpa
+            if getattr(exc, "code", "") in ("OAUTH_TOKEN_REVOKED", "OAUTH_PROJECT_REQUIRED"):
+                raise  # DD-3/DD-7: revoked OAuth or empty project fails closed, never Sherpa
             if BACKEND is not None and getattr(BACKEND, "name", "") in ("sherpa_vits", "sherpa_local") and params.get("_allow_sherpa_fallback"):
                 audio, meta = BACKEND.synthesize_tts(chunk_text, params)
             else:
@@ -426,7 +426,7 @@ def _resolve_req_params(req: Any, form: dict[str, Any], sn: str) -> tuple[dict[s
             policy, tts_target = PORTAL.resolve_tts_execution(form=req_params)
         except Exception as exc:
             if is_quota_error(exc):
-                if local_sherpa:
+                if local_sherpa and getattr(exc, "code", "") != "OAUTH_PROJECT_REQUIRED":  # DD-7: empty project never falls back to Sherpa
                     req_params["_tts_mode"], req_params["_allow_sherpa_fallback"] = "sherpa_local", True
                 else:
                     code = str(getattr(exc, "code", "QUOTA_ERROR"))

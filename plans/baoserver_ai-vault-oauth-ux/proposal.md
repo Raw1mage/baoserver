@@ -8,7 +8,7 @@
 
 1. **Form Wall & Cross-Pipeline Mixing (`#vault-extra-fields`)**: On `/portal/settings?section=ai`, `baoserver/portal/settings_page.py` and `baoserver/portal/static/credentials.js` currently render 9 technical fields (`base_url`, `default_model`, `client_id`, `account_mode`, `pinned_account_id`, `auth_mode`, `ed25519_private_key_pem`, `gcp_project`, `gcp_location`) in a single `#vault-extra-fields` block, mixing OpenAI, `cmsgw_relay`, and `gcp_vertex` SA JSON inputs together.
 2. **Missing In-Place Edit UI**: Although `PATCH/PUT /api/portal/credentials/slots/{slot_id}` and `CredentialVault.update_slot()` already exist and preserve encrypted secrets when secret fields are left blank (`baoserver/portal/crypto.py:377-398`), `#byok-list` in `credentials.js:215-240` only renders `測試` and `刪除` buttons with no `編輯` control.
-3. **No Consumer-Friendly Vertex AI OAuth Pipeline**: Users who want to use Google Cloud Vertex AI must manually export a Service Account JSON (`gcp_vertex`) or configure an enterprise `cmsgw_relay` Ed25519 key. Standard Web OAuth 2.0 (`vertex_oauth`) with `GCP Project ID` + `"連結 Google 帳號"` does not exist yet.
+3. **No Consumer-Friendly Vertex AI OAuth Pipeline**: Users who want to use Google Cloud Vertex AI must manually export a Service Account JSON (`gcp_vertex`) or configure an enterprise `cmsgw_relay` Ed25519 key. Standard Web OAuth 2.0 (`vertex_oauth`) with a single `"連結 Google 帳號"` button does not exist yet. Amendment 2026-12-12 (user ruling 「改成授權後再選專案」): the GCP project is no longer typed before consent; it is listed and chosen after consent (design DD-6..DD-12).
 
 ## What Changes
 

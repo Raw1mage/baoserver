@@ -14,9 +14,9 @@
       "gate_id": "VANS-GATE-2",
       "status": "verified",
       "by": "ses_d978ae6bcffeMQLtkVgM62Qj0K",
-      "at": "2026-12-12T05:36:43.975Z",
-      "evidence_ref": "ses_d978ae6bcffeMQLtkVgM62Qj0K | VANS-GATE-2 R2 VERIFIED (M1+M2 scope; M3 unmeasured): F1 h2tts.py:363-365 fixed, m1-m4 discriminating, suite 310p/1s exit0",
-      "sha256": "c5c92902ea4f8d5ff4ba0003ff45f42a6f7da09b966bd339d056c7255aa3de64"
+      "at": "2026-12-12T08:14:30.218Z",
+      "evidence_ref": "ses_d978ae6bcffeMQLtkVgM62Qj0K | VANS-GATE-2 M4 VERIFIED (M4 scope; M3/M4-6 unmeasured): suite 322p/1s exit0 on rerun (1 flake: playback_studio_js_e2e, unrelated), TV-10..21 discriminating, fail-closed on LLM/TTS/preview/probe, no Sherpa fallback for OAUTH_PROJECT_REQUIRED; 6 Minor",
+      "sha256": "8c1552780409b60e8130796860fb822d97467e1564c9af5757c6f63e5ef20fb2"
     }
   ]
 }

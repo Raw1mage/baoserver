@@ -27,6 +27,7 @@ ALLOWED_ACCOUNT_MODES: tuple[str, ...] = ("pinned", "gemini_cli_pool", "n/a")
 
 _CONTROL_CHARS_RX = re.compile(r"[\x00-\x1f\x7f]")
 _CRED_MODEL_RX = re.compile(r"^[A-Za-z0-9._:/-]{1,128}$")
+_PROJECT_ID_RX = re.compile(r"^[A-Za-z0-9.:_-]{1,128}$")
 _CLIENT_ID_RX = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _BLOCKED_METADATA_HOSTS: frozenset[str] = frozenset(
     {
@@ -297,8 +298,8 @@ def build_validated_slot_parts(
 
     if clean_kind == "vertex_oauth":
         clean_proj = _CONTROL_CHARS_RX.sub("", (gcp_project or "")).strip()
-        if not clean_proj or not _CRED_MODEL_RX.match(clean_proj):
-            raise PortalValidationError("PORTAL_INVALID_INPUT", "valid gcp_project is required for vertex_oauth")
+        if clean_proj and not _PROJECT_ID_RX.match(clean_proj):
+            raise PortalValidationError("PORTAL_INVALID_INPUT", "gcp_project 格式無效")
         clean_loc = _CONTROL_CHARS_RX.sub("", (gcp_location or "")).strip() or "us-central1"
         clean_refresh = str(refresh_token or "").strip()
         if not clean_refresh:
@@ -307,7 +308,7 @@ def build_validated_slot_parts(
         clean_sub = _CONTROL_CHARS_RX.sub("", str(google_sub or "")).strip()
         clean_tok_uri = str(token_uri or "https://oauth2.googleapis.com/token").strip() or "https://oauth2.googleapis.com/token"
         clean_scopes = [str(s).strip() for s in (scopes or ()) if str(s or "").strip()]
-        masked = mask_api_key(clean_email) if clean_email else f"oauth:{clean_proj}"
+        masked = mask_api_key(clean_email) if clean_email else (f"oauth:{clean_proj}" if clean_proj else "oauth:pending")
         secret_payload = {
             "_v7": 1,
             "gcp_project": clean_proj,

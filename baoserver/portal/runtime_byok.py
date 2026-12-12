@@ -14,7 +14,7 @@ from baoserver.portal.crypto import (
     _validate_default_model,
     build_validated_slot_parts,
 )
-from baoserver.portal.db import PortalNotFoundError, PortalValidationError
+from baoserver.portal.db import PortalError, PortalNotFoundError, PortalValidationError
 from baoserver.portal.oauth_google import refresh_vertex_oauth_token
 from baoserver.portal.vault_types import probe_byok_http_endpoint, redact_secret
 from baoserver.providers.vertex_transport import build_vertex_generate_content_url, resolve_vertex_location
@@ -63,6 +63,8 @@ def _slot_vertex_ok(clean_pid: str, cred: Any, raw_url: str, clean_model: str, r
 
 
 def _probe_vertex_oauth_slot(rt: Any, *, user_id: str, cred: Any, clean_model: str, raw_loc: str) -> dict[str, Any]:
+    if not str(cred.gcp_project or "").strip():
+        raise PortalError("OAUTH_PROJECT_REQUIRED", "Vertex AI 槽位尚未選定 GCP 專案", http_status=409)
     t0 = time.monotonic()
     refreshed = refresh_vertex_oauth_token(rt, user_id=user_id, slot_id=cred.slot_id, cfg=rt.cfg, http_fn=rt._byok_http_fn)
     eff_model = clean_model or cred.default_model or "gemini-2.5-flash"

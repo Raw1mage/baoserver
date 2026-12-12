@@ -163,8 +163,6 @@ def render_settings_body_html(*, select_html: str, esc_fn: Callable[[Any], str],
         '<form id="vault-form-vertex-oauth" class="vault-pipeline-form">'
         '<p id="vault-oauth-hint" class="muted vault-tab-hint">透過 Google 帳號安全授權存取 Vertex AI，無須匯出私鑰 JSON。</p>'
         '<div class="vault-fields-stack">'
-        '<div class="field"><label for="vault_vertex_project">GCP Project ID</label>'
-        '<input id="vault_vertex_project" type="text" maxlength="128" placeholder="例如：my-gcp-project-id" required></div>'
         '<div class="field"><label for="vault_vertex_label">連線名稱（選填）</label>'
         '<input id="vault_vertex_label" type="text" maxlength="64" placeholder="例如：家裡的 Vertex AI"></div>'
         "</div>"

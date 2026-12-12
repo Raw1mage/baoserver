@@ -26,14 +26,13 @@ from baoserver.portal.db import (
     utc_now,
     utc_now_iso,
 )
-from baoserver.portal.vault_types import DecryptedCredential, redact_secret
+from baoserver.portal.vault_types import DecryptedCredential, _PROJECT_ID_RX, redact_secret
 
 GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
 _LOG = logging.getLogger(__name__)
 GOOGLE_USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo"
 OAUTH_STATE_TTL_S = 600
-_PROJECT_ID_RX = re.compile(r"^[A-Za-z0-9.:_-]{1,128}$")
 _CONTROL_CHARS_RX = re.compile(r"[\x00-\x1f\x7f]")
 
 HttpFn = Callable[[str, str, dict[str, str], bytes | None, float], tuple[int, bytes]]
@@ -168,16 +167,14 @@ def create_oauth_state(
     db: Any,
     *,
     user_id: str,
-    project_id: str,
+    project_id: str = "",
     gcp_location: str = "us-central1",
     label: str = "",
     slot_id: str = "",
     return_to: str = "/portal/settings?section=ai",
 ) -> tuple[str, str, str]:
     """Persist 600s PKCE state bound to user_id and return (state, code_verifier, code_challenge)."""
-    clean_proj = _CONTROL_CHARS_RX.sub("", str(project_id or "")).strip()
-    if not clean_proj or not _PROJECT_ID_RX.match(clean_proj):
-        raise PortalValidationError("PORTAL_INVALID_INPUT", "project_id 格式無效或為空")
+    clean_proj = ""  # DD-10: the project is chosen after consent; any supplied project_id is ignored
     clean_loc = _CONTROL_CHARS_RX.sub("", str(gcp_location or "")).strip() or "us-central1"
     if not _PROJECT_ID_RX.match(clean_loc):
         raise PortalValidationError("PORTAL_INVALID_INPUT", "gcp_location 格式無效")

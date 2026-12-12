@@ -8,6 +8,12 @@
     OAUTH_REFRESH_TOKEN_MISSING: "Google 未回傳長期授權憑證（refresh_token），請於授權畫面確認同意離線存取後再試。",
     OAUTH_EXCHANGE_FAILED: "向 Google 交換授權權杖失敗，請稍後再試。",
     OAUTH_TOKEN_REVOKED: "Google 授權已遭撤銷或過期，請點擊「重新授權」恢復連線。",
+    OAUTH_PROJECT_REQUIRED: "此 Vertex AI 槽位尚未選定 GCP 專案，請先在槽位卡片選擇專案。",
+  };
+  const PROJECT_BANNERS = {
+    none: "這個 Google 帳號下沒有可用的 GCP 專案，請先在 Google Cloud 建立專案後再重新整理。",
+    pick: "已完成 Google 授權，請在 Vertex AI 槽位卡片選擇要使用的 GCP 專案。",
+    error: "已完成 Google 授權，但專案清單載入失敗，請在 Vertex AI 槽位卡片按「重試」。",
   };
 
   function el(tag, className, text) {
@@ -61,7 +67,7 @@
       return [
         { key: "label", label: "連線名稱", tag: "input", attrs: { type: "text", maxlength: "64", required: true, value: slot.label || "" } },
         { key: "default_model", label: "預設模型（選填）", tag: "input", attrs: { type: "text", maxlength: "128", value: slot.default_model || "", placeholder: "例如：gemini-2.5-flash" } },
-        { key: "gcp_project", label: "GCP Project ID", tag: "input", attrs: { type: "text", maxlength: "128", required: true, value: slot.gcp_project || "" } },
+        { key: "gcp_project", label: "GCP 專案", tag: "select", projectSelect: true, attrs: { value: slot.gcp_project || "", options: [[slot.gcp_project || "", slot.gcp_project || "（尚未選定）"]] } },
         { key: "gcp_location", label: "GCP Location", tag: "input", attrs: { type: "text", maxlength: "64", value: slot.gcp_location || "us-central1", placeholder: "us-central1" } },
       ];
     }
@@ -116,7 +122,6 @@
     const byokStatus = document.getElementById("byok-status");
     const vaultTabsEl = document.getElementById("vault-tabs");
     const oauthForm = document.getElementById("vault-form-vertex-oauth");
-    const oauthProjEl = document.getElementById("vault_vertex_project");
     const oauthLabelEl = document.getElementById("vault_vertex_label");
     const oauthConnectBtn = document.getElementById("vault-oauth-connect-btn");
     const oauthHintEl = document.getElementById("vault-oauth-hint");
@@ -145,6 +150,13 @@
     if (!byokList || (!oauthForm && !geminiForm && !openaiForm && !byokForm)) return null;
 
     const pendingCurlModels = { gemini_ai_studio: "", openai: "" };
+    let pickSlotId = "";
+    let pickMode = "";
+    let autoSlotId = "";
+    const picker =
+      typeof globalThis.createProjectPicker === "function"
+        ? globalThis.createProjectPicker({ apiJson, setBanner, statusEl: byokStatus, onSelected: () => loadSlots() })
+        : null;
 
     function getVaultTabButtons() {
       if (!vaultTabsEl || typeof vaultTabsEl.querySelectorAll !== "function") return [];
@@ -262,18 +274,12 @@
       });
     }
 
-    async function startGoogleOAuth({ projectId, label, slotId, btn }) {
-      const cleanProj = String(projectId || "").trim();
-      if (!cleanProj) {
-        setBanner(byokStatus, "請先填寫 GCP Project ID。", true);
-        return;
-      }
+    async function startGoogleOAuth({ label, slotId, btn }) {
       await runBusy(btn, "前往 Google 授權…", async () => {
         try {
           const res = await apiJson("/api/portal/oauth/google/start", {
             method: "POST",
             body: JSON.stringify({
-              project_id: cleanProj,
               label: String(label || "").trim(),
               slot_id: String(slotId || "").trim(),
               return_to: "/portal/settings?section=ai",
@@ -357,7 +363,6 @@
       oauthForm.addEventListener("submit", (ev) => {
         ev.preventDefault();
         return startGoogleOAuth({
-          projectId: oauthProjEl ? oauthProjEl.value : "",
           label: oauthLabelEl ? oauthLabelEl.value : "",
           slotId: "",
           btn: oauthConnectBtn,
@@ -481,7 +486,6 @@
         reauthBtn.type = "button";
         reauthBtn.addEventListener("click", () => {
           startGoogleOAuth({
-            projectId: controls.gcp_project ? controls.gcp_project.inp.value : slot.gcp_project,
             label: controls.label ? controls.label.inp.value : slot.label,
             slotId: slot.slot_id,
             btn: reauthBtn,
@@ -494,8 +498,13 @@
       form.addEventListener("submit", async (ev) => {
         ev.preventDefault();
         const patch = {};
+        let chosenProject = "";
         for (const def of defs) {
           const val = controls[def.key] ? controls[def.key].inp.value : "";
+          if (def.projectSelect) {
+            chosenProject = String(val || "").trim();
+            continue;
+          }
           if (def.secret) {
             if (String(val || "").trim()) patch[def.key] = val;
           } else {
@@ -508,7 +517,11 @@
               method: "PATCH",
               body: JSON.stringify(patch),
             });
-            const updated = (res && res.slot) || slot;
+            let updated = (res && res.slot) || slot;
+            if (picker && chosenProject && chosenProject !== (slot.gcp_project || "")) {
+              const pr = await picker.selectProject(slot, chosenProject);
+              updated = (pr && pr.slot) || updated;
+            }
             setBanner(byokStatus, `已更新槽位「${updated.label || patch.label || slot.label}」。`);
             await loadSlots();
           } catch (err) {
@@ -587,7 +600,18 @@
             editBtn.addEventListener("click", () => {
               const willOpen = Boolean(editForm.hidden);
               setVis(editForm, willOpen);
+              const projSel = document.getElementById(`cred-edit-${s.slot_id}-gcp_project`);
+              if (willOpen && picker && s.provider_kind === "vertex_oauth" && projSel) {
+                picker.fillSelect(projSel, s).catch((err) => setBanner(byokStatus, picker.errText(err, "載入專案清單失敗"), true));
+              }
             });
+            if (picker && s.provider_kind === "vertex_oauth" && !s.gcp_project) {
+              row.appendChild(picker.buildPendingPicker(s, pickSlotId === s.slot_id && (pickMode === "pick" || pickMode === "error")));
+            }
+            if (autoSlotId && autoSlotId === s.slot_id && s.gcp_project) {
+              setBanner(byokStatus, `已自動選定專案 ${s.gcp_project}`);
+              autoSlotId = "";
+            }
 
             byokList.appendChild(row);
           }
@@ -631,7 +655,11 @@
       const oauthResult = params.get("oauth");
       if (!oauthResult) return;
       if (oauthResult === "ok") {
-        setBanner(byokStatus, "已完成 Google 帳號授權，Vertex AI 憑證槽位已建立並加密儲存。");
+        const outcome = params.get("project") || "";
+        pickSlotId = params.get("slot_id") || "";
+        pickMode = outcome;
+        if (outcome === "auto") autoSlotId = pickSlotId;
+        setBanner(byokStatus, PROJECT_BANNERS[outcome] || "已完成 Google 帳號授權，Vertex AI 憑證槽位已建立並加密儲存。", outcome === "none" || outcome === "error");
       } else {
         const code = params.get("error_code") || "OAUTH_EXCHANGE_FAILED";
         const msg = OAUTH_ERR_MESSAGES[code] || `Google 授權失敗（${code}）。`;
@@ -640,6 +668,7 @@
       if (window.history && typeof window.history.replaceState === "function") {
         params.delete("oauth");
         params.delete("slot_id");
+        params.delete("project");
         params.delete("error_code");
         const cleanQs = params.toString();
         const nextUrl = cleanQs ? `${window.location.pathname}?${cleanQs}` : window.location.pathname;

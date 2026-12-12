@@ -475,7 +475,7 @@ class CredentialStore:
                 assert saved is not None
                 return self._masked_from_row(saved, meta=built["secret_payload"])
 
-            base_lbl = _validate_label(label) or f"Vertex AI ({gcp_project})"
+            base_lbl = _validate_label(label) or f"Vertex AI ({google_email or gcp_project or 'pending'})"
             eff_label, idx = base_lbl, 2
             while self.db.fetchone("SELECT slot_id FROM user_credentials WHERE user_id = ? AND label = ?", (user_id, eff_label)) is not None:
                 eff_label = _validate_label(f"{base_lbl[:56]} #{idx}")

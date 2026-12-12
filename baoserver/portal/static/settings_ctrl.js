@@ -200,6 +200,7 @@ function initSettingsPage() {
     try {
       await Promise.all([
         loadAsset("curl_parser.js"),
+        loadAsset("credentials_project_picker.js"),
         loadAsset("credentials.js"),
         loadAsset("settings_dirty.js"),
       ]);

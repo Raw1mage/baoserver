@@ -17,7 +17,7 @@
         { "name": "provider_kind", "type": "TEXT NOT NULL", "notes": "Default 'vertex_oauth'" },
         { "name": "slot_id", "type": "TEXT NOT NULL", "notes": "Empty for new slot, or existing slot_id for re-auth" },
         { "name": "pkce_verifier", "type": "TEXT NOT NULL", "notes": "64-byte URL-safe PKCE code_verifier" },
-        { "name": "project_id", "type": "TEXT NOT NULL", "notes": "Target GCP Project ID" },
+        { "name": "project_id", "type": "TEXT NOT NULL", "notes": "Amended 2026-12-12 (DD-10): no schema bump; always stored as '' because the project is chosen after consent; never read by the callback" },
         { "name": "gcp_location", "type": "TEXT NOT NULL", "notes": "Default 'us-central1'" },
         { "name": "label", "type": "TEXT NOT NULL", "notes": "Optional slot label" },
         { "name": "return_to", "type": "TEXT NOT NULL", "notes": "Default '/portal/settings?section=ai'" },
@@ -31,7 +31,7 @@
       "kind": "json",
       "fields": [
         { "name": "_v7", "type": "integer", "notes": "Always 1 so _decrypt_row_payload parses JSON" },
-        { "name": "gcp_project", "type": "string", "notes": "GCP Project ID" },
+        { "name": "gcp_project", "type": "string", "notes": "GCP Project ID; may be '' between consent and project choice (DD-7); every execution fails closed with OAUTH_PROJECT_REQUIRED while empty; non-empty must match ^[A-Za-z0-9.:_-]{1,128}$" },
         { "name": "gcp_location", "type": "string", "notes": "Default 'us-central1'" },
         { "name": "refresh_token", "type": "string", "notes": "AES-GCM encrypted Google OAuth refresh token" },
         { "name": "access_token", "type": "string", "notes": "AES-GCM encrypted cached access token" },

@@ -39,7 +39,7 @@
 
 1. **選擇／確認 GCP 專案與啟用 Vertex AI API**
    - 登入 [Google Cloud Console](https://console.cloud.google.com/)，選擇要作為 OAuth 用戶端所屬的 GCP 專案（並確認您欲於 Portal 綁定的目標 `GCP Project ID` 皆已啟用計費）。
-   - 前往 **APIs & Services → Library**，搜尋並啟用 **Vertex AI API**（`aiplatform.googleapis.com`）。若使用者於 Portal 輸入不同的目標 `GCP Project ID`，該目標專案亦須啟用 `aiplatform.googleapis.com`。
+   - 前往 **APIs & Services → Library**，搜尋並啟用 **Vertex AI API**（`aiplatform.googleapis.com`）。~~若使用者於 Portal 輸入不同的目標 `GCP Project ID`~~（已由 2026-12-12 修訂取代：Portal 不再要求事先輸入專案，授權後由使用者從清單選定，見 design DD-6）。使用者最終選定的專案亦須啟用 `aiplatform.googleapis.com`，並須於 `Project-Raw` 另外啟用 `cloudresourcemanager.googleapis.com`（任務 M3-3，尚未實測）。
 
 2. **設定 OAuth 同意畫面（OAuth consent screen / Google Auth Platform）**
    - 前往 **Google Auth Platform → Branding / Audience**（或舊版 **APIs & Services → OAuth consent screen**）。

@@ -160,6 +160,9 @@ details.nav-audience-group > summary:hover { background: var(--surface-hover); c
 .cred-item-info { flex: 1 1 220px; min-width: 0; word-break: break-word; }
 .cred-item-actions { flex: 0 0 auto; }
 .cred-edit-form { border-top: 1px solid var(--border-subtle); padding-top: 12px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.cred-project-picker { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
+.cred-project-select { flex: 1 1 180px; min-width: 0; max-width: 100%; }
+.cred-project-badge { flex: 0 0 auto; }
 .vault-tab-panels { min-width: 0; max-width: 100%; }
 .vault-tab-panel { display: flex; flex-direction: column; min-height: 19rem; min-width: 0; max-width: 100%; }
 .vault-pipeline-form { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; }

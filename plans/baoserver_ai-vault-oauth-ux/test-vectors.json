@@ -52,5 +52,77 @@
     "description": "Re-auth OAuth start/callback rejects cross-user slot_id ownership mismatch",
     "input": { "session_user": "user_a", "slot_id_owner": "user_b", "slot_id": "oauth-slot-b" },
     "expected": { "http_status": 403, "error_code": "OAUTH_STATE_INVALID" }
+  },
+  {
+    "id": "TV-10",
+    "description": "DD-6/10: /start succeeds with no project_id and stores an empty oauth_states.project_id (supersedes old empty-project rejection)",
+    "input": { "portal.google_oauth.enabled": true, "body": { "label": "My Vertex" } },
+    "expected": { "http_status": 200, "authorize_url_present": true, "oauth_states_project_id": "", "schema_version": 14 }
+  },
+  {
+    "id": "TV-11",
+    "description": "DD-6/DD-9: callback with exactly one ACTIVE project fills it; DELETE_REQUESTED row is ignored",
+    "input": { "slot_id": "", "projects_search_rows": [{ "projectId": "proj-a", "state": "ACTIVE" }, { "projectId": "proj-old", "state": "DELETE_REQUESTED" }] },
+    "expected": { "redirect_query": "oauth=ok&project=auto", "slot_gcp_project": "proj-a" }
+  },
+  {
+    "id": "TV-12",
+    "description": "DD-6: callback with several ACTIVE projects stores an empty project and asks the user to pick",
+    "input": { "slot_id": "", "projects_search_rows": [{ "projectId": "proj-a", "state": "ACTIVE" }, { "projectId": "proj-b", "state": "ACTIVE" }] },
+    "expected": { "redirect_query": "oauth=ok&project=pick", "slot_gcp_project": "" }
+  },
+  {
+    "id": "TV-13",
+    "description": "DD-6: callback with zero projects keeps the slot with an empty project and reports none",
+    "input": { "slot_id": "", "projects_search_rows": [] },
+    "expected": { "redirect_query": "oauth=ok&project=none", "slot_gcp_project": "" }
+  },
+  {
+    "id": "TV-14",
+    "description": "DD-6: Cloud Resource Manager disabled maps to OAUTH_PROJECT_API_DISABLED, slot kept, redirect says error",
+    "input": { "projects_search_status": 403, "projects_search_reason": "SERVICE_DISABLED" },
+    "expected": { "redirect_query": "oauth=ok&project=error", "slot_gcp_project": "", "GET_projects_error_code": "OAUTH_PROJECT_API_DISABLED", "GET_projects_http_status": 503 }
+  },
+  {
+    "id": "TV-15",
+    "description": "DD-7: LLM, TTS and probe on a vertex_oauth slot with empty gcp_project fail closed, no Sherpa fallback, no outbound Vertex call",
+    "input": { "slot_provider_kind": "vertex_oauth", "gcp_project": "", "paths": ["llm", "tts", "probe"] },
+    "expected": { "error_code": "OAUTH_PROJECT_REQUIRED", "http_status": 409, "fallback_used": false, "vertex_http_calls": 0 }
+  },
+  {
+    "id": "TV-16",
+    "description": "DD-8: POST project rejects a project that is not in the caller's listed set",
+    "input": { "slot_owner": "user_a", "session_user": "user_a", "listed": ["proj-a"], "project_id": "proj-evil" },
+    "expected": { "http_status": 400, "error_code": "OAUTH_PROJECT_NOT_ACCESSIBLE", "slot_gcp_project_unchanged": true }
+  },
+  {
+    "id": "TV-17",
+    "description": "DD-8: project list and select are tenant isolated, CSRF protected, and never return tokens",
+    "input": { "session_user": "user_a", "slot_owner": "user_b", "post_without_csrf": true },
+    "expected": { "GET_http_status": 404, "GET_error_code": "PORTAL_CREDENTIAL_NOT_FOUND", "POST_without_csrf_http_status": 403, "POST_error_code": "PORTAL_CSRF_INVALID", "response_contains_token": false }
+  },
+  {
+    "id": "TV-18",
+    "description": "DD-9: re-auth of a slot that already has a project keeps it and does not call projects:search",
+    "input": { "slot_id": "oauth-slot-1", "stored_gcp_project": "proj-keep" },
+    "expected": { "slot_gcp_project": "proj-keep", "projects_search_calls": 0, "redirect_query": "oauth=ok" }
+  },
+  {
+    "id": "TV-19",
+    "description": "DD-6: listing pages follow nextPageToken up to 5 pages, then truncated",
+    "input": { "pages_with_next_token": 6 },
+    "expected": { "pages_fetched": 5, "truncated": true }
+  },
+  {
+    "id": "TV-20",
+    "description": "DD-11: Vertex tab shows 1 input; picker is built with createElement/textContent only",
+    "input": { "tab": "vertex_oauth", "viewport": ["390x844", "1280x800"] },
+    "expected": { "visible_inputs": 1, "vault_vertex_project_present": false, "innerHTML_uses": 0, "inline_style_attrs": 0, "overflowX": 0, "tab_height_jump_px": 0 }
+  },
+  {
+    "id": "TV-21",
+    "description": "DD-1 supersession check: no active requirement still demands a project before consent",
+    "input": { "grep_pattern": "請先填寫 GCP Project ID", "scope": "plans/baoserver_ai-vault-oauth-ux (excluding lines marked superseded)" },
+    "expected": { "unsuperseded_hits": 0 }
   }
 ]

@@ -132,7 +132,7 @@ def dispatch_slot_vertex_oauth(agent: Any, request: TurnRequest, target: Any) ->
     """Execute Gemini turn via a user's encrypted vertex_oauth slot with single 401 refresh retry."""
     project = str(getattr(target, "gcp_project", "") or "").strip()
     if not project:
-        raise AgentError("invalid_config", "vertex_oauth slot gcp_project missing", adapter=agent.name)
+        raise AgentError("OAUTH_PROJECT_REQUIRED", "vertex_oauth slot has no GCP project selected", adapter=agent.name)
     policy = agent._resolve_turn_policy(request)
     policy_model = str(getattr(policy, "llm_model", "") or "").strip() if policy is not None else ""
     slot_model = str(getattr(target, "default_model", "") or "").strip()

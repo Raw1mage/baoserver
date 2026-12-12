@@ -97,12 +97,14 @@ def _build_slot_gemini_tts_provider(rt: Any, target: Any) -> VertexGeminiTtsProv
             http_post=rt._tts_http_post,
         )
     if target.mode == "slot_vertex_oauth":
+        if not str(target.gcp_project or "").strip():
+            raise TtsProviderError("OAUTH_PROJECT_REQUIRED", "vertex_oauth slot has no GCP project selected", provider="vertex_oauth")
         uid, sid = str(target.owner_user_id or ""), str(target.slot_id or "")
         refresh_fn = getattr(target, "oauth_refresh_fn", None) or (
             lambda force=False: refresh_vertex_oauth_token(rt, user_id=uid, slot_id=sid, force=force).access_token
         )
         return VertexGeminiTtsProvider(
-            transport="vertex_oauth", project=target.gcp_project or "vertex", location=tts_loc,
+            transport="vertex_oauth", project=target.gcp_project, location=tts_loc,
             model=rt.cfg.tts.model, voice=rt.cfg.tts.voice, timeout_s=timeout_s,
             oauth_refresh_fn=refresh_fn, cache_enabled=cache_enabled,
             cache_max_entries=cache_max_entries, cache_max_chars=cache_max_chars,

@@ -59,7 +59,9 @@ class AiVaultM2StaticAndJsTests(unittest.TestCase):
         p_openai = _extract_panel_html(html_txt, "vault-panel-openai", 'id="vault-panel-advanced"')
         p_adv = _extract_panel_html(html_txt, "vault-panel-advanced", 'id="byok-list"')
 
-        self.assertEqual(len(re.findall(r"<(?:input|select|textarea)\b", p_vertex)), 2)
+        self.assertEqual(len(re.findall(r"<(?:input|select|textarea)\b", p_vertex)), 1)
+        self.assertNotIn("vault_vertex_project", html_txt)
+        self.assertNotIn("請先填寫 GCP Project ID", html_txt)
         self.assertIn("連結 Google 帳號", p_vertex)
         self.assertEqual(len(re.findall(r"<(?:input|select|textarea)\b", p_gemini)), 2)
         self.assertEqual(len(re.findall(r"<(?:input|select|textarea)\b", p_openai)), 3)
@@ -70,7 +72,7 @@ class AiVaultM2StaticAndJsTests(unittest.TestCase):
         self.assertIn('id="byok_curl_input"', p_adv)
 
         static_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "portal", "static")
-        for fname in ("credentials.js", "settings_ctrl.js"):
+        for fname in ("credentials.js", "settings_ctrl.js", "credentials_project_picker.js"):
             src = open(os.path.join(static_dir, fname), encoding="utf-8").read()
             for banned in ("innerHTML", "outerHTML", "document.write", "insertAdjacentHTML", ".style.", "setAttribute(\"style\"", "setAttribute('style'"):
                 self.assertNotIn(banned, src, f"{fname} contains forbidden pattern {banned!r}")
@@ -78,7 +80,7 @@ class AiVaultM2StaticAndJsTests(unittest.TestCase):
 
         node = shutil.which("node")
         if node:
-            for fname in ("credentials.js", "settings_ctrl.js"):
+            for fname in ("credentials.js", "settings_ctrl.js", "credentials_project_picker.js"):
                 chk = subprocess.run([node, "--check", os.path.join(static_dir, fname)], capture_output=True, text=True, check=False)
                 self.assertEqual(chk.returncode, 0, chk.stderr)
 
@@ -242,7 +244,6 @@ async function main() {
     'vault-panel-openai': new MockEl('div', 'vault-panel-openai'),
     'vault-panel-advanced': new MockEl('div', 'vault-panel-advanced'),
     'vault-form-vertex-oauth': new MockEl('form', 'vault-form-vertex-oauth'),
-    'vault_vertex_project': new MockEl('input', 'vault_vertex_project'),
     'vault_vertex_label': new MockEl('input', 'vault_vertex_label'),
     'vault-oauth-connect-btn': new MockEl('button', 'vault-oauth-connect-btn'),
     'vault-oauth-hint': new MockEl('p', 'vault-oauth-hint'),
@@ -304,7 +305,6 @@ async function main() {
   assert(nodes['vault_openai_key'].value === 'sk-curl-1234' && nodes['vault_openai_base_url'].value === 'https://proxy.local/v1', 'curl populates openai inputs');
 
   // 3) OAuth start POST & redirect
-  nodes['vault_vertex_project'].value = 'my-gcp-project-m2';
   nodes['vault_vertex_label'].value = 'OAuth Test';
   await nodes['vault-form-vertex-oauth'].trigger('submit');
   assert(assignedUrl.startsWith('https://accounts.google.com/o/oauth2/v2/auth?'), 'oauth start redirects to google');
@@ -398,6 +398,23 @@ main().catch((e) => { console.error(e); process.exit(1); });
                 srv.server_close()
 
 
+class AiVaultM4SupersessionTests(unittest.TestCase):
+    def test_tv21_no_active_requirement_demands_project_before_consent(self) -> None:
+        plan_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "plans", "baoserver_ai-vault-oauth-ux")
+        if not os.path.isdir(plan_dir):
+            self.skipTest("plan package not present")
+        pattern = "請先填寫 GCP Project ID"
+        hits = []
+        for fname in sorted(os.listdir(plan_dir)):
+            if not fname.endswith((".md", ".json")) or fname == "test-vectors.json":
+                continue
+            with open(os.path.join(plan_dir, fname), encoding="utf-8") as f:
+                for n, line in enumerate(f, 1):
+                    if pattern in line and "supersede" not in line.lower() and "~~" not in line:
+                        hits.append(f"{fname}:{n}")
+        self.assertEqual(hits, [])
+
+
 @unittest.skipUnless(_HAS_PLAYWRIGHT, "playwright package unavailable")
 class AiVaultM2PlaywrightTests(unittest.TestCase):
     def test_separated_tabs_zero_height_jump_touch_targets_and_overflow_both_viewports(self) -> None:
@@ -441,6 +458,16 @@ class AiVaultM2PlaywrightTests(unittest.TestCase):
                 google_email="pw@example.com",
                 google_sub="sub-pw",
             )
+            rt.credentials.create_oauth_slot(
+                user_id=owner.user_id,
+                gcp_project="",
+                label="Vertex Pending",
+                refresh_token="1//pw-pending",
+                access_token="ya29.pw-pending",
+                access_token_expires_at=4102444800,
+                google_email="pend@example.com",
+                google_sub="sub-pend",
+            )
 
             class _Handler(BaseHTTPRequestHandler):
                 def log_message(self, *args):
@@ -464,6 +491,9 @@ class AiVaultM2PlaywrightTests(unittest.TestCase):
             base_url = f"http://127.0.0.1:{srv.server_address[1]}"
 
             console_errs, page_errs = [], []
+            m4_metrics: dict = {}
+            m4_dir = os.path.join(os.environ.get("XDG_CACHE_HOME", os.path.expanduser("~/.cache")), "scratch", "ai-vault-m4")
+            os.makedirs(m4_dir, mode=0o700, exist_ok=True)
             try:
                 with sync_playwright() as p:
                     browser = p.chromium.launch(headless=True)
@@ -478,7 +508,7 @@ class AiVaultM2PlaywrightTests(unittest.TestCase):
                         pg.evaluate("() => { document.getElementById('legacy-manual-api-details').open = true; }")
                         pg.wait_for_timeout(80)
 
-                        expected_inputs = {"vertex_oauth": 2, "gemini_ai_studio": 2, "openai": 3, "advanced": 0}
+                        expected_inputs = {"vertex_oauth": 1, "gemini_ai_studio": 2, "openai": 3, "advanced": 0}
                         heights = []
                         for tab_key, exp_count in expected_inputs.items():
                             pg.click(f"#vault-tab-{tab_key}")
@@ -514,6 +544,29 @@ class AiVaultM2PlaywrightTests(unittest.TestCase):
                             heights.append(metrics["panelsHeight"])
 
                         self.assertEqual(len(set(heights)), 1, f"{vw}x{vh} tab height jump detected: {heights}")
+                        pick = pg.evaluate(
+                            """() => {
+                                const p = document.querySelector('.cred-project-picker');
+                                const panels = document.getElementById('vault-tab-panels');
+                                return {
+                                    present: !!p,
+                                    inCard: !!p && !!p.closest('#byok-list') && !panels.contains(p),
+                                    badge: p ? p.querySelector('.cred-project-badge').textContent : '',
+                                    minH: p ? Math.min(...[...p.querySelectorAll('button, select')].map((e) => e.getBoundingClientRect().height)) : 0,
+                                    overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+                                };
+                            }"""
+                        )
+                        self.assertTrue(pick["present"] and pick["inCard"], f"{vw}x{vh} picker not in slot card: {pick}")
+                        self.assertEqual(pick["badge"], "待選專案")
+                        self.assertGreaterEqual(pick["minH"], 44)
+                        self.assertEqual(pick["overflowX"], 0)
+                        pg.click("#vault-tab-vertex_oauth")
+                        pg.wait_for_timeout(40)
+                        self.assertEqual(pg.evaluate("() => Math.round(document.getElementById('vault-tab-panels').getBoundingClientRect().height)"), heights[0])
+                        self.assertEqual(pg.evaluate("() => !!document.getElementById('vault_vertex_project')"), False)
+                        m4_metrics[f"{vw}x{vh}"] = {"tab_panels_heights": heights, "picker": pick}
+                        pg.screenshot(path=os.path.join(m4_dir, f"{vw}x{vh}_vertex_picker.png"), full_page=True)
 
                         # Open in-place edit form on first slot card and re-verify overflow & target sizes
                         pg.locator(".cred-edit-btn").first.click()
@@ -534,6 +587,9 @@ class AiVaultM2PlaywrightTests(unittest.TestCase):
 
             self.assertEqual(console_errs, [])
             self.assertEqual(page_errs, [])
+            m4_metrics["console_errors"], m4_metrics["page_errors"] = console_errs, page_errs
+            with open(os.path.join(m4_dir, "metrics.json"), "w", encoding="utf-8") as f:
+                json.dump(m4_metrics, f, ensure_ascii=False, indent=2)
 
 
 if __name__ == "__main__":

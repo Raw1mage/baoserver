@@ -10,6 +10,7 @@
         { "path": "baoserver/portal/settings_page.py", "responsibility": "Render separated <=3-field pipeline tabs and collapsed advanced section" },
         { "path": "baoserver/portal/static/credentials.js", "responsibility": "Manage separated Vault tabs, OAuth trigger, and in-place slot edit" },
         { "path": "baoserver/portal/static/settings_ctrl.js", "responsibility": "Bind settings tab state and cURL parser integration" },
+        { "path": "baoserver/portal/static/credentials_project_picker.js", "responsibility": "Render post-consent GCP project picker with createElement/textContent only" },
         { "path": "baoserver/portal/static/style_base.css", "responsibility": "Enforce 0px tab height jump, >=44px touch targets, and overflowX=0" }
       ]
     },
@@ -19,7 +20,8 @@
       "description": "Start PKCE S256 + DB-backed single-use CSRF state, handle callback code exchange, and upsert vertex_oauth slot",
       "modules": [
         { "path": "baoserver/portal/oauth_google.py", "responsibility": "Generate PKCE S256, exchange code, fetch userinfo, and refresh tokens" },
-        { "path": "baoserver/portal/oauth_routes.py", "responsibility": "Serve /api/portal/oauth/google/{status,start,callback} endpoints" },
+        { "path": "baoserver/portal/oauth_routes.py", "responsibility": "Serve /api/portal/oauth/google/{status,start,callback} and slot project list/select endpoints" },
+        { "path": "baoserver/portal/oauth_projects.py", "responsibility": "List caller's ACTIVE GCP projects with the user's own token (Cloud Resource Manager v3)" },
         { "path": "baoserver/portal/migrations.py", "responsibility": "Apply SQLite v14 oauth_states table migration" },
         { "path": "baoserver/portal/web_app.py", "responsibility": "Dispatch OAuth API routes in PortalRouter" },
         { "path": "baoserver/core/config_schema.py", "responsibility": "Define GoogleOAuthConfig dataclass under PortalConfig" },
