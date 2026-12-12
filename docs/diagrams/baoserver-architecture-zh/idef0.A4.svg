@@ -1,0 +1,44 @@
+<svg width="1075.4" height="727.2" viewBox="-157.0 -120.0 1075.4 727.2" xmlns="http://www.w3.org/2000/svg">
+<defs>
+<marker id="arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="black" /></marker>
+<marker id="call_arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 M 0 2 L 6 5 L 0 8" fill="none" stroke="black" stroke-width="1" /></marker>
+</defs>
+<rect x="-157.0" y="-120.0" width="1075.4" height="727.2" fill="white" />
+<rect x="130.0" y="171.8" width="200.0" height="100.0" stroke="black" fill="white" stroke-width="1.5" data-id="A41" />
+<text x="230.0" y="212.2" text-anchor="middle" font-size="17" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A41" >A41</text>
+<text x="230.0" y="246.5" text-anchor="middle" font-size="19" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A41" >代理契約與掛鉤拆分</text>
+<rect x="431.4" y="171.8" width="200.0" height="100.0" stroke="black" fill="white" stroke-width="1.5" data-id="A42" />
+<text x="531.4" y="212.2" text-anchor="middle" font-size="17" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A42" >A42</text>
+<text x="531.4" y="246.5" text-anchor="middle" font-size="19" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A42" >大型語言模型直連分派</text>
+<rect x="130.0" y="415.4" width="200.0" height="100.0" stroke="black" fill="white" stroke-width="1.5" data-id="A43" />
+<text x="230.0" y="455.8" text-anchor="middle" font-size="17" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A43" >A43</text>
+<text x="230.0" y="490.1" text-anchor="middle" font-size="19" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A43" >天氣與媒體語音工具</text>
+<rect x="40.0" y="90.0" width="681.4" height="507.2" stroke="black" fill="none" stroke-width="2" />
+<rect x="258.2" y="-110.0" width="245.0" height="110.0" stroke="black" fill="white" stroke-width="1.5" data-id="A4" />
+<text x="380.7" y="-76.5" text-anchor="middle" font-size="17" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A4" >A4</text>
+<text x="380.7" y="-42.2" text-anchor="middle" font-size="19" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A4" >A4 智能代理與</text>
+<text x="380.7" y="-18.4" text-anchor="middle" font-size="19" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A4" >工具編排分解</text>
+<line x1="258.2" y1="-110.0" x2="40.0" y2="90.0" stroke="red" stroke-dasharray="5,5" stroke-width="1.0" opacity="0.6" />
+<line x1="503.2" y1="-110.0" x2="721.4" y2="90.0" stroke="red" stroke-dasharray="5,5" stroke-width="1.0" opacity="0.6" />
+<path d="M 330.0 221.8 L 431.4 221.8" stroke="black" stroke-width="1.2" data-arrow-id="A4_AR4" data-waypoints="330.0,221.8 431.4,221.8" marker-end="url(#arrow)" fill="none" />
+<path d="M 631.4 221.8 L 661.4 221.8 Q 671.4 221.8 671.4 231.8 L 671.4 333.6 Q 671.4 343.6 661.4 343.6 L 100.0 343.6 Q 90.0 343.6 90.0 353.6 L 90.0 455.4 Q 90.0 465.4 100.0 465.4 L 130.0 465.4" stroke="black" stroke-width="1.2" data-arrow-id="A4_AR7" data-waypoints="631.4,221.8 671.4,221.8 671.4,343.6 90.0,343.6 90.0,465.4 130.0,465.4" marker-end="url(#arrow)" fill="none" />
+<path d="M -10.0 221.8 L 130.0 221.8" stroke="black" stroke-width="1.2" data-arrow-id="A4_AR1" data-waypoints="-10.0,221.8 130.0,221.8" marker-end="url(#arrow)" fill="none" />
+<path d="M 230.0 136.0 L 230.0 171.8" stroke="black" stroke-width="1.2" data-arrow-id="A4_AR2" data-waypoints="230.0,136.0 230.0,171.8" marker-end="url(#arrow)" fill="none" />
+<path d="M 230.0 307.6 L 230.0 271.8" stroke="black" stroke-width="1.2" data-arrow-id="A4_AR3" data-waypoints="230.0,307.6 230.0,271.8" marker-end="url(#arrow)" fill="none" />
+<path d="M 531.4 136.0 L 531.4 171.8" stroke="black" stroke-width="1.2" data-arrow-id="A4_AR5" data-waypoints="531.4,136.0 531.4,171.8" marker-end="url(#arrow)" fill="none" />
+<path d="M 531.4 307.6 L 531.4 271.8" stroke="black" stroke-width="1.2" data-arrow-id="A4_AR6" data-waypoints="531.4,307.6 531.4,271.8" marker-end="url(#arrow)" fill="none" />
+<path d="M 230.0 379.6 L 230.0 415.4" stroke="black" stroke-width="1.2" data-arrow-id="A4_AR8" data-waypoints="230.0,379.6 230.0,415.4" marker-end="url(#arrow)" fill="none" />
+<path d="M 230.0 551.2 L 230.0 515.4" stroke="black" stroke-width="1.2" data-arrow-id="A4_AR9" data-waypoints="230.0,551.2 230.0,515.4" marker-end="url(#arrow)" fill="none" />
+<path d="M 330.0 465.4 L 771.4 465.4" stroke="black" stroke-width="1.2" data-arrow-id="A4_AR10" data-waypoints="330.0,465.4 771.4,465.4" marker-end="url(#arrow)" fill="none" />
+<text x="230.0" y="124.6" font-size="19" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="A4_AR2">逾時與掛鉤契約</text>
+<text x="230.0" y="332.6" font-size="19" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="A4_AR3">掛鉤執行器</text>
+<text x="531.4" y="124.6" font-size="19" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="A4_AR5">租戶憑證槽與提示</text>
+<text x="531.4" y="332.6" font-size="19" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="A4_AR6">語言模型用戶端</text>
+<text x="230.0" y="368.2" font-size="19" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="A4_AR8">清單別名與權限</text>
+<text x="230.0" y="576.2" font-size="19" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="A4_AR9">天氣與媒體工具</text>
+<text x="380.7" y="215.0" font-size="19" font-weight="bold" fill="black" text-anchor="middle" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="A4_AR4">標準化</text>
+<text x="380.7" y="241.2" font-size="19" font-weight="bold" fill="black" text-anchor="middle" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="A4_AR4">對話回合</text>
+<text x="610.4" y="368.6" font-size="19" font-weight="bold" fill="black" text-anchor="middle" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="A4_AR7">工具呼叫參數</text>
+<text x="-14.0" y="225.6" font-size="19" text-anchor="end" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="A4_AR1">代理請求與規則</text>
+<text x="775.4" y="469.2" font-size="19" text-anchor="start" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="A4_AR10">回合回覆與指令</text>
+</svg>

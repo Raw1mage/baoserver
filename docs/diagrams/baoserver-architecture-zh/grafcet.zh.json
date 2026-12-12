@@ -1,0 +1,147 @@
+[
+  {
+    "StepNumber": 0,
+    "ModuleRef": "A1",
+    "StepType": "initial",
+    "StepAction": "W0 基線：修正推播測試競態並鎖定基線",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [6],
+    "LinkOutputNumber": [1],
+    "LinkOutputType": "track",
+    "Condition": ["基線全綠"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 1,
+    "ModuleRef": "A1",
+    "StepType": "normal",
+    "StepAction": "W1 核心：拆分組態並抽出媒體模型",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [0],
+    "LinkOutputNumber": [2],
+    "LinkOutputType": "track",
+    "Condition": ["核心乾淨"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 2,
+    "ModuleRef": "A2",
+    "StepType": "normal",
+    "StepAction": "W2 邊緣與供應：拆分模組並注入介面",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [1],
+    "LinkOutputNumber": [3],
+    "LinkOutputType": "track",
+    "Condition": ["邊緣供應乾淨"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 3,
+    "ModuleRef": "A4",
+    "StepType": "normal",
+    "StepAction": "W3 代理：拆解掛鉤、模型直連與天氣工具",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [2],
+    "LinkOutputNumber": [4],
+    "LinkOutputType": "track",
+    "Condition": ["代理乾淨"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 4,
+    "ModuleRef": "A5",
+    "StepType": "normal",
+    "StepAction": "W4 後台資料：解開循環依賴、拆分執行期並遷移結構",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [3],
+    "LinkOutputNumber": [5],
+    "LinkOutputType": "track",
+    "Condition": ["資料結構就緒"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 5,
+    "ModuleRef": "A6",
+    "StepType": "normal",
+    "StepAction": "W5 介面：單層導覽與播放室",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [4],
+    "LinkOutputNumber": [6],
+    "LinkOutputType": "track",
+    "Condition": ["介面就緒"],
+    "SubGrafcet": []
+  },
+  {
+    "StepNumber": 6,
+    "ModuleRef": "A1",
+    "StepType": "sub_grafcet",
+    "StepAction": "W6 驗證：冒煙測試、單元測試與差異紀錄（G6）",
+    "LinkInputType": ["track"],
+    "LinkInputNumber": [5],
+    "LinkOutputNumber": [0],
+    "LinkOutputType": "track",
+    "Condition": ["X64"],
+    "SubGrafcet": [
+      {
+        "StepNumber": 60,
+        "ModuleRef": "A1",
+        "StepType": "initial",
+        "StepAction": "",
+        "LinkInputType": ["track"],
+        "LinkInputNumber": [64],
+        "LinkOutputNumber": [61],
+        "LinkOutputType": "track",
+        "Condition": ["X6"],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 61,
+        "ModuleRef": "A1",
+        "StepType": "normal",
+        "StepAction": "冒煙測試：實例化所有外觀層並走完生命週期",
+        "LinkInputType": ["track"],
+        "LinkInputNumber": [60],
+        "LinkOutputNumber": [62],
+        "LinkOutputType": "track",
+        "Condition": ["冒煙通過"],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 62,
+        "ModuleRef": "A1",
+        "StepType": "normal",
+        "StepAction": "閘門驗證：計畫驗證與全部單元測試",
+        "LinkInputType": ["track"],
+        "LinkInputNumber": [61],
+        "LinkOutputNumber": [63],
+        "LinkOutputType": "track",
+        "Condition": ["測試全綠"],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 63,
+        "ModuleRef": "A1",
+        "StepType": "normal",
+        "StepAction": "差異紀錄：發布重構前後量測",
+        "LinkInputType": ["track"],
+        "LinkInputNumber": [62],
+        "LinkOutputNumber": [64],
+        "LinkOutputType": "track",
+        "Condition": ["紀錄已發布"],
+        "SubGrafcet": []
+      },
+      {
+        "StepNumber": 64,
+        "ModuleRef": "A1",
+        "StepType": "normal",
+        "StepAction": "完成待命：可進入結案",
+        "LinkInputType": ["track"],
+        "LinkInputNumber": [63],
+        "LinkOutputNumber": [60],
+        "LinkOutputType": "track",
+        "Condition": ["NOT X6"],
+        "SubGrafcet": []
+      }
+    ]
+  }
+]

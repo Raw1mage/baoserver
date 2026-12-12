@@ -1,0 +1,452 @@
+{
+  "diagram_title": "baoserver 系統架構總圖",
+  "node_reference": "A0",
+  "activities": [
+    {
+      "id": "A1",
+      "title": "核心契約組態與模型",
+      "description": "Core Contracts, Config, Codec, Ops & Entrypoint: zero upward imports; owns BaoConfig split, MediaTrack/Domain models, Conversation/Turn/Rules/Mapper, Kratos Opus codec, Health probes, and slim main.py composition root.",
+      "decomposition": {
+        "diagram_title": "A1 核心契約組態與模型分解",
+        "node_reference": "A1",
+        "activities": [
+          {
+            "id": "A11",
+            "title": "組態載入與密鑰檢查",
+            "description": "Split config.py (876 LOC) into schema dataclasses, TOML loader, and secret file permission guards.",
+            "decomposition": null,
+            "modules": [
+              {"path": "baoserver/core/config.py", "responsibility": "Facade re-exporting BaoConfig and load_config", "facade": true},
+              {"path": "baoserver/core/config_schema.py", "responsibility": "16 config dataclasses and validation rules"},
+              {"path": "baoserver/core/config_loader.py", "responsibility": "TOML parsing, path resolution, and env overrides"},
+              {"path": "baoserver/core/config_secrets.py", "responsibility": "check_secret_file, load_secrets_env, and strict multi-tenant guards"},
+              {"path": "baoserver/config/example.toml", "responsibility": "Reference host TOML template"},
+              {"path": "baoserver/config/ports.json", "responsibility": "Default listener port definitions"},
+              {"path": "baoserver/config/rules.json", "responsibility": "Static Zero-AI rule table"}
+            ]
+          },
+          {
+            "id": "A12",
+            "title": "網域模型對話與規則",
+            "description": "Pure domain contracts (extract MediaTrack into core/media_models.py to break core->providers upward import).",
+            "decomposition": null,
+            "modules": [
+              {"path": "baoserver/core/__init__.py", "responsibility": "Core package exports"},
+              {"path": "baoserver/core/media_models.py", "responsibility": "Shared MediaTrack, UpstreamAudioStream, and PlaybackSnapshot models"},
+              {"path": "baoserver/core/conversation.py", "responsibility": "Per-device conversation history and late-reply replay"},
+              {"path": "baoserver/core/turns.py", "responsibility": "TurnReply, CommandAction, and turn lifecycle state"},
+              {"path": "baoserver/core/rules.py", "responsibility": "Deterministic Zero-AI volume, bluetooth, and playback rules"},
+              {"path": "baoserver/core/zero_ai_extra.py", "responsibility": "Clock, sleep timer, alarm, and timer local rules"},
+              {"path": "baoserver/core/mapper.py", "responsibility": "TurnReply -> Baobao IntentProtocol wire JSON mapper"},
+              {"path": "baoserver/core/media_queue.py", "responsibility": "Rich MediaQueueManager (play_mode, insert_next, jump_to, reorder)"}
+            ]
+          },
+          {
+            "id": "A13",
+            "title": "編解碼健康與啟動入口",
+            "description": "Kratos Opus codec, /healthz+/readyz probes, and slim composition root main.py (<=350 LOC).",
+            "decomposition": null,
+            "modules": [
+              {"path": "baoserver/__init__.py", "responsibility": "Package root marker"},
+              {"path": "baoserver/__main__.py", "responsibility": "CLI entry wrapper"},
+              {"path": "baoserver/main.py", "responsibility": "Slim composition root wiring A1..A6", "facade": true},
+              {"path": "baoserver/codec/__init__.py", "responsibility": "Codec package marker"},
+              {"path": "baoserver/codec/kratos_opus.py", "responsibility": "Kratos Opus uplink frame decoder"},
+              {"path": "baoserver/ops/__init__.py", "responsibility": "Ops package marker"},
+              {"path": "baoserver/ops/health.py", "responsibility": "/healthz, /readyz, and runtime counter probes"}
+            ]
+          }
+        ],
+        "arrows": [
+          {"id": "A1_AR1", "source": "EXTERNAL", "target": "A11:input", "type": "input", "label": "組態檔與環境變數"},
+          {"id": "A1_AR2", "source": "EXTERNAL", "target": "A11:control", "type": "control", "label": "密鑰權限規範"},
+          {"id": "A1_AR3", "source": "EXTERNAL", "target": "A11:mechanism", "type": "mechanism", "label": "組態模組"},
+          {"id": "A1_AR4", "source": "A11:output", "target": "A12:control", "type": "control", "label": "主組態物件"},
+          {"id": "A1_AR5", "source": "A11:output", "target": "A13:control", "type": "control", "label": "監聽埠與健康設定"},
+          {"id": "A1_AR6", "source": "EXTERNAL", "target": "A12:input", "type": "input", "label": "語意回合與曲目"},
+          {"id": "A1_AR7", "source": "EXTERNAL", "target": "A12:mechanism", "type": "mechanism", "label": "核心網域引擎"},
+          {"id": "A1_AR8", "source": "A12:output", "target": "A13:input", "type": "input", "label": "網域介面與佇列"},
+          {"id": "A1_AR9", "source": "EXTERNAL", "target": "A13:mechanism", "type": "mechanism", "label": "編解碼與維運探針"},
+          {"id": "A1_AR10", "source": "A13:output", "target": "EXTERNAL", "type": "output", "label": "系統組裝與健康狀態"}
+        ]
+      }
+    },
+    {
+      "id": "A2",
+      "title": "邊緣協定與推播服務",
+      "description": "Edge Protocols & Device MQTT Broker: decouples edge from concrete agent/portal via edge/ports.py; splits mqtt_broker.py (857 LOC) & nlu.py (798 LOC); fixes Prev/Next & action=13.",
+      "decomposition": {
+        "diagram_title": "A2 邊緣協定與推播服務分解",
+        "node_reference": "A2",
+        "activities": [
+          {
+            "id": "A21",
+            "title": "TLS多工與語音入口",
+            "description": "ALPN/SNI mux, HTTP/1.1 & HTTP/2 ASR/TTS/text-asr handlers, and device stubs.",
+            "decomposition": null,
+            "modules": [
+              {"path": "baoserver/edge/__init__.py", "responsibility": "Edge package marker"},
+              {"path": "baoserver/edge/mux.py", "responsibility": "TLS SNI/ALPN listener multiplexer"},
+              {"path": "baoserver/edge/http1.py", "responsibility": "HTTP/1.1 router and JSON response helpers"},
+              {"path": "baoserver/edge/h2asr.py", "responsibility": "HTTP/2 streaming ASR uplink handler"},
+              {"path": "baoserver/edge/h2tts.py", "responsibility": "HTTP/2 chunked TTS and /text-asr/v1 silent push handler"},
+              {"path": "baoserver/edge/stubs.py", "responsibility": "OAuth, OTA, and BizSpeaker/pushServiceRegister stubs"}
+            ]
+          },
+          {
+            "id": "A22",
+            "title": "語意導航與零AI分派",
+            "description": "Split nlu.py (798 LOC) and introduce edge/ports.py Protocol interfaces to eliminate edge->agent/portal upward imports.",
+            "decomposition": null,
+            "modules": [
+              {"path": "baoserver/edge/ports.py", "responsibility": "Protocol interfaces injected by main.py (AgentPort, PortalTurnPort, MqttStorePort)"},
+              {"path": "baoserver/edge/nlu.py", "responsibility": "Slim /intent/invoke route facade", "facade": true},
+              {"path": "baoserver/edge/nlu_transport.py", "responsibility": "next_command/previous_command/key_next/key_previous/auto_next & reportStatus handler"},
+              {"path": "baoserver/edge/nlu_dispatch.py", "responsibility": "Turn dispatch ordering and deadline replay"},
+              {"path": "baoserver/edge/zero_ai_dispatch.py", "responsibility": "Zero-AI deterministic command, clock, and local alarm/timer executor"}
+            ]
+          },
+          {
+            "id": "A23",
+            "title": "MQTT訊息代理服務",
+            "description": "Split mqtt_broker.py (857 LOC) into MQTT v3.1.1 codec, PushProtocol builders, and TLSv1.2 socket server.",
+            "decomposition": null,
+            "modules": [
+              {"path": "baoserver/edge/mqtt_broker.py", "responsibility": "MqttDownlinkBroker facade and action=13 helper", "facade": true},
+              {"path": "baoserver/edge/mqtt_codec.py", "responsibility": "MQTT v3.1.1 binary packet encoder/decoder and hmacsha1 auth"},
+              {"path": "baoserver/edge/mqtt_push.py", "responsibility": "PushProtocol builders (InverseControl, PushAlert, DND, TTS)"},
+              {"path": "baoserver/edge/mqtt_server.py", "responsibility": "TLSv1.2 :1883 socket server and online session registry"}
+            ]
+          }
+        ],
+        "arrows": [
+          {"id": "A2_AR1", "source": "EXTERNAL", "target": "A21:input", "type": "input", "label": "音箱語音與請求"},
+          {"id": "A2_AR2", "source": "EXTERNAL", "target": "A21:control", "type": "control", "label": "組態與TLS憑證"},
+          {"id": "A2_AR3", "source": "EXTERNAL", "target": "A21:mechanism", "type": "mechanism", "label": "多工器與H2處理器"},
+          {"id": "A2_AR4", "source": "A21:output", "target": "A22:input", "type": "input", "label": "辨識文字與意圖"},
+          {"id": "A2_AR5", "source": "EXTERNAL", "target": "A22:control", "type": "control", "label": "邊緣注入介面"},
+          {"id": "A2_AR6", "source": "EXTERNAL", "target": "A22:mechanism", "type": "mechanism", "label": "語意分派引擎"},
+          {"id": "A2_AR7", "source": "A22:output", "target": "A23:input", "type": "input", "label": "下行推播請求"},
+          {"id": "A2_AR8", "source": "EXTERNAL", "target": "A23:control", "type": "control", "label": "裝置推播密鑰"},
+          {"id": "A2_AR9", "source": "EXTERNAL", "target": "A23:mechanism", "type": "mechanism", "label": "TLS訊息代理"},
+          {"id": "A2_AR10", "source": "A23:output", "target": "EXTERNAL", "type": "output", "label": "推播下行與狀態"}
+        ]
+      }
+    },
+    {
+      "id": "A3",
+      "title": "無狀態語音與媒體供應",
+      "description": "Stateless Speech & Media Providers: STT, TTS, Vertex HTTP/Auth, and YouTube/Atom/Range/Playlist ingestion.",
+      "decomposition": {
+        "diagram_title": "A3 無狀態語音與媒體供應分解",
+        "node_reference": "A3",
+        "activities": [
+          {
+            "id": "A31",
+            "title": "語音辨識與本地引擎",
+            "description": "Split openai_whisper.py (787 LOC) into base STT contract and Whisper HTTP client.",
+            "decomposition": null,
+            "modules": [
+              {"path": "baoserver/providers/__init__.py", "responsibility": "Providers package marker"},
+              {"path": "baoserver/providers/speech.py", "responsibility": "Local SenseVoice/sherpa speech backend bridge"},
+              {"path": "baoserver/providers/stt/__init__.py", "responsibility": "STT provider registry"},
+              {"path": "baoserver/providers/stt/base.py", "responsibility": "BaseSttProvider contract and WAV framing"},
+              {"path": "baoserver/providers/stt/openai_whisper.py", "responsibility": "OpenAI Whisper HTTP STT provider"}
+            ]
+          },
+          {
+            "id": "A32",
+            "title": "語音合成與雲端傳輸",
+            "description": "Extract resampler from vertex_gemini.py (739 LOC) and split vertex_transport.py (720 LOC).",
+            "decomposition": null,
+            "modules": [
+              {"path": "baoserver/providers/tts/__init__.py", "responsibility": "TTS provider registry (sherpa_local -> sherpa_vits)"},
+              {"path": "baoserver/providers/tts/base.py", "responsibility": "BaseTtsProvider contract"},
+              {"path": "baoserver/providers/tts/sherpa_vits.py", "responsibility": "Local CPU vits-icefall-zh-aishell3 worker"},
+              {"path": "baoserver/providers/tts/resampler.py", "responsibility": "Sinc audio resampler and PCM/Opus helpers"},
+              {"path": "baoserver/providers/tts/vertex_gemini.py", "responsibility": "Vertex/Gemini cloud TTS client"},
+              {"path": "baoserver/providers/vertex_auth.py", "responsibility": "Ed25519, Bearer, and GCP SA signer"},
+              {"path": "baoserver/providers/vertex_errors.py", "responsibility": "Typed Vertex/cmsgw transport errors"},
+              {"path": "baoserver/providers/vertex_transport.py", "responsibility": "Vertex/cmsgw request builder facade", "facade": true},
+              {"path": "baoserver/providers/vertex_http.py", "responsibility": "Bounded HTTP/TLS client for Vertex/cmsgw"}
+            ]
+          },
+          {
+            "id": "A33",
+            "title": "YouTube串流與清單匯入",
+            "description": "Split standalone.py (701 LOC) and add playlist_ingest.py + next-track URL pre-warming in range_proxy.py.",
+            "decomposition": null,
+            "modules": [
+              {"path": "baoserver/providers/media/__init__.py", "responsibility": "Media provider package exports"},
+              {"path": "baoserver/providers/media/ytlite.py", "responsibility": "External/hybrid ytlite HTTP client"},
+              {"path": "baoserver/providers/media/standalone.py", "responsibility": "MediaRouterClient facade", "facade": true},
+              {"path": "baoserver/providers/media/ytdlp_client.py", "responsibility": "yt-dlp + deno search, stream resolve, and TTL handling"},
+              {"path": "baoserver/providers/media/range_proxy.py", "responsibility": "RFC 9110 Range proxy, 403/410 retry, and next-track pre-warming"},
+              {"path": "baoserver/providers/media/rss_channels.py", "responsibility": "YouTube Atom RSS client with XXE guard and 5-min cache"},
+              {"path": "baoserver/providers/media/playlist_ingest.py", "responsibility": "YouTube playlist (PL.../RD...), M3U/batch, and channel playlists importer"}
+            ]
+          }
+        ],
+        "arrows": [
+          {"id": "A3_AR1", "source": "EXTERNAL", "target": "A31:input", "type": "input", "label": "原始音訊資料流"},
+          {"id": "A3_AR2", "source": "EXTERNAL", "target": "A31:control", "type": "control", "label": "辨識模型與金鑰"},
+          {"id": "A3_AR3", "source": "EXTERNAL", "target": "A31:mechanism", "type": "mechanism", "label": "語音辨識供應器"},
+          {"id": "A3_AR4", "source": "A31:output", "target": "A32:input", "type": "input", "label": "合成文字與認證"},
+          {"id": "A3_AR5", "source": "EXTERNAL", "target": "A32:control", "type": "control", "label": "合成引擎選擇"},
+          {"id": "A3_AR6", "source": "EXTERNAL", "target": "A32:mechanism", "type": "mechanism", "label": "語音合成引擎"},
+          {"id": "A3_AR7", "source": "A32:output", "target": "EXTERNAL", "type": "output", "label": "合成語音串流"},
+          {"id": "A3_AR8", "source": "EXTERNAL", "target": "A33:input", "type": "input", "label": "YouTube搜尋與清單"},
+          {"id": "A3_AR9", "source": "EXTERNAL", "target": "A33:control", "type": "control", "label": "封鎖規則與時效"},
+          {"id": "A3_AR10", "source": "EXTERNAL", "target": "A33:mechanism", "type": "mechanism", "label": "下載器與分段代理"},
+          {"id": "A3_AR11", "source": "A33:output", "target": "EXTERNAL", "type": "output", "label": "音訊串流與曲目"}
+        ]
+      }
+    },
+    {
+      "id": "A4",
+      "title": "智能代理與工具編排",
+      "description": "Agent Runtime, Prompts & Tools: decompose cmsai_hook.py (1,313 LOC), llm_direct.py (890 LOC), and weather.py (854 LOC); decouple hook/ytlite_tool from edge/portal.",
+      "decomposition": {
+        "diagram_title": "A4 智能代理與工具編排分解",
+        "node_reference": "A4",
+        "activities": [
+          {
+            "id": "A41",
+            "title": "代理契約與掛鉤拆分",
+            "description": "Decompose cmsai_hook.py (1,313 LOC) into 4 clean modules and inject Edge dependencies into hook.py.",
+            "decomposition": null,
+            "modules": [
+              {"path": "baoserver/agent/__init__.py", "responsibility": "Agent factory and adapter registry"},
+              {"path": "baoserver/agent/base.py", "responsibility": "BaseAgent, AgentRequest, AgentReply, and AgentError"},
+              {"path": "baoserver/agent/echo.py", "responsibility": "Echo test agent"},
+              {"path": "baoserver/agent/hook.py", "responsibility": "RuleTableHook decoupled from edge via injected rules callback"},
+              {"path": "baoserver/agent/cmsai_hook.py", "responsibility": "Slim CmsaiHookAgent facade", "facade": true},
+              {"path": "baoserver/agent/cmsai_transport.py", "responsibility": "Bounded HTTP/202-poll transport for CMSAI"},
+              {"path": "baoserver/agent/cmsai_auth.py", "responsibility": "CMSAI secret token reader and Ed25519 signer"},
+              {"path": "baoserver/agent/cmsai_normalize.py", "responsibility": "CMSAI command normalization and error parser"}
+            ]
+          },
+          {
+            "id": "A42",
+            "title": "大型語言模型直連分派",
+            "description": "Split llm_direct.py (890 LOC) into Gemini, OpenAI, and slim LlmDirectAgent facade.",
+            "decomposition": null,
+            "modules": [
+              {"path": "baoserver/agent/llm_direct.py", "responsibility": "Slim LlmDirectAgent orchestrator", "facade": true},
+              {"path": "baoserver/agent/llm_gemini.py", "responsibility": "Gemini AI Studio & Vertex tool-calling loop"},
+              {"path": "baoserver/agent/llm_openai.py", "responsibility": "OpenAI / OpenAI-compat chat & tool loop"},
+              {"path": "baoserver/agent/llm_prompts.py", "responsibility": "System prompt builder (injects playlists, channels, topics)"},
+              {"path": "baoserver/agent/llm_slot_dispatch.py", "responsibility": "Per-turn slot credential dispatch"}
+            ]
+          },
+          {
+            "id": "A43",
+            "title": "天氣與媒體語音工具",
+            "description": "Split weather.py (854 LOC) and decouple ytlite_tool.py from portal.media_prefs via injected store interface.",
+            "decomposition": null,
+            "modules": [
+              {"path": "baoserver/agent/tools/__init__.py", "responsibility": "Agent tools package exports"},
+              {"path": "baoserver/agent/tools/weather.py", "responsibility": "CwaWeatherTool HTTP client and TTL cache"},
+              {"path": "baoserver/agent/tools/weather_parser.py", "responsibility": "Taiwan county canonicalization and 36h/weekly payload parsers"},
+              {"path": "baoserver/agent/ytlite_tool.py", "responsibility": "Playlist/RSS/topic voice turn resolver with injected prefs/playlist port"}
+            ]
+          }
+        ],
+        "arrows": [
+          {"id": "A4_AR1", "source": "EXTERNAL", "target": "A41:input", "type": "input", "label": "代理請求與規則"},
+          {"id": "A4_AR2", "source": "EXTERNAL", "target": "A41:control", "type": "control", "label": "逾時與掛鉤契約"},
+          {"id": "A4_AR3", "source": "EXTERNAL", "target": "A41:mechanism", "type": "mechanism", "label": "掛鉤執行器"},
+          {"id": "A4_AR4", "source": "A41:output", "target": "A42:input", "type": "input", "label": "標準化對話回合"},
+          {"id": "A4_AR5", "source": "EXTERNAL", "target": "A42:control", "type": "control", "label": "租戶憑證槽與提示"},
+          {"id": "A4_AR6", "source": "EXTERNAL", "target": "A42:mechanism", "type": "mechanism", "label": "語言模型用戶端"},
+          {"id": "A4_AR7", "source": "A42:output", "target": "A43:input", "type": "input", "label": "工具呼叫參數"},
+          {"id": "A4_AR8", "source": "EXTERNAL", "target": "A43:control", "type": "control", "label": "清單別名與權限"},
+          {"id": "A4_AR9", "source": "EXTERNAL", "target": "A43:mechanism", "type": "mechanism", "label": "天氣與媒體工具"},
+          {"id": "A4_AR10", "source": "A43:output", "target": "EXTERNAL", "type": "output", "label": "回合回覆與指令"}
+        ]
+      }
+    },
+    {
+      "id": "A5",
+      "title": "多租戶資料認證外觀",
+      "description": "Multi-Tenant Data, Auth, Media Store & Runtime Facade: break db<->migrations cycle, split runtime.py (865 LOC), auth.py (794 LOC), and add SQLite v10 PlaylistStore.",
+      "decomposition": {
+        "diagram_title": "A5 多租戶資料認證外觀分解",
+        "node_reference": "A5",
+        "activities": [
+          {
+            "id": "A51",
+            "title": "資料庫與結構遷移",
+            "description": "Break db<->migrations import cycle by extracting schema/DDL helpers into db_schema.py; add v10 playlist tables.",
+            "decomposition": null,
+            "modules": [
+              {"path": "baoserver/portal/__init__.py", "responsibility": "Portal package exports"},
+              {"path": "baoserver/portal/db_schema.py", "responsibility": "Shared table_columns helper and v1..v6 DDL constants"},
+              {"path": "baoserver/portal/db.py", "responsibility": "Thread-safe SQLite WAL connection manager and typed errors"},
+              {"path": "baoserver/portal/migrations.py", "responsibility": "Idempotent v7..v10 schema migrations"},
+              {"path": "baoserver/portal/crypto.py", "responsibility": "AES-256-GCM ByokCrypto and CredentialStore"},
+              {"path": "baoserver/portal/vault_types.py", "responsibility": "Multi-slot vault payload validators and masking"},
+              {"path": "baoserver/portal/cli.py", "responsibility": "baoserver-portal CLI (migrate-host-slot, init-master-key)"}
+            ]
+          },
+          {
+            "id": "A52",
+            "title": "認證會話裝置與配額",
+            "description": "Split auth.py (794 LOC) and manage sessions, devices, pairing, settings, quota, history, and telemetry.",
+            "decomposition": null,
+            "modules": [
+              {"path": "baoserver/portal/auth_hash.py", "responsibility": "scrypt password hashing and sliding-window rate limiter"},
+              {"path": "baoserver/portal/auth.py", "responsibility": "User lifecycle, invite codes, and owner governance"},
+              {"path": "baoserver/portal/sessions.py", "responsibility": "Dual-mode cookie sessions and CSRF validation"},
+              {"path": "baoserver/portal/devices.py", "responsibility": "Device ownership registry and transfer history isolation"},
+              {"path": "baoserver/portal/pairing.py", "responsibility": "6-digit voice pairing challenge and atomic claim"},
+              {"path": "baoserver/portal/settings.py", "responsibility": "EffectiveDevicePolicy and per-box SettingsStore"},
+              {"path": "baoserver/portal/quota.py", "responsibility": "Fail-closed D-13 QuotaGuard"},
+              {"path": "baoserver/portal/history.py", "responsibility": "Tenant-isolated turn_history queries"},
+              {"path": "baoserver/portal/telemetry.py", "responsibility": "Device heartbeat and latency telemetry"}
+            ]
+          },
+          {
+            "id": "A53",
+            "title": "媒體清單控制與外觀",
+            "description": "Decompose runtime.py (865 LOC) into BYOK tester, routing summary, TTS previewer, and slim PortalRuntime facade (<=400 LOC); add v10 PlaylistStore.",
+            "decomposition": null,
+            "modules": [
+              {"path": "baoserver/portal/runtime.py", "responsibility": "Slim PortalRuntime facade", "facade": true},
+              {"path": "baoserver/portal/runtime_byok.py", "responsibility": "Live BYOK credential connection tester"},
+              {"path": "baoserver/portal/runtime_routing.py", "responsibility": "Effective per-box LLM/TTS routing summary builder"},
+              {"path": "baoserver/portal/runtime_tts.py", "responsibility": "WAV/Opus TTS preview synthesizer"},
+              {"path": "baoserver/portal/media_prefs.py", "responsibility": "User-scoped channels, topics, and blocklist store"},
+              {"path": "baoserver/portal/playlists.py", "responsibility": "SQLite v10 PlaylistStore, items reorder, play history, and device_playback_state"},
+              {"path": "baoserver/portal/box_controls.py", "responsibility": "Per-box alarms, timers, and ringtone binding"},
+              {"path": "baoserver/portal/mqtt_store.py", "responsibility": "Per-device Aliyun MQTT credentials and online state"},
+              {"path": "baoserver/portal/ytlite_admin.py", "responsibility": "Owner-only ytlite config bounds and SSRF validator"},
+              {"path": "baoserver/portal/ytlite_coordinator.py", "responsibility": "Hot-reload ytlite orchestrator and probes"}
+            ]
+          }
+        ],
+        "arrows": [
+          {"id": "A5_AR1", "source": "EXTERNAL", "target": "A51:input", "type": "input", "label": "資料庫檔與主金鑰"},
+          {"id": "A5_AR2", "source": "EXTERNAL", "target": "A51:control", "type": "control", "label": "資料結構與配額規範"},
+          {"id": "A5_AR3", "source": "EXTERNAL", "target": "A51:mechanism", "type": "mechanism", "label": "資料庫與加密引擎"},
+          {"id": "A5_AR4", "source": "A51:output", "target": "A52:input", "type": "input", "label": "資料庫連線與憑證"},
+          {"id": "A5_AR5", "source": "A51:output", "target": "A53:input", "type": "input", "label": "資料表存取"},
+          {"id": "A5_AR6", "source": "EXTERNAL", "target": "A52:control", "type": "control", "label": "租戶與所有權規則"},
+          {"id": "A5_AR7", "source": "EXTERNAL", "target": "A52:mechanism", "type": "mechanism", "label": "認證與配額服務"},
+          {"id": "A5_AR8", "source": "A52:output", "target": "A53:control", "type": "control", "label": "驗證後策略與權限"},
+          {"id": "A5_AR9", "source": "EXTERNAL", "target": "A53:mechanism", "type": "mechanism", "label": "執行期外觀層"},
+          {"id": "A5_AR10", "source": "A53:output", "target": "EXTERNAL", "type": "output", "label": "管理後台服務介面"}
+        ]
+      }
+    },
+    {
+      "id": "A6",
+      "title": "管理後台與播放室",
+      "description": "Single-Level Flat Tree Web Portal & Playback Studio: break http_server<->web_app cycle, separate SSR views from REST routes, implement 1-Level Flat Tree + Brand Logo Home + Sticky Mini-Player, split all >800 LOC JS/CSS files.",
+      "decomposition": {
+        "diagram_title": "A6 管理後台與播放室分解",
+        "node_reference": "A6",
+        "activities": [
+          {
+            "id": "A61",
+            "title": "網頁伺服器與介面路由",
+            "description": "Break http_server<->web_app cycle; extract SSR HTML out of web_app.py (846 LOC) and route modules.",
+            "decomposition": null,
+            "modules": [
+              {"path": "baoserver/portal/http_server.py", "responsibility": "ThreadingHTTPServer, TLS, CSP headers, and static asset serving"},
+              {"path": "baoserver/portal/proxy.py", "responsibility": "Trusted proxy IP verification and client IP/proto resolution"},
+              {"path": "baoserver/portal/web_app.py", "responsibility": "Slim PortalRouter REST/page dispatcher", "facade": true},
+              {"path": "baoserver/portal/users_routes.py", "responsibility": "Owner-only /api/portal/admin/users/* REST handler"},
+              {"path": "baoserver/portal/credentials_routes.py", "responsibility": "/api/portal/credentials/* REST handler"},
+              {"path": "baoserver/portal/box_controls_routes.py", "responsibility": "/api/portal/devices/{devid}/alarms|timers REST handler"},
+              {"path": "baoserver/portal/mqtt_routes.py", "responsibility": "/api/portal/devices/{devid}/mqtt/* and playback SSE handler"},
+              {"path": "baoserver/portal/media_prefs_routes.py", "responsibility": "/api/portal/media/* REST handler"},
+              {"path": "baoserver/portal/playlist_routes.py", "responsibility": "/api/portal/playlists/* and device playback REST handler"},
+              {"path": "baoserver/portal/ytlite_routes.py", "responsibility": "Owner-only /api/portal/ytlite/* REST handler"}
+            ]
+          },
+          {
+            "id": "A62",
+            "title": "伺服器端頁面與樣式",
+            "description": "Separate SSR HTML builders into views_shell.py (1-Level Flat Sidebar Tree + Brand Logo Home) and views_pages.py; split style.css (859 LOC).",
+            "decomposition": null,
+            "modules": [
+              {"path": "baoserver/portal/views_shell.py", "responsibility": "1-Level Flat Sidebar Tree shell, Brand Logo Home link, and Sticky Mini-Player mount"},
+              {"path": "baoserver/portal/views_pages.py", "responsibility": "SSR body templates for dashboard, history, users, media studio, and ytlite"},
+              {"path": "baoserver/portal/settings_page.py", "responsibility": "Flattened box settings & remote control SSR partial"},
+              {"path": "baoserver/portal/static/style.css", "responsibility": "Portal stylesheet entry", "facade": true},
+              {"path": "baoserver/portal/static/style_base.css", "responsibility": "Layout, flat sidebar tree, cards, and responsive tokens"},
+              {"path": "baoserver/portal/static/style_studio.css", "responsibility": "Excel tracklist, multi-select batch bar, and Sticky Mini-Player styles"}
+            ]
+          },
+          {
+            "id": "A63",
+            "title": "前端模組與播放室介面",
+            "description": "Split box_controls.js (881), media_prefs.js (858), app.js (827), dashboard.js (521) <=450 LOC each; add Playback Studio, Sticky Mini-Player, and Box Remote Deck.",
+            "decomposition": null,
+            "modules": [
+              {"path": "baoserver/portal/static/portal_common.js", "responsibility": "Shared pure-DOM helpers, apiJson, and MQTT error formatter"},
+              {"path": "baoserver/portal/static/app.js", "responsibility": "Flat-tree view bootstrapper and settings save coordinator"},
+              {"path": "baoserver/portal/static/curl_parser.js", "responsibility": "Extracted curl/shell command parser from app.js"},
+              {"path": "baoserver/portal/static/settings_ctrl.js", "responsibility": "Causal LLM/TTS visibility and voice preview controller"},
+              {"path": "baoserver/portal/static/dashboard.js", "responsibility": "Onboarding pairing and device status cards (no duplicate invites)"},
+              {"path": "baoserver/portal/static/box_controls.js", "responsibility": "MQTT remote actions coordinator"},
+              {"path": "baoserver/portal/static/box_alarms.js", "responsibility": "Excel-like inline alarm sheet & YouTube ringtone preview"},
+              {"path": "baoserver/portal/static/box_timers.js", "responsibility": "Countdown timers & DND quiet hours controller"},
+              {"path": "baoserver/portal/static/box_playback_deck.js", "responsibility": "Compact Now-Playing Remote Deck & Up Next drawer"},
+              {"path": "baoserver/portal/static/media_prefs.js", "responsibility": "Blocklist & Media Studio tab coordinator"},
+              {"path": "baoserver/portal/static/media_channels.js", "responsibility": "Favorite YouTube channels & search modal"},
+              {"path": "baoserver/portal/static/media_topics.js", "responsibility": "Excel-like personal topics sheet"},
+              {"path": "baoserver/portal/static/playback_studio.js", "responsibility": "Pro Playback Studio (playlists, multi-select batch bar, discovery dynamic queue, history)"},
+              {"path": "baoserver/portal/static/playback_player.js", "responsibility": "Browser <audio> Sticky Mini-Player Bar & Live Speaker Queue Drawer"},
+              {"path": "baoserver/portal/static/credentials.js", "responsibility": "Multi-slot AES-GCM vault CRUD UI"},
+              {"path": "baoserver/portal/static/settings_dirty.js", "responsibility": "Dirty-state sticky save bar"},
+              {"path": "baoserver/portal/static/users.js", "responsibility": "Owner-only user invite/enable/ytlite governance UI"},
+              {"path": "baoserver/portal/static/ytlite.js", "responsibility": "Owner-only ytlite engine diagnostics UI"}
+            ]
+          }
+        ],
+        "arrows": [
+          {"id": "A6_AR1", "source": "EXTERNAL", "target": "A61:input", "type": "input", "label": "網頁與事件串流請求"},
+          {"id": "A6_AR2", "source": "EXTERNAL", "target": "A61:control", "type": "control", "label": "跨站防護與代理信任"},
+          {"id": "A6_AR3", "source": "EXTERNAL", "target": "A61:mechanism", "type": "mechanism", "label": "路由伺服器"},
+          {"id": "A6_AR4", "source": "A61:output", "target": "A62:input", "type": "input", "label": "頁面渲染上下文"},
+          {"id": "A6_AR5", "source": "EXTERNAL", "target": "A62:control", "type": "control", "label": "單層導覽規範"},
+          {"id": "A6_AR6", "source": "EXTERNAL", "target": "A62:mechanism", "type": "mechanism", "label": "頁面範本與樣式表"},
+          {"id": "A6_AR7", "source": "A62:output", "target": "A63:input", "type": "input", "label": "頁面掛載點與樣式"},
+          {"id": "A6_AR8", "source": "EXTERNAL", "target": "A63:control", "type": "control", "label": "內容安全政策"},
+          {"id": "A6_AR9", "source": "EXTERNAL", "target": "A63:mechanism", "type": "mechanism", "label": "原生前端模組"},
+          {"id": "A6_AR10", "source": "A63:output", "target": "EXTERNAL", "type": "output", "label": "使用者互動與試聽"}
+        ]
+      }
+    }
+  ],
+  "arrows": [
+    {"id": "AR1", "source": "EXTERNAL", "target": "A1:input", "type": "input", "label": "組態檔與系統啟動"},
+    {"id": "AR2", "source": "EXTERNAL", "target": "A1:control", "type": "control", "label": "嚴格多租戶與密鑰"},
+    {"id": "AR3", "source": "EXTERNAL", "target": "A1:mechanism", "type": "mechanism", "label": "核心與編解碼引擎"},
+    {"id": "AR4", "source": "A1:output", "target": "A2:control", "type": "control", "label": "組態與網域契約"},
+    {"id": "AR5", "source": "A1:output", "target": "A3:control", "type": "control", "label": "曲目模型與設定"},
+    {"id": "AR6", "source": "A1:output", "target": "A4:control", "type": "control", "label": "回合回覆契約"},
+    {"id": "AR7", "source": "A1:output", "target": "A5:control", "type": "control", "label": "組態與健康探針"},
+    {"id": "AR8", "source": "EXTERNAL", "target": "A2:input", "type": "input", "label": "音箱語音與推播"},
+    {"id": "AR9", "source": "EXTERNAL", "target": "A2:mechanism", "type": "mechanism", "label": "邊緣協定閘道"},
+    {"id": "AR10", "source": "A2:output", "target": "A3:input", "type": "input", "label": "音訊與待合成文字"},
+    {"id": "AR11", "source": "A2:output", "target": "A4:input", "type": "input", "label": "使用者語意回合"},
+    {"id": "AR12", "source": "A2:output", "target": "EXTERNAL", "type": "output", "label": "音箱回應與推播"},
+    {"id": "AR13", "source": "EXTERNAL", "target": "A3:mechanism", "type": "mechanism", "label": "辨識合成與影音引擎"},
+    {"id": "AR14", "source": "A3:output", "target": "A2:input", "type": "input", "label": "辨識文與音訊串流"},
+    {"id": "AR15", "source": "A3:output", "target": "A5:input", "type": "input", "label": "標準化曲目中繼資料"},
+    {"id": "AR16", "source": "EXTERNAL", "target": "A4:mechanism", "type": "mechanism", "label": "代理與語言模型"},
+    {"id": "AR17", "source": "A4:output", "target": "A2:input", "type": "input", "label": "代理回覆與指令"},
+    {"id": "AR18", "source": "EXTERNAL", "target": "A5:input", "type": "input", "label": "資料庫與金鑰"},
+    {"id": "AR19", "source": "EXTERNAL", "target": "A5:mechanism", "type": "mechanism", "label": "後台服務外觀"},
+    {"id": "AR20", "source": "A5:output", "target": "A4:control", "type": "control", "label": "解密憑證與清單"},
+    {"id": "AR21", "source": "A5:output", "target": "A6:input", "type": "input", "label": "租戶狀態與資料"},
+    {"id": "AR22", "source": "EXTERNAL", "target": "A6:input", "type": "input", "label": "瀏覽器操作"},
+    {"id": "AR23", "source": "EXTERNAL", "target": "A6:control", "type": "control", "label": "單層導覽規範"},
+    {"id": "AR24", "source": "EXTERNAL", "target": "A6:mechanism", "type": "mechanism", "label": "後台前端與頁面"},
+    {"id": "AR25", "source": "A6:output", "target": "A5:input", "type": "input", "label": "設定與清單寫入"},
+    {"id": "AR26", "source": "A6:output", "target": "EXTERNAL", "type": "output", "label": "後台介面與即時狀態"}
+  ]
+}

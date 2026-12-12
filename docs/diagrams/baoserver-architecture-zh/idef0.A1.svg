@@ -1,0 +1,45 @@
+<svg width="1054.0" height="757.2" viewBox="-157.0 -150.0 1054.0 757.2" xmlns="http://www.w3.org/2000/svg">
+<defs>
+<marker id="arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="black" /></marker>
+<marker id="call_arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 M 0 2 L 6 5 L 0 8" fill="none" stroke="black" stroke-width="1" /></marker>
+</defs>
+<rect x="-157.0" y="-150.0" width="1054.0" height="757.2" fill="white" />
+<rect x="130.0" y="171.8" width="200.0" height="100.0" stroke="black" fill="white" stroke-width="1.5" data-id="A11" />
+<text x="230.0" y="212.2" text-anchor="middle" font-size="17" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A11" >A11</text>
+<text x="230.0" y="246.5" text-anchor="middle" font-size="19" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A11" >組態載入與密鑰檢查</text>
+<rect x="410.0" y="171.8" width="200.0" height="100.0" stroke="black" fill="white" stroke-width="1.5" data-id="A12" />
+<text x="510.0" y="212.2" text-anchor="middle" font-size="17" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A12" >A12</text>
+<text x="510.0" y="246.5" text-anchor="middle" font-size="19" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A12" >網域模型對話與規則</text>
+<rect x="130.0" y="415.4" width="200.0" height="100.0" stroke="black" fill="white" stroke-width="1.5" data-id="A13" />
+<text x="230.0" y="455.8" text-anchor="middle" font-size="17" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A13" >A13</text>
+<text x="230.0" y="490.1" text-anchor="middle" font-size="19" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A13" >編解碼健康與啟動入口</text>
+<rect x="40.0" y="60.0" width="660.0" height="537.2" stroke="black" fill="none" stroke-width="2" />
+<rect x="247.5" y="-140.0" width="245.0" height="110.0" stroke="black" fill="white" stroke-width="1.5" data-id="A1" />
+<text x="370.0" y="-106.5" text-anchor="middle" font-size="17" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A1" >A1</text>
+<text x="370.0" y="-72.2" text-anchor="middle" font-size="19" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A1" >A1 核心契約</text>
+<text x="370.0" y="-48.4" text-anchor="middle" font-size="19" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A1" >組態與模型分解</text>
+<line x1="247.5" y1="-140.0" x2="40.0" y2="60.0" stroke="red" stroke-dasharray="5,5" stroke-width="1.0" opacity="0.6" />
+<line x1="492.5" y1="-140.0" x2="700.0" y2="60.0" stroke="red" stroke-dasharray="5,5" stroke-width="1.0" opacity="0.6" />
+<path d="M 610.0 221.8 L 640.0 221.8 Q 650.0 221.8 650.0 231.8 L 650.0 333.6 Q 650.0 343.6 640.0 343.6 L 100.0 343.6 Q 90.0 343.6 90.0 353.6 L 90.0 455.4 Q 90.0 465.4 100.0 465.4 L 130.0 465.4" stroke="black" stroke-width="1.2" data-arrow-id="A1_AR8" data-waypoints="610.0,221.8 650.0,221.8 650.0,343.6 90.0,343.6 90.0,465.4 130.0,465.4" marker-end="url(#arrow)" fill="none" />
+<path d="M -10.0 221.8 L 130.0 221.8" stroke="black" stroke-width="1.2" data-arrow-id="A1_AR1" data-waypoints="-10.0,221.8 130.0,221.8" marker-end="url(#arrow)" fill="none" />
+<path d="M 230.0 136.0 L 230.0 171.8" stroke="black" stroke-width="1.2" data-arrow-id="A1_AR2" data-waypoints="230.0,136.0 230.0,171.8" marker-end="url(#arrow)" fill="none" />
+<path d="M 230.0 307.6 L 230.0 271.8" stroke="black" stroke-width="1.2" data-arrow-id="A1_AR3" data-waypoints="230.0,307.6 230.0,271.8" marker-end="url(#arrow)" fill="none" />
+<path d="M 510.0 136.0 L 510.0 171.8" stroke="black" stroke-width="1.2" data-arrow-id="A1_AR4" data-waypoints="510.0,136.0 510.0,171.8" marker-end="url(#arrow)" fill="none" />
+<path d="M 230.0 379.6 L 230.0 415.4" stroke="black" stroke-width="1.2" data-arrow-id="A1_AR5" data-waypoints="230.0,379.6 230.0,415.4" marker-end="url(#arrow)" fill="none" />
+<path d="M -10.0 100.0 L 360.0 100.0 Q 370.0 100.0 370.0 110.0 L 370.0 211.8 Q 370.0 221.8 380.0 221.8 L 410.0 221.8" stroke="black" stroke-width="1.2" data-arrow-id="A1_AR6" data-waypoints="-10.0,100.0 370.0,100.0 370.0,221.8 410.0,221.8" marker-end="url(#arrow)" fill="none" />
+<path d="M 510.0 307.6 L 510.0 271.8" stroke="black" stroke-width="1.2" data-arrow-id="A1_AR7" data-waypoints="510.0,307.6 510.0,271.8" marker-end="url(#arrow)" fill="none" />
+<path d="M 230.0 551.2 L 230.0 515.4" stroke="black" stroke-width="1.2" data-arrow-id="A1_AR9" data-waypoints="230.0,551.2 230.0,515.4" marker-end="url(#arrow)" fill="none" />
+<path d="M 330.0 465.4 L 750.0 465.4" stroke="black" stroke-width="1.2" data-arrow-id="A1_AR10" data-waypoints="330.0,465.4 750.0,465.4" marker-end="url(#arrow)" fill="none" />
+<text x="230.0" y="124.6" font-size="19" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="A1_AR2">密鑰權限規範</text>
+<text x="230.0" y="332.6" font-size="19" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="A1_AR3">組態模組</text>
+<text x="510.0" y="124.6" font-size="19" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="A1_AR4">主組態物件</text>
+<text x="230.0" y="368.2" font-size="19" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="A1_AR5">監聽埠與健康設定</text>
+<text x="510.0" y="332.6" font-size="19" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="A1_AR7">核心網域引擎</text>
+<text x="230.0" y="576.2" font-size="19" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="A1_AR9">編解碼與維運探針</text>
+<text x="578.8" y="368.6" font-size="19" font-weight="bold" fill="black" text-anchor="middle" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="A1_AR8">網域介面與佇列</text>
+<text x="-14.0" y="213.1" font-size="19" text-anchor="end" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="A1_AR1">組態檔與</text>
+<text x="-14.0" y="238.1" font-size="19" text-anchor="end" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="A1_AR1">環境變數</text>
+<text x="-14.0" y="103.8" font-size="19" text-anchor="end" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="A1_AR6">語意回合與曲目</text>
+<text x="754.0" y="456.7" font-size="19" text-anchor="start" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="A1_AR10">系統組裝</text>
+<text x="754.0" y="481.7" font-size="19" text-anchor="start" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="A1_AR10">與健康狀態</text>
+</svg>

@@ -1,0 +1,46 @@
+<svg width="973.7" height="727.2" viewBox="-104.0 -120.0 973.7 727.2" xmlns="http://www.w3.org/2000/svg">
+<defs>
+<marker id="arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="black" /></marker>
+<marker id="call_arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 M 0 2 L 6 5 L 0 8" fill="none" stroke="black" stroke-width="1" /></marker>
+</defs>
+<rect x="-104.0" y="-120.0" width="973.7" height="727.2" fill="white" />
+<rect x="130.0" y="171.8" width="200.0" height="100.0" stroke="black" fill="white" stroke-width="1.5" data-id="A21" />
+<text x="230.0" y="212.0" text-anchor="middle" font-size="18" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A21" >A21</text>
+<text x="230.0" y="247.7" text-anchor="middle" font-size="20" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A21" >TLS多工與語音入口</text>
+<rect x="435.7" y="171.8" width="200.0" height="100.0" stroke="black" fill="white" stroke-width="1.5" data-id="A22" />
+<text x="535.7" y="212.0" text-anchor="middle" font-size="18" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A22" >A22</text>
+<text x="535.7" y="247.7" text-anchor="middle" font-size="20" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A22" >語意導航與零AI分派</text>
+<rect x="130.0" y="415.4" width="200.0" height="100.0" stroke="black" fill="white" stroke-width="1.5" data-id="A23" />
+<text x="230.0" y="455.6" text-anchor="middle" font-size="18" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A23" >A23</text>
+<text x="230.0" y="491.3" text-anchor="middle" font-size="20" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A23" >MQTT訊息代理服務</text>
+<rect x="40.0" y="90.0" width="685.7" height="507.2" stroke="black" fill="none" stroke-width="2" />
+<rect x="260.4" y="-110.0" width="245.0" height="110.0" stroke="black" fill="white" stroke-width="1.5" data-id="A2" />
+<text x="382.9" y="-77.3" text-anchor="middle" font-size="18" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A2" >A2</text>
+<text x="382.9" y="-41.6" text-anchor="middle" font-size="20" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A2" >A2 邊緣協定與</text>
+<text x="382.9" y="-16.6" text-anchor="middle" font-size="20" font-weight="bold" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-id="A2" >推播服務分解</text>
+<line x1="260.4" y1="-110.0" x2="40.0" y2="90.0" stroke="red" stroke-dasharray="5,5" stroke-width="1.0" opacity="0.6" />
+<line x1="505.4" y1="-110.0" x2="725.7" y2="90.0" stroke="red" stroke-dasharray="5,5" stroke-width="1.0" opacity="0.6" />
+<path d="M 330.0 221.8 L 435.7 221.8" stroke="black" stroke-width="1.2" data-arrow-id="A2_AR4" data-waypoints="330.0,221.8 435.7,221.8" marker-end="url(#arrow)" fill="none" />
+<path d="M 635.7 221.8 L 665.7 221.8 Q 675.7 221.8 675.7 231.8 L 675.7 333.6 Q 675.7 343.6 665.7 343.6 L 100.0 343.6 Q 90.0 343.6 90.0 353.6 L 90.0 455.4 Q 90.0 465.4 100.0 465.4 L 130.0 465.4" stroke="black" stroke-width="1.2" data-arrow-id="A2_AR7" data-waypoints="635.7,221.8 675.7,221.8 675.7,343.6 90.0,343.6 90.0,465.4 130.0,465.4" marker-end="url(#arrow)" fill="none" />
+<path d="M -10.0 221.8 L 130.0 221.8" stroke="black" stroke-width="1.2" data-arrow-id="A2_AR1" data-waypoints="-10.0,221.8 130.0,221.8" marker-end="url(#arrow)" fill="none" />
+<path d="M 230.0 136.0 L 230.0 171.8" stroke="black" stroke-width="1.2" data-arrow-id="A2_AR2" data-waypoints="230.0,136.0 230.0,171.8" marker-end="url(#arrow)" fill="none" />
+<path d="M 230.0 307.6 L 230.0 271.8" stroke="black" stroke-width="1.2" data-arrow-id="A2_AR3" data-waypoints="230.0,307.6 230.0,271.8" marker-end="url(#arrow)" fill="none" />
+<path d="M 535.7 136.0 L 535.7 171.8" stroke="black" stroke-width="1.2" data-arrow-id="A2_AR5" data-waypoints="535.7,136.0 535.7,171.8" marker-end="url(#arrow)" fill="none" />
+<path d="M 535.7 307.6 L 535.7 271.8" stroke="black" stroke-width="1.2" data-arrow-id="A2_AR6" data-waypoints="535.7,307.6 535.7,271.8" marker-end="url(#arrow)" fill="none" />
+<path d="M 230.0 379.6 L 230.0 415.4" stroke="black" stroke-width="1.2" data-arrow-id="A2_AR8" data-waypoints="230.0,379.6 230.0,415.4" marker-end="url(#arrow)" fill="none" />
+<path d="M 230.0 551.2 L 230.0 515.4" stroke="black" stroke-width="1.2" data-arrow-id="A2_AR9" data-waypoints="230.0,551.2 230.0,515.4" marker-end="url(#arrow)" fill="none" />
+<path d="M 330.0 465.4 L 775.7 465.4" stroke="black" stroke-width="1.2" data-arrow-id="A2_AR10" data-waypoints="330.0,465.4 775.7,465.4" marker-end="url(#arrow)" fill="none" />
+<text x="230.0" y="124.3" font-size="20" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="A2_AR2">組態與TLS憑證</text>
+<text x="230.0" y="333.6" font-size="20" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="A2_AR3">多工器與H2處理器</text>
+<text x="535.7" y="124.3" font-size="20" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="A2_AR5">邊緣注入介面</text>
+<text x="535.7" y="333.6" font-size="20" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="A2_AR6">語意分派引擎</text>
+<text x="230.0" y="367.9" font-size="20" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="A2_AR8">裝置推播密鑰</text>
+<text x="230.0" y="577.2" font-size="20" text-anchor="middle" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="A2_AR9">TLS訊息代理</text>
+<text x="382.9" y="214.7" font-size="20" font-weight="bold" fill="black" text-anchor="middle" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="A2_AR4">辨識文</text>
+<text x="382.9" y="242.3" font-size="20" font-weight="bold" fill="black" text-anchor="middle" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="A2_AR4">字與意圖</text>
+<text x="611.4" y="369.6" font-size="20" font-weight="bold" fill="black" text-anchor="middle" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="A2_AR7">下行推播請求</text>
+<text x="-14.0" y="212.8" font-size="20" text-anchor="end" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="A2_AR1">音箱語</text>
+<text x="-14.0" y="238.8" font-size="20" text-anchor="end" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="A2_AR1">音與請求</text>
+<text x="779.7" y="456.4" font-size="20" text-anchor="start" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="A2_AR10">推播下</text>
+<text x="779.7" y="482.4" font-size="20" text-anchor="start" font-weight="bold" fill="black" font-family="'Times New Roman', 'BiauKai', 'DFKai-SB', '標楷體', 'KaiTi', serif" data-arrow-id="A2_AR10">行與狀態</text>
+</svg>
