@@ -1,6 +1,7 @@
 """Unit tests for cold-start leading silence padding and h2asr idle HTTP/2 GOAWAY."""
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 import os
@@ -252,9 +253,11 @@ class H2AsrIdleGoawayTest(unittest.TestCase):
         logs: list[dict] = []
         log = JsonlLog(None, on_record=logs.append)
         try:
+            __import__("h2.config")
             __import__("h2.connection")
             __import__("h2.errors")
-            patch_ctx = mock.nullcontext()
+            __import__("h2.events")
+            patch_ctx = contextlib.nullcontext()
         except ImportError:
             patch_ctx = mock.patch.dict(sys.modules, _install_fake_h2_modules())
         with patch_ctx:
