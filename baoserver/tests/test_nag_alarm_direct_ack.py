@@ -376,7 +376,12 @@ class NagTtsCachingAndHeadroomTest(unittest.TestCase):
                         local_calls.append((text, speed))
                         return TtsResult(ok=True, pcm_s16le_16k=b"\x01\x00" * 1600, engine="sherpa_vits", cached=False)
 
-                h2tts.configure(_DummyLocal(), policy_resolver=rt.resolve_tts_overrides, portal=rt)
+                h2tts.configure(
+                    _DummyLocal(),
+                    policy_resolver=rt.resolve_tts_overrides,
+                    portal=rt,
+                    cold_start_leading_silence_ms=0,
+                )
 
                 # Single-chunk reminder (deterministic sync call) AND multi-chunk > 40-char reminder
                 short_nag = "駱品希，準備洗澡睡覺囉，書包收拾好沒有？"
@@ -562,7 +567,7 @@ class NagTtsCachingAndHeadroomTest(unittest.TestCase):
             self.assertTrue(req_asr.note.get("open_mic"))
 
         try:
-            h2tts.configure(_ToneLocal())
+            h2tts.configure(_ToneLocal(), cold_start_leading_silence_ms=0)
             prompt = "駱品希，準備洗澡睡覺囉，請說知道了關閉提醒。"
 
             # 1. Baseline normal (non-open_mic) TTS -> unpadded (10 Opus frames = 3200 samples)

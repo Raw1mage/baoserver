@@ -248,17 +248,13 @@ def parse_kratos_frames(blob: bytes, *, max_plen: int = MAX_TTS_PACKET_BYTES) ->
     return out
 
 
-def append_kratos_trailing_silence(
-    blob: bytes,
-    silence_s: float = 0.7,
-    bitrate: int = 32000,
-) -> tuple[bytes, dict[str, int]]:
-    """Append silent 20ms Kratos Opus frames matching silence_s to an existing Kratos stream."""
+def _get_silent_kratos_frames(silence_s: float, bitrate: int = 32000) -> tuple[bytes, int, int, int]:
+    """Build or fetch cached silent 20ms Kratos Opus frames (without header)."""
     dur = max(0.0, float(silence_s))
     n_samples = int(round(SAMPLE_RATE * dur))
     n_frames = (n_samples + FRAME_SAMPLES - 1) // FRAME_SAMPLES if n_samples > 0 else 0
-    if n_frames <= 0 or not blob or not blob.startswith(KRATOS_HEADER):
-        return blob, {"added_frames": 0, "added_samples": 0, "silence_ms": 0}
+    if n_frames <= 0:
+        return b"", 0, 0, 0
     key = (n_frames, int(bitrate))
     with _SILENT_FRAMES_LOCK:
         silent_frames = _SILENT_FRAMES_CACHE.get(key)
@@ -269,8 +265,40 @@ def append_kratos_trailing_silence(
         with _SILENT_FRAMES_LOCK:
             _SILENT_FRAMES_CACHE[key] = silent_frames
     added_samples = n_frames * FRAME_SAMPLES
+    return silent_frames, n_frames, added_samples, int(round(added_samples * 1000.0 / SAMPLE_RATE))
+
+
+def prepend_kratos_leading_silence(
+    blob: bytes,
+    silence_s: float = 1.2,
+    bitrate: int = 32000,
+) -> tuple[bytes, dict[str, int]]:
+    """Prepend silent 20ms Kratos Opus frames matching silence_s to an existing Kratos stream."""
+    if not blob or not blob.startswith(KRATOS_HEADER):
+        return blob, {"added_frames": 0, "added_samples": 0, "silence_ms": 0}
+    silent_frames, n_frames, added_samples, silence_ms = _get_silent_kratos_frames(silence_s, bitrate)
+    if n_frames <= 0:
+        return blob, {"added_frames": 0, "added_samples": 0, "silence_ms": 0}
+    return KRATOS_HEADER + silent_frames + blob[len(KRATOS_HEADER):], {
+        "added_frames": n_frames,
+        "added_samples": added_samples,
+        "silence_ms": silence_ms,
+    }
+
+
+def append_kratos_trailing_silence(
+    blob: bytes,
+    silence_s: float = 0.7,
+    bitrate: int = 32000,
+) -> tuple[bytes, dict[str, int]]:
+    """Append silent 20ms Kratos Opus frames matching silence_s to an existing Kratos stream."""
+    if not blob or not blob.startswith(KRATOS_HEADER):
+        return blob, {"added_frames": 0, "added_samples": 0, "silence_ms": 0}
+    silent_frames, n_frames, added_samples, silence_ms = _get_silent_kratos_frames(silence_s, bitrate)
+    if n_frames <= 0:
+        return blob, {"added_frames": 0, "added_samples": 0, "silence_ms": 0}
     return blob + silent_frames, {
         "added_frames": n_frames,
         "added_samples": added_samples,
-        "silence_ms": int(round(added_samples * 1000.0 / SAMPLE_RATE)),
+        "silence_ms": silence_ms,
     }

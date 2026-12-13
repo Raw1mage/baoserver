@@ -65,6 +65,8 @@ def get_byok_gemini_tts_provider(rt: Any) -> VertexGeminiTtsProvider:
                 cache_enabled=rt.cfg.tts.cache_enabled,
                 cache_max_entries=rt.cfg.tts.cache_max_entries,
                 cache_max_chars=rt.cfg.tts.cache_max_chars,
+                tts_speed=rt.cfg.tts.speed,
+                ffmpeg_bin=getattr(getattr(rt.cfg, "media", None), "ffmpeg_bin", "ffmpeg"),
                 http_post=rt._tts_http_post,
             )
         return rt._byok_gemini_tts
@@ -88,13 +90,15 @@ def _build_slot_gemini_tts_provider(rt: Any, target: Any) -> VertexGeminiTtsProv
     cache_enabled = bool(getattr(rt.cfg.tts, "cache_enabled", True))
     cache_max_entries = int(getattr(rt.cfg.tts, "cache_max_entries", 128))
     cache_max_chars = int(getattr(rt.cfg.tts, "cache_max_chars", 40))
+    tts_speed = getattr(rt.cfg.tts, "speed", None)
+    ffmpeg_bin = getattr(getattr(rt.cfg, "media", None), "ffmpeg_bin", "ffmpeg")
     if target.mode == "slot_gcp_vertex":
         return VertexGeminiTtsProvider(
             transport="vertex_sa", project=target.gcp_project or "vertex", location=tts_loc,
             model=rt.cfg.tts.model, voice=rt.cfg.tts.voice, timeout_s=timeout_s,
             gcp_sa_file="", gcp_sa_json=target.sa_json, strict_project_pin=False,
             cache_enabled=cache_enabled, cache_max_entries=cache_max_entries, cache_max_chars=cache_max_chars,
-            http_post=rt._tts_http_post,
+            tts_speed=tts_speed, ffmpeg_bin=ffmpeg_bin, http_post=rt._tts_http_post,
         )
     if target.mode == "slot_vertex_oauth":
         if not str(target.gcp_project or "").strip():
@@ -108,7 +112,7 @@ def _build_slot_gemini_tts_provider(rt: Any, target: Any) -> VertexGeminiTtsProv
             model=rt.cfg.tts.model, voice=rt.cfg.tts.voice, timeout_s=timeout_s,
             oauth_refresh_fn=refresh_fn, cache_enabled=cache_enabled,
             cache_max_entries=cache_max_entries, cache_max_chars=cache_max_chars,
-            http_post=rt._tts_http_post,
+            tts_speed=tts_speed, ffmpeg_bin=ffmpeg_bin, http_post=rt._tts_http_post,
         )
     return VertexGeminiTtsProvider(
         transport="cmsgw_relay", project=target.gcp_project or "", location=tts_loc,
@@ -119,7 +123,7 @@ def _build_slot_gemini_tts_provider(rt: Any, target: Any) -> VertexGeminiTtsProv
         cmsgw_account_mode=target.account_mode, cmsgw_pinned_account_id=target.pinned_account_id,
         strict_project_pin=False,
         cache_enabled=cache_enabled, cache_max_entries=cache_max_entries, cache_max_chars=cache_max_chars,
-        http_post=rt._tts_http_post,
+        tts_speed=tts_speed, ffmpeg_bin=ffmpeg_bin, http_post=rt._tts_http_post,
     )
 
 
@@ -141,6 +145,8 @@ def _get_slot_gemini_tts_provider(rt: Any, target: Any) -> VertexGeminiTtsProvid
         cred_hash,
         str(rt.cfg.tts.model or ""),
         str(rt.cfg.tts.voice or ""),
+        str(getattr(rt.cfg.tts, "speed", "") or ""),
+        str(getattr(getattr(rt.cfg, "media", None), "ffmpeg_bin", "ffmpeg") or "ffmpeg"),
     )
     lock = getattr(rt, "_lock", None) or _SLOT_PROVIDER_FALLBACK_LOCK
     http_post = getattr(rt, "_tts_http_post", None)

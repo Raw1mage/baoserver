@@ -79,6 +79,8 @@ def build_tts_provider(cfg: BaoConfig, *, warm_phrases: tuple[str, ...] | None =
             cache_enabled=cfg.tts.cache_enabled,
             cache_max_entries=cfg.tts.cache_max_entries,
             cache_max_chars=cfg.tts.cache_max_chars,
+            tts_speed=cfg.tts.speed,
+            ffmpeg_bin=cfg.media.ffmpeg_bin,
         )
     if raw_name in ("sherpa_vits", "sherpa_local"):
         kwargs: dict[str, Any] = {

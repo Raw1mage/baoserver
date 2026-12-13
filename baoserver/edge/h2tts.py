@@ -15,7 +15,18 @@ from baoserver.codec.kratos_opus import KRATOS_HEADER
 from baoserver.edge import nlu
 from baoserver.edge.http1 import LOG, Response, json_resp, route
 from baoserver.edge.ports import is_quota_error, make_utterance
-from baoserver.edge.tts_silence import apply_trailing_silence, clear_open_mic_silence, pop_open_mic_silence, record_open_mic_silence
+from baoserver.edge.tts_silence import (
+    apply_trailing_silence,
+    check_cold_start_silence,
+    clear_device_playback_history,
+    clear_open_mic_silence,
+    env_cold_start_idle_s,
+    env_cold_start_leading_silence_ms,
+    pop_open_mic_silence,
+    prepend_leading_silence,
+    record_open_mic_silence,
+    touch_device_playback,
+)
 from baoserver.providers.tts.base import TtsProviderError
 
 BACKEND: Any = None
@@ -76,6 +87,8 @@ TTS_CACHE_MAX_ENTRIES = DEFAULT_TTS_CACHE_MAX_ENTRIES
 TTS_CACHE_MAX_BYTES = DEFAULT_TTS_CACHE_MAX_BYTES
 TTS_CACHE_MAX_CHARS = DEFAULT_TTS_CACHE_MAX_CHARS
 TTS_CACHE_TTL_S = DEFAULT_TTS_CACHE_TTL_S
+COLD_START_LEADING_SILENCE_MS = env_cold_start_leading_silence_ms()
+COLD_START_IDLE_S = env_cold_start_idle_s()
 
 _TTS_CACHE_LOCK = threading.Lock()
 _TTS_CACHE: OrderedDict[tuple[Any, ...], tuple[bytes, dict[str, Any], float]] = OrderedDict()
@@ -128,18 +141,22 @@ def configure(
     backend: Any, *, header_per_chunk: bool = True, chunk_max_chars: int = DEFAULT_CHUNK_MAX_CHARS,
     first_chunk_max_chars: int | None = None, single_chunk_max_chars: int | None = None,
     chunk_late_s: float = DEFAULT_CHUNK_LATE_S, session_ttl_s: float = DEFAULT_SESSION_TTL_S,
+    cold_start_leading_silence_ms: int | None = None, cold_start_idle_s: float | None = None,
     policy_resolver: Any = None, portal: Any = None,
 ) -> None:
-    global BACKEND, HEADER_PER_CHUNK, CHUNK_MAX_CHARS, FIRST_CHUNK_MAX_CHARS, SINGLE_CHUNK_MAX_CHARS, CHUNK_LATE_S, SESSION_TTL_S, POLICY_RESOLVER, PORTAL
+    global BACKEND, HEADER_PER_CHUNK, CHUNK_MAX_CHARS, FIRST_CHUNK_MAX_CHARS, SINGLE_CHUNK_MAX_CHARS, CHUNK_LATE_S, SESSION_TTL_S, POLICY_RESOLVER, PORTAL, COLD_START_LEADING_SILENCE_MS, COLD_START_IDLE_S
     BACKEND, POLICY_RESOLVER, PORTAL = backend, policy_resolver, portal
     HEADER_PER_CHUNK = bool(header_per_chunk)
     CHUNK_MAX_CHARS = max(10, int(chunk_max_chars))
     FIRST_CHUNK_MAX_CHARS = min(DEFAULT_FIRST_CHUNK_MAX_CHARS, CHUNK_MAX_CHARS) if first_chunk_max_chars is None else max(10, min(int(first_chunk_max_chars), CHUNK_MAX_CHARS))
     SINGLE_CHUNK_MAX_CHARS = (DEFAULT_SINGLE_CHUNK_MAX_CHARS if CHUNK_MAX_CHARS >= DEFAULT_SINGLE_CHUNK_MAX_CHARS else 0) if single_chunk_max_chars is None else max(0, int(single_chunk_max_chars))
     CHUNK_LATE_S, SESSION_TTL_S = max(0.05, float(chunk_late_s)), max(1.0, float(session_ttl_s))
+    COLD_START_LEADING_SILENCE_MS = env_cold_start_leading_silence_ms() if cold_start_leading_silence_ms is None else max(0, int(cold_start_leading_silence_ms))
+    COLD_START_IDLE_S = env_cold_start_idle_s() if cold_start_idle_s is None else max(0.0, float(cold_start_idle_s))
     clear_sessions()
     clear_tts_cache()
     clear_open_mic_silence()
+    clear_device_playback_history()
 
 
 def clear_sessions() -> None:
@@ -338,6 +355,7 @@ def _build_tts_cache_key(chunk_text: str, params: dict[str, Any], chunk_idx: int
         target_scope,
         backend_scope,
         bool(params.get("_allow_sherpa_fallback")),
+        round(float(params.get("_leading_silence_s") or 0.0), 3) if chunk_idx == 1 else 0.0,
         round(float(params.get("_trailing_silence_s") or 0.0), 3) if is_last else 0.0,
     )
 
@@ -384,12 +402,12 @@ def _synthesize_one(chunk_text: str, params: dict[str, Any], chunk_idx: int, *, 
             audio, meta = BACKEND.synthesize_tts(chunk_text, params)
         else:
             audio, meta = BACKEND.synthesize(chunk_text, params), {"tts_engine": getattr(BACKEND, "name", "unknown")}
-    silence_s = float(params.get("_trailing_silence_s") or 0.0) if is_last else 0.0
-    if silence_s > 0:
-        sample_rate = int(getattr(BACKEND, "sample_rate", 16000) or 16000)
-        audio, meta = apply_trailing_silence(
-            audio, meta, aue=str(params.get("aue") or "2"), silence_s=silence_s, sample_rate=sample_rate,
-        )
+    sample_rate = int(getattr(BACKEND, "sample_rate", 16000) or 16000)
+    eff_aue = str(params.get("aue") or "2")
+    if chunk_idx == 1 and (lead_s := float(params.get("_leading_silence_s") or 0.0)) > 0:
+        audio, meta = prepend_leading_silence(audio, meta, aue=eff_aue, silence_s=lead_s, sample_rate=sample_rate)
+    if is_last and (trail_s := float(params.get("_trailing_silence_s") or 0.0)) > 0:
+        audio, meta = apply_trailing_silence(audio, meta, aue=eff_aue, silence_s=trail_s, sample_rate=sample_rate)
     if chunk_idx > 1 and not HEADER_PER_CHUNK and audio.startswith(KRATOS_HEADER):
         audio = audio[len(KRATOS_HEADER):]
     clean_meta = {k: v for k, v in meta.items() if not str(k).startswith("_")}
@@ -510,7 +528,11 @@ def text2audio(req):
         req_params, quota_err = _resolve_req_params(req, f, sn)
         if quota_err is not None:
             return quota_err
-        req_dev = str(req_params.get("_resolved_devid") or req_params.get("deviceid") or req_params.get("devid") or "").strip()
+        req_dev = str(req_params.get("_resolved_devid") or req_params.get("deviceid") or req_params.get("devid") or req_params.get("cuid") or "").strip()
+        dev_key = req_dev or "_default"
+        req_params["_dev_key"] = dev_key
+        if (lead_s := check_cold_start_silence(dev_key, idle_s=COLD_START_IDLE_S, leading_silence_s=COLD_START_LEADING_SILENCE_MS / 1000.0)) > 0:
+            req_params["_leading_silence_s"] = lead_s
         if (silence_s := pop_open_mic_silence(tex, devid=req_dev)) > 0:
             req_params["_trailing_silence_s"] = silence_s
         total, now = len(chunks), time.monotonic()
@@ -527,6 +549,7 @@ def text2audio(req):
             if total > 1:
                 _drop_session(sn, sess)
             return _chunk_error_response(req, exc, sn=sn, idx=1)
+        touch_device_playback(dev_key)
         return _chunk_ok_response(req, audio, meta, sn=sn, req_idx=1, total=total)
 
     with _SESSIONS_LOCK:
@@ -549,8 +572,10 @@ def text2audio(req):
         _drop_session(sn, sess)
         return _chunk_error_response(req, err, sn=sn, idx=req_idx)
     audio, meta = sess.results[req_idx]
+    dev_key = str(sess.params.get("_dev_key") or sess.params.get("_resolved_devid") or sess.params.get("deviceid") or sess.params.get("devid") or "_default")
     if req_idx == total:
         _drop_session(sn, sess)
+    touch_device_playback(dev_key)
     return _chunk_ok_response(req, audio, meta, sn=sn, req_idx=req_idx, total=total)
 
 

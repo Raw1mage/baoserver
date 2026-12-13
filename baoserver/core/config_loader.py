@@ -164,11 +164,26 @@ def _populate_sections(cfg: BaoConfig, data: dict[str, Any], base_dir: str) -> N
     _apply_section(
         ttssec, cfg.tts, base_dir,
         strs=("provider", "transport", "project", "location", "model", "voice"),
-        ints=("cache_max_entries", "cache_max_chars", "chunk_max_chars", "first_chunk_max_chars", "single_chunk_max_chars"),
-        floats=("speed", "timeout_s", "chunk_late_s", "session_ttl_s"),
+        ints=(
+            "cache_max_entries", "cache_max_chars", "chunk_max_chars",
+            "first_chunk_max_chars", "single_chunk_max_chars", "cold_start_leading_silence_ms",
+        ),
+        floats=("speed", "timeout_s", "chunk_late_s", "session_ttl_s", "cold_start_idle_s"),
         bools=("cache_enabled", "header_per_chunk"),
         paths=("model_dir", "python_bin", "gcp_sa_file"),
     )
+    if (env_pad := os.environ.get("BAOSERVER_TTS_COLD_START_PAD_MS", "").strip()):
+        try:
+            cfg.tts.cold_start_leading_silence_ms = int(env_pad)
+        except ValueError as exc:
+            raise ConfigError(f"invalid BAOSERVER_TTS_COLD_START_PAD_MS: {env_pad!r}") from exc
+    if (env_idle := os.environ.get("BAOSERVER_TTS_COLD_START_IDLE_S", "").strip()):
+        try:
+            cfg.tts.cold_start_idle_s = float(env_idle)
+        except ValueError as exc:
+            raise ConfigError(f"invalid BAOSERVER_TTS_COLD_START_IDLE_S: {env_idle!r}") from exc
+    _check_range("tts.cold_start_leading_silence_ms", cfg.tts.cold_start_leading_silence_ms, 0, 10000)
+    _check_range("tts.cold_start_idle_s", cfg.tts.cold_start_idle_s, 0.0, 3600.0)
     cfg.tts.transport = cfg.tts.transport.lower()
     if cfg.tts.transport not in ("cmsgw_relay", "vertex_sa"):
         raise ConfigError(f"invalid tts.transport: {cfg.tts.transport!r}")

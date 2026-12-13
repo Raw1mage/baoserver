@@ -179,6 +179,8 @@ class TtsConfig:
     single_chunk_max_chars: int = 35
     chunk_late_s: float = 8.0
     session_ttl_s: float = 120.0
+    cold_start_leading_silence_ms: int = 1200
+    cold_start_idle_s: float = 3.0
 
 
 @dataclass

@@ -29,6 +29,7 @@ from baoserver.providers.tts import (
     VertexGeminiTtsProvider,
     build_tts_provider,
 )
+from baoserver.providers.tts.pcm_postprocess import trim_excessive_silence_pcm
 from baoserver.providers.tts.vertex_gemini import resample_pcm_s16le
 
 
@@ -519,6 +520,85 @@ class SherpaVitsAndRegistryTest(unittest.TestCase):
         cfg.tts.provider = "invalid_provider"
         with self.assertRaises(ConfigError):
             build_tts_provider(cfg)
+
+    def test_vertex_gemini_honors_tts_speed_and_isolates_cache_with_and_without_ffmpeg(self):
+        with tempfile.TemporaryDirectory() as td:
+            sa_path = _write_temp_sa(td, mode=0o600)
+            pcm24 = _make_sine_pcm(24000, duration_s=1.0, freq=440.0, amp=12000)
+            b64_pcm = base64.b64encode(pcm24).decode("ascii")
+            calls = []
+
+            def fake_post(url, body, headers, timeout_s):
+                del headers, timeout_s
+                if "oauth2.googleapis.com/token" in url:
+                    return 200, json.dumps({"access_token": "tok-spd", "expires_in": 3600}).encode("utf-8")
+                calls.append(json.loads(body.decode("utf-8")))
+                return 200, json.dumps(
+                    {"candidates": [{"content": {"parts": [{"inlineData": {"mimeType": "audio/L16;codec=pcm;rate=24000", "data": b64_pcm}}]}}]}
+                ).encode("utf-8")
+
+            prov = VertexGeminiTtsProvider(
+                gcp_sa_file=sa_path, cache_enabled=True, cache_max_chars=40, tts_speed=1.0, http_post=fake_post,
+            )
+            res_1x = prov.synthesize_pcm("語速測試", speed=1.0)
+            self.assertEqual(len(calls), 1)
+            sent_txt = calls[0]["contents"][0]["parts"][0]["text"]
+            self.assertIn("#### TRANSCRIPT", sent_txt)
+            self.assertTrue(sent_txt.endswith("語速測試"))
+            self.assertEqual(res_1x.meta["tempo_engine"], "none")
+            self.assertAlmostEqual(res_1x.meta["tts_speed"], 1.0)
+
+            # Speed change (1.5x) misses cache and shortens PCM duration by ~1/1.5 via ffmpeg atempo
+            res_fast = prov.synthesize_pcm("語速測試", speed=1.5)
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(res_fast.meta["tempo_engine"], "ffmpeg_atempo")
+            self.assertAlmostEqual(res_fast.meta["tts_speed"], 1.5)
+            self.assertLess(len(res_fast.pcm_s16le_16k), int(len(res_1x.pcm_s16le_16k) * 0.8))
+
+            # Slow speed (0.75x) lengthens PCM duration via pure-Python WSOLA when ffmpeg is absent
+            with mock.patch("baoserver.providers.tts.pcm_postprocess.shutil.which", return_value=None):
+                res_slow = prov.synthesize_pcm("語速測試", speed=0.75)
+            self.assertEqual(len(calls), 3)
+            self.assertEqual(res_slow.meta["tempo_engine"], "wsola_py")
+            self.assertGreater(len(res_slow.pcm_s16le_16k), int(len(res_1x.pcm_s16le_16k) * 1.2))
+
+            # Repeat 1.5x hits cache without extra HTTP calls
+            res_fast_hit = prov.synthesize_pcm("語速測試", speed=1.5)
+            self.assertEqual(len(calls), 3)
+            self.assertTrue(res_fast_hit.cached)
+            self.assertEqual(res_fast_hit.pcm_s16le_16k, res_fast.pcm_s16le_16k)
+
+            # Invalid speed fails loudly
+            with self.assertRaises(TtsProviderError) as ctx_bad:
+                prov.synthesize_pcm("語速測試", speed=float("nan"))
+            self.assertEqual(ctx_bad.exception.code, "invalid_speed")
+
+            # ffmpeg execution error fails loudly (never silent fallback)
+            with mock.patch("baoserver.providers.tts.pcm_postprocess.subprocess.run", return_value=mock.Mock(returncode=1, stdout=b"", stderr=b"bad filter")):
+                with self.assertRaises(TtsProviderError) as ctx_ff:
+                    prov.synthesize_pcm("失敗測試", speed=1.4)
+            self.assertEqual(ctx_ff.exception.code, "tempo_failed")
+
+    def test_trim_excessive_silence_preserves_normal_speech_and_trims_multi_second_dead_gaps(self):
+        # 1. Normal speech with 300ms natural pause must NOT be clipped
+        speech_a = _make_sine_pcm(16000, duration_s=0.40, freq=440.0, amp=6000)
+        pause_ok = b"\x00\x00" * int(16000 * 0.30)
+        speech_b = _make_sine_pcm(16000, duration_s=0.40, freq=523.25, amp=6000)
+        normal_pcm = speech_a + pause_ok + speech_b
+        out_norm, meta_norm = trim_excessive_silence_pcm(normal_pcm)
+        self.assertEqual(meta_norm["trimmed_ms"], 0)
+        self.assertGreaterEqual(len(out_norm), len(normal_pcm))
+
+        # 2. Gemini-style 1.5s leading silence + 2.4s internal gap + 4.0s dead trailing silence is trimmed
+        dead_lead = b"\x00\x00" * int(16000 * 1.5)
+        dead_mid = b"\x00\x00" * int(16000 * 2.4)
+        dead_trail = b"\x00\x00" * int(16000 * 4.0)
+        bloated = dead_lead + speech_a + dead_mid + speech_b + dead_trail
+        out_trim, meta_trim = trim_excessive_silence_pcm(bloated)
+        self.assertGreater(meta_trim["trimmed_ms"], 6000)
+        # Remaining duration ~= 0.4 + 0.35 + 0.4 + 0.08 margins ~= 1.23s (< 1.5s)
+        self.assertLess(len(out_trim) // 2, int(16000 * 1.5))
+        self.assertGreater(len(out_trim) // 2, int(16000 * 1.0))
 
 
 if __name__ == "__main__":

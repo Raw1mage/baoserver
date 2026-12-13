@@ -28,6 +28,8 @@ MIN_OPUS_RMS = float(os.environ.get("REPLICA_ASR_MIN_RMS", "30.0"))
 MAX_FILLER_AUDIO_BYTES = int(os.environ.get("BAOSERVER_MAX_FILLER_AUDIO_BYTES", "6000"))
 MAX_NAG_RETRIES = 2
 NAG_RETRY_PROMPT_TEXT = "沒聽清楚，請說知道了關閉提醒。"
+DEFAULT_H2_IDLE_TIMEOUT_S = 60.0
+DEFAULT_H2_GOAWAY_FLUSH_S = 2.0
 _FALLBACK_NAG_RETRY_LOCK = threading.Lock()
 _FALLBACK_NAG_RETRY_COUNTS: dict[tuple[int, str], int] = {}
 _FILLER_STRIP_RX = re.compile(r"[\s,，.。!！?？、~～…·\-—'\"「」『』]+")
@@ -468,10 +470,44 @@ def respond(body, backend=None):
     return respond_packets(parse_packets(body, include_audio=True), backend)
 
 
-def serve_conn(s, log, backend=None, st=None, raw_dir=None):
+def _send_h2_goaway(
+    conn: Any,
+    sock: Any,
+    *,
+    error_code: int = 0,
+    flush_timeout_s: float = DEFAULT_H2_GOAWAY_FLUSH_S,
+) -> bool:
+    """Emit HTTP/2 GOAWAY(error_code) and flush to socket cleanly without raising."""
+    try:
+        conn.close_connection(error_code=error_code)
+        out = conn.data_to_send()
+    except Exception:
+        return False
+    if not out:
+        return True
+    orig_timeout = None
+    has_timeout = hasattr(sock, "gettimeout") and hasattr(sock, "settimeout")
+    try:
+        if has_timeout:
+            orig_timeout = sock.gettimeout()
+            sock.settimeout(max(0.1, float(flush_timeout_s)))
+        sock.sendall(out)
+        return True
+    except (OSError, TimeoutError, socket.timeout, ConnectionError):
+        return False
+    finally:
+        if has_timeout:
+            try:
+                sock.settimeout(orig_timeout)
+            except OSError:
+                pass
+
+
+def serve_conn(s, log, backend=None, st=None, raw_dir=None, *, idle_timeout_s: float = DEFAULT_H2_IDLE_TIMEOUT_S):
     """Run one HTTP/2 connection on an already TLS-wrapped socket `s`."""
     import h2.config
     import h2.connection
+    import h2.errors
     import h2.events
 
     raw_dir = raw_dir or os.environ.get("REPLICA_RAW_DIR")
@@ -531,8 +567,18 @@ def serve_conn(s, log, backend=None, st=None, raw_dir=None):
         )
         c.initiate_connection()
         s.sendall(c.data_to_send())
+        if idle_timeout_s is not None and hasattr(s, "gettimeout") and hasattr(s, "settimeout"):
+            if s.gettimeout() is None:
+                s.settimeout(max(0.05, float(idle_timeout_s)))
         while True:
-            data = s.recv(65535)
+            try:
+                data = s.recv(65535)
+            except (TimeoutError, socket.timeout):
+                no_err = getattr(getattr(h2.errors, "ErrorCodes", None), "NO_ERROR", 0)
+                st["idle_closed"] = True
+                st["goaway_sent"] = _send_h2_goaway(c, s, error_code=no_err)
+                log.write({"kind": "replica", "role": "h2asr", "event": "conn-idle-goaway", **st})
+                break
             if not data:
                 break
             if dump:
