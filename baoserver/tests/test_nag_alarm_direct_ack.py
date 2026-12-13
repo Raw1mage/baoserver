@@ -15,6 +15,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ed25519
 
 from baoserver.agent.base import AgentError, BaseAgent
+from baoserver.codec.kratos_opus import decode_kratos_opus, parse_kratos_frames
 from baoserver.core.config import BaoConfig
 from baoserver.core.conversation import ConversationManager
 from baoserver.core.turns import TurnReply, TurnRequest, TurnStore
@@ -472,7 +473,7 @@ class NagTtsCachingAndHeadroomTest(unittest.TestCase):
             h2tts.configure(orig_h2tts[0], policy_resolver=orig_h2tts[1], portal=orig_h2tts[2])
             shutil.rmtree(td, ignore_errors=True)
 
-    def test_playback_headroom_and_verbatim_prompt_text(self) -> None:
+    def test_playback_headroom_and_prompt_reply_cue(self) -> None:
         td = _scratch_dir("nag-headroom")
         try:
             rt = PortalRuntime(_make_cfg(td), master_key=os.urandom(32))
@@ -487,21 +488,33 @@ class NagTtsCachingAndHeadroomTest(unittest.TestCase):
                     label="洗澡睡覺", ringtone_type="tts", ringtone_source="駱品希，準備洗澡睡覺囉，書包收拾好沒有？",
                     alarm_mode="nag", nag_interval_s=15, nag_max_attempts=4,
                 )
-                # Q2 ruling: build_nag_prompt_text returns original reminder text verbatim (no open-mic tail)
-                self.assertEqual(build_nag_prompt_text(al), "駱品希，準備洗澡睡覺囉，書包收拾好沒有？")
-                self.assertNotIn("聽到叮聲", build_nag_prompt_text(al))
+                # Explicit spoken reply cue appended without duplicating punctuation or cue
+                self.assertEqual(
+                    build_nag_prompt_text(al),
+                    "駱品希，準備洗澡睡覺囉，書包收拾好沒有？請說知道了關閉提醒。",
+                )
+                self.assertEqual(
+                    build_nag_prompt_text({"ringtone_type": "tts", "ringtone_source": "喝杯水並确认"}),
+                    "喝杯水並確認，請說知道了關閉提醒。",
+                )
+                self.assertEqual(
+                    build_nag_prompt_text({"ringtone_type": "tts", "ringtone_source": "記得吃藥，請說知道了關閉提醒。"}),
+                    "記得吃藥，請說知道了關閉提醒。",
+                )
 
-                # _estimate_playback_s includes synthesis latency headroom (default 6s + 22*0.25 = 11.5s)
+                # _estimate_playback_s includes padded text + 0.7s trailing silence + synthesis headroom (30*0.25 + 0.7 + 6.0 = 14.2s)
                 est_s = rt.alarm_scheduler._estimate_playback_s(al)
-                self.assertGreaterEqual(est_s, 11.0)
+                self.assertGreaterEqual(est_s, 14.0)
 
                 t0 = datetime(2026, 12, 10, 13, 30, 0, tzinfo=timezone.utc)  # 21:30 Taipei
                 now_holder = [t0]
                 rt.alarm_scheduler._now_fn = lambda: now_holder[0]
                 self.assertEqual(rt.alarm_scheduler.tick(now_dt=t0)["dispatched"], 1)
 
-                # Even with nag_interval_s=15, t0+18s is STILL within playback+headroom+listen_window (23.5s) -> NOT preempted!
+                # Even with nag_interval_s=15, t0+18s and t0+25s are STILL within playback+silence+headroom+listen_window (26.2s) -> NOT preempted!
                 now_holder[0] = t0 + timedelta(seconds=18)
+                self.assertEqual(rt.alarm_scheduler.tick(now_dt=now_holder[0])["dispatched"], 0)
+                now_holder[0] = t0 + timedelta(seconds=25)
                 self.assertEqual(rt.alarm_scheduler.tick(now_dt=now_holder[0])["dispatched"], 0)
                 # Another due alarm during active listen window is deferred with deferred_listen_window=1 (DD-8b)
                 rt.box_controls.create_alarm(
@@ -510,13 +523,113 @@ class NagTtsCachingAndHeadroomTest(unittest.TestCase):
                 )
                 self.assertEqual(rt.alarm_scheduler.tick(now_dt=now_holder[0])["deferred_listen_window"], 1)
 
-                # Past 23.5s (e.g. t0+25s) -> next nag attempt can dispatch cleanly
-                now_holder[0] = t0 + timedelta(seconds=25)
+                # Past 26.7s (e.g. t0+28s) -> next nag attempt can dispatch cleanly
+                now_holder[0] = t0 + timedelta(seconds=28)
                 self.assertEqual(rt.alarm_scheduler.tick(now_dt=now_holder[0])["dispatched"], 1)
             finally:
                 rt.close()
         finally:
             shutil.rmtree(td, ignore_errors=True)
+
+    def test_open_mic_text_asr_to_text2audio_appends_700ms_silence_and_isolates_cache(self) -> None:
+        orig_h2tts = (h2tts.BACKEND, h2tts.POLICY_RESOLVER, h2tts.PORTAL)
+
+        class _ToneLocal(BaseTtsProvider):
+            name = "tone_local"
+
+            def synthesize_pcm(self, text: str, *, voice=None, speed=None, bypass_cache=False) -> TtsResult:
+                del text, voice, speed, bypass_cache
+                n = 3200  # 200ms at 16 kHz = 10 Opus frames
+                samples = [int(round(8000 * math.sin(2.0 * math.pi * 440.0 * i / 16000))) for i in range(n)]
+                return TtsResult(ok=True, pcm_s16le_16k=struct.pack(f"<{n}h", *samples), engine="tone_local")
+
+        def _call_tts(sn: str, devid: str, tex: str | None, *, idx: str = "1", aue: str = "2"):
+            form = {"sn": sn, "deviceid": devid, "idx": idx}
+            if idx == "1" and tex is not None:
+                form.update({"tex": tex, "cod": "2", "aue": aue})
+            req = Request("tts", "jp-h2tts.ainirobot.com", "POST", "/text2audio", {}, form, b"", "", {})
+            return h2tts.text2audio(req), req
+
+        def _trigger_open_mic_asr(text: str, devid: str) -> None:
+            h2tts.register_pending_tts_broadcast(text, open_mic=True, devid=devid, source_kind="alarm_nag")
+            req_asr = Request(
+                "tts", "xb.asr.ainirobot.com", "POST", "/text-asr/v1", {}, {},
+                json.dumps({"sid": f"sid-{devid}", "text": text, "deviceid": devid}).encode("utf-8"),
+                "application/json", {},
+            )
+            resp_asr = h2tts.text_asr(req_asr)
+            self.assertEqual(resp_asr.status, 200)
+            self.assertTrue(req_asr.note.get("open_mic"))
+
+        try:
+            h2tts.configure(_ToneLocal())
+            prompt = "駱品希，準備洗澡睡覺囉，請說知道了關閉提醒。"
+
+            # 1. Baseline normal (non-open_mic) TTS -> unpadded (10 Opus frames = 3200 samples)
+            r_norm, req_norm = _call_tts("sn-norm-1", "dev-a", prompt)
+            blob_norm = r_norm.body.split(h2tts.SEP)[2]
+            frames_norm = parse_kratos_frames(blob_norm)
+            pcm_norm, _ = decode_kratos_opus(blob_norm)
+            base_frames = len(frames_norm)
+            base_samples = len(pcm_norm) // 2
+            self.assertIsNone(req_norm.note.get("trailing_silence_ms"))
+
+            # 2. open_mic=True /text-asr/v1 -> /text2audio appends +700ms (+35 frames, +11200 samples) and misses unpadded cache
+            _trigger_open_mic_asr(prompt, "dev-a")
+            r_om, req_om = _call_tts("sn-om-1", "dev-a", prompt)
+            blob_om = r_om.body.split(h2tts.SEP)[2]
+            frames_om = parse_kratos_frames(blob_om)
+            pcm_om, _ = decode_kratos_opus(blob_om)
+            self.assertFalse(req_om.note.get("tts_cached"))
+            self.assertEqual(req_om.note.get("trailing_silence_ms"), 700)
+            self.assertEqual(len(frames_om), base_frames + 35)
+            self.assertEqual(len(pcm_om) // 2, base_samples + 11200)
+            # Allow 1-frame (320 samples = 20ms) Opus IMDCT overlap decay; remaining 34 frames (10880 samples) are silent
+            tail_samples = struct.unpack(f"<{10880}h", pcm_om[-10880 * 2:])
+            self.assertLess(max(abs(s) for s in tail_samples), 50)
+
+            # 3. Normal non-open_mic TTS with same text hits unpadded cache (never padded!)
+            r_norm2, req_norm2 = _call_tts("sn-norm-2", "dev-a", prompt)
+            blob_norm2 = r_norm2.body.split(h2tts.SEP)[2]
+            self.assertTrue(req_norm2.note.get("tts_cached"))
+            self.assertEqual(len(parse_kratos_frames(blob_norm2)), base_frames)
+            self.assertIsNone(req_norm2.note.get("trailing_silence_ms"))
+
+            # 4. Repeat open_mic=True hits padded cache and retains +35 frames
+            _trigger_open_mic_asr(prompt, "dev-a")
+            r_om2, req_om2 = _call_tts("sn-om-2", "dev-a", prompt)
+            blob_om2 = r_om2.body.split(h2tts.SEP)[2]
+            self.assertTrue(req_om2.note.get("tts_cached"))
+            self.assertEqual(req_om2.note.get("trailing_silence_ms"), 700)
+            self.assertEqual(len(parse_kratos_frames(blob_om2)), base_frames + 35)
+
+            # 5. Device isolation: dev-a open_mic marker does not pad dev-b, and remains intact for dev-a
+            prompt_dev = "喝杯水，請說知道了關閉提醒。"
+            _trigger_open_mic_asr(prompt_dev, "dev-a")
+            r_dev_b, _ = _call_tts("sn-dev-b", "dev-b", prompt_dev)
+            self.assertEqual(len(parse_kratos_frames(r_dev_b.body.split(h2tts.SEP)[2])), base_frames)
+            r_dev_a, _ = _call_tts("sn-dev-a", "dev-a", prompt_dev)
+            self.assertEqual(len(parse_kratos_frames(r_dev_a.body.split(h2tts.SEP)[2])), base_frames + 35)
+
+            # 6. Multi-chunk open_mic: only the last chunk receives +35 frames of trailing silence
+            long_prompt = "駱品希，準備洗澡睡覺囉，書包和便當盒都已經收拾好了沒有？請說知道了關閉提醒。"
+            self.assertEqual(len(h2tts.split_tts_chunks(long_prompt)), 2)
+            _trigger_open_mic_asr(long_prompt, "dev-a")
+            rc1, _ = _call_tts("sn-mc-1", "dev-a", long_prompt, idx="1")
+            rc2, req_c2 = _call_tts("sn-mc-1", "dev-a", None, idx="2")
+            self.assertEqual(len(parse_kratos_frames(rc1.body.split(h2tts.SEP)[2])), base_frames)
+            self.assertEqual(len(parse_kratos_frames(rc2.body.split(h2tts.SEP)[2])), base_frames + 35)
+            self.assertEqual(req_c2.note.get("trailing_silence_ms"), 700)
+
+            # 7. Raw PCM (aue='0') open_mic appends 11200 zero samples (22400 bytes)
+            _trigger_open_mic_asr("該睡覺囉，請說知道了關閉提醒。", "dev-a")
+            r_pcm, req_pcm = _call_tts("sn-pcm-1", "dev-a", "該睡覺囉，請說知道了關閉提醒。", aue="0")
+            pcm_raw = r_pcm.body.split(h2tts.SEP)[2]
+            self.assertEqual(req_pcm.note.get("trailing_silence_ms"), 700)
+            self.assertEqual(len(pcm_raw), (base_samples + 11200) * 2)
+            self.assertEqual(pcm_raw[-11200 * 2:], b"\x00\x00" * 11200)
+        finally:
+            h2tts.configure(orig_h2tts[0], policy_resolver=orig_h2tts[1], portal=orig_h2tts[2])
 
 
 if __name__ == "__main__":

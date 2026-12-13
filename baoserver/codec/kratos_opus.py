@@ -24,6 +24,8 @@ _OPUS_MAX_FRAME_SAMPLES = 5760
 
 _LIBOPUS = None
 _LIBOPUS_LOCK = threading.Lock()
+_SILENT_FRAMES_LOCK = threading.Lock()
+_SILENT_FRAMES_CACHE: dict[tuple[int, int], bytes] = {}
 
 
 def get_libopus():
@@ -244,3 +246,31 @@ def parse_kratos_frames(blob: bytes, *, max_plen: int = MAX_TTS_PACKET_BYTES) ->
     if not out:
         raise ValueError("kratos opus container has zero frames")
     return out
+
+
+def append_kratos_trailing_silence(
+    blob: bytes,
+    silence_s: float = 0.7,
+    bitrate: int = 32000,
+) -> tuple[bytes, dict[str, int]]:
+    """Append silent 20ms Kratos Opus frames matching silence_s to an existing Kratos stream."""
+    dur = max(0.0, float(silence_s))
+    n_samples = int(round(SAMPLE_RATE * dur))
+    n_frames = (n_samples + FRAME_SAMPLES - 1) // FRAME_SAMPLES if n_samples > 0 else 0
+    if n_frames <= 0 or not blob or not blob.startswith(KRATOS_HEADER):
+        return blob, {"added_frames": 0, "added_samples": 0, "silence_ms": 0}
+    key = (n_frames, int(bitrate))
+    with _SILENT_FRAMES_LOCK:
+        silent_frames = _SILENT_FRAMES_CACHE.get(key)
+    if silent_frames is None:
+        pcm_zeros = b"\x00\x00" * (n_frames * FRAME_SAMPLES)
+        encoded, _ = encode_kratos_opus(pcm_zeros, SAMPLE_RATE, CHANNELS, bitrate=int(bitrate))
+        silent_frames = encoded[len(KRATOS_HEADER):]
+        with _SILENT_FRAMES_LOCK:
+            _SILENT_FRAMES_CACHE[key] = silent_frames
+    added_samples = n_frames * FRAME_SAMPLES
+    return blob + silent_frames, {
+        "added_frames": n_frames,
+        "added_samples": added_samples,
+        "silence_ms": int(round(added_samples * 1000.0 / SAMPLE_RATE)),
+    }

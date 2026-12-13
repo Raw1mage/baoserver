@@ -406,7 +406,7 @@ globalThis.fetch = (u, opts = {}) => rf(String(u).startsWith("http") ? u : baseU
                 all_als = rt.box_controls.list_alarms(user_id=owner.user_id, devid=devid)
                 created_no_lbl = next(a for a in all_als if a["nag_interval_s"] == 45 and a["nag_max_attempts"] == 6 and a["override_dnd"])
                 self.assertEqual(created_no_lbl["label"], "")
-                self.assertEqual(build_nag_prompt_text(created_no_lbl), "時間到了，請回應。")
+                self.assertEqual(build_nag_prompt_text(created_no_lbl), "時間到了，請說知道了關閉提醒。")
             finally:
                 if srv is not None:
                     srv.shutdown()

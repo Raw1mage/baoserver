@@ -15,6 +15,7 @@ from baoserver.codec.kratos_opus import KRATOS_HEADER
 from baoserver.edge import nlu
 from baoserver.edge.http1 import LOG, Response, json_resp, route
 from baoserver.edge.ports import is_quota_error, make_utterance
+from baoserver.edge.tts_silence import apply_trailing_silence, clear_open_mic_silence, pop_open_mic_silence, record_open_mic_silence
 from baoserver.providers.tts.base import TtsProviderError
 
 BACKEND: Any = None
@@ -138,6 +139,7 @@ def configure(
     CHUNK_LATE_S, SESSION_TTL_S = max(0.05, float(chunk_late_s)), max(1.0, float(session_ttl_s))
     clear_sessions()
     clear_tts_cache()
+    clear_open_mic_silence()
 
 
 def clear_sessions() -> None:
@@ -282,7 +284,7 @@ def _is_tts_cache_allowed(chunk_text: str, params: dict[str, Any]) -> bool:
     return True
 
 
-def _build_tts_cache_key(chunk_text: str, params: dict[str, Any], chunk_idx: int) -> tuple[Any, ...]:
+def _build_tts_cache_key(chunk_text: str, params: dict[str, Any], chunk_idx: int, *, is_last: bool = True) -> tuple[Any, ...]:
     spd_raw = params.get("_speed")
     try:
         spd_key = f"{float(spd_raw):.4f}" if spd_raw is not None and spd_raw != "" else ""
@@ -336,13 +338,14 @@ def _build_tts_cache_key(chunk_text: str, params: dict[str, Any], chunk_idx: int
         target_scope,
         backend_scope,
         bool(params.get("_allow_sherpa_fallback")),
+        round(float(params.get("_trailing_silence_s") or 0.0), 3) if is_last else 0.0,
     )
 
 
-def _synthesize_one(chunk_text: str, params: dict[str, Any], chunk_idx: int) -> tuple[bytes, dict[str, Any]]:
+def _synthesize_one(chunk_text: str, params: dict[str, Any], chunk_idx: int, *, is_last: bool = True) -> tuple[bytes, dict[str, Any]]:
     global _TTS_CACHE_BYTES
     can_cache = _is_tts_cache_allowed(chunk_text, params)
-    cache_key = _build_tts_cache_key(chunk_text, params, chunk_idx) if can_cache else None
+    cache_key = _build_tts_cache_key(chunk_text, params, chunk_idx, is_last=is_last) if can_cache else None
     if cache_key is not None:
         now = time.monotonic()
         with _TTS_CACHE_LOCK:
@@ -381,6 +384,12 @@ def _synthesize_one(chunk_text: str, params: dict[str, Any], chunk_idx: int) -> 
             audio, meta = BACKEND.synthesize_tts(chunk_text, params)
         else:
             audio, meta = BACKEND.synthesize(chunk_text, params), {"tts_engine": getattr(BACKEND, "name", "unknown")}
+    silence_s = float(params.get("_trailing_silence_s") or 0.0) if is_last else 0.0
+    if silence_s > 0:
+        sample_rate = int(getattr(BACKEND, "sample_rate", 16000) or 16000)
+        audio, meta = apply_trailing_silence(
+            audio, meta, aue=str(params.get("aue") or "2"), silence_s=silence_s, sample_rate=sample_rate,
+        )
     if chunk_idx > 1 and not HEADER_PER_CHUNK and audio.startswith(KRATOS_HEADER):
         audio = audio[len(KRATOS_HEADER):]
     clean_meta = {k: v for k, v in meta.items() if not str(k).startswith("_")}
@@ -399,11 +408,12 @@ def _synthesize_one(chunk_text: str, params: dict[str, Any], chunk_idx: int) -> 
 
 
 def _background_synthesize(sess: TtsChunkSession) -> None:
-    for c_idx in range(2, len(sess.chunks) + 1):
+    total = len(sess.chunks)
+    for c_idx in range(2, total + 1):
         if sess.cancelled.is_set():
             break
         try:
-            sess.results[c_idx] = _synthesize_one(sess.chunks[c_idx - 1], sess.params, c_idx)
+            sess.results[c_idx] = _synthesize_one(sess.chunks[c_idx - 1], sess.params, c_idx, is_last=(c_idx == total))
         except Exception as exc:
             sess.errors[c_idx] = exc
         finally:
@@ -500,6 +510,9 @@ def text2audio(req):
         req_params, quota_err = _resolve_req_params(req, f, sn)
         if quota_err is not None:
             return quota_err
+        req_dev = str(req_params.get("_resolved_devid") or req_params.get("deviceid") or req_params.get("devid") or "").strip()
+        if (silence_s := pop_open_mic_silence(tex, devid=req_dev)) > 0:
+            req_params["_trailing_silence_s"] = silence_s
         total, now = len(chunks), time.monotonic()
         sess = TtsChunkSession(sn=sn, chunks=chunks, params=req_params, created_at=now, last_access=now, events={i: threading.Event() for i in range(1, total + 1)})
         if total > 1:
@@ -509,7 +522,7 @@ def text2audio(req):
                 _SESSIONS[sn] = sess
             threading.Thread(target=_background_synthesize, args=(sess,), name=f"baoserver-tts-{sn[:12]}", daemon=True).start()
         try:
-            audio, meta = _synthesize_one(chunks[0], sess.params, 1)
+            audio, meta = _synthesize_one(chunks[0], sess.params, 1, is_last=(total == 1))
         except Exception as exc:
             if total > 1:
                 _drop_session(sn, sess)
@@ -696,6 +709,7 @@ def text_asr(req):
     body_devid = str(body.get("deviceid") or body.get("device_id") or "").strip()
     req.note.update(json_keys=sorted(body), text_len=len(text))
     actor = getattr(PORTAL, "playback_actor", None) if PORTAL is not None else None
+    eff_dev = body_devid
     open_mic = False
     pv_status, pv_hit = _pop_pending_yt_preview_ctx(clean_text)
     if pv_status == "hit" and pv_hit is not None:
@@ -742,7 +756,9 @@ def text_asr(req):
         ip["is_middle_result"] = 1
         ip["is_timeout"] = 1
         if isinstance(ip.get("answer"), dict) and ip["answer"].get("text"):
-            ip["answer"]["text"] = str(ip["answer"]["text"]).replace("确认", "確認")
+            spoken_ans = str(ip["answer"]["text"]).replace("确认", "確認")
+            ip["answer"]["text"] = spoken_ans
+            record_open_mic_silence(spoken_ans, devid=eff_dev)
     req.note["open_mic"] = eff_open_mic
     LOG.write({
         "kind": "text_asr_open_mic", "role": "tts", "sid": sid, "reply_kind": req.note.get("reply_kind"),

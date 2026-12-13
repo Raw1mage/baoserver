@@ -7,10 +7,13 @@ from typing import Any, Callable, Mapping
 from zoneinfo import ZoneInfo
 
 from baoserver.edge.mqtt_push import push_audio_to_speaker, push_tts_to_speaker
+from baoserver.edge.tts_silence import OPEN_MIC_TRAILING_SILENCE_S
 from baoserver.portal.db import parse_utc_iso, utc_now, utc_now_iso
 from baoserver.portal.mqtt_routes import _is_broker_push_ready, _resolve_alarm_public_base
 
 _TAIPEI_TZ = ZoneInfo("Asia/Taipei")
+NAG_REPLY_CUE = "請說知道了關閉提醒。"
+_END_SENTENCE_PUNCT = set("。！？!?；;，,、")
 
 
 def _coerce_utc(dt: datetime | None) -> datetime:
@@ -59,15 +62,24 @@ def is_in_dnd_window(dnd_config: dict[str, Any] | None, tpe_dt: datetime) -> boo
 
 
 def build_nag_prompt_text(alarm: dict[str, Any]) -> str:
-    """Build concise prompt text for TTS/default nag alerts, guaranteed free of '确认'."""
+    """Build concise prompt text for TTS/default nag alerts with explicit reply cue and no '确认'."""
     rtype = str(alarm.get("ringtone_type") or "default").strip().lower()
     if rtype == "tts":
         raw = str(alarm.get("ringtone_source") or "").strip()
+        base = raw if raw else "時間到了"
     else:
         lbl = str(alarm.get("label") or "").strip()
-        raw = f"{lbl}，時間到了，請回應。" if lbl else "時間到了，請回應。"
-    clean = (raw or "時間到了，請回應。").replace("确认", "確認")
-    return clean[:200]
+        base = f"{lbl}，時間到了" if lbl else "時間到了"
+    clean = (base.replace("确认", "確認").strip()) or "時間到了"
+    stripped = clean.rstrip("。！？!?.,，、；; ")
+    if stripped.endswith("請說知道了關閉提醒") or stripped.endswith("知道了關閉提醒"):
+        return clean[:200]
+    sep = "" if clean[-1] in _END_SENTENCE_PUNCT else "，"
+    max_body = 200 - len(sep) - len(NAG_REPLY_CUE)
+    if len(clean) > max_body:
+        clean = clean[:max_body].rstrip()
+        sep = "" if not clean or clean[-1] in _END_SENTENCE_PUNCT else "，"
+    return f"{clean}{sep}{NAG_REPLY_CUE}"[:200]
 
 
 def build_audio_nag_followup_text(alarm: dict[str, Any]) -> str:
@@ -368,7 +380,11 @@ class AlarmNagScheduler:
         rtype = str(al.get("ringtone_type") or "default").strip().lower()
         if rtype == "youtube":
             return self._default_audio_playback_s
-        return max(2.0, min(20.0, len(build_nag_prompt_text(al)) * 0.25)) + self._tts_synth_headroom_s
+        return (
+            max(2.0, min(20.0, len(build_nag_prompt_text(al)) * 0.25))
+            + OPEN_MIC_TRAILING_SILENCE_S
+            + self._tts_synth_headroom_s
+        )
 
     def _is_listen_window_active(self, devid: str, now_utc: datetime) -> bool:
         if not self.has_active_nags(devid):
@@ -435,7 +451,11 @@ class AlarmNagScheduler:
                 self._emit({"kind": "alarm_scheduler", "outcome": "nag_followup_failed", "alarm_id": clean_aid, "devid": devid, "detail": str(exc)})
                 return False
             now_utc = _coerce_utc(self._now_fn())
-            ftts_s = max(2.0, min(15.0, len(prompt_txt) * 0.25)) + self._tts_synth_headroom_s
+            ftts_s = (
+                max(2.0, min(15.0, len(prompt_txt) * 0.25))
+                + OPEN_MIC_TRAILING_SILENCE_S
+                + self._tts_synth_headroom_s
+            )
             listen_until = now_utc + timedelta(seconds=ftts_s + self._listen_window_s)
             with self._phase_lock:
                 self._listen_windows[devid] = (now_utc, listen_until, "nag_listening")
