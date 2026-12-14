@@ -255,13 +255,14 @@ def extract_playback_status_report(business_intent: str, intent_raw: str) -> dic
     }
 
 
-def _sync_mqtt_telemetry(portal: Any, device_id: str, report: dict[str, Any]) -> bool:
+def _sync_mqtt_telemetry(portal: Any, device_id: str, report: dict[str, Any]) -> tuple[bool, bool | None]:
     mqtt_store = getattr(portal, "mqtt_store", None) or SERVICES.mqtt_store
     rec_fn = getattr(mqtt_store, "record_control_state", None)
     if not callable(rec_fn):
-        return False
+        return False, None
     get_fn = getattr(mqtt_store, "get_control_state", None)
     prev = dict(get_fn(device_id)) if callable(get_fn) else {}
+    bt_conn: bool | None = prev.get("bluetooth_connected")
     changed = False
     if report.get("volume") is not None:
         try:
@@ -281,16 +282,24 @@ def _sync_mqtt_telemetry(portal: Any, device_id: str, report: dict[str, Any]) ->
     if report.get("bluetooth_status") is not None:
         try:
             st = rec_fn(device_id, "bluetooth_status", bluetooth_status=report["bluetooth_status"])
-            changed = (
-                changed
-                or (st.get("bluetooth_connected") != prev.get("bluetooth_connected"))
-                or (st.get("bluetooth_status") != prev.get("bluetooth_status"))
-            )
+            bt_conn = st.get("bluetooth_connected")
+            bt_changed = bt_conn != prev.get("bluetooth_connected")
+            changed = changed or bt_changed or (st.get("bluetooth_status") != prev.get("bluetooth_status"))
+            if bt_changed:
+                log_fn = getattr(portal, "_log_fn", None) or getattr(mqtt_store, "_log_fn", None)
+                if callable(log_fn):
+                    log_fn({
+                        "kind": "speaker.bluetooth.state",
+                        "devid": device_id,
+                        "bluetooth_connected": bt_conn,
+                        "prev_bluetooth_connected": prev.get("bluetooth_connected"),
+                        "source": str(report.get("event") or "status"),
+                    })
         except TypeError:
             pass
         except Exception:
             pass
-    return changed
+    return changed, bt_conn
 
 
 def ingest_business_status_notification(portal: Any, device_id: str, business_intent: str, intent_raw: str) -> None:
@@ -298,7 +307,9 @@ def ingest_business_status_notification(portal: Any, device_id: str, business_in
     report = extract_playback_status_report(business_intent, intent_raw)
     if report is None:
         return
-    mqtt_changed = _sync_mqtt_telemetry(portal, device_id, report)
+    mqtt_changed, bt_conn = _sync_mqtt_telemetry(portal, device_id, report)
+    if bt_conn is not None and "bluetooth_connected" not in report:
+        report["bluetooth_connected"] = bt_conn
     actor = getattr(portal, "playback_actor", None)
     if actor is not None:
         try:

@@ -12,6 +12,7 @@ from baoserver.core.config import BaoConfig
 from baoserver.core.media_queue import MediaQueueManager
 from baoserver.core.playback_actor import DevicePlaybackActor
 from baoserver.core.playback_event_bus import PlaybackEventBus
+from baoserver.edge.mqtt_push import push_tts_to_speaker
 from baoserver.portal.agents import AgentStore
 from baoserver.portal.alarm_scheduler import AlarmNagScheduler
 from baoserver.portal.alarm_tts_cache import AlarmTtsCache
@@ -127,6 +128,9 @@ class PortalRuntime:
         self._fallback_host_tts: Any = None
         self._byok_gemini_tts: VertexGeminiTtsProvider | None = None
         self._lock = threading.Lock()
+        self._log_fn = log_fn
+        self._stream_err_lock = threading.Lock()
+        self._notified_stream_errors: dict[tuple[str, int | str], float] = {}
         self._sid_to_devid: dict[str, tuple[str, float]] = {}
         self._last_active_devid: str | None = None
 
@@ -504,6 +508,39 @@ class PortalRuntime:
 
     def set_mqtt_broker(self, broker: Any) -> None:
         self.mqtt_broker = broker
+
+    def handle_stream_error(self, ev: Mapping[str, Any]) -> bool:
+        """Send at most one TTS failure notice per (devid, epoch_id) when streaming fails unrecoverably."""
+        devid = str(ev.get("devid") or "").strip()
+        broker = getattr(self, "mqtt_broker", None)
+        if not devid or broker is None or not bool(getattr(broker, "is_device_online", lambda _d: False)(devid)):
+            return False
+        sub_fn = getattr(broker, "is_device_subscribed", None)
+        if callable(sub_fn) and not sub_fn(devid):
+            return False
+        raw_ep = ev.get("epoch_id")
+        ep_val: int | None = int(raw_ep) if raw_ep is not None else None
+        actor = getattr(self, "playback_actor", None)
+        if actor is not None:
+            snap = actor.get_snapshot(devid, hydrate=False)
+            if str(snap.get("media_state") or "") != "error":
+                return False
+            if ep_val is not None and int(snap.get("epoch_id") or 0) != ep_val + 1:
+                return False
+        dedup_key: tuple[str, int | str] = (devid, ep_val if ep_val is not None else str(ev.get("token") or ev.get("video_id") or ""))
+        now_m = time.monotonic()
+        with self._stream_err_lock:
+            prev_ts = self._notified_stream_errors.get(dedup_key)
+            if prev_ts is not None and (ep_val is not None or (now_m - prev_ts) < 30.0):
+                return False
+            if len(self._notified_stream_errors) >= 512:
+                self._notified_stream_errors.clear()
+            self._notified_stream_errors[dedup_key] = now_m
+        try:
+            push_tts_to_speaker(broker, devid, "抱歉，這首歌曲目前無法串流播放，請稍後再試或改點其他歌曲。", source_kind="stream_error")
+            return True
+        except Exception:
+            return False
 
     def close(self) -> None:
         if getattr(self, "_gc_stop_fn", None) is not None:

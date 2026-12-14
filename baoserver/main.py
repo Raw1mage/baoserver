@@ -72,6 +72,8 @@ def ytlite_media_proxy(req):
         shared_store=SHARED_MEDIA_STORE, ingest_worker=MEDIA_INGEST, cache_on_play=CACHE_ON_PLAY,
         devid=tok_devid, epoch_id=tok_epoch_id, stream_token=tok,
         playback_actor=getattr(PORTAL_RUNTIME, "playback_actor", None),
+        on_stream_error=getattr(PORTAL_RUNTIME, "handle_stream_error", None),
+        log_fn=http1.LOG.write,
     )
 
 
@@ -320,6 +322,13 @@ def start_server(cfg: BaoConfig):
     tracker = HealthTracker(cfg, backend=backend, tts_provider=tts_provider)
     log = JsonlLog(log_file, error_path=error_file, on_record=tracker.record_log_event)
     http1.LOG = log
+    if ytlite_client is not None and getattr(ytlite_client, "standalone", None) is not None:
+        st_client = ytlite_client.standalone
+        st_client._log_fn = log.write
+        if getattr(st_client, "range_proxy", None) is not None:
+            st_client.range_proxy._log_fn = log.write
+        if getattr(st_client, "rss", None) is not None:
+            st_client.rss._log_fn = log.write
     portal_runtime, mqtt_broker, portal_srv = _wire_portal_and_mqtt(cfg, log, tracker, tts_provider, ytlite_client, media_queue, agent)
     listeners, reported_ports = _start_listeners(cfg, role_ports, log, backend)
     tracker.set_listeners(listeners)

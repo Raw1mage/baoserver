@@ -32,7 +32,7 @@
     let playlists = [], targetPid = "", existingIds = new Set();
     let tracks = [], publicPlaylists = [], resolvedMeta = null;
     let searchQuery = "", searchPage = 1, hasMore = false, lastMode = "";
-    let batchNameDraft = "", newPlNameDraft = "", expandedPlId = "";
+    let batchNameDraft = "", newPlNameDraft = "", expandedPlId = "", relatedExpanded = false;
     const selectedVids = new Set(), plSelected = new Map(), plCache = new Map();
 
     const getExistingTargetPid = () => (targetPid && targetPid !== NEW_SENTINEL && playlists.some((p) => p.playlist_id === targetPid) ? targetPid : "");
@@ -102,13 +102,28 @@
     }
 
     async function importFullPlaylist(sourceUrl, fallbackTitle) {
-      const res = await apiJson("/api/portal/media/import", { method: "POST", body: JSON.stringify({ source: sourceUrl }) });
-      const createdPid = (res && res.playlist && res.playlist.playlist_id) || "";
-      const finalName = (res && res.playlist && res.playlist.name) || res.title || fallbackTitle || "匯入清單";
-      const cnt = Number((res && res.added_count) ?? ((res && res.tracks && res.tracks.length) || 0));
-      banner(`已匯入清單「${finalName}」（共 ${cnt} 首）。`);
-      await loadPlaylists(createdPid);
-      if (typeof onPlaylistMutated === "function") await onPlaylistMutated(createdPid);
+      const existingPid = getExistingTargetPid();
+      const cleanNew = String(newPlNameDraft || "").trim();
+      const payload = existingPid
+        ? { source: sourceUrl, playlist_id: existingPid }
+        : { source: sourceUrl, ...(cleanNew ? { create_playlist_name: cleanNew } : {}) };
+      const res = await apiJson("/api/portal/media/import", { method: "POST", body: JSON.stringify(payload) });
+      const targetOutPid = (res && res.playlist && res.playlist.playlist_id) || existingPid || "";
+      const finalName = (res && res.playlist && res.playlist.name) || (existingPid ? getTargetName() : (res && res.title)) || fallbackTitle || "匯入清單";
+      const addedCnt = Number((res && res.added_count) ?? ((res && res.tracks && res.tracks.length) || 0));
+      const skippedDups = Number((res && res.skipped_duplicates) || 0);
+      if (existingPid) {
+        const plItems = (res && res.playlist && Array.isArray(res.playlist.items)) ? res.playlist.items : [];
+        for (const it of plItems) {
+          if (it && it.video_id) existingIds.add(String(it.video_id));
+        }
+        banner(`已加入 ${addedCnt} 首至「${finalName}」（略過 ${skippedDups} 首重複）`);
+      } else {
+        newPlNameDraft = "";
+        banner(`已匯入清單「${finalName}」（共 ${addedCnt} 首${skippedDups > 0 ? `，略過 ${skippedDups} 首重複` : ""}）。`);
+      }
+      await loadPlaylists(targetOutPid);
+      if (typeof onPlaylistMutated === "function") await onPlaylistMutated(targetOutPid);
     }
 
     async function playOnSpeaker(tr, idx, list = tracks, title = "探索動態佇列") {
@@ -147,7 +162,7 @@
       const res = await apiJson(`/api/portal/ytlite/search?${qs.toString()}`);
       const next = Array.isArray(res && res.tracks) ? res.tracks : [];
       tracks = pv.dedupTracks(page > 1 ? tracks.concat(next) : next);
-      if (page === 1) { publicPlaylists = pv.dedupPlaylists(Array.isArray(res && res.playlists) ? res.playlists : []); resolvedMeta = null; expandedPlId = ""; batchNameDraft = q; }
+      if (page === 1) { publicPlaylists = pv.dedupPlaylists(Array.isArray(res && res.playlists) ? res.playlists : []); resolvedMeta = null; expandedPlId = ""; relatedExpanded = false; batchNameDraft = q; }
       lastMode = "search"; searchPage = Number((res && res.page) || page); hasMore = Boolean(res && res.has_more);
       for (const tr of next) if (tr.already_in_playlist && tr.video_id) existingIds.add(tr.video_id);
       render();
@@ -160,7 +175,7 @@
       lastMode = "resolve"; resolvedMeta = { kind: res.kind, source_id: res.source_id, title: res.title || res.source_id || clean, url: clean };
       tracks = pv.dedupTracks(Array.isArray(res && res.tracks) ? res.tracks : []);
       publicPlaylists = pv.dedupPlaylists(Array.isArray(res && res.playlists) ? res.playlists : []);
-      expandedPlId = ""; hasMore = false; batchNameDraft = resolvedMeta.title; selectedVids.clear();
+      expandedPlId = ""; relatedExpanded = false; hasMore = false; batchNameDraft = resolvedMeta.title; selectedVids.clear();
       for (const tr of tracks) if (tr.already_in_playlist && tr.video_id) existingIds.add(tr.video_id);
       render();
     }
@@ -192,7 +207,13 @@
       for (const p of playlists) sel.appendChild(new Option(`${p.name}（${p.item_count || 0}）`, p.playlist_id));
       sel.appendChild(new Option("＋ 新建歌單…", NEW_SENTINEL));
       sel.value = creatingNew ? NEW_SENTINEL : targetPid;
-      sel.addEventListener("change", async () => { targetPid = sel.value || NEW_SENTINEL; await refreshTargetIds(getExistingTargetPid()); render(); });
+      sel.addEventListener("change", async () => {
+        targetPid = sel.value || NEW_SENTINEL;
+        plCache.clear();
+        for (const tr of tracks) tr.already_in_playlist = false;
+        await refreshTargetIds(getExistingTargetPid());
+        render();
+      });
       const newInp = Object.assign(el("input", creatingNew ? "omni-new-pl-input is-active" : "omni-new-pl-input"), { id: newNameInputId, type: "text", value: newPlNameDraft, placeholder: creatingNew ? "輸入新播放清單名稱（必填）" : "新歌單名稱（例：希希歌單）" });
       newInp.setAttribute("aria-label", "新播放清單名稱");
       newInp.addEventListener("input", () => { newPlNameDraft = newInp.value; });
@@ -235,15 +256,16 @@
       }
       bodyWrap.appendChild(form);
 
+      const existingPid = getExistingTargetPid(), tgtName = getTargetName();
       if (resolvedMeta) {
         const rc = el("div", "omni-pl-card"), rh = el("div", "omni-pl-head"), rm = el("div", "preview-track-meta"), ra = el("div", "actions");
         rm.appendChild(el("strong", null, resolvedMeta.title)); rm.appendChild(el("span", "muted", `${tracks.length} 首`));
-        const impAll = Object.assign(el("button", "btn btn-sm btn-primary", `一鍵匯入「${resolvedMeta.title}」`), { type: "button" });
+        const impLbl = existingPid ? `一鍵匯入至「${tgtName}」` : `一鍵匯入「${resolvedMeta.title}」`;
+        const impAll = Object.assign(el("button", "btn btn-sm btn-primary", impLbl), { type: "button" });
         impAll.addEventListener("click", () => runBusy(impAll, "匯入中…", async () => { try { await importFullPlaylist(resolvedMeta.url, resolvedMeta.title); } catch (err) { banner(err.message || "匯入失敗", true); } }));
         ra.appendChild(impAll); rh.appendChild(rm); rh.appendChild(ra); rc.appendChild(rh); bodyWrap.appendChild(rc);
       }
 
-      const existingPid = getExistingTargetPid(), tgtName = getTargetName();
       if (publicPlaylists.length) {
         bodyWrap.appendChild(el("div", "omni-section-title", "精選公開播放清單"));
         for (const pl of publicPlaylists) {
@@ -277,16 +299,32 @@
         bodyWrap.appendChild(bBar);
       }
 
-      if (tracks.length) {
-        if (publicPlaylists.length) bodyWrap.appendChild(el("div", "omni-section-title", "相關影片"));
+      const renderTracksSection = (hostNode) => {
         const list = el("div", "section-gap-sm");
         tracks.forEach((tr, idx) => list.appendChild(renderRow(tr, idx, tracks, selectedVids)));
-        bodyWrap.appendChild(list);
-      }
-      if (lastMode === "search" && hasMore) {
-        const moreBtn = Object.assign(el("button", "btn btn-sm section-gap-sm", "載入更多"), { type: "button" });
-        moreBtn.addEventListener("click", () => runBusy(moreBtn, "載入中…", () => doSearch(searchPage + 1)));
-        bodyWrap.appendChild(moreBtn);
+        hostNode.appendChild(list);
+        if (lastMode === "search" && hasMore) {
+          const moreBtn = Object.assign(el("button", "btn btn-sm section-gap-sm", "載入更多"), { type: "button" });
+          moreBtn.addEventListener("click", () => runBusy(moreBtn, "載入中…", () => doSearch(searchPage + 1)));
+          hostNode.appendChild(moreBtn);
+        }
+      };
+
+      if (tracks.length) {
+        if (publicPlaylists.length) {
+          const relHead = el("div", "omni-related-head section-gap-sm");
+          const relToggle = Object.assign(el("button", "btn btn-sm omni-related-toggle", relatedExpanded ? `收合相關影片（${tracks.length} 部）` : `展開相關影片（${tracks.length} 部）`), { id: "cur-related-toggle", type: "button" });
+          relToggle.setAttribute("aria-expanded", String(relatedExpanded));
+          relToggle.setAttribute("aria-controls", "cur-related-body");
+          relToggle.addEventListener("click", () => { relatedExpanded = !relatedExpanded; render(); });
+          relHead.appendChild(relToggle);
+          bodyWrap.appendChild(relHead);
+          const relBody = Object.assign(el("div", relatedExpanded ? "omni-related-body" : "omni-related-body hidden"), { id: "cur-related-body", hidden: !relatedExpanded });
+          renderTracksSection(relBody);
+          bodyWrap.appendChild(relBody);
+        } else {
+          renderTracksSection(bodyWrap);
+        }
       }
     }
 

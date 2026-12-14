@@ -26,11 +26,13 @@ class YtliteError(RuntimeError):
         message: str,
         *,
         http_status: int | None = None,
+        upstream_status: int | None = None,
     ):
         super().__init__(message)
         self.code = code
         self.message = message
         self.http_status = http_status
+        self.upstream_status = upstream_status
 
     def __str__(self) -> str:
         if self.http_status is not None:

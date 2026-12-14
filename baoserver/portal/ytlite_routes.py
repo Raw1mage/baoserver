@@ -177,7 +177,16 @@ def _handle_discovery_api(
             )
         except YtliteError as exc:
             raise _translate_ytlite_err(exc) from exc
-        tracks = _annotate_tracks(det.get("tracks") or [], existing)
+        seen_vids: set[str] = set()
+        deduped_raw = []
+        for tr in det.get("tracks") or []:
+            vid = str((tr.get("video_id") if isinstance(tr, dict) else getattr(tr, "video_id", "")) or "").strip()
+            if vid and vid in seen_vids:
+                continue
+            if vid:
+                seen_vids.add(vid)
+            deduped_raw.append(tr)
+        tracks = _annotate_tracks(deduped_raw, existing)
         return json_resp_fn(200, {
             "ok": True,
             "playlist_id": det["playlist_id"],

@@ -252,7 +252,8 @@ class DevicePlaybackActor:
                 self.media_queue.set_play_state(dev, "playing")
                 cur = self.media_queue.current_track(dev)
             tr, tok, has_next = cur if cur is not None else (None, "", False)
-            snap, effect = self._finish_playing_locked(dev, slot, tr, tok, command="play", bump_epoch=False, intent_id=intent_id, source=source)
+            reissue = slot.media_state in ("error", "stopped", "idle")
+            snap, effect = self._finish_playing_locked(dev, slot, tr, tok, command="play_track" if reissue else "play", bump_epoch=reissue, intent_id=intent_id, source=source)
         self._dispatch_effect(effect)
         return PlaybackResult(True, snap, track=tr, token=tok, has_next=has_next)
 
@@ -431,13 +432,19 @@ class DevicePlaybackActor:
         dev, slot = self._slot(devid)
         action, ps = str(report.get("action") or "").strip(), str(report.get("play_state") or "").strip().lower()
         is_play, is_pause_stop = (action == "1" or ps == "playing"), (action == "0" or ps in ("paused", "stopped"))
+        av = report.get("action_vod")
+        has_vod_track = isinstance(av, Mapping) and bool(str(av.get("track") or "").strip() or str(av.get("track_id") or "").strip())
+        bt_conn = report.get("bluetooth_connected")
+        if bt_conn is None and report.get("bluetooth_status") is not None:
+            raw_bt = str(report.get("bluetooth_status") or "").strip().lower()
+            bt_conn = True if raw_bt in ("1", "true", "on", "connected") else (False if raw_bt in ("0", "false", "off", "disconnected") else None)
         now = self._clock()
         with slot.lock:
             self._hydrate_locked(dev, slot)
             slot.last_speaker_report_at = self._wall_clock()
             if is_play:
                 self._cancel_debounce_locked(slot)
-                if slot.media_state in ("paused", "stopped", "interrupted") and self.media_queue.has_active_queue(dev):
+                if slot.media_state in ("paused", "interrupted") and self.media_queue.has_active_queue(dev) and not (bt_conn is True and not has_vod_track):
                     self._set_queue_state_locked(dev, "playing")
                     slot.media_state, slot.error_code = "playing", None
                     self._clear_interrupt_locked(slot)

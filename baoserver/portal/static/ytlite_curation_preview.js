@@ -188,11 +188,21 @@
     const acts = el("div", "actions");
     const expBtn = Object.assign(el("button", "btn btn-sm", isExp ? "收合曲目" : "展開曲目"), { type: "button" });
     expBtn.addEventListener("click", () => runBusy(expBtn, "讀取中…", async () => { try { await onToggleExpand(pl); } catch (err) { banner(err.message || "讀取清單失敗", true); } }));
-    const impBtn = Object.assign(el("button", "btn btn-sm btn-primary", "一鍵匯入"), { type: "button" });
+    const impBtn = attachTip(Object.assign(el("button", "btn btn-sm btn-primary", "一鍵匯入"), { type: "button" }), existingPid ? `一鍵匯入至《${targetName}》` : "一鍵匯入為新播放清單");
+    impBtn.setAttribute("data-tooltip-align", "end");
     impBtn.addEventListener("click", () => runBusy(impBtn, "匯入中…", async () => { try { await onImportAll(`https://www.youtube.com/playlist?list=${pl.playlist_id}`, pl.title); } catch (err) { banner(err.message || "匯入失敗", true); } }));
     acts.appendChild(expBtn); acts.appendChild(impBtn); head.appendChild(info); head.appendChild(acts); card.appendChild(head);
     if (isExp && cachedDet) {
-      const subTracks = Array.isArray(cachedDet.tracks) ? cachedDet.tracks : [];
+      const rawSubTracks = Array.isArray(cachedDet.tracks) ? cachedDet.tracks : [];
+      const seenSubVids = new Set();
+      const subTracks = rawSubTracks.filter((t) => {
+        const v = String((t && t.video_id) || "").trim();
+        if (v) {
+          if (seenSubVids.has(v)) return false;
+          seenSubVids.add(v);
+        }
+        return true;
+      });
       let selSet = selMap.get(pl.playlist_id);
       if (!selSet) { selSet = new Set(); selMap.set(pl.playlist_id, selSet); }
       const sub = el("div", "omni-pl-sub");

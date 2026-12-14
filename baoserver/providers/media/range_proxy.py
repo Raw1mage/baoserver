@@ -8,6 +8,7 @@ import io
 import json
 import logging
 import os
+import re
 import socket
 import ssl
 import threading
@@ -190,6 +191,11 @@ def default_open_upstream_segment(
     )
 
 
+def _sanitize_stream_detail(raw: Any) -> str:
+    txt = re.sub(r"https?://\S+", "<URL>", str(raw or ""))
+    return re.sub(r"[\x00-\x1f\x7f]+", " ", txt).strip()[:240]
+
+
 def _parse_content_range_start(hdr: str | None) -> int | None:
     if not hdr or not (s := hdr.strip()).lower().startswith("bytes "):
         return None
@@ -323,21 +329,25 @@ class RangeAudioProxy:
         self, video_id: str, info: ResolvedStreamUrl, seg_start: int | None, seg_end: int | None, method: str,
     ) -> tuple[ResolvedStreamUrl, UpstreamSegmentResponse]:
         seg = self._open_segment_fn(info.url, seg_start, seg_end, info.http_headers, method, self.timeout_s)
-        if seg.status in (403, 410):
+        if seg.status not in (200, 206):
+            orig_status = int(seg.status)
             seg.close()
             self._inc_retry()
             self.cache.invalidate_if_matches(video_id, info.url)
             fresh_info, _, _ = self.cache.get_or_resolve(video_id, self._resolve_fn)
             if fresh_info.content_length != info.content_length:
-                self._emit({"kind": "ytlite.standalone.range_retry", "video_id": video_id, "http_status": seg.status, "retry_ok": False})
-                raise YtliteError("upstream_size_mismatch", f"re-resolved audio size changed ({info.content_length} -> {fresh_info.content_length})", http_status=502)
+                self.cache.invalidate_if_matches(video_id, fresh_info.url)
+                self._emit({"kind": "ytlite.standalone.range_retry", "video_id": video_id, "http_status": orig_status, "retry_ok": False})
+                raise YtliteError("upstream_size_mismatch", f"re-resolved audio size changed ({info.content_length} -> {fresh_info.content_length})", http_status=502, upstream_status=orig_status)
             retry_seg = self._open_segment_fn(fresh_info.url, seg_start, seg_end, fresh_info.http_headers, method, self.timeout_s)
-            ok = retry_seg.status in (200, 206)
-            self._emit({"kind": "ytlite.standalone.range_retry", "video_id": video_id, "http_status": seg.status, "retry_ok": ok})
+            retry_status = int(retry_seg.status)
+            ok = retry_status in (200, 206)
+            self._emit({"kind": "ytlite.standalone.range_retry", "video_id": video_id, "http_status": orig_status, "retry_status": retry_status, "retry_ok": ok})
             if not ok:
-                code = retry_seg.status
                 retry_seg.close()
-                raise YtliteError("upstream_forbidden", f"upstream CDN rejected retry with HTTP {code}", http_status=502)
+                self.cache.invalidate_if_matches(video_id, fresh_info.url)
+                err_code = "upstream_forbidden" if (orig_status in (403, 410) or retry_status in (403, 410)) else "upstream_http_error"
+                raise YtliteError(err_code, f"upstream CDN rejected retry with HTTP {retry_status}", http_status=502, upstream_status=retry_status)
             info, seg = fresh_info, retry_seg
         return info, seg
 
@@ -350,9 +360,18 @@ class RangeAudioProxy:
             raise YtliteError("invalid_method", f"unsupported method: {method!r}", http_status=405)
 
         def _err(exc: YtliteError) -> None:
+            up_st = getattr(exc, "upstream_status", None)
+            detail = _sanitize_stream_detail(exc.message)
+            err_code = str(exc.code or "STREAM_ERROR")
+            st_code = int(exc.http_status or 502)
+            self._emit({
+                "kind": "media.stream.error", "video_id": video_id, "devid": devid, "epoch_id": epoch_id,
+                "status": st_code, "upstream_status": up_st, "error_code": err_code, "detail": detail,
+            })
+            setattr(exc, "_stream_error_emitted", True)
             self._notify_cb(self._on_stream_error, {
                 "video_id": video_id, "devid": devid, "epoch_id": epoch_id, "token": stream_token,
-                "status": int(exc.http_status or 502), "error_code": str(exc.code or "STREAM_ERROR"), "detail": exc.message,
+                "status": st_code, "upstream_status": up_st, "error_code": err_code, "detail": detail,
             })
 
         try:
@@ -563,14 +582,26 @@ def stream_ytlite_video(
     playback_actor: Any = None,
     on_stream_error: Callable[[dict[str, Any]], Any] | None = None,
     on_stream_eof: Callable[[dict[str, Any]], Any] | None = None,
+    log_fn: Callable[[dict[str, Any]], None] | None = None,
 ) -> MediaResponse:
     """Stream YouTube M4A audio: Tier-1 NFS cache first, then Tier-2 ytlite live fallback."""
-    def _report_err(err_code: str, status: int, detail: str = "") -> None:
+    def _report_err(err_code: str, status: int, detail: str = "", *, upstream_status: int | None = None, already_logged: bool = False) -> None:
+        clean_detail = _sanitize_stream_detail(detail)
+        if not already_logged:
+            ev = {
+                "kind": "media.stream.error", "video_id": video_id, "devid": devid, "epoch_id": epoch_id,
+                "status": int(status), "upstream_status": upstream_status, "error_code": err_code, "detail": clean_detail,
+            }
+            if callable(log_fn):
+                try: log_fn(ev)
+                except Exception: pass
+            else:
+                _emit_tier_event(shared_store, ev)
         if playback_actor is not None and devid and not allow_chime_fallback:
             try: playback_actor.report_stream_error(devid, epoch_id=epoch_id, error_code=err_code)
             except Exception: pass
         if on_stream_error is not None:
-            try: on_stream_error({"video_id": video_id, "devid": devid, "epoch_id": epoch_id, "token": stream_token, "status": status, "error_code": err_code, "detail": detail})
+            try: on_stream_error({"video_id": video_id, "devid": devid, "epoch_id": epoch_id, "token": stream_token, "status": status, "upstream_status": upstream_status, "error_code": err_code, "detail": clean_detail})
             except Exception: pass
 
     tier1_resp, tier1_reason = _try_tier1_shared_media(
@@ -628,7 +659,7 @@ def stream_ytlite_video(
         status = exc.http_status or 502
         if coordinator is not None:
             coordinator.record_stream(False, status, video_id, exc.code)
-        _report_err(exc.code, status, exc.message)
+        _report_err(exc.code, status, exc.message, upstream_status=getattr(exc, "upstream_status", None), already_logged=bool(getattr(exc, "_stream_error_emitted", False)))
         _emit_tier2_log(status)
         return serve_fallback_alarm_chime_wav(req) if allow_chime_fallback else _json_resp({"code": str(status), "error": exc.code, "desc": exc.message}, status)
 
@@ -638,7 +669,7 @@ def stream_ytlite_video(
         if coordinator is not None:
             coordinator.record_stream(False, stream.status, video_id, f"http_{stream.status}")
         if stream.status in (410, 502, 504):
-            _report_err(f"http_{stream.status}", stream.status)
+            _report_err(f"http_{stream.status}", stream.status, f"upstream stream status HTTP {stream.status}", upstream_status=int(stream.status))
         try:
             err_body = b"" if req.method == "HEAD" else stream._resp.read(65536)
         finally:
@@ -666,7 +697,7 @@ def stream_ytlite_video(
                 except Exception:
                     pass
         except YtliteError as exc:
-            _report_err(exc.code, exc.http_status or 502, exc.message)
+            _report_err(exc.code, exc.http_status or 502, exc.message, upstream_status=getattr(exc, "upstream_status", None), already_logged=bool(getattr(exc, "_stream_error_emitted", False)))
             raise
 
     return MediaResponse(stream.status, b"", stream.content_type, hdrs, stream=_guarded_chunks(), content_length=stream.content_length, on_close=stream.close)

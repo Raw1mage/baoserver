@@ -14,6 +14,7 @@ from baoserver.edge.mqtt_broker import (
     build_dnd_push,
     build_inverse_control_push,
     check_tls_san,
+    push_audio_to_speaker,
 )
 from baoserver.portal.box_controls import clean_tts_alarm_text, parse_youtube_alarm_video_id
 from baoserver.portal.db import PortalError, PortalValidationError, utc_now_iso
@@ -144,6 +145,27 @@ def send_device_mqtt_control(
     if cmd == "alarm_sync":
         results = _sync_device_alarms(runtime, broker, user_id=user_id, devid=devid)
         return {"command": cmd, "count": len(results), "deliveries": results}
+
+    actor = getattr(runtime, "playback_actor", None)
+    if cmd == "play" and actor is not None:
+        pre_snap = actor.get_snapshot(devid, hydrate=True)
+        if str(pre_snap.get("media_state") or "") in ("error", "stopped", "idle") and pre_snap.get("tracks"):
+            mq = getattr(runtime, "media_queue", None)
+            idx = max(0, int(pre_snap.get("current_index") or 0))
+            jres = actor.jump_to(devid, idx, source="mqtt_control_reissue")
+            if jres.committed and jres.track is not None and mq is not None:
+                tok = mq.issue_preview_token(jres.track.video_id, ttl_s=float(getattr(mq, "ttl_s", 3600.0)))
+                audio_url = f"{_resolve_alarm_public_base(runtime)}/ainirobot/yt/{tok}.m4a"
+                try:
+                    push_res = push_audio_to_speaker(broker, devid, audio_url, title=jres.track.title, has_next=jres.has_next, epoch_id=jres.snapshot.get("epoch_id"))
+                except MqttBrokerError as exc:
+                    raise PortalError(exc.code, exc.message, http_status=exc.http_status) from exc
+                ctrl_state = runtime.mqtt_store.get_control_state(devid)
+                pb_snap = jres.snapshot
+                boot_id = getattr(runtime, "server_boot_id", "")
+                if boot_id:
+                    pb_snap = {**pb_snap, "server_boot_id": boot_id}
+                return {"command": cmd, **push_res, "mic_muted": ctrl_state["mic_muted"], "volume": ctrl_state["volume"], "server_boot_id": boot_id, "playback": pb_snap}
 
     if cmd == "dnd_sync":
         pol = runtime.settings.get_settings_for_user(user_id=user_id, devid=devid)

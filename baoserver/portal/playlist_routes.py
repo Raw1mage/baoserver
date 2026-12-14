@@ -158,10 +158,12 @@ def _handle_playlist_routes(
         if target_pid and ing["tracks"]:
             add_res = store.add_items(ctx.user_id, target_pid, [MediaTrack.from_dict(t) for t in ing["tracks"]])
             out["playlist"] = store.get_playlist(ctx.user_id, target_pid)
-            out["added_count"] = add_res["added_count"]
+            out["added_count"] = int(add_res["added_count"])
+            out["skipped_duplicates"] = int(ing.get("skipped_duplicates") or 0) + int(add_res.get("skipped_duplicates") or 0)
         elif target_pid:
             out["playlist"] = store.get_playlist(ctx.user_id, target_pid)
             out["added_count"] = 0
+            out["skipped_duplicates"] = int(ing.get("skipped_duplicates") or 0)
         return json_resp_fn(200, out)
 
     if path == "/api/portal/media/search" and method == "POST":
@@ -354,6 +356,21 @@ def _handle_playback_routes(
         return json_resp_fn(200, {"ok": True, "devid": devid, "server_boot_id": snap.get("server_boot_id", ""), "track": tr.to_dict(), "mqtt_push": push_res, "playback": snap})
 
     if action in ("pause", "resume", "stop") and method == "POST":
+        if action == "resume":
+            pre_snap = actor.get_snapshot(devid, hydrate=True) if actor is not None else mq.snapshot(devid, hydrate=True)
+            if str(pre_snap.get("media_state") or "") in ("error", "stopped", "idle") and pre_snap.get("tracks"):
+                idx = max(0, int(pre_snap.get("current_index") or 0))
+                if actor is not None:
+                    res = actor.jump_to(devid, idx, source="portal_resume_reissue")
+                    tr, has_next, raw_snap = res.track, res.has_next, res.snapshot
+                else:
+                    tr, _tok, has_next = mq.jump_to(devid, idx)
+                    raw_snap = None
+                if tr is not None:
+                    store.record_history(ctx.user_id, video_id=tr.video_id, title=tr.title, devid=devid, channel_title=tr.author, duration_sec=tr.length_seconds, source="speaker")
+                    push_res = _push_speaker_track(router.runtime, devid=devid, track=tr, has_next=has_next)
+                    snap = _playback_snapshot(router, user_id=ctx.user_id, devid=devid, base_snap=raw_snap)
+                    return json_resp_fn(200, {"ok": True, "devid": devid, "server_boot_id": snap.get("server_boot_id", ""), "track": tr.to_dict(), "mqtt_push": push_res, "playback": snap})
         if actor is not None:
             raw_snap = actor.pause(devid, source="portal_pause") if action == "pause" else (actor.resume(devid, source="portal_resume") if action == "resume" else actor.stop(devid, source="portal_stop"))
         else:

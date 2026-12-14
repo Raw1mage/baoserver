@@ -151,6 +151,9 @@ details.action-overflow[open] > summary[data-tooltip]::after { display: none; }
 .dock-queue-list { display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow-y: auto; }
 .studio-playlist-bar { margin-top: 2px; }
 .studio-history-body[hidden] { display: none; }
+.omni-related-head { display: flex; align-items: center; }
+.omni-related-toggle { min-height: 44px; }
+.omni-related-body[hidden] { display: none; }
 .history-collapse-btn { min-height: 44px; white-space: nowrap; }
 #studio-history-root.is-collapsed .card-head { margin-bottom: 0; }
 .excel-sheet td.col-act .actions { flex-wrap: nowrap; gap: 6px; justify-content: flex-end; }

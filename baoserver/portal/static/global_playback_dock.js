@@ -173,10 +173,12 @@
     }
 
     function syncPlayUi() {
-      const playing = getMediaState(speakerSnap) === "playing";
+      const ms = getMediaState(speakerSnap);
+      const playing = ms === "playing";
+      const tip = playing ? "暫停播放" : (ms === "error" ? "重新播放" : "播放或繼續");
       playBtn.replaceChildren(svgIcon(playing ? ["M7 4h4v16H7z", "M13 4h4v16h-4z"] : ["M6 4l14 8-14 8V4z"]));
-      playBtn.setAttribute("aria-label", playing ? "暫停播放" : "播放或繼續");
-      playBtn.setAttribute("data-tooltip", playing ? "暫停播放" : "播放或繼續");
+      playBtn.setAttribute("aria-label", tip);
+      playBtn.setAttribute("data-tooltip", tip);
       if (typeof playBtn.removeAttribute === "function") playBtn.removeAttribute("title");
     }
 
@@ -347,8 +349,18 @@
       if (!activeDevid) return;
       const hasQ = entitled && Array.isArray(speakerSnap.tracks) && speakerSnap.tracks.length > 0;
       if (kind === "toggle") {
-        const playing = getMediaState(speakerSnap) === "playing";
-        return hasQ ? runPlayback(playing ? "pause" : "resume", {}) : sendMqtt(playing ? "pause" : "play");
+        const ms = getMediaState(speakerSnap);
+        const playing = ms === "playing";
+        if (hasQ) {
+          if (playing) return runPlayback("pause", {});
+          if (ms === "error" || ms === "stopped" || ms === "idle") {
+            const curIdx = Number(speakerSnap.current_index);
+            const idx = Number.isFinite(curIdx) && curIdx >= 0 ? curIdx : 0;
+            return runPlayback("jump", { index: idx });
+          }
+          return runPlayback("resume", {});
+        }
+        return sendMqtt(playing ? "pause" : "play");
       }
       return hasQ ? runPlayback(kind, {}) : sendMqtt(kind);
     }
