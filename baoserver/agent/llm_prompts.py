@@ -48,7 +48,8 @@ DEFAULT_SYSTEM_PROMPT_NO_WEATHER = (
 )
 YTLITE_PROMPT_INSTRUCTION = (
     "只有在使用者明確要求播放歌曲、音樂、已儲存播放清單、Podcast、節目或切換播放模式（單曲循環、隨機播放、全部循環、順序播放）時才可呼叫 play_audio_program 工具；"
-    "一般知識問答、閒聊或非點播請求嚴禁呼叫 play_audio_program。"
+    "一般知識問答、閒聊、簡短語氣詞或應答（例如嗯、哎、喔、好）或非點播請求嚴禁呼叫 play_audio_program。"
+    "呼叫 play_audio_program 時，query 參數必須嚴格取自使用者最新一輪發話，嚴禁沿用或重複歷史對話中的舊歌曲、舊歌手或舊節目名稱。"
 )
 
 TAIPEI_TZ = ZoneInfo("Asia/Taipei")

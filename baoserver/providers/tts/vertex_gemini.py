@@ -19,7 +19,6 @@ from baoserver.codec.kratos_opus import FRAME_SAMPLES, SAMPLE_RATE
 from baoserver.core.config import ConfigError, SecretPermissionError, check_secret_file
 from baoserver.providers.tts.base import BaseTtsProvider, TtsProviderError, TtsResult
 from baoserver.providers.tts.pcm_postprocess import (
-    adjust_pcm_tempo,
     resolve_tts_speed,
     trim_excessive_silence_pcm,
 )
@@ -48,15 +47,6 @@ DEFAULT_TTS_TRANSPORT = "vertex_sa"
 ALLOWED_TTS_TRANSPORTS: tuple[str, ...] = ("cmsgw_relay", "vertex_sa", "vertex_oauth")
 OAUTH_SCOPE = "https://www.googleapis.com/auth/cloud-platform"
 DEFAULT_TOKEN_URI = "https://oauth2.googleapis.com/token"
-
-
-def _build_tts_prompt(clean_text: str) -> str:
-    """Wrap transcript with explicit read-aloud framing to prevent dramatic pauses or self-direction."""
-    return (
-        "Read aloud the following transcript clearly at a steady, natural pace "
-        "with no extra pauses, filler, or trailing silence.\n\n"
-        f"#### TRANSCRIPT\n{clean_text}"
-    )
 
 
 def _b64url(data: bytes) -> str:
@@ -306,7 +296,8 @@ class VertexGeminiTtsProvider(BaseTtsProvider):
         self, text: str, *, voice: str | None = None, speed: float | None = None,
         bypass_cache: bool = False, byok_api_key: str | None = None, byok_base_url: str | None = None,
     ) -> TtsResult:
-        eff_speed = resolve_tts_speed(speed, self.tts_speed)
+        del speed
+        eff_speed = 1.0  # Keep Gemini TTS at native 1.0x cadence regardless of legacy tts_speed values.
         if not (clean_text := (text or "").strip()):
             raise TtsProviderError("empty_text", "cannot synthesize empty text", provider=self.name)
         clean_byok_key, eff_byok_base = (byok_api_key or "").strip(), (byok_base_url or "").strip().rstrip("/")
@@ -329,7 +320,7 @@ class VertexGeminiTtsProvider(BaseTtsProvider):
 
         t0 = time.monotonic()
         req_obj = {
-            "contents": [{"role": "user", "parts": [{"text": _build_tts_prompt(clean_text)}]}],
+            "contents": [{"role": "user", "parts": [{"text": clean_text}]}],
             "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": eff_voice}}}},
         }
         payload = self._call_tts_backend(req_obj, clean_byok_key, eff_byok_base)
@@ -342,7 +333,7 @@ class VertexGeminiTtsProvider(BaseTtsProvider):
         if max(abs(x) for x in pcm_arr) == 0:
             raise TtsProviderError("bad_payload", "Vertex TTS returned all-zero silent PCM", provider=self.name)
         pcm_16k, trim_meta = trim_excessive_silence_pcm(pcm_16k, sample_rate=SAMPLE_RATE, pad_to_frame=FRAME_SAMPLES)
-        pcm_16k, tempo_engine = adjust_pcm_tempo(pcm_16k, eff_speed, sample_rate=SAMPLE_RATE, ffmpeg_bin=self.ffmpeg_bin, pad_to_frame=FRAME_SAMPLES)
+        tempo_engine = "none"
         pcm_arr = array.array("h")
         pcm_arr.frombytes(pcm_16k)
         src_fmt = "pcm24k" if src_rate == 24000 else ("pcm16k" if src_rate == 16000 else f"pcm{src_rate}")

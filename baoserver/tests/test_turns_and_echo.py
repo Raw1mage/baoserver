@@ -361,7 +361,8 @@ class AgentRegistryAndEdgeWiringTest(unittest.TestCase):
             self.assertTrue(summ["recognized"], short_cmd)
         self.assertEqual(agent.seen, ["暫停", "停止", "靜音", "幾點"])
 
-        pk_big = [{"header": {"sid": "sid-big", "idx": -1, "protocol": "309"}, "header_err": None, "audio_len": 8000, "audio": b"\x01" * 8000}]
+        big_len = h2asr.MAX_FILLER_AUDIO_BYTES + 1000
+        pk_big = [{"header": {"sid": "sid-big", "idx": -1, "protocol": "309"}, "header_err": None, "audio_len": big_len, "audio": b"\x01" * big_len}]
         res_big, summ_big = h2asr.respond_packets(pk_big, backend=_StaticStt("嗯。"), min_bytes=640)
         self.assertNotEqual(summ_big["reply_kind"], "filler_filtered")
         self.assertEqual(res_big["asr_content"]["nbest"], ["嗯。"])

@@ -80,12 +80,35 @@ def _extract_speak_text(answer: Any) -> str:
     if isinstance(answer, str):
         return answer
     if isinstance(answer, dict):
-        if "speak_text" in answer:
-            return str(answer.get("speak_text") or "")
-        if "text" in answer:
-            return str(answer.get("text") or "")
+        spoken = str(answer.get("speak_text") or answer.get("text") or "").strip()
+        if spoken:
+            return spoken
+        summary = str(answer.get("history_summary") or "").strip()
+        if summary:
+            return summary
+        media_title = str(answer.get("media_title") or "").strip()
+        if media_title:
+            return f"[已播放：{media_title}]"
+        if answer.get("audio_url"):
+            return "[已播放音訊]"
+        if answer.get("commands"):
+            return "[已執行]"
+        return ""
     if hasattr(answer, "speak_text"):
-        return str(getattr(answer, "speak_text") or "")
+        spoken = str(getattr(answer, "speak_text") or "").strip()
+        if spoken:
+            return spoken
+        summary = str(getattr(answer, "history_summary", "") or "").strip()
+        if summary:
+            return summary
+        media_title = str(getattr(answer, "media_title", "") or "").strip()
+        if media_title:
+            return f"[已播放：{media_title}]"
+        if getattr(answer, "audio_url", None):
+            return "[已播放音訊]"
+        if getattr(answer, "commands", None):
+            return "[已執行]"
+        return ""
     return str(answer)
 
 

@@ -114,7 +114,7 @@ class W1aRulesTest(unittest.TestCase):
             self._assert_cmd(text, "stop", {})
         for text in ("暫停", "暂停", "暫停播放", "先暂停一下"):
             self._assert_cmd(text, "pause", {})
-        for text in ("繼續播放", "继续播放", "恢復播放", "播放"):
+        for text in ("繼續播放", "继续播放", "恢復播放", "接著播放", "繼續放"):
             self._assert_cmd(text, "play", {})
         for text in ("下一首", "播放下一首", "切歌", "換一首歌"):
             self._assert_cmd(text, "next", {})
@@ -139,6 +139,9 @@ class W1aRulesTest(unittest.TestCase):
             "停止線前面要停嗎",
             "暫停鍵在哪裡",
             "播放列表有什麼",
+            "播放",
+            "播放。",
+            "請播放",
             "關閉藍牙功能怎麼用",
         ]
         for text in negatives:

@@ -288,5 +288,72 @@ class H2AsrIdleGoawayTest(unittest.TestCase):
         self.assertTrue(any(e.get("event") == "conn-closed" for e in logs))
 
 
+class H2TtsFallbackObservabilityTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self._orig = (h2tts.BACKEND, h2tts.POLICY_RESOLVER, h2tts.PORTAL, http1.LOG, h2tts.LOG)
+
+    def tearDown(self) -> None:
+        http1.LOG = self._orig[3]
+        h2tts.LOG = self._orig[4]
+        h2tts.configure(self._orig[0], policy_resolver=self._orig[1], portal=self._orig[2])
+
+    def test_slot_cmsgw_relay_fallback_to_sherpa_logs_provider_error_and_note(self) -> None:
+        from baoserver.providers.tts.base import TtsProviderError
+
+        class _SherpaStub(_ToneBackend):
+            name = "sherpa_vits"
+
+        class _SlotPortalStub:
+            def __init__(self) -> None:
+                self.cfg = BaoConfig()
+                self.calls = 0
+
+            def resolve_tts_execution(self, form: dict):
+                del form
+                pol = types.SimpleNamespace(
+                    tts_voice="Kore", tts_speed=1.0, owner_user_id="u1", devid="dev-fb",
+                    tts_provider="slot", tts_slot_id="slot-relay-1",
+                )
+                tgt = types.SimpleNamespace(
+                    mode="slot_cmsgw_relay", owner_user_id="u1", provider_id="cmsgw_relay",
+                    slot_id="slot-relay-1", sa_json="", ed25519_private_key_pem="k",
+                    bearer_token="", oauth_cred_hash="", gcp_project="p", gcp_location="us-central1",
+                    base_url="http://cmsgw.local", client_id="bao", auth_mode="ed25519",
+                    account_mode="pinned", pinned_account_id="acc1",
+                )
+                return pol, tgt
+
+            def synthesize_byok_gemini_tts(self, chunk_text: str, params: dict):
+                del chunk_text, params
+                self.calls += 1
+                if self.calls == 1:
+                    raise TtsProviderError("http_502", "cmsgw relay 502 bad gateway", provider="vertex_gemini", http_status=502)
+                return _ToneBackend().synthesize_tts("ok", {"aue": "2"})
+
+        logs: list[dict] = []
+        test_log = JsonlLog(None, on_record=logs.append)
+        http1.LOG = test_log
+        h2tts.LOG = test_log
+        portal = _SlotPortalStub()
+        h2tts.configure(_SherpaStub(), policy_resolver=None, portal=portal, cold_start_leading_silence_ms=0)
+
+        resp1, req1 = _post_tts("sn-fb-1", "dev-fb", "好的")
+        self.assertEqual(resp1.status, 200)
+        self.assertEqual(req1.note.get("tts_fallback_from"), "vertex_gemini")
+        self.assertIn("http_502", str(req1.note.get("tts_fallback_error") or ""))
+        self.assertIn("cmsgw relay 502", str(req1.note.get("tts_fallback_error") or ""))
+        err_logs = [e for e in logs if e.get("kind") == "provider_error" and e.get("role") == "tts"]
+        self.assertEqual(len(err_logs), 1)
+        self.assertEqual(err_logs[0]["provider"], "vertex_gemini")
+        self.assertEqual(err_logs[0]["code"], "http_502")
+        self.assertEqual(err_logs[0]["sn"], "sn-fb-1")
+
+        # Fallback response must NOT poison TTS cache for subsequent turn
+        resp2, req2 = _post_tts("sn-fb-2", "dev-fb", "好的")
+        self.assertEqual(resp2.status, 200)
+        self.assertEqual(portal.calls, 2)
+        self.assertIsNone(req2.note.get("tts_fallback_from"))
+
+
 if __name__ == "__main__":
     unittest.main()

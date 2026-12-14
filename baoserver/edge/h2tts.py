@@ -385,7 +385,9 @@ def _synthesize_one(chunk_text: str, params: dict[str, Any], chunk_idx: int, *, 
             if getattr(exc, "code", "") in ("OAUTH_TOKEN_REVOKED", "OAUTH_PROJECT_REQUIRED"):
                 raise  # DD-3/DD-7: revoked OAuth or empty project fails closed, never Sherpa
             if BACKEND is not None and getattr(BACKEND, "name", "") in ("sherpa_vits", "sherpa_local") and params.get("_allow_sherpa_fallback"):
+                _log_provider_error(exc.provider, exc.code, str(exc.message or ""), sn=str(params.get("sn") or ""), idx=chunk_idx)
                 audio, meta = BACKEND.synthesize_tts(chunk_text, params)
+                meta = {**meta, "tts_fallback_from": exc.provider, "tts_fallback_error": f"{exc.code}: {str(exc.message or '')[:160]}"}
             else:
                 raise
     elif params.get("_byok_api_key"):
@@ -411,7 +413,7 @@ def _synthesize_one(chunk_text: str, params: dict[str, Any], chunk_idx: int, *, 
     if chunk_idx > 1 and not HEADER_PER_CHUNK and audio.startswith(KRATOS_HEADER):
         audio = audio[len(KRATOS_HEADER):]
     clean_meta = {k: v for k, v in meta.items() if not str(k).startswith("_")}
-    if cache_key is not None and audio and len(audio) <= TTS_CACHE_MAX_BYTES:
+    if cache_key is not None and not meta.get("tts_fallback_from") and audio and len(audio) <= TTS_CACHE_MAX_BYTES:
         now = time.monotonic()
         with _TTS_CACHE_LOCK:
             if (old := _TTS_CACHE.get(cache_key)) is not None:

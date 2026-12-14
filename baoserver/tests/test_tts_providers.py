@@ -521,7 +521,9 @@ class SherpaVitsAndRegistryTest(unittest.TestCase):
         with self.assertRaises(ConfigError):
             build_tts_provider(cfg)
 
-    def test_vertex_gemini_honors_tts_speed_and_isolates_cache_with_and_without_ffmpeg(self):
+    def test_vertex_gemini_native_speed_and_direct_text_prompt(self):
+        from baoserver.providers.tts.pcm_postprocess import adjust_pcm_tempo, resolve_tts_speed
+
         with tempfile.TemporaryDirectory() as td:
             sa_path = _write_temp_sa(td, mode=0o600)
             pcm24 = _make_sine_pcm(24000, duration_s=1.0, freq=440.0, amp=12000)
@@ -537,47 +539,43 @@ class SherpaVitsAndRegistryTest(unittest.TestCase):
                     {"candidates": [{"content": {"parts": [{"inlineData": {"mimeType": "audio/L16;codec=pcm;rate=24000", "data": b64_pcm}}]}}]}
                 ).encode("utf-8")
 
+            # Legacy tts_speed=2.0 / speed=1.5 is ignored for Gemini TTS so cadence stays native 1.0x
             prov = VertexGeminiTtsProvider(
-                gcp_sa_file=sa_path, cache_enabled=True, cache_max_chars=40, tts_speed=1.0, http_post=fake_post,
+                gcp_sa_file=sa_path, cache_enabled=True, cache_max_chars=40, tts_speed=2.0, http_post=fake_post,
             )
             res_1x = prov.synthesize_pcm("語速測試", speed=1.0)
             self.assertEqual(len(calls), 1)
             sent_txt = calls[0]["contents"][0]["parts"][0]["text"]
-            self.assertIn("#### TRANSCRIPT", sent_txt)
-            self.assertTrue(sent_txt.endswith("語速測試"))
+            self.assertEqual(sent_txt, "語速測試")
+            self.assertNotIn("#### TRANSCRIPT", sent_txt)
             self.assertEqual(res_1x.meta["tempo_engine"], "none")
             self.assertAlmostEqual(res_1x.meta["tts_speed"], 1.0)
 
-            # Speed change (1.5x) misses cache and shortens PCM duration by ~1/1.5 via ffmpeg atempo
-            res_fast = prov.synthesize_pcm("語速測試", speed=1.5)
-            self.assertEqual(len(calls), 2)
-            self.assertEqual(res_fast.meta["tempo_engine"], "ffmpeg_atempo")
-            self.assertAlmostEqual(res_fast.meta["tts_speed"], 1.5)
-            self.assertLess(len(res_fast.pcm_s16le_16k), int(len(res_1x.pcm_s16le_16k) * 0.8))
+            res_req_fast = prov.synthesize_pcm("語速測試", speed=1.5)
+            self.assertEqual(len(calls), 1)  # Hits native-1.0x cache
+            self.assertTrue(res_req_fast.cached)
+            self.assertEqual(res_req_fast.meta["tts_speed"], 1.0)
+            self.assertEqual(len(res_req_fast.pcm_s16le_16k), len(res_1x.pcm_s16le_16k))
 
-            # Slow speed (0.75x) lengthens PCM duration via pure-Python WSOLA when ffmpeg is absent
-            with mock.patch("baoserver.providers.tts.pcm_postprocess.shutil.which", return_value=None):
-                res_slow = prov.synthesize_pcm("語速測試", speed=0.75)
-            self.assertEqual(len(calls), 3)
-            self.assertEqual(res_slow.meta["tempo_engine"], "wsola_py")
-            self.assertGreater(len(res_slow.pcm_s16le_16k), int(len(res_1x.pcm_s16le_16k) * 1.2))
+        # Verify standalone pcm_postprocess utilities remain intact
+        pcm_16k = _make_sine_pcm(16000, duration_s=1.0, freq=440.0, amp=12000)
+        pcm_fast, eng_fast = adjust_pcm_tempo(pcm_16k, 1.5, sample_rate=16000)
+        self.assertIn(eng_fast, ("ffmpeg_atempo", "wsola_py"))
+        self.assertLess(len(pcm_fast), int(len(pcm_16k) * 0.8))
 
-            # Repeat 1.5x hits cache without extra HTTP calls
-            res_fast_hit = prov.synthesize_pcm("語速測試", speed=1.5)
-            self.assertEqual(len(calls), 3)
-            self.assertTrue(res_fast_hit.cached)
-            self.assertEqual(res_fast_hit.pcm_s16le_16k, res_fast.pcm_s16le_16k)
+        with mock.patch("baoserver.providers.tts.pcm_postprocess.shutil.which", return_value=None):
+            pcm_slow, eng_slow = adjust_pcm_tempo(pcm_16k, 0.75, sample_rate=16000)
+        self.assertEqual(eng_slow, "wsola_py")
+        self.assertGreater(len(pcm_slow), int(len(pcm_16k) * 1.2))
 
-            # Invalid speed fails loudly
-            with self.assertRaises(TtsProviderError) as ctx_bad:
-                prov.synthesize_pcm("語速測試", speed=float("nan"))
-            self.assertEqual(ctx_bad.exception.code, "invalid_speed")
+        with self.assertRaises(TtsProviderError) as ctx_bad:
+            resolve_tts_speed(float("nan"))
+        self.assertEqual(ctx_bad.exception.code, "invalid_speed")
 
-            # ffmpeg execution error fails loudly (never silent fallback)
-            with mock.patch("baoserver.providers.tts.pcm_postprocess.subprocess.run", return_value=mock.Mock(returncode=1, stdout=b"", stderr=b"bad filter")):
-                with self.assertRaises(TtsProviderError) as ctx_ff:
-                    prov.synthesize_pcm("失敗測試", speed=1.4)
-            self.assertEqual(ctx_ff.exception.code, "tempo_failed")
+        with mock.patch("baoserver.providers.tts.pcm_postprocess.subprocess.run", return_value=mock.Mock(returncode=1, stdout=b"", stderr=b"bad filter")):
+            with self.assertRaises(TtsProviderError) as ctx_ff:
+                adjust_pcm_tempo(pcm_16k, 1.4, sample_rate=16000)
+        self.assertEqual(ctx_ff.exception.code, "tempo_failed")
 
     def test_trim_excessive_silence_preserves_normal_speech_and_trims_multi_second_dead_gaps(self):
         # 1. Normal speech with 300ms natural pause must NOT be clipped

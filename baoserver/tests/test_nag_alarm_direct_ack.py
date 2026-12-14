@@ -196,11 +196,41 @@ class NagAlarmDirectAckAndRetryFlowTest(unittest.TestCase):
                     self.assertEqual(res0["asr_content"]["resource"], "", particle)
                     self.assertFalse(summ0["open_mic"], particle)
 
-                # 2. No active nag -> > 6000 B "嗯" is NOT intercepted as alarm ack (goes to agent)
-                res_chat, summ_chat = h2asr.respond_packets(_asr_pkt("s-chat", devid, audio=b"\x01" * 7000), backend=_ScriptedStt("嗯"), min_bytes=640)
+                # 2. No active nag -> > MAX_FILLER_AUDIO_BYTES "嗯" is NOT intercepted (goes to agent)
+                res_chat, summ_chat = h2asr.respond_packets(
+                    _asr_pkt("s-chat", devid, audio=b"\x01" * (h2asr.MAX_FILLER_AUDIO_BYTES + 1000)),
+                    backend=_ScriptedStt("嗯"),
+                    min_bytes=640,
+                )
                 self.assertEqual(summ_chat["reply_kind"], "speak")
                 self.assertEqual(agent.seen, ["嗯"])
                 self.assertIn("收到：嗯", json.loads(res_chat["asr_content"]["resource"])["answer"]["text"])
+
+                # 2b. Real Kratos-Opus 1.54s "嗯。" and 1.16s "哎。" are filler_filtered; 2.8s "嗯" and real phrases pass through
+                from baoserver.codec.kratos_opus import encode_kratos_opus
+                import struct
+
+                pcm_154 = struct.pack("<" + "h" * int(16000 * 1.54), *([1500] * int(16000 * 1.54)))
+                opus_154, _ = encode_kratos_opus(pcm_154)
+                res_um, summ_um = h2asr.respond_packets(_asr_pkt("s-um-154", devid, audio=opus_154), backend=_ScriptedStt("嗯。"), min_bytes=640)
+                self.assertEqual(summ_um["reply_kind"], "filler_filtered")
+                self.assertEqual(res_um["asr_content"]["resource"], "")
+
+                pcm_116 = struct.pack("<" + "h" * int(16000 * 1.16), *([300] * int(16000 * 1.16)))
+                opus_116, _ = encode_kratos_opus(pcm_116)
+                res_ai, summ_ai = h2asr.respond_packets(_asr_pkt("s-ai-116", devid, audio=opus_116), backend=_ScriptedStt("哎。"), min_bytes=640)
+                self.assertEqual(summ_ai["reply_kind"], "filler_filtered")
+                self.assertEqual(res_ai["asr_content"]["resource"], "")
+
+                pcm_280 = struct.pack("<" + "h" * int(16000 * 2.80), *([1500] * int(16000 * 2.80)))
+                opus_280, _ = encode_kratos_opus(pcm_280)
+                _, summ_long = h2asr.respond_packets(_asr_pkt("s-um-280", devid, audio=opus_280), backend=_ScriptedStt("嗯"), min_bytes=640)
+                self.assertEqual(summ_long["reply_kind"], "speak")
+
+                _, summ_real = h2asr.respond_packets(_asr_pkt("s-real-116", devid, audio=opus_116), backend=_ScriptedStt("播放周杰倫"), min_bytes=640)
+                self.assertEqual(summ_real["reply_kind"], "speak")
+                agent.seen.clear()
+                agent.seen.append("嗯")
 
                 # 3. Trigger active nag -> short <= 6000 B ack particles bypass filler_filtered and ack immediately
                 t0 = datetime(2026, 12, 10, 10, 0, 0, tzinfo=timezone.utc)  # 18:00 Taipei

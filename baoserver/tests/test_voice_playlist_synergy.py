@@ -254,6 +254,33 @@ class AgentDecouplingAndVoicePlaylistSynergyTest(unittest.TestCase):
             self.assertEqual(len(captured_prompts), 1)  # Vertex was NOT called for deterministic toggles
             self.assertEqual(mode_updates[-1], ("bao-01", "repeat_all"))
 
+    def test_silent_playback_populates_history_summary_and_logs_query(self):
+        from baoserver.agent.llm_prompts import YTLITE_PROMPT_INSTRUCTION
+
+        mq = MediaQueueManager(ttl_s=3600)
+        yt = _DummyYtliteClient(tracks=[MediaTrack(video_id="rUcyQ1oeO70", title="成語任務 第二季 11 老馬識途", author="Ch")])
+        logged: list[dict] = []
+        policy = YtliteTurnPolicy(
+            enabled=True,
+            access_allowed=True,
+            announce_track_title=False,
+            owner_user_id="u-owner",
+        )
+        rep = execute_play_audio_program(
+            {"query": "成語任務"},
+            device_id="bao-01",
+            policy=policy,
+            ytlite_client=yt,
+            media_queue=mq,
+            log_fn=logged.append,
+        )
+        self.assertEqual(rep.speak_text, "")
+        self.assertIn("成語任務", rep.history_summary)
+        p_logs = [e for e in logged if e.get("kind") == "ytlite.voice.personalized"]
+        self.assertEqual(len(p_logs), 1)
+        self.assertEqual(p_logs[0].get("query"), "成語任務")
+        self.assertIn("最新一輪", YTLITE_PROMPT_INSTRUCTION)
+
 
 if __name__ == "__main__":
     unittest.main()

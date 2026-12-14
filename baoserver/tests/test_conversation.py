@@ -196,6 +196,64 @@ class ConversationManagerTest(unittest.TestCase):
             self.assertEqual(results[f"dev-{i}"], f"reply dev-{i} {i}")
             self.assertEqual(len(mgr.get_history(f"dev-{i}")), 2)
 
+    def test_silent_media_and_command_turns_record_synthetic_agent_history(self):
+        from baoserver.core.turns import CommandAction, TurnReply
+
+        mgr = ConversationManager(max_history_turns=6, session_idle_s=600.0)
+        out1 = mgr.execute_turn(
+            device_id="bao-01",
+            session_id="s-1",
+            user_text="播放我是一隻牛",
+            handler=lambda: TurnReply(
+                speak_text="",
+                commands=[],
+                session="end_session",
+                audio_url="http://127.0.0.1/yt/t1.m4a",
+                domain="music",
+                intent="play_audio",
+                history_summary="[已播放：黃明志 我是一隻牛]",
+            ),
+        )
+        self.assertEqual(out1.status, "answered")
+        out2 = mgr.execute_turn(
+            device_id="bao-01",
+            session_id="s-2",
+            user_text="靜音",
+            handler=lambda: TurnReply(
+                speak_text="",
+                commands=[CommandAction("mute")],
+                session="end_session",
+            ),
+        )
+        self.assertEqual(out2.status, "answered")
+        out3 = mgr.execute_turn(
+            device_id="bao-01",
+            session_id="s-3",
+            user_text="播放成語任務",
+            handler=lambda: TurnReply(
+                speak_text="",
+                commands=[],
+                session="end_session",
+                audio_url="http://127.0.0.1/yt/t2.m4a",
+                domain="music",
+                intent="play_audio",
+            ),
+        )
+        self.assertEqual(out3.status, "answered")
+
+        hist = mgr.get_context_history("bao-01")
+        self.assertEqual(
+            hist,
+            [
+                {"role": "user", "text": "播放我是一隻牛"},
+                {"role": "agent", "text": "[已播放：黃明志 我是一隻牛]"},
+                {"role": "user", "text": "靜音"},
+                {"role": "agent", "text": "[已執行]"},
+                {"role": "user", "text": "播放成語任務"},
+                {"role": "agent", "text": "[已播放音訊]"},
+            ],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

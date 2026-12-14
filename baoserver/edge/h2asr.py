@@ -25,7 +25,8 @@ BOUND = b"--DD**ASR**LIB"
 PKT_END = b"\r\n--DD**ASR**LIB--\r\n"
 MIN_AUDIO_BYTES = int(os.environ.get("REPLICA_ASR_MIN_BYTES", "640"))
 MIN_OPUS_RMS = float(os.environ.get("REPLICA_ASR_MIN_RMS", "30.0"))
-MAX_FILLER_AUDIO_BYTES = int(os.environ.get("BAOSERVER_MAX_FILLER_AUDIO_BYTES", "6000"))
+MAX_FILLER_AUDIO_BYTES = int(os.environ.get("BAOSERVER_MAX_FILLER_AUDIO_BYTES", "18000"))
+MAX_FILLER_AUDIO_DURATION_S = float(os.environ.get("BAOSERVER_MAX_FILLER_AUDIO_DURATION_S", "2.5"))
 MAX_NAG_RETRIES = 2
 NAG_RETRY_PROMPT_TEXT = "沒聽清楚，請說知道了關閉提醒。"
 DEFAULT_H2_IDLE_TIMEOUT_S = 60.0
@@ -40,10 +41,15 @@ _GHOST_FILLER_WORDS = frozenset(
         "呃",
         "哦",
         "喔",
+        "哎",
         "唉",
         "欸",
+        "诶",
         "喂",
         "嗯嗯",
+        "嗯啊",
+        "喔喔",
+        "哦哦",
         "uh",
         "um",
         "hm",
@@ -84,8 +90,17 @@ def _sanitize_provider_error_detail(raw_msg: str, *, max_len: int = 512) -> str:
     return text[:max_len]
 
 
-def is_post_wakeup_ghost_filler(text: str | None, audio_bytes: int, max_audio_bytes: int = MAX_FILLER_AUDIO_BYTES) -> bool:
+def is_post_wakeup_ghost_filler(
+    text: str | None,
+    audio_bytes: int,
+    max_audio_bytes: int = MAX_FILLER_AUDIO_BYTES,
+    *,
+    audio_duration_s: float | None = None,
+    max_duration_s: float = MAX_FILLER_AUDIO_DURATION_S,
+) -> bool:
     if not text or audio_bytes > max_audio_bytes:
+        return False
+    if audio_duration_s is not None and float(audio_duration_s) > max_duration_s:
         return False
     norm = _FILLER_STRIP_RX.sub("", text).strip().lower()
     return norm in _GHOST_FILLER_WORDS
@@ -340,7 +355,8 @@ def respond_packets(pk, backend=None, min_bytes=MIN_AUDIO_BYTES, min_rms=MIN_OPU
             text = None
         recognized = bool(asr_meta.get("recognized"))
         canned = bool(asr_meta.get("canned_asr"))
-        if text and is_post_wakeup_ghost_filler(text, ast["audio_bytes"]) and not (active_nag and is_alarm_ack_utterance(text)):
+        opus_dur = opus.get("audio_duration_s") if opus else None
+        if text and is_post_wakeup_ghost_filler(text, ast["audio_bytes"], audio_duration_s=opus_dur) and not (active_nag and is_alarm_ack_utterance(text)):
             ip, text, rkind = None, "", "filler_filtered"
             recognized = False
         elif text:

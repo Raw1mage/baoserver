@@ -320,6 +320,7 @@ class TurnReply:
     domain: str = ""
     intent: str = ""
     has_next: bool = False
+    history_summary: str = ""
 
     def __post_init__(self) -> None:
         if not isinstance(self.speak_text, str):
@@ -345,6 +346,7 @@ class TurnReply:
             else:
                 self.audio_url = self.audio_url.strip()
         self.has_next = bool(self.has_next)
+        self.history_summary = str(self.history_summary or "").strip()
 
     @property
     def is_empty(self) -> bool:

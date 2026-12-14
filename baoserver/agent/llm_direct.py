@@ -354,7 +354,8 @@ class LlmDirectAgent(BaseAgent):
                     return None
                 tr, tok, has_next = mq.jump_to(device_id, int(snap.get("current_index") or 0))
             spoken = _clean_spoken_text(f"為您播放{tr.title}") if yt_pol.announce_track_title else ""
-            return TurnReply(speak_text=spoken, commands=[], session="end_session", audio_url=f"{pub_base}/ainirobot/yt/{tok}.m4a", domain="music", intent="play_audio", has_next=has_next)
+            hist_sum = f"[已播放：{tr.title}]" if tr.title else "[已播放音訊]"
+            return TurnReply(speak_text=spoken, commands=[], session="end_session", audio_url=f"{pub_base}/ainirobot/yt/{tok}.m4a", domain="music", intent="play_audio", has_next=has_next, history_summary=hist_sum)
         if act in ("next", "previous", "prev"):
             if actor is not None:
                 p_res = actor.next_track(device_id, auto_next=False, source="llm") if act == "next" else actor.prev_track(device_id, source="llm")
@@ -366,7 +367,8 @@ class LlmDirectAgent(BaseAgent):
                 return TurnReply(speak_text=msg, commands=[], session="end_session", domain=FREEFORM_DOMAIN, intent=FREEFORM_INTENT)
             tr, tok, has_next = stepped
             spoken = _clean_spoken_text(f"為您播放{tr.title}") if yt_pol.announce_track_title else ""
-            return TurnReply(speak_text=spoken, commands=[], session="end_session", audio_url=f"{pub_base}/ainirobot/yt/{tok}.m4a", domain="music", intent="play_audio", has_next=has_next)
+            hist_sum = f"[已播放：{tr.title}]" if tr.title else "[已播放音訊]"
+            return TurnReply(speak_text=spoken, commands=[], session="end_session", audio_url=f"{pub_base}/ainirobot/yt/{tok}.m4a", domain="music", intent="play_audio", has_next=has_next, history_summary=hist_sum)
         return None
 
     def _resolve_turn_policy(self, request: TurnRequest) -> Any:

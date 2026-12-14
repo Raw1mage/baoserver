@@ -507,7 +507,7 @@ def execute_play_audio_program(
     filtered_tracks, blocked_count = eff_filter(raw_tracks, policy.blocked_rules)
     if log_fn is not None:
         try:
-            log_fn({"kind": "ytlite.voice.personalized", "device_id": device_id, "owner_user_id": policy.owner_user_id, "route_kind": route_kind, "blocked_filtered_count": blocked_count, "queued_count": len(filtered_tracks)})
+            log_fn({"kind": "ytlite.voice.personalized", "device_id": device_id, "owner_user_id": policy.owner_user_id, "route_kind": route_kind, "query": query, "blocked_filtered_count": blocked_count, "queued_count": len(filtered_tracks)})
         except Exception:
             pass
     if raw_tracks and not filtered_tracks:
@@ -562,7 +562,14 @@ def execute_play_audio_program(
         spoken = cleaner(f"為您播放{playlist_title + '，' if playlist_title else ''}{track.title}{mode_note}") or "為您播放音樂"
     else:
         spoken = ""
-    return TurnReply(speak_text=spoken, commands=[], session="end_session", audio_url=audio_url, domain="music", intent="play_audio", has_next=has_next)
+    title_clean = cleaner(track.title) or str(track.title or "").strip()
+    if playlist_title and title_clean:
+        history_summary = f"[已播放：{playlist_title} - {title_clean}]"
+    elif title_clean:
+        history_summary = f"[已播放：{title_clean}]"
+    else:
+        history_summary = "[已播放音訊]"
+    return TurnReply(speak_text=spoken, commands=[], session="end_session", audio_url=audio_url, domain="music", intent="play_audio", has_next=has_next, history_summary=history_summary)
 
 
 __all__ = [
