@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # rollback.sh — task 5.2 of plan firmware/apk-mod-pipeline (DD-4/DD-5 Path B).
-# Restores the original APK, optional arm/*.odex, /data/data/<pkg>, and install-recovery.sh
-# from /data/local/baobao-failover/orig/ atomically using su 0 (NEVER adb root).
-# Wraps every $ADB invocation with timeout -k 3 <sec> ... < /dev/null.
+# Restores the original APK, optional arm/*.odex, essential app data (via busybox tar -xf),
+# and install-recovery.sh from /data/local/baobao-failover/orig/ atomically using su 0 (NEVER adb root).
+# Wraps every $ADB invocation with timeout -k 3 <sec> ... < /dev/null and UtilAcceptVsock retry.
+# Android 5.1.1 compatible: uses busybox tar, toolbox chown/chmod/chcon/restorecon (no cp -a/head/sort).
 # Usage: rollback.sh [--dry-run] [--expected-md5 <hex>]
 # Exit: 0 restored | 1 failed | 2 adb unreachable | 64 usage
 set -euo pipefail
@@ -10,13 +11,16 @@ set -euo pipefail
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 ADB="${ADB:-/mnt/d/Users/user/Projects/adb/adb.exe}"
 SERIAL="${SERIAL:-192.168.50.64:9876}"
+PKG="com.cmcm.xiaobao.speaker.taiwan"
 FAILOVER_DIR="/data/local/baobao-failover"
 ORIG_DIR="$FAILOVER_DIR/orig"
 ORIG_APK="$ORIG_DIR/xiaobaoTWSpeaker.apk"
+ORIG_TAR="$ORIG_DIR/appdata-essential.tar"
 TARGET_DIR="/system/app/xiaobaoTWSpeaker"
 TARGET_APK="$TARGET_DIR/xiaobaoTWSpeaker.apk"
-DATA_DIR="/data/data/com.cmcm.xiaobao.speaker.taiwan"
+DATA_DIR="/data/data/$PKG"
 HOST_PRISTINE="$REPO/backups/apks/xiaobaoTWSpeaker/xiaobaoTWSpeaker.apk"
+SCR="${XDG_CACHE_HOME:-$HOME/.cache}/scratch/baobao-device"
 DRY_RUN=0
 EXPECTED_MD5=""
 
@@ -32,9 +36,24 @@ if [ -z "$EXPECTED_MD5" ] && [ -f "$HOST_PRISTINE" ]; then
   EXPECTED_MD5=$(md5sum "$HOST_PRISTINE" | awk '{print $1}')
 fi
 
+mkdir -p -m 700 "$SCR"
+
 adb_run() {
   local sec="$1"; shift
-  timeout -k 3 "$sec" "$ADB" -s "$SERIAL" "$@" </dev/null
+  local attempt=0 out rc=0 err_file
+  err_file=$(TMPDIR="$SCR" mktemp)
+  while :; do
+    out=$(timeout -k 3 "$sec" "$ADB" -s "$SERIAL" "$@" </dev/null 2>"$err_file") && rc=0 || rc=$?
+    if [ "$rc" -ne 0 ] && [ "$attempt" -lt 2 ] && { grep -q "UtilAcceptVsock" "$err_file" || printf '%s' "$out" | grep -q "UtilAcceptVsock"; }; then
+      attempt=$((attempt + 1))
+      sleep 2
+      continue
+    fi
+    cat "$err_file" >&2
+    rm -f "$err_file"
+    printf '%s' "$out"
+    return "$rc"
+  done
 }
 
 run_su() {
@@ -51,7 +70,9 @@ if [ "$DRY_RUN" = 1 ]; then
   5. Restore $ORIG_DIR/install-recovery.sh -> /system/bin/install-recovery.sh (or rm hook if none existed)
   6. su 0 mount -o remount,ro /system
   7. Clear /data/dalvik-cache/arm/system@app@xiaobaoTWSpeaker@xiaobaoTWSpeaker.apk@classes*.dex
-  8. Restore $ORIG_DIR/data -> $DATA_DIR (if backed up)
+  8. If $ORIG_TAR present: verify busybox, extract uid from dumpsys package $PKG,
+     am force-stop $PKG, busybox tar -xf $ORIG_TAR into $DATA_DIR, chown -R uid:uid shared_prefs/databases/files (not lib),
+     restorecon -R $DATA_DIR, am start MainActivity
   9. Verify md5 $TARGET_APK == $ORIG_APK
   10. su 0 rm -f $FAILOVER_DIR/armed $FAILOVER_DIR/boot_count $FAILOVER_DIR/healthy
 EOF
@@ -108,11 +129,19 @@ run_su mount -o remount,ro /system
 
 run_su rm -f /data/dalvik-cache/arm/system@app@xiaobaoTWSpeaker@xiaobaoTWSpeaker.apk@classes*.dex || true
 
-# Restore app data if backed up
-has_data=$(adb_run 15 shell "su 0 ls -d $ORIG_DIR/data" 2>/dev/null | tr -d '\r' || true)
-if [ -n "$has_data" ] && ! echo "$has_data" | grep -q "No such file"; then
-  run_su rm -rf "$DATA_DIR"
-  run_su cp -a "$ORIG_DIR/data" "$DATA_DIR"
+# Restore essential app data via busybox tar if backed up
+has_tar=$(adb_run 15 shell "su 0 ls $ORIG_TAR" 2>/dev/null | tr -d '\r' || true)
+if [ -n "$has_tar" ] && ! echo "$has_tar" | grep -q "No such file"; then
+  bb_ok=$(adb_run 10 shell "sh -c 'command -v busybox'" 2>/dev/null | tr -d '\r' || true)
+  [ -n "$bb_ok" ] || { echo "ROLLBACK_FAIL: busybox missing on device" >&2; exit 1; }
+  pkg_dump=$(adb_run 20 shell "dumpsys package $PKG" 2>/dev/null | tr -d '\r' || true)
+  uid=$(printf '%s\n' "$pkg_dump" | sed -n 's/.*userId=\([0-9][0-9]*\).*/\1/p' | head -n 1)
+  [ -n "$uid" ] || { echo "ROLLBACK_FAIL: could not parse numeric userId for $PKG" >&2; exit 1; }
+  run_su am force-stop "$PKG"
+  adb_run 30 shell "su 0 sh -c 'cd $DATA_DIR && busybox tar -xf $ORIG_TAR'" >/dev/null
+  adb_run 30 shell "su 0 sh -c 'cd $DATA_DIR && for d in shared_prefs databases files; do [ -e \"\$d\" ] && busybox chown -R ${uid}:${uid} \"\$d\"; done'" >/dev/null
+  adb_run 20 shell "su 0 restorecon -R $DATA_DIR" >/dev/null 2>&1 || true
+  run_su am start -n "$PKG/com.cmcm.xiaobao.speaker.activity.MainActivity"
 fi
 
 new_md5=$(adb_run 30 shell "md5 $TARGET_APK" 2>/dev/null | tr -d '\r' | awk '{print $1}' || true)

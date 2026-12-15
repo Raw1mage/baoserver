@@ -3,6 +3,7 @@
 # Installed at /system/bin/baobao-failover-hook.sh and invoked by /system/bin/install-recovery.sh
 # (init.rc: service flash_recovery /system/bin/install-recovery.sh).
 # Independent of target APK and M7 /system/bin/oem-iptables-init.sh.
+# Android 5.1.1 compatible: uses /system/bin + /system/xbin + busybox tar (no cp -a, head, sort, tar --exclude).
 # Supports host-side `--dry-run` for offline syntax/behavior inspection.
 
 if [ "${1:-}" = "--dry-run" ]; then
@@ -14,15 +15,20 @@ if [ "${1:-}" = "--dry-run" ]; then
   3. Else increment boot_count; if boot_count >= 2:
      - remount /system rw
      - atomic restore orig/xiaobaoTWSpeaker.apk -> /system/app/xiaobaoTWSpeaker/xiaobaoTWSpeaker.apk
-     - restore orig/arm/*.odex (if present) and orig/data -> /data/data/com.cmcm.xiaobao.speaker.taiwan
+     - restore orig/arm/*.odex (if present)
      - clear /data/dalvik-cache/arm/system@app@xiaobaoTWSpeaker@xiaobaoTWSpeaker.apk@classes*.dex
+     - restore orig/appdata-essential.tar -> /data/data/com.cmcm.xiaobao.speaker.taiwan via busybox tar -xf (without touching lib symlink)
      - remount /system ro, rm armed/boot_count, sync, reboot
 EOF
   exit 0
 fi
 
+PATH=/system/bin:/system/xbin
+export PATH
+
 STATE_DIR=/data/local/baobao-failover
 ORIG_DIR="$STATE_DIR/orig"
+ORIG_TAR="$ORIG_DIR/appdata-essential.tar"
 ARMED="$STATE_DIR/armed"
 HEALTHY="$STATE_DIR/healthy"
 COUNT_FILE="$STATE_DIR/boot_count"
@@ -59,7 +65,7 @@ if [ "$COUNT" -lt 2 ]; then
   exit 0
 fi
 
-# Two consecutive boots without healthy marker -> restore original APK, odex, and data.
+# Two consecutive boots without healthy marker -> restore original APK, odex, and essential app data.
 if [ ! -f "$ORIG_DIR/xiaobaoTWSpeaker.apk" ]; then
   echo "restore_aborted_missing_orig" >> "$LOG"
   exit 0
@@ -90,9 +96,18 @@ fi
 
 /system/bin/rm -f /data/dalvik-cache/arm/system@app@xiaobaoTWSpeaker@xiaobaoTWSpeaker.apk@classes*.dex 2>/dev/null
 
-if [ -d "$ORIG_DIR/data" ]; then
-  /system/bin/rm -rf "$DATA_DIR"
-  /system/bin/cp -a "$ORIG_DIR/data" "$DATA_DIR"
+if [ -s "$ORIG_TAR" ] && [ -d "$DATA_DIR" ] && command -v busybox >/dev/null 2>&1; then
+  cd "$DATA_DIR" && busybox tar -xf "$ORIG_TAR"
+  uid=$(busybox stat -c '%u' "$DATA_DIR" 2>/dev/null)
+  case "$uid" in
+    ''|*[!0-9]*) uid="" ;;
+  esac
+  if [ -n "$uid" ]; then
+    for d in shared_prefs databases files; do
+      [ -e "$DATA_DIR/$d" ] && busybox chown -R "${uid}:${uid}" "$DATA_DIR/$d" 2>/dev/null
+    done
+  fi
+  /system/bin/restorecon -R "$DATA_DIR" 2>/dev/null
 fi
 
 /system/bin/rm -f "$ARMED" "$COUNT_FILE"
