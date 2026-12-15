@@ -1,0 +1,12 @@
+--- a/smali_classes2/orion/kratos/blades/f.smali
++++ b/smali_classes2/orion/kratos/blades/f.smali
+@@ -42,6 +42,7 @@
+     .line 119
+     const v1, 0xf4254
+ 
+-    const-wide/16 v2, 0xc8
++    # Fix 2: extend chime-to-VAD delay from 200ms (0xc8) to 600ms (0x258) so 417ms default_feedback finishes before enableVad()
++    const-wide/16 v2, 0x258
+ 
+     const/16 v4, 0xa
+ 

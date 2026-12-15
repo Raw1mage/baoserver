@@ -1,0 +1,16 @@
+--- a/smali/com/cm/speech/asr/d.smali
++++ b/smali/com/cm/speech/asr/d.smali
+@@ -3859,5 +3859,12 @@
+ 
+     move-result v8
+ 
++    # Fix 3: when decoders.size() == 0 on vad.long_end, clear speechInvalid (v5) so OSpeechRecognizerImpl.o() does not play slow-down prompt on silence
++    if-nez v8, :cond_empty_dec_ok
++
++    const/4 v5, 0x0
++
++    :cond_empty_dec_ok
++
+     invoke-virtual {v7, v8}, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
+ 
+     move-result-object v7

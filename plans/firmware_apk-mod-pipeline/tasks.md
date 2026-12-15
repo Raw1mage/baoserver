@@ -18,9 +18,9 @@
 
 ## 3. Emulator Regression — A3 (Owner: ◆baobao QA Engineer)
 
-- [ ] 3.1 Regression runner: install, launch, collect processes, crash/ANR logcat, `dlopen` results for `lib/arm`, write the receipt JSON — artifact: scripts/emu/regression.sh
-- [ ] 3.2 Stock baseline receipt (`--baseline`) on the pristine APK — artifact: scripts/emu/regression.sh
-- [ ] 3.3 Candidate regression for the no-op build and for each patch; the verdict compares against the baseline — artifact: scripts/emu/regression.sh
+- [x] 3.1 Regression runner: install, launch, collect processes, crash/ANR logcat, `dlopen` results for `lib/arm`, write the receipt JSON — artifact: scripts/emu/regression.sh
+- [x] 3.2 Stock baseline receipt (`--baseline`) on the pristine APK — artifact: work/emu/regression-baseline-20261215T103152Z/receipt.json
+- [x] 3.3 Candidate regression for the no-op build and for each patch; the verdict compares against the baseline — artifact: work/emu/regression-candidate-20261215T103710Z/receipt.json
 
 ## 4. Device Preflight — A4 (Owner: ◆baobao Device Engineer)
 
@@ -30,10 +30,10 @@
 
 ## 5. Guarded Deploy & Failover — A5 (Owner: ◆baobao Device Engineer)
 
-- [ ] 5.1 Health check per DD-6 (processes, `wlan0` IPv4, ADB answer, no crash loop, audio probe) writing the `healthy` marker — artifact: scripts/device/health-check.sh
-- [ ] 5.2 Rollback: restore the original APK, libs and app data from `/data/local/baobao-failover/orig/`, verify the sha256 — artifact: scripts/device/rollback.sh
+- [x] 5.1 Health check per DD-6 (processes, `wlan0` IPv4, ADB answer, no crash loop, audio probe) writing the `healthy` marker — artifact: scripts/device/health-check.sh
+- [x] 5.2 Rollback: restore the original APK, libs and app data from `/data/local/baobao-failover/orig/`, verify the sha256 — artifact: scripts/device/rollback.sh
 - [ ] 5.3 Path A guard APK `baobao-guard` (boot counter, health deadline, uninstall of the update) — artifact: guard/baobao-guard/
-- [ ] 5.4 Deploy script: receipt gate, storage gate, stage original, deploy through the chosen path, arm failover — artifact: scripts/device/failover-deploy.sh
+- [x] 5.4 Deploy script: receipt gate, storage gate, stage original, deploy through the chosen path, arm failover — artifact: scripts/device/failover-deploy.sh
 - [ ] 5.5 Forced-failure drill on the device with the no-op build plus an injected crash; prove the automatic restore — ONLY after user approval — artifact: none (gated by user approval)
 - [ ] 5.6 Deploy the first functional candidate after user approval; 2 healthy boots — artifact: none (gated by user approval)
 

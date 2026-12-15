@@ -1,0 +1,23 @@
+--- a/smali/com/cm/speech/asr/SpeechRecognitionService.smali
++++ b/smali/com/cm/speech/asr/SpeechRecognitionService.smali
+@@ -1525,5 +1525,19 @@
+ 
+     invoke-static {v0, v1}, Lcom/cm/speech/ashmem/log/CLog;->i(Ljava/lang/String;Ljava/lang/String;)V
+ 
++    # Fix 1: if :asr already has an active mRecognizeTask (e.g. main crashed and
++    # restarted while :asr survived), terminate :asr cleanly so main's
++    # onServiceDisconnected(autoRecoverASR=true) respawns a fresh :asr process.
++    iget-object v0, p0, Lcom/cm/speech/asr/SpeechRecognitionService;->mRecognizeTask:Lcom/cm/speech/asr/d;
++
++    if-eqz v0, :cond_respawn
++
++    const-string v0, "duplicate openASR; respawn"
++
++    invoke-direct {p0, v0}, Lcom/cm/speech/asr/SpeechRecognitionService;->release(Ljava/lang/String;)V
++
++    return-void
++
++    :cond_respawn
+     .line 194
+     if-eqz p1, :cond_1
+ 
