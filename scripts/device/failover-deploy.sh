@@ -165,11 +165,11 @@ fi
 run_su mkdir -p "$ORIG_DIR"
 run_su chmod 0700 "$FAILOVER_DIR" "$ORIG_DIR"
 
-orig_md5=$(adb_run 30 shell "su 0 md5 $ORIG_APK" 2>/dev/null | tr -d '\r' | awk '{print $1}' || true)
-if [ -z "$orig_md5" ]; then
+orig_exists=$(adb_run 15 shell "su 0 sh -c '[ -s $ORIG_APK ] && echo YES || echo NO'" 2>/dev/null | tr -d '\r' || true)
+if [ "$orig_exists" != "YES" ]; then
   run_su cp "$TARGET_APK" "$ORIG_APK"
-  orig_md5=$(adb_run 30 shell "su 0 md5 $ORIG_APK" 2>/dev/null | tr -d '\r' | awk '{print $1}' || true)
 fi
+orig_md5=$(adb_run 30 shell "su 0 md5 $ORIG_APK" 2>/dev/null | tr -d '\r' | awk '{print $1}' || true)
 [ "$orig_md5" = "$PRISTINE_MD5" ] || {
   echo "DEPLOY_FAIL: orig backup md5 mismatch ($orig_md5 != $PRISTINE_MD5)" >&2
   exit 1
@@ -198,9 +198,10 @@ echo "$tar_list" | grep -q "files/cmasr/wakeup_resource" || {
 }
 
 # Back up existing /system/bin/install-recovery.sh if present
-has_ir=$(adb_run 15 shell "ls /system/bin/install-recovery.sh" 2>/dev/null | tr -d '\r' || true)
-if [ -n "$has_ir" ] && ! echo "$has_ir" | grep -q "No such file"; then
-  if [ -z "$(adb_run 15 shell "su 0 ls $ORIG_DIR/install-recovery.sh" 2>/dev/null | tr -d '\r' || true)" ]; then
+ir_exists=$(adb_run 15 shell "su 0 sh -c '[ -f /system/bin/install-recovery.sh ] && echo YES || echo NO'" 2>/dev/null | tr -d '\r' || true)
+if [ "$ir_exists" = "YES" ]; then
+  orig_ir_exists=$(adb_run 15 shell "su 0 sh -c '[ -f $ORIG_DIR/install-recovery.sh ] && echo YES || echo NO'" 2>/dev/null | tr -d '\r' || true)
+  if [ "$orig_ir_exists" != "YES" ]; then
     run_su cp /system/bin/install-recovery.sh "$ORIG_DIR/install-recovery.sh"
   fi
 fi
@@ -227,7 +228,7 @@ run_su chmod 0755 /system/bin/baobao-failover-hook.sh.tmp
 run_su chcon u:object_r:system_file:s0 /system/bin/baobao-failover-hook.sh.tmp
 run_su mv /system/bin/baobao-failover-hook.sh.tmp /system/bin/baobao-failover-hook.sh
 
-adb_run 15 shell "su 0 sh -c 'printf \"#!/system/bin/sh\n/system/bin/baobao-failover-hook.sh\n\" > /system/bin/install-recovery.sh.tmp'" >/dev/null
+adb_run 15 shell "su 0 sh -c '(echo \"#!/system/bin/sh\"; echo \"/system/bin/baobao-failover-hook.sh\") > /system/bin/install-recovery.sh.tmp'" >/dev/null
 run_su chown root:shell /system/bin/install-recovery.sh.tmp
 run_su chmod 0755 /system/bin/install-recovery.sh.tmp
 run_su chcon u:object_r:system_file:s0 /system/bin/install-recovery.sh.tmp

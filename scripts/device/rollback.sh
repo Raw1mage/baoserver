@@ -113,8 +113,8 @@ if [ -n "$has_odex" ] && ! echo "$has_odex" | grep -q "No such file"; then
 fi
 
 # Restore or clean up DD-5 boot hook (never touches M7 oem-iptables-init.sh)
-has_orig_ir=$(adb_run 15 shell "su 0 ls $ORIG_DIR/install-recovery.sh" 2>/dev/null | tr -d '\r' || true)
-if [ -n "$has_orig_ir" ] && ! echo "$has_orig_ir" | grep -q "No such file"; then
+orig_ir_exists=$(adb_run 15 shell "su 0 sh -c '[ -f $ORIG_DIR/install-recovery.sh ] && echo YES || echo NO'" 2>/dev/null | tr -d '\r' || true)
+if [ "$orig_ir_exists" = "YES" ]; then
   run_su cp "$ORIG_DIR/install-recovery.sh" /system/bin/install-recovery.sh.tmp
   run_su chown root:shell /system/bin/install-recovery.sh.tmp
   run_su chmod 0755 /system/bin/install-recovery.sh.tmp
@@ -130,8 +130,8 @@ run_su mount -o remount,ro /system
 run_su rm -f /data/dalvik-cache/arm/system@app@xiaobaoTWSpeaker@xiaobaoTWSpeaker.apk@classes*.dex || true
 
 # Restore essential app data via busybox tar if backed up
-has_tar=$(adb_run 15 shell "su 0 ls $ORIG_TAR" 2>/dev/null | tr -d '\r' || true)
-if [ -n "$has_tar" ] && ! echo "$has_tar" | grep -q "No such file"; then
+tar_exists=$(adb_run 15 shell "su 0 sh -c '[ -s $ORIG_TAR ] && echo YES || echo NO'" 2>/dev/null | tr -d '\r' || true)
+if [ "$tar_exists" = "YES" ]; then
   bb_ok=$(adb_run 10 shell "sh -c 'command -v busybox'" 2>/dev/null | tr -d '\r' || true)
   [ -n "$bb_ok" ] || { echo "ROLLBACK_FAIL: busybox missing on device" >&2; exit 1; }
   pkg_dump=$(adb_run 20 shell "dumpsys package $PKG" 2>/dev/null | tr -d '\r' || true)
