@@ -24,7 +24,7 @@ from baoserver.edge.ports import (
     make_agent_error,
     make_utterance,
 )
-from baoserver.edge.zero_ai_dispatch import is_alarm_ack_utterance, try_zero_ai_turn
+from baoserver.edge.zero_ai_dispatch import is_alarm_ack_utterance, is_explicit_stop_reminder_utterance, try_zero_ai_turn
 
 _FALLBACK_TURN_STORE = TurnStore()
 _DEVICE_OWNER_LOCK = threading.Lock()
@@ -215,6 +215,30 @@ def _dispatch_agent_turn(
     return mapped.intent_protocol, _mapped_meta(mapped, turn_id=turn_id, turn_status="completed", adapter=agent.name, agent_deadline=False, replayed=False)
 
 
+def _finish_alarm_nag_ack(
+    state: Any,
+    *,
+    sid: str,
+    clean_text: str,
+    eff_device_id: str,
+    t_turn_start: float,
+    stt_ms: int,
+    actor: Any,
+    ack_cnt: int,
+    ack_reason: str | None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    policy = state.PORTAL.before_turn(device_id=eff_device_id, sid=sid) if state.PORTAL is not None else None
+    ack_reply = TurnReply(speak_text="好的，已停止提醒。", commands=[], session="end_session", domain=FREEFORM_DOMAIN, intent=FREEFORM_INTENT)
+    mapped = state.MAPPER.map_with_meta(ack_reply, sid=sid, transcript=clean_text)
+    _record_portal_turn(state.PORTAL, policy, mapped, turn_id=None, sid=sid, clean_text=clean_text, t_start=t_turn_start, stt_ms=stt_ms, cmds=ack_reply.commands)
+    if actor is not None:
+        try:
+            actor.interrupt_end(eff_device_id, "wakeup")
+        except Exception:
+            pass
+    return mapped.intent_protocol, _mapped_meta(mapped, turn_id=None, turn_status="alarm_nag_ack", adapter="zero_ai_rules", nag_ack_count=ack_cnt, nag_ack_reason=ack_reason)
+
+
 def dispatch_turn_with_state(
     state: Any, *, sid: str, source: str, text: str | None = None, business_intent: str | None = None,
     stt_provider: str = "", audio_ms: int = 0, elapsed_ms: int = 0, deadline_ms: int | None = None,
@@ -237,19 +261,32 @@ def dispatch_turn_with_state(
     if clean_text.strip() and sched is not None and sched.has_active_nags(eff_device_id):
         if is_alarm_ack_utterance(clean_text):
             ack_cnt = int(sched.ack_active_nags_for_device(eff_device_id, reason="asr_ack") or 0)
-            policy = state.PORTAL.before_turn(device_id=eff_device_id, sid=sid)
-            ack_reply = TurnReply(speak_text="好的，已停止提醒。", commands=[], session="end_session", domain=FREEFORM_DOMAIN, intent=FREEFORM_INTENT)
-            mapped = state.MAPPER.map_with_meta(ack_reply, sid=sid, transcript=clean_text)
-            _record_portal_turn(state.PORTAL, policy, mapped, turn_id=None, sid=sid, clean_text=clean_text, t_start=t_turn_start, stt_ms=stt_ms, cmds=ack_reply.commands)
-            if actor is not None:
-                try:
-                    actor.interrupt_end(eff_device_id, "wakeup")
-                except Exception:
-                    pass
-            return mapped.intent_protocol, _mapped_meta(mapped, turn_id=None, turn_status="alarm_nag_ack", adapter="zero_ai_rules", nag_ack_count=ack_cnt, nag_ack_reason=("asr_ack" if ack_cnt > 0 else None))
+            return _finish_alarm_nag_ack(
+                state,
+                sid=sid,
+                clean_text=clean_text,
+                eff_device_id=eff_device_id,
+                t_turn_start=t_turn_start,
+                stt_ms=stt_ms,
+                actor=actor,
+                ack_cnt=ack_cnt,
+                ack_reason=("asr_ack" if ack_cnt > 0 else None),
+            )
         ack_cnt = int(sched.ack_active_nags_for_device(eff_device_id, reason="asr_speech") or 0)
         if ack_cnt > 0:
             nag_ack_meta = {"nag_ack_count": ack_cnt, "nag_ack_reason": "asr_speech"}
+    elif clean_text.strip() and is_explicit_stop_reminder_utterance(clean_text):
+        return _finish_alarm_nag_ack(
+            state,
+            sid=sid,
+            clean_text=clean_text,
+            eff_device_id=eff_device_id,
+            t_turn_start=t_turn_start,
+            stt_ms=stt_ms,
+            actor=actor,
+            ack_cnt=0,
+            ack_reason=None,
+        )
 
     def _finish_non_media_wakeup(ip_out: dict[str, Any], meta_out: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
         if nag_ack_meta:

@@ -89,15 +89,13 @@ _VOL_DOWN_STEP_RX = re.compile(
     rf"{_STEP_1_10_TOK}\s*[格档檔级級](?![0-9零〇一二兩两三四五六七八九十])"
 )
 _VOL_UP_RX = re.compile(
-    r"(?:^|[把将將]?(?:音量|声音|聲音)[\s,，]*)(?:[调調][高大]|升高|提高|加大|增大|大[声聲]?一?[点點]?|音量加)|"
-    r"(?:^|[\s])(?:(?:大[声聲]|大|[调調][高大]|升高|提高|加大|增大)一[点點]|"
-    r"(?:大[声聲]|[调調][高大]|音量\+))$",
+    rf"^(?:[把将將])?{_VOL_WORD}[\s,，]*(?:[调調][高大]|升高|提高|加大|增大|大[声聲]?(?:一?[点點])?|[加\+])(?:一?[点點])?$|"
+    r"^(?:[调調][高大](?:一?[点點])?|(?:升高|提高|加大|增大)一?[点點]|大[声聲](?:一?[点點])?|大一?[点點])$",
     re.IGNORECASE,
 )
 _VOL_DOWN_RX = re.compile(
-    r"(?:^|[把将將]?(?:音量|声音|聲音)[\s,，]*)(?:[调調][低小]|降低|减小|減小|小[声聲]?一?[点點]?|音量[减減])|"
-    r"(?:^|[\s])(?:(?:小[声聲]|小|[调調][低小]|降低|减小|減小)一[点點]|"
-    r"(?:小[声聲]|[调調][低小]|音量-))$",
+    rf"^(?:[把将將])?{_VOL_WORD}[\s,，]*(?:[调調][低小]|降低|减小|減小|小[声聲]?(?:一?[点點])?|[减減\-])(?:一?[点點])?$|"
+    r"^(?:[调調][低小](?:一?[点點])?|(?:降低|减小|減小)一?[点點]|小[声聲](?:一?[点點])?|小一?[点點])$",
     re.IGNORECASE,
 )
 
@@ -293,9 +291,9 @@ def parse_device_command(text: str) -> dict | None:
     if re.search(rf"{_STEP_VERB_DN}[\s]*(?:0|零|〇|\d+)\s*[格档檔级級]", s):
         return None
 
-    if _VOL_UP_RX.search(core) or _VOL_UP_RX.search(s):
+    if _VOL_UP_RX.match(core) or _VOL_UP_RX.match(s):
         return _cmd("up_command", {}, "音量已调大")
-    if _VOL_DOWN_RX.search(core) or _VOL_DOWN_RX.search(s):
+    if _VOL_DOWN_RX.match(core) or _VOL_DOWN_RX.match(s):
         return _cmd("down_command", {}, "音量已调小")
 
     # 2. Bluetooth family (domain=general_command so h.java:124-128 reaches ah.java)

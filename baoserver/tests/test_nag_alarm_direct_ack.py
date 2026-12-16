@@ -21,7 +21,7 @@ from baoserver.core.conversation import ConversationManager
 from baoserver.core.turns import TurnReply, TurnRequest, TurnStore
 from baoserver.edge import h2asr, h2tts, http1, nlu
 from baoserver.edge.http1 import JsonlLog, Request
-from baoserver.edge.zero_ai_dispatch import is_alarm_ack_utterance
+from baoserver.edge.zero_ai_dispatch import is_alarm_ack_utterance, is_explicit_stop_reminder_utterance
 from baoserver.portal.alarm_scheduler import AlarmNagScheduler, build_nag_prompt_text
 from baoserver.portal.runtime import PortalRuntime
 from baoserver.providers.tts.base import BaseTtsProvider, TtsResult
@@ -140,15 +140,26 @@ class ZeroAiAlarmAckMatcherTest(unittest.TestCase):
             "取消提醒", "取消鬧鐘", "取消闹钟", "關鬧鐘", "关闹钟", "關閉鬧鐘", "关闭闹钟",
             "別叫了", "别叫了", "不要叫了", "不要再叫了", "不用再提醒了", "不要再提醒了",
             "欸", "嗯，知道了！", "好，馬上去。", "請關掉鬧鐘", "幫我關閉提醒！", "OK",
+            "知道了關閉提醒", "知道了，关闭提醒。", "知道了，可以關閉提醒了。",
+            "好的，可以關掉提醒了", "好，把提醒關掉", "不用再提醒了，謝謝", "知道了謝謝",
         ]
         for phrase in positive_phrases:
             self.assertTrue(is_alarm_ack_utterance(phrase), f"expected ack match for {phrase!r}")
 
         negative_phrases = [
             "", "   ", "。。。", "今天天氣如何", "嗯今天有什麼行程", "幫我設八點的鬧鐘", "好喔請問現在幾點",
+            "知道了，幫我查天氣", "知道了，明天幾點開會", "幫我設定提醒", "可以關閉提醒嗎", "為什麼不能關閉提醒",
         ]
         for phrase in negative_phrases:
             self.assertFalse(is_alarm_ack_utterance(phrase), f"unexpected ack match for {phrase!r}")
+
+        for stop_phrase in (
+            "關閉提醒", "關掉提醒", "停止提醒", "知道了，可以關閉提醒了。",
+            "知道了，关闭提醒。", "好的，可以關掉提醒了", "好，把提醒關掉", "不用再提醒了，謝謝",
+        ):
+            self.assertTrue(is_explicit_stop_reminder_utterance(stop_phrase), f"expected explicit stop match for {stop_phrase!r}")
+        for non_stop in ("嗯", "好", "知道了", "知道了謝謝", "幫我設定提醒", "知道了，幫我查天氣", "可以關閉提醒嗎"):
+            self.assertFalse(is_explicit_stop_reminder_utterance(non_stop), f"unexpected explicit stop match for {non_stop!r}")
 
 
 class NagAlarmDirectAckAndRetryFlowTest(unittest.TestCase):
@@ -260,6 +271,65 @@ class NagAlarmDirectAckAndRetryFlowTest(unittest.TestCase):
                     self.assertFalse(rt.alarm_scheduler.has_active_nags(devid))
                 # Agent was never called for any of the ack particles
                 self.assertEqual(agent.seen, ["嗯"])
+
+                # 4. Compound nag ack utterances ("知道了，关闭提醒。" & "知道了，可以關閉提醒了。") ack active nag without calling LLM
+                for idx, compound in enumerate(("知道了，关闭提醒。", "知道了，可以關閉提醒了。", "好的，可以關掉提醒了")):
+                    rt.alarm_scheduler._upsert_state(
+                        al, "nagging",
+                        last_fired_minute=f"2026-12-10 19:0{idx}",
+                        started_at=t0.isoformat(),
+                        next_nag_at=(t0 + timedelta(seconds=30)).isoformat(),
+                        attempt_count=1,
+                        updated_at=t0.isoformat(),
+                    )
+                    self.assertTrue(rt.alarm_scheduler.has_active_nags(devid))
+                    res_c, summ_c = h2asr.respond_packets(
+                        _asr_pkt(f"s-comp-{idx}", devid, audio=b"\x01" * 7000),
+                        backend=_ScriptedStt(compound),
+                        min_bytes=640,
+                    )
+                    ip_c = json.loads(res_c["asr_content"]["resource"])
+                    self.assertEqual(summ_c["turn_status"], "alarm_nag_ack", compound)
+                    self.assertEqual(summ_c["nag_ack_reason"], "asr_ack", compound)
+                    self.assertEqual(ip_c["answer"], {"type": "T", "text": "好的，已停止提醒。"})
+                    self.assertFalse(summ_c["open_mic"], compound)
+                    self.assertFalse(rt.alarm_scheduler.has_active_nags(devid))
+                self.assertEqual(agent.seen, ["嗯"])
+
+                # 5. Post-wake_ptc_200 (has_active_nags == False): explicit stop-reminder returns deterministic reply without LLM,
+                #    while bare "嗯"/"好"/"知道了" still go to normal chat
+                rt.alarm_scheduler._upsert_state(
+                    al, "nagging",
+                    last_fired_minute="2026-12-10 19:10",
+                    started_at=t0.isoformat(),
+                    next_nag_at=(t0 + timedelta(seconds=30)).isoformat(),
+                    attempt_count=1,
+                    updated_at=t0.isoformat(),
+                )
+                _, summ_w = h2asr.respond_packets(_asr_pkt("s-wake-200", devid, ptc="200"), backend=None, min_bytes=640)
+                self.assertEqual(summ_w["nag_ack_reason"], "wake_ptc_200")
+                self.assertFalse(rt.alarm_scheduler.has_active_nags(devid))
+
+                for post_phrase in ("知道了，可以關閉提醒了。", "關閉提醒", "關掉提醒", "停止提醒"):
+                    res_p, summ_p = h2asr.respond_packets(
+                        _asr_pkt("s-post-stop", devid, audio=b"\x01" * 7000),
+                        backend=_ScriptedStt(post_phrase),
+                        min_bytes=640,
+                    )
+                    ip_p = json.loads(res_p["asr_content"]["resource"])
+                    self.assertEqual(summ_p["turn_status"], "alarm_nag_ack", post_phrase)
+                    self.assertEqual(ip_p["answer"], {"type": "T", "text": "好的，已停止提醒。"})
+                    self.assertFalse(summ_p["open_mic"], post_phrase)
+                self.assertEqual(agent.seen, ["嗯"])
+
+                for bare_chat in ("嗯", "好", "知道了"):
+                    _, summ_b = h2asr.respond_packets(
+                        _asr_pkt("s-post-chat", devid, audio=b"\x01" * (h2asr.MAX_FILLER_AUDIO_BYTES + 1000)),
+                        backend=_ScriptedStt(bare_chat),
+                        min_bytes=640,
+                    )
+                    self.assertEqual(summ_b["reply_kind"], "speak", bare_chat)
+                self.assertEqual(agent.seen, ["嗯", "嗯", "好", "知道了"])
             finally:
                 rt.close()
         finally:

@@ -49,20 +49,69 @@ _ALARM_ACK_PHRASES = frozenset({
     "別響了", "别响了", "不要響了", "不要响了", "不要再響了", "不要再响了",
     "不用了", "好了不用了", "閉嘴", "闭嘴",
 })
-_ALARM_ACK_PREFIX_RX = re.compile(
-    r"^(?:嗯+|喔+|哦+|好(?:的|啦|喔|哦|啊|呀)?|那|請|请|幫我|帮我|麻煩|麻烦)(.+)$"
+_ALARM_ACK_LEAD_RX = re.compile(
+    r"^(?:嗯+|喔+|哦+|欸+|"
+    r"好(?:的|啦|喔|哦|啊|呀|吧|滴|嘞|咧)?|"
+    r"行(?:的|啦)?|"
+    r"[對对](?:啊|啦)?|"
+    r"那|請|请|幫我|帮我|麻煩|麻烦|可以|"
+    r"(?:我)?知道(?:了|啦|囉|啰)?|"
+    r"(?:我)?收到(?:了|啦)?|"
+    r"(?:我)?明白(?:了)?|"
+    r"(?:我)?了解(?:了)?|"
+    r"[曉晓]得了)"
+    r"(.+)$"
 )
+_ALARM_ACK_TRAIL_RX = re.compile(
+    r"^(.+?)(?:[謝谢][謝谢]|感[謝谢]|麻[煩烦]你?|一下|了|吧|啦|喔|哦|啊|呀)+$"
+)
+_EXPLICIT_STOP_REMINDER_RX = re.compile(
+    r"^(?:"
+    r"(?:把)?提醒(?:[关關]掉|[关關][闭閉]|停掉|停止|取消)|"
+    r"(?:[关關]掉|[关關][闭閉]|停掉|停止|取消)提醒|"
+    r"(?:別|别|不要|不用)(?:再)?提醒"
+    r")$"
+)
+_EXPLICIT_STOP_ALARM_RX = re.compile(
+    r"^(?:"
+    r"(?:把)?[闹鬧][钟鐘](?:[关關]掉|[关關][闭閉]|停掉|停止|取消)|"
+    r"(?:[关關]掉|[关關][闭閉]|停掉|停止|取消)[闹鬧][钟鐘]"
+    r")$"
+)
+
+
+def _iter_ack_candidates(text: str, *, max_prefix_steps: int = 4) -> list[str]:
+    cleaned = _TIME_STRIP_PUNCT_RX.sub("", (text or "").strip()).lower()
+    if not cleaned:
+        return []
+    candidates: list[str] = []
+    cur = cleaned
+    for _ in range(max_prefix_steps + 1):
+        candidates.append(cur)
+        m_trail = _ALARM_ACK_TRAIL_RX.match(cur)
+        if m_trail and m_trail.group(1):
+            candidates.append(m_trail.group(1))
+        m_lead = _ALARM_ACK_LEAD_RX.match(cur)
+        if not m_lead or not m_lead.group(1):
+            break
+        cur = m_lead.group(1)
+    return candidates
+
+
+def is_explicit_stop_reminder_utterance(text: str) -> bool:
+    """Return True when text is an explicit stop/close/cancel reminder command (safe post-wake_ptc_200)."""
+    for cand in _iter_ack_candidates(text):
+        if _EXPLICIT_STOP_REMINDER_RX.match(cand):
+            return True
+    return False
 
 
 def is_alarm_ack_utterance(text: str) -> bool:
     """Return True when cleaned ASR text matches a crisp Zero-AI alarm nag acknowledgement."""
-    cleaned = _TIME_STRIP_PUNCT_RX.sub("", (text or "").strip()).lower()
-    if not cleaned:
-        return False
-    if cleaned in _ALARM_ACK_PHRASES:
-        return True
-    m = _ALARM_ACK_PREFIX_RX.match(cleaned)
-    return bool(m and m.group(1) in _ALARM_ACK_PHRASES)
+    for cand in _iter_ack_candidates(text):
+        if cand in _ALARM_ACK_PHRASES or _EXPLICIT_STOP_REMINDER_RX.match(cand) or _EXPLICIT_STOP_ALARM_RX.match(cand):
+            return True
+    return False
 _TIME_QUERY_RX = re.compile(
     r"^(?:请问|請問|帮我查一下|幫我查一下|告訴我|告诉我|查一下)?\s*"
     r"(?:现在|現在|目前)?(?:台灣|臺灣)?(?:的)?(?:时间|時間|[几幾][点點][钟鐘]?(?:[了啦呢呀嗎吗])?|"
