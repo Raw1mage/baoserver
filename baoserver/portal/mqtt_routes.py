@@ -161,11 +161,32 @@ def send_device_mqtt_control(
                 except MqttBrokerError as exc:
                     raise PortalError(exc.code, exc.message, http_status=exc.http_status) from exc
                 ctrl_state = runtime.mqtt_store.get_control_state(devid)
+                mqtt_summary = (
+                    runtime._device_mqtt_summary(devid)
+                    if callable(getattr(runtime, "_device_mqtt_summary", None))
+                    else {
+                        "online": True,
+                        "subscribed": True,
+                        "volume": ctrl_state.get("volume"),
+                        "mic_muted": bool(ctrl_state.get("mic_muted", False)),
+                        "bluetooth_connected": ctrl_state.get("bluetooth_connected"),
+                        "bluetooth_status": ctrl_state.get("bluetooth_status"),
+                    }
+                )
                 pb_snap = jres.snapshot
                 boot_id = getattr(runtime, "server_boot_id", "")
                 if boot_id:
                     pb_snap = {**pb_snap, "server_boot_id": boot_id}
-                return {"command": cmd, **push_res, "mic_muted": ctrl_state["mic_muted"], "volume": ctrl_state["volume"], "server_boot_id": boot_id, "playback": pb_snap}
+                return {
+                    "command": cmd,
+                    **push_res,
+                    "mic_muted": ctrl_state["mic_muted"],
+                    "volume": ctrl_state["volume"],
+                    "mqtt": mqtt_summary,
+                    "state_seq": int(pb_snap.get("state_seq") or 0),
+                    "server_boot_id": boot_id,
+                    "playback": pb_snap,
+                }
 
     if cmd == "dnd_sync":
         pol = runtime.settings.get_settings_for_user(user_id=user_id, devid=devid)
@@ -231,16 +252,30 @@ def send_device_mqtt_control(
             pb_snap = actor.get_snapshot(devid, hydrate=True)
         except Exception:
             pb_snap = None
+    mqtt_summary = (
+        runtime._device_mqtt_summary(devid)
+        if callable(getattr(runtime, "_device_mqtt_summary", None))
+        else {
+            "online": True,
+            "subscribed": True,
+            "volume": ctrl_state.get("volume"),
+            "mic_muted": bool(ctrl_state.get("mic_muted", False)),
+            "bluetooth_connected": ctrl_state.get("bluetooth_connected"),
+            "bluetooth_status": ctrl_state.get("bluetooth_status"),
+        }
+    )
     out: dict[str, Any] = {
         "command": cmd,
         **res,
         "mic_muted": ctrl_state["mic_muted"],
         "volume": ctrl_state["volume"],
+        "mqtt": mqtt_summary,
         "server_boot_id": getattr(runtime, "server_boot_id", ""),
     }
     if pb_snap is not None:
         if out["server_boot_id"]:
             pb_snap = {**pb_snap, "server_boot_id": out["server_boot_id"]}
+        out["state_seq"] = int(pb_snap.get("state_seq") or 0)
         out["playback"] = pb_snap
     return out
 

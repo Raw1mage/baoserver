@@ -39,7 +39,7 @@ class V11AgentsOnboardingTests(unittest.TestCase):
         try:
             fresh_db = PortalDatabase(os.path.join(td, "fresh.db"))
             try:
-                self.assertEqual(run_migrations(fresh_db), 14)
+                self.assertEqual(run_migrations(fresh_db), 15)
                 apply_v11_migration(fresh_db)
                 tables = {r["name"] for r in fresh_db.fetchall("SELECT name FROM sqlite_master WHERE type = 'table'")}
                 self.assertTrue(
@@ -70,8 +70,8 @@ class V11AgentsOnboardingTests(unittest.TestCase):
             up_db = PortalDatabase(up_path)
             try:
                 apply_v10_migration(up_db)
-                self.assertEqual(run_migrations(up_db), 14)
-                self.assertEqual(run_migrations(up_db), 14)
+                self.assertEqual(run_migrations(up_db), 15)
+                self.assertEqual(run_migrations(up_db), 15)
                 sess_cols = {r["name"] for r in up_db.fetchall("PRAGMA table_info(sessions)")}
                 self.assertIn("reauth_at", sess_cols)
                 bind_cols = {r["name"] for r in up_db.fetchall("PRAGMA table_info(agent_device_bindings)")}

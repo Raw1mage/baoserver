@@ -93,6 +93,42 @@ def _record_portal_turn(
     )
 
 
+def _sync_voice_volume(portal: Any, device_id: str, commands: list[Any] | None) -> None:
+    """Persist and broadcast absolute voice volume commands immediately to portal SSE."""
+    if portal is None or not commands:
+        return
+    mqtt_store = getattr(portal, "mqtt_store", None)
+    rec_fn = getattr(mqtt_store, "record_control_state", None)
+    if not callable(rec_fn):
+        return
+    target_vol: int | None = None
+    for cmd in commands:
+        name = str(getattr(cmd, "name", "") or "").strip()
+        if name == "volume_set":
+            raw_v = getattr(cmd, "value", None)
+            if raw_v is not None:
+                try:
+                    target_vol = max(0, min(10, int(raw_v)))
+                except (TypeError, ValueError):
+                    pass
+        elif name == "volume_max":
+            target_vol = 10
+        elif name == "volume_min":
+            target_vol = 0
+    if target_vol is None:
+        return
+    try:
+        rec_fn(device_id, "vol_set", volume=target_vol)
+    except Exception:
+        return
+    pub_fn = getattr(portal, "publish_device_bus_snapshot", None)
+    if callable(pub_fn):
+        try:
+            pub_fn(device_id, source="voice_volume")
+        except Exception:
+            pass
+
+
 def _dispatch_business(state: Any, *, sid: str, source: str, eff_device_id: str, business_intent: str, intent_raw: str) -> tuple[dict[str, Any], dict[str, Any]]:
     if state.PORTAL is not None:
         try:
@@ -136,6 +172,7 @@ def _dispatch_agent_turn(
         outcome = conv.consume_late_reply(eff_device_id, sid or None, user_text=clean_text)
         replay_reply = _coerce_turn_reply(outcome.answer)
         mapped = state.MAPPER.map_with_meta(replay_reply, sid=sid, transcript=clean_text)
+        _sync_voice_volume(state.PORTAL, eff_device_id, replay_reply.commands)
         _record_portal_turn(state.PORTAL, policy, mapped, turn_id=outcome.turn_id, sid=sid, clean_text=clean_text, t_start=t_turn_start, stt_ms=stt_ms, cmds=replay_reply.commands)
         return mapped.intent_protocol, _mapped_meta(mapped, turn_id=outcome.turn_id, turn_status=outcome.status, adapter=agent.name, agent_deadline=False, replayed=outcome.replayed)
 
@@ -190,6 +227,7 @@ def _dispatch_agent_turn(
             return mapped.intent_protocol, _mapped_meta(mapped, turn_id=turn_id, turn_status="timed_out", adapter=agent.name, agent_deadline=True, replayed=False, deadline_ms=outcome.deadline_ms)
         final_reply = _coerce_turn_reply(outcome.answer)
         mapped = state.MAPPER.map_with_meta(final_reply, sid=sid, transcript=clean_text)
+        _sync_voice_volume(state.PORTAL, eff_device_id, final_reply.commands)
         _record_portal_turn(state.PORTAL, policy, mapped, turn_id=turn_id, sid=sid, clean_text=clean_text, t_start=t_turn_start, stt_ms=stt_ms, cmds=final_reply.commands)
         if mapped.dropped_commands:
             http1.LOG.write({"kind": "dropped_command", "role": "mapper", "turn_id": turn_id, "dropped": list(mapped.dropped_commands)})
@@ -209,6 +247,7 @@ def _dispatch_agent_turn(
         _record_portal_turn(state.PORTAL, policy, mapped, turn_id=turn_id, sid=sid, clean_text=clean_text, t_start=t_turn_start, stt_ms=stt_ms, cmds=hold.commands)
         return mapped.intent_protocol, _mapped_meta(mapped, turn_id=turn_id, turn_status="timed_out", adapter=agent.name, agent_deadline=True, replayed=False)
     mapped = state.MAPPER.map_with_meta(rec.reply, sid=sid, transcript=clean_text)
+    _sync_voice_volume(state.PORTAL, eff_device_id, rec.reply.commands)
     _record_portal_turn(state.PORTAL, policy, mapped, turn_id=turn_id, sid=sid, clean_text=clean_text, t_start=t_turn_start, stt_ms=stt_ms, cmds=rec.reply.commands)
     if mapped.dropped_commands:
         http1.LOG.write({"kind": "dropped_command", "role": "mapper", "turn_id": turn_id, "dropped": list(mapped.dropped_commands)})
@@ -315,6 +354,7 @@ def dispatch_turn_with_state(
     )
     if local_reply is not None:
         mapped = state.MAPPER.map_with_meta(local_reply, sid=sid, transcript=clean_text)
+        _sync_voice_volume(state.PORTAL, eff_device_id, local_reply.commands)
         _record_portal_turn(state.PORTAL, policy, mapped, turn_id=None, sid=sid, clean_text=clean_text, t_start=t_turn_start, stt_ms=stt_ms, cmds=local_reply.commands)
         return _finish_non_media_wakeup(mapped.intent_protocol, _mapped_meta(mapped, turn_id=None, turn_status="local_handled", adapter="zero_ai_rules"))
 

@@ -510,13 +510,23 @@ def apply_v14_migration(db: Any) -> None:
         raise RuntimeError(f"v14 migration foreign_key_check failed: {fk_errors}")
 
 
+def apply_v15_migration(db: Any) -> None:
+    """Apply idempotent v15 devices control state columns (last_volume, mic_muted)."""
+    d_cols = table_columns(db, "devices")
+    if d_cols:
+        if "last_volume" not in d_cols:
+            db.execute("ALTER TABLE devices ADD COLUMN last_volume INTEGER NULL")
+        if "mic_muted" not in d_cols:
+            db.execute("ALTER TABLE devices ADD COLUMN mic_muted INTEGER NOT NULL DEFAULT 0")
+
+
 def _apply_v1_migration(db: Any) -> None:
     for stmt in MIGRATION_V1_STATEMENTS:
         db.execute(stmt)
 
 
 def run_migrations(db: Any, *, utc_now_iso_fn: Callable[[], str] | None = None) -> int:
-    """Apply idempotent schema migrations v1..v14 and restrict DB file mode to 0640."""
+    """Apply idempotent schema migrations v1..v15 and restrict DB file mode to 0640."""
     now_fn = utc_now_iso_fn or _default_utc_now_iso
     steps: tuple[tuple[int, Callable[[Any], None]], ...] = (
         (1, _apply_v1_migration),
@@ -554,6 +564,11 @@ def run_migrations(db: Any, *, utc_now_iso_fn: Callable[[], str] | None = None) 
         finally:
             db.execute("PRAGMA legacy_alter_table = OFF")
             db.execute("PRAGMA foreign_keys = ON")
+    if cur_ver < 15:
+        with db.transaction():
+            apply_v15_migration(db)
+            db.execute("INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)", (15, now_fn()))
+            cur_ver = 15
     if not db.is_memory and os.path.isfile(db.db_path):
         try:
             os.chmod(db.db_path, 0o640)
@@ -568,6 +583,7 @@ __all__ = [
     "apply_v12_migration",
     "apply_v13_migration",
     "apply_v14_migration",
+    "apply_v15_migration",
     "apply_v7_migration",
     "apply_v8_migration",
     "apply_v9_migration",

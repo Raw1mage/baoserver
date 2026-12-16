@@ -628,13 +628,13 @@ async function main() {
       assert(slider.value === '5' && volLbl.textContent === '--', 'initial unknown volume renders -- with default slider 5: ' + volLbl.textContent);
       slider.value = '8';
       await slider.trigger('input');
-      assert(volLbl.textContent === '80%', 'input updates readout immediately');
+      assert(volLbl.textContent === '8/10', 'input updates readout immediately');
       await slider.trigger('change');
-      assert(slider.value === '8' && volLbl.textContent === '80%', 'change commits 80% without extra button');
+      assert(slider.value === '8' && volLbl.textContent === '8/10', 'change commits 8/10 without extra button');
       await upBtn.trigger('click');
-      assert(slider.value === '9' && volLbl.textContent === '90%', 'right arrow moves slider +1 immediately');
+      assert(slider.value === '9' && volLbl.textContent === '9/10', 'right arrow moves slider +1 immediately');
       await downBtn.trigger('click');
-      assert(slider.value === '8' && volLbl.textContent === '80%', 'left arrow moves slider -1 immediately');
+      assert(slider.value === '8' && volLbl.textContent === '8/10', 'left arrow moves slider -1 immediately');
       assert(micBtn.getAttribute('aria-pressed') === 'false', 'mic starts unmuted');
       await micBtn.trigger('click');
       assert(micBtn.getAttribute('aria-pressed') === 'true' && micBtn.classList.contains('btn-danger'), 'mic switches to muted state');

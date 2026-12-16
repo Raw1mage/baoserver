@@ -84,7 +84,7 @@ details.nav-audience-group > summary:hover { background: var(--surface-hover); c
   .topbar-tts-form { flex: 1 1 100%; max-width: none; }
   .dock-compact-row { padding: 4px 8px; gap: 4px; }
   .dock-vol-slider { width: 52px; }
-  .dock-vol-readout { min-width: 2.3em; font-size: 0.78rem; }
+  .dock-vol-readout { min-width: 2.8em; font-size: 0.78rem; white-space: nowrap; }
   .dock-actions { gap: 2px; }
 }
 @media (min-width: 768px) {
@@ -261,7 +261,7 @@ details.nav-audience-group > summary:hover { background: var(--surface-hover); c
 .vol-control-row { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; width: 100%; min-width: 0; }
 .vol-arrow-btn { flex: 0 0 44px; width: 44px; min-height: 44px; }
 .vol-slider { flex: 1 1 auto; min-width: 0; height: 28px; accent-color: var(--primary); cursor: pointer; }
-.vol-readout { flex: 0 0 auto; min-width: 3.1em; text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; font-size: 0.9rem; color: var(--text); }
+.vol-readout { flex: 0 0 auto; min-width: 3.1em; text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; font-size: 0.9rem; color: var(--text); white-space: nowrap; }
 .more-menu { position: relative; display: inline-block; }
 .more-menu > summary { list-style: none; }
 .more-menu > summary::-webkit-details-marker { display: none; }

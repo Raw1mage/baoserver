@@ -91,8 +91,8 @@ class AlarmRingtoneAndSilentYtTest(unittest.TestCase):
 
             db = PortalDatabase(db_path)
             try:
-                self.assertEqual(run_migrations(db), 14)
-                self.assertEqual(run_migrations(db), 14)
+                self.assertEqual(run_migrations(db), 15)
+                self.assertEqual(run_migrations(db), 15)
                 cols = {r["name"] for r in db.fetchall("PRAGMA table_info(box_alarms)")}
                 self.assertTrue({"ringtone_type", "ringtone_source", "ringtone_title"}.issubset(cols))
                 al = db.fetchone("SELECT ringtone_type, ringtone_source, ringtone_title FROM box_alarms WHERE alarm_id = 'old-a1'")

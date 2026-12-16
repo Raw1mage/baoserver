@@ -82,7 +82,15 @@
 
     let devices = [], activeDevid = "", browserQueue = [], browserIndex = -1, currentPreview = null, evtSrc = null, volTimer = null, volSeq = 0;
     let speakerSnap = { play_state: "stopped", media_state: "idle", play_mode: "sequential", tracks: [] };
-    const volMap = new Map(), micMap = new Map(), btMap = new Map(), seqMap = new Map(), bootMap = new Map(), mqttMap = new Map();
+    const volMap = new Map(), micMap = new Map(), btMap = new Map(), seqMap = new Map(), bootMap = new Map(), mqttMap = new Map(), inFlightVolMap = new Map();
+    const hasInFlightVol = (d) => Boolean(d && (inFlightVolMap.get(d) || 0) > 0);
+    const incInFlightVol = (d) => { if (d) inFlightVolMap.set(d, (inFlightVolMap.get(d) || 0) + 1); };
+    const decInFlightVol = (d) => {
+      if (!d) return;
+      const n = (inFlightVolMap.get(d) || 0) - 1;
+      if (n > 0) inFlightVolMap.set(d, n);
+      else inFlightVolMap.delete(d);
+    };
 
     const ic = () => globalThis.BaoPortalIcons || null;
     const setBtn = (btn, iconName, lbl, sz = 15) => {
@@ -186,11 +194,13 @@
       if (v === null || v === undefined || !Number.isFinite(Number(v))) {
         volSliderTop.value = "5";
         volReadoutTop.textContent = "--";
+        volReadoutTop.title = "目前音量未知";
         return;
       }
       const n = clampVol(v);
       volSliderTop.value = String(n);
-      volReadoutTop.textContent = `${n * 10}%`;
+      volReadoutTop.textContent = `${n}/10`;
+      volReadoutTop.title = `目前音量 ${n} / 10`;
     }
 
     function syncBtUi(connected) {
@@ -208,7 +218,7 @@
       muteBtn.setAttribute("data-tooltip", m ? "解除靜音" : "麥克風靜音");
     }
 
-    function shouldApplyState(devid, seqRaw, bootIdRaw) {
+    function shouldApplyState(devid, seqRaw, bootIdRaw, commitSeq = true) {
       if (seqRaw === undefined || seqRaw === null) return true;
       const seq = Number(seqRaw);
       if (!Number.isFinite(seq) || seq < 0) return true;
@@ -216,14 +226,16 @@
       const bootId = bootIdRaw ? String(bootIdRaw) : "";
       const prevBoot = bootMap.get(dev) || "";
       if (bootId && prevBoot && bootId !== prevBoot) {
-        bootMap.set(dev, bootId);
-        seqMap.set(dev, seq);
+        if (commitSeq) {
+          bootMap.set(dev, bootId);
+          seqMap.set(dev, seq);
+        }
         return true;
       }
-      if (bootId && !prevBoot) bootMap.set(dev, bootId);
+      if (bootId && !prevBoot && commitSeq) bootMap.set(dev, bootId);
       const prevSeq = seqMap.has(dev) ? seqMap.get(dev) : -1;
       if (seq <= prevSeq) return false;
-      seqMap.set(dev, seq);
+      if (commitSeq) seqMap.set(dev, seq);
       return true;
     }
 
@@ -260,7 +272,7 @@
       }
     }
 
-    function applyEnvelope(input, fallbackDevid = "") {
+    function applyEnvelope(input, fallbackDevid = "", opts = {}) {
       if (!input) {
         renderSnapshotDOM(null);
         return false;
@@ -271,13 +283,17 @@
       if (activeDevid && dev && dev !== activeDevid) return false;
       const seqRaw = input && input.state_seq !== undefined ? input.state_seq : (snap && snap.state_seq);
       const bootRaw = (input && input.server_boot_id) || (snap && snap.server_boot_id) || "";
-      if (!shouldApplyState(dev, seqRaw, bootRaw)) return false;
+      const commitSeq = opts && opts.commitSeq !== undefined ? Boolean(opts.commitSeq) : true;
+      if (!shouldApplyState(dev, seqRaw, bootRaw, commitSeq)) return false;
       if (input && input.mqtt && dev) {
         mqttMap.set(dev, input.mqtt);
         if (input.mqtt.volume !== undefined && input.mqtt.volume !== null) {
           const v = clampVol(input.mqtt.volume);
-          volMap.set(dev, v);
-          if (volTimer === null) syncVolUi(v);
+          const pendingVol = dev === activeDevid && (volTimer !== null || hasInFlightVol(dev));
+          if (!pendingVol) {
+            volMap.set(dev, v);
+            syncVolUi(v);
+          }
         }
         if (Object.prototype.hasOwnProperty.call(input.mqtt, "mic_muted")) {
           const muted = Boolean(input.mqtt.mic_muted);
@@ -305,24 +321,48 @@
     async function sendMqtt(cmd, extra, opts = {}) {
       if (!activeDevid) return null;
       const expectedDev = opts.expectedDevid || activeDevid;
+      const isVolCmd = cmd === "vol_set" || cmd === "vol_up" || cmd === "vol_down";
+      if (isVolCmd) incInFlightVol(expectedDev);
       setDockBanner("");
       try {
         const res = await callApi(`/api/portal/devices/${encodeURIComponent(expectedDev)}/mqtt/control`, { method: "POST", body: JSON.stringify({ command: cmd, ...(extra || {}) }) });
+        const deliv = (res && res.delivery && typeof res.delivery === "object") ? res.delivery : null;
+        const resVol = (res && res.volume !== undefined && res.volume !== null)
+          ? res.volume
+          : (deliv && deliv.volume !== undefined && deliv.volume !== null ? deliv.volume : null);
+        const hasResMic = Boolean(res && Object.prototype.hasOwnProperty.call(res, "mic_muted"));
+        const hasDelivMic = Boolean(deliv && Object.prototype.hasOwnProperty.call(deliv, "mic_muted"));
+        const resMic = hasResMic ? res.mic_muted : (hasDelivMic ? deliv.mic_muted : undefined);
         const freshVolSeq = opts.volReqSeq === undefined || (opts.volReqSeq === volSeq && activeDevid === expectedDev);
-        if (freshVolSeq && activeDevid === expectedDev && res && res.volume !== undefined && res.volume !== null) {
-          volMap.set(expectedDev, clampVol(res.volume));
-          syncVolUi(res.volume);
+        if (freshVolSeq && activeDevid === expectedDev && resVol !== null) {
+          volMap.set(expectedDev, clampVol(resVol));
+          syncVolUi(resVol);
         }
-        if (activeDevid === expectedDev && res && Object.prototype.hasOwnProperty.call(res, "mic_muted")) {
-          micMap.set(expectedDev, Boolean(res.mic_muted));
-          syncMuteUi(res.mic_muted);
+        if (activeDevid === expectedDev && resMic !== undefined) {
+          micMap.set(expectedDev, Boolean(resMic));
+          syncMuteUi(resMic);
         }
-        const resPb = (res && res.playback) || (res && res.delivery && res.delivery.playback);
-        if (resPb) applyEnvelope({ devid: expectedDev, server_boot_id: (res && res.server_boot_id) || (res && res.delivery && res.delivery.server_boot_id) || "", playback: resPb }, expectedDev);
+        const resPb = (res && res.playback) || (deliv && deliv.playback);
+        const resMqtt = (res && res.mqtt) || (deliv && deliv.mqtt) || null;
+        if (resPb) {
+          const env = {
+            devid: expectedDev,
+            server_boot_id: (res && res.server_boot_id) || (deliv && deliv.server_boot_id) || "",
+            playback: resPb,
+          };
+          if (resMqtt) env.mqtt = resMqtt;
+          applyEnvelope(env, expectedDev, { commitSeq: Boolean(resMqtt) });
+        }
         return res;
       } catch (err) {
+        const freshErrSeq = opts.volReqSeq === undefined || opts.volReqSeq === volSeq;
+        if (isVolCmd && freshErrSeq && activeDevid === expectedDev) {
+          syncVolUi(volMap.has(expectedDev) ? volMap.get(expectedDev) : null);
+        }
         setDockBanner(fmtMqttErr(err, { context: "control", fallback: `指令 ${cmd} 失敗` }), true);
         return null;
+      } finally {
+        if (isVolCmd) decInFlightVol(expectedDev);
       }
     }
 
@@ -425,12 +465,14 @@
         callApi(`/api/portal/devices/${encodeURIComponent(activeDevid)}/mqtt/status`).catch(() => null),
       ]);
       if (!sseReceived && mqRes && mqRes.mqtt && activeDevid === devid) {
-        if (mqRes.mqtt.volume !== undefined && mqRes.mqtt.volume !== null) volMap.set(activeDevid, clampVol(mqRes.mqtt.volume));
+        if (mqRes.mqtt.volume !== undefined && mqRes.mqtt.volume !== null && !hasInFlightVol(activeDevid)) {
+          volMap.set(activeDevid, clampVol(mqRes.mqtt.volume));
+        }
         if (Object.prototype.hasOwnProperty.call(mqRes.mqtt, "mic_muted")) micMap.set(activeDevid, Boolean(mqRes.mqtt.mic_muted));
         if (Object.prototype.hasOwnProperty.call(mqRes.mqtt, "bluetooth_connected")) btMap.set(activeDevid, Boolean(mqRes.mqtt.bluetooth_connected));
       }
       if (activeDevid === devid) {
-        if (volTimer === null) syncVolUi(volMap.has(activeDevid) ? volMap.get(activeDevid) : null);
+        if (volTimer === null && !hasInFlightVol(activeDevid)) syncVolUi(volMap.has(activeDevid) ? volMap.get(activeDevid) : null);
         syncMuteUi(Boolean(micMap.get(activeDevid)));
         syncBtUi(Boolean(btMap.get(activeDevid)));
         if (pbRes && pbRes.playback) applyEnvelope(pbRes, activeDevid);
@@ -480,7 +522,7 @@
       window.addEventListener("bao:playback-updated", (ev) => {
         const det = (ev && ev.detail) || {};
         if (det.devid && det.devid !== activeDevid) bindDevice(det.devid, det);
-        else if (det.playback) applyEnvelope(det);
+        else if (det.playback) applyEnvelope(det, "", { commitSeq: Boolean(det.mqtt) });
       });
     }
 

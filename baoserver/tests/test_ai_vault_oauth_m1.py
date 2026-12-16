@@ -187,8 +187,8 @@ class AiVaultOAuthM1Tests(unittest.TestCase):
 
             db = PortalDatabase(db_path)
             try:
-                self.assertEqual(run_migrations(db), 14)
-                self.assertEqual(run_migrations(db), 14)
+                self.assertEqual(run_migrations(db), 15)
+                self.assertEqual(run_migrations(db), 15)
                 self.assertEqual(db.scalar("PRAGMA foreign_keys"), 1)
                 self.assertEqual(db.fetchall("PRAGMA foreign_key_check"), [])
                 ds = db.fetchone("SELECT llm_slot_id, tts_slot_id FROM device_settings WHERE devid = 'dev1'")
@@ -923,7 +923,7 @@ class AiVaultOAuthM4ProjectSelectionTests(unittest.TestCase):
             state = urllib.parse.parse_qs(urllib.parse.urlsplit(json.loads(resp.body)["authorize_url"]).query)["state"][0]
             row = rt.db.fetchone("SELECT project_id FROM oauth_states WHERE state = ?", (state,))
             self.assertEqual(row["project_id"], "")
-        self.assertEqual(rt.db.fetchone("SELECT max(version) AS v FROM schema_migrations")["v"], 14)
+        self.assertEqual(rt.db.fetchone("SELECT max(version) AS v FROM schema_migrations")["v"], 15)
 
     def test_tv11_callback_single_active_project_auto_fills_and_ignores_deleted(self) -> None:
         http = _M4Http([{"projectId": "proj-a", "state": "ACTIVE"}, {"projectId": "proj-old", "state": "DELETE_REQUESTED"}])

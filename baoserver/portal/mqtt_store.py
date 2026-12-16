@@ -11,6 +11,7 @@ from typing import Any, Callable
 import uuid
 
 from baoserver.portal.db import PortalDatabase, PortalValidationError, utc_now, utc_now_iso
+from baoserver.portal.db_schema import table_columns
 
 _DEVID_RX = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _SAFE_PK_RX = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
@@ -103,6 +104,65 @@ class MqttDeviceStore:
         self._log_fn = log_fn
         self._state_lock = threading.Lock()
         self._control_state: dict[str, dict[str, Any]] = {}
+        self._persist_control_cols = {"last_volume", "mic_muted"}.issubset(table_columns(self.db, "devices"))
+        self._hydrate_control_states()
+
+    @staticmethod
+    def _default_control_state() -> dict[str, Any]:
+        return {"mic_muted": False, "volume": None, "bluetooth_connected": None, "bluetooth_status": None}
+
+    def _hydrate_control_states(self) -> None:
+        if not self._persist_control_cols:
+            return
+        rows = self.db.fetchall(
+            "SELECT devid, last_volume, mic_muted FROM devices WHERE last_volume IS NOT NULL OR mic_muted != 0"
+        )
+        with self._state_lock:
+            for row in rows:
+                dev = str(row["devid"] or "").strip()
+                if not dev:
+                    continue
+                raw_v = row.get("last_volume")
+                vol = max(0, min(10, int(raw_v))) if raw_v is not None else None
+                self._control_state[dev] = {
+                    "mic_muted": bool(int(row.get("mic_muted") or 0)),
+                    "volume": vol,
+                    "bluetooth_connected": None,
+                    "bluetooth_status": None,
+                }
+
+    def _load_or_default_locked(self, clean_dev: str) -> dict[str, Any]:
+        if clean_dev in self._control_state:
+            return dict(self._control_state[clean_dev])
+        st = self._default_control_state()
+        if clean_dev and self._persist_control_cols:
+            row = self.db.fetchone(
+                "SELECT last_volume, mic_muted FROM devices WHERE devid = ?",
+                (clean_dev,),
+            )
+            if row is not None:
+                raw_v = row.get("last_volume")
+                st["volume"] = max(0, min(10, int(raw_v))) if raw_v is not None else None
+                st["mic_muted"] = bool(int(row.get("mic_muted") or 0))
+                self._control_state[clean_dev] = dict(st)
+        return st
+
+    def _persist_control_state_locked(self, clean_dev: str, st: dict[str, Any]) -> None:
+        if not clean_dev or not self._persist_control_cols:
+            return
+        vol = st.get("volume")
+        muted = 1 if st.get("mic_muted") else 0
+        with self.db.transaction():
+            self.db.execute(
+                """
+                INSERT INTO devices (devid, owner_user_id, nickname, legacy_mode, bound_at, last_volume, mic_muted)
+                VALUES (?, NULL, '', 0, '', ?, ?)
+                ON CONFLICT(devid) DO UPDATE SET
+                    last_volume = excluded.last_volume,
+                    mic_muted = excluded.mic_muted
+                """,
+                (clean_dev, vol, muted),
+            )
 
     def record_control_state(
         self,
@@ -113,20 +173,23 @@ class MqttDeviceStore:
         delta: int | None = None,
         bluetooth_status: Any = _UNSET,
     ) -> dict[str, Any]:
-        """Update in-memory remote state telemetry after a successful MQTT control or BoxStatus report."""
+        """Update and persist remote control state telemetry after MQTT control, voice command, or BoxStatus report."""
         clean_dev = (devid or "").strip()
         cmd = (command or "").strip().lower()
         with self._state_lock:
-            st = dict(
-                self._control_state.get(clean_dev)
-                or {"mic_muted": False, "volume": None, "bluetooth_connected": None, "bluetooth_status": None}
-            )
+            st = self._load_or_default_locked(clean_dev)
+            prev_vol = st.get("volume")
+            prev_muted = bool(st.get("mic_muted", False))
             if cmd == "mic_mute":
                 st["mic_muted"] = True
             elif cmd == "mic_unmute":
                 st["mic_muted"] = False
             elif cmd == "vol_set" and volume is not None:
                 st["volume"] = max(0, min(10, int(volume)))
+            elif cmd == "vol_max":
+                st["volume"] = 10
+            elif cmd == "vol_min":
+                st["volume"] = 0
             elif cmd == "vol_up":
                 step = max(1, int(delta or 1))
                 if st.get("volume") is not None:
@@ -139,16 +202,16 @@ class MqttDeviceStore:
                 bt_conn, bt_raw = _parse_bluetooth_connected(bluetooth_status)
                 st["bluetooth_connected"] = bt_conn
                 st["bluetooth_status"] = bt_raw
-            self._control_state[clean_dev] = st
+            if clean_dev:
+                self._control_state[clean_dev] = dict(st)
+                if st.get("volume") != prev_vol or bool(st.get("mic_muted", False)) != prev_muted:
+                    self._persist_control_state_locked(clean_dev, st)
             return dict(st)
 
     def get_control_state(self, devid: str) -> dict[str, Any]:
         clean_dev = (devid or "").strip()
         with self._state_lock:
-            return dict(
-                self._control_state.get(clean_dev)
-                or {"mic_muted": False, "volume": None, "bluetooth_connected": None, "bluetooth_status": None}
-            )
+            return self._load_or_default_locked(clean_dev)
 
     def _now_iso(self) -> str:
         dt = self._now_fn()

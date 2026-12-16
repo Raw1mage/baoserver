@@ -159,7 +159,7 @@ tls_key_file = "{key_path}"
             try:
                 self.assertEqual(db.scalar("PRAGMA journal_mode"), "wal")
                 self.assertEqual(db.scalar("PRAGMA foreign_keys"), 1)
-                self.assertEqual(run_migrations(db), 14)
+                self.assertEqual(run_migrations(db), 15)
                 tables = {
                     r["name"]
                     for r in db.fetchall("SELECT name FROM sqlite_master WHERE type = 'table'")

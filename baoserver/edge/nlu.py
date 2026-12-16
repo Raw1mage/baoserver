@@ -131,7 +131,7 @@ def business_label(text, intent_raw):
                 if not isinstance(item, dict):
                     continue
                 raw_int = str(item.get("intent") or "").strip()
-                raw_dom = str(item.get("domain") or "").strip()
+                raw_dom = str(item.get("domain") or item.get("english_domain") or "").strip()
                 if m_full := _BIZ_FULL_INTENT_RX.match(raw_int):
                     dom, exact_bi = m_full.group(1), raw_int
                     break

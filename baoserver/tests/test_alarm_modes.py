@@ -66,9 +66,9 @@ class AlarmModesTests(unittest.TestCase):
         try:
             db = PortalDatabase(os.path.join(td, "m.db"))
             try:
-                self.assertEqual(run_migrations(db), 14)
+                self.assertEqual(run_migrations(db), 15)
                 apply_v12_migration(db)
-                self.assertEqual(run_migrations(db), 14)
+                self.assertEqual(run_migrations(db), 15)
                 cols = {r["name"] for r in db.fetchall("PRAGMA table_info(box_alarms)")}
                 self.assertTrue({"alarm_mode", "nag_interval_s", "nag_max_attempts", "override_dnd"}.issubset(cols))
                 tables = {r["name"] for r in db.fetchall("SELECT name FROM sqlite_master WHERE type='table'")}

@@ -81,6 +81,7 @@
     const devicePlaybackMap = new Map();
     const playbackSeqMap = new Map();
     const playbackBootMap = new Map();
+    const inFlightVolMap = new Map();
     let volReqSeq = 0;
     let volThrottleTimer = null;
     let lastSentVol = null;
@@ -90,6 +91,28 @@
     let playToggleBtn = null;
 
     const clampVol = (v) => Math.max(0, Math.min(10, Math.round(Number(v) || 0)));
+    const hasInFlightVol = (d) => Boolean(d && (inFlightVolMap.get(d) || 0) > 0);
+    const incInFlightVol = (d) => { if (d) inFlightVolMap.set(d, (inFlightVolMap.get(d) || 0) + 1); };
+    const decInFlightVol = (d) => {
+      if (!d) return;
+      const n = (inFlightVolMap.get(d) || 0) - 1;
+      if (n > 0) inFlightVolMap.set(d, n);
+      else inFlightVolMap.delete(d);
+    };
+    const readRespVolume = (res) => {
+      if (!res || typeof res !== "object") return null;
+      if (res.volume !== undefined && res.volume !== null) return res.volume;
+      const deliv = res.delivery && typeof res.delivery === "object" ? res.delivery : null;
+      if (deliv && deliv.volume !== undefined && deliv.volume !== null) return deliv.volume;
+      return null;
+    };
+    const readRespMicMuted = (res) => {
+      if (!res || typeof res !== "object") return undefined;
+      if (Object.prototype.hasOwnProperty.call(res, "mic_muted")) return Boolean(res.mic_muted);
+      const deliv = res.delivery && typeof res.delivery === "object" ? res.delivery : null;
+      if (deliv && Object.prototype.hasOwnProperty.call(deliv, "mic_muted")) return Boolean(deliv.mic_muted);
+      return undefined;
+    };
     const getMediaState = (snap) => String((snap && (snap.media_state || snap.play_state)) || "idle").toLowerCase();
 
     function applyPlaybackState(devid, snap, bootIdRaw = "") {
@@ -114,13 +137,15 @@
       return true;
     }
 
-    function dispatchPlaybackSnapshot(devid, resOrPb, bootId = "") {
+    function dispatchPlaybackSnapshot(devid, resOrPb, bootId = "", mqtt = null) {
       const pb = (resOrPb && resOrPb.playback) || resOrPb;
       if (!pb || typeof pb !== "object") return;
       const effBoot = bootId || (resOrPb && resOrPb.server_boot_id) || pb.server_boot_id || "";
       applyPlaybackState(devid, pb, effBoot);
       if (typeof window !== "undefined" && typeof window.dispatchEvent === "function" && typeof globalThis.CustomEvent === "function") {
-        window.dispatchEvent(new globalThis.CustomEvent("bao:playback-updated", { detail: { devid, playback: pb, server_boot_id: effBoot } }));
+        const detail = { devid, playback: pb, server_boot_id: effBoot };
+        if (mqtt && typeof mqtt === "object") detail.mqtt = mqtt;
+        window.dispatchEvent(new globalThis.CustomEvent("bao:playback-updated", { detail }));
       }
     }
 
@@ -136,7 +161,7 @@
       const v = clampVol(val);
       if (volSlider) volSlider.value = String(v);
       if (volLbl) {
-        volLbl.textContent = `${v * 10}%`;
+        volLbl.textContent = `${v}/10`;
         volLbl.title = `目前音量 ${v} / 10`;
       }
       return v;
@@ -185,7 +210,8 @@
         });
         const deliv = res.delivery || {};
         const pb = (res && res.playback) || deliv.playback;
-        if (pb) dispatchPlaybackSnapshot(devidAtSend, pb, (res && res.server_boot_id) || deliv.server_boot_id || "");
+        const resMqtt = (res && res.mqtt) || deliv.mqtt || null;
+        if (pb) dispatchPlaybackSnapshot(devidAtSend, pb, (res && res.server_boot_id) || deliv.server_boot_id || "", resMqtt);
         const mid = deliv.message_id ? ` · ${String(deliv.message_id).slice(0, 8)}` : "";
         if (mqttStatusEl) setBanner(mqttStatusEl, `指令「${command}」已推播${mid}`);
         return res;
@@ -203,11 +229,19 @@
       const prevCommitted = deviceVolMap.has(devidAtSend) ? deviceVolMap.get(devidAtSend) : null;
       const seq = ++volReqSeq;
       lastSentVol = nextVol;
-      const res = await sendMqttControl("vol_set", { volume: nextVol });
+      incInFlightVol(devidAtSend);
+      let res = null;
+      try {
+        res = await sendMqttControl("vol_set", { volume: nextVol });
+      } finally {
+        decInFlightVol(devidAtSend);
+      }
       if (seq !== volReqSeq || currentDevid !== devidAtSend) return Boolean(res);
       if (res) {
-        const serverVol = res.volume !== undefined && res.volume !== null ? clampVol(res.volume) : nextVol;
+        const rawVol = readRespVolume(res);
+        const serverVol = rawVol !== null ? clampVol(rawVol) : nextVol;
         deviceVolMap.set(devidAtSend, serverVol);
+        lastSentVol = serverVol;
         syncVolUi(serverVol);
         return true;
       }
@@ -223,16 +257,35 @@
       const cmd = delta < 0 ? "vol_down" : "vol_up";
       const ok = await runBusy(btn, null, async () => {
         const prevCommitted = deviceVolMap.has(devidAtSend) ? deviceVolMap.get(devidAtSend) : null;
-        const curDisplayed = volSlider ? clampVol(volSlider.value) : (prevCommitted !== null ? prevCommitted : 5);
-        const nextVol = syncVolUi(curDisplayed + delta);
+        const hasKnownVol = prevCommitted !== null && prevCommitted !== undefined;
+        const nextVol = hasKnownVol ? syncVolUi(prevCommitted + delta) : null;
         const seq = ++volReqSeq;
         lastSentVol = nextVol;
-        const res = await sendMqttControl(cmd, { delta: Math.abs(delta) });
+        incInFlightVol(devidAtSend);
+        let res = null;
+        try {
+          res = await sendMqttControl(cmd, { delta: Math.abs(delta) });
+        } finally {
+          decInFlightVol(devidAtSend);
+        }
         if (seq === volReqSeq && currentDevid === devidAtSend) {
           if (res) {
-            const serverVol = res.volume !== undefined && res.volume !== null ? clampVol(res.volume) : nextVol;
-            deviceVolMap.set(devidAtSend, serverVol);
-            syncVolUi(serverVol);
+            const rawVol = readRespVolume(res);
+            if (rawVol !== null) {
+              const serverVol = clampVol(rawVol);
+              deviceVolMap.set(devidAtSend, serverVol);
+              lastSentVol = serverVol;
+              syncVolUi(serverVol);
+              return true;
+            }
+            if (hasKnownVol) {
+              deviceVolMap.set(devidAtSend, nextVol);
+              lastSentVol = nextVol;
+              syncVolUi(nextVol);
+              return true;
+            }
+            lastSentVol = null;
+            syncVolUi(null);
             return true;
           }
           lastSentVol = null;
@@ -253,7 +306,8 @@
         const res = await sendMqttControl(targetMuted ? "mic_mute" : "mic_unmute");
         if (currentDevid === devidAtSend) {
           if (res) {
-            const nextMuted = Object.prototype.hasOwnProperty.call(res, "mic_muted") ? Boolean(res.mic_muted) : targetMuted;
+            const respMuted = readRespMicMuted(res);
+            const nextMuted = respMuted !== undefined ? respMuted : targetMuted;
             deviceMicMap.set(devidAtSend, nextMuted);
             syncMicToggleUi(nextMuted);
             return true;
@@ -335,7 +389,7 @@
       volSlider.addEventListener("input", () => {
         const nextVol = clampVol(volSlider.value);
         if (volLbl) {
-          volLbl.textContent = `${nextVol * 10}%`;
+          volLbl.textContent = `${nextVol}/10`;
           volLbl.title = `目前音量 ${nextVol} / 10`;
         }
         clearVolTimer();
@@ -347,8 +401,7 @@
       volSlider.addEventListener("change", () => {
         clearVolTimer();
         const nextVol = clampVol(volSlider.value);
-        const curCommitted = currentDevid && deviceVolMap.has(currentDevid) ? deviceVolMap.get(currentDevid) : null;
-        if (nextVol !== lastSentVol || curCommitted !== nextVol) return dispatchVolumeSet(nextVol);
+        if (nextVol !== lastSentVol) return dispatchVolumeSet(nextVol);
         return undefined;
       });
 
@@ -392,9 +445,12 @@
         syncMicToggleUi(muted);
       }
       if (mqtt && mqtt.volume !== undefined && mqtt.volume !== null) {
-        const v = clampVol(mqtt.volume);
-        if (currentDevid) deviceVolMap.set(currentDevid, v);
-        syncVolUi(v);
+        if (volThrottleTimer === null && !hasInFlightVol(currentDevid)) {
+          const v = clampVol(mqtt.volume);
+          if (currentDevid) deviceVolMap.set(currentDevid, v);
+          lastSentVol = v;
+          syncVolUi(v);
+        }
       }
       if (mqttOfflineNotice && !pushReady) {
         const spanEl = mqttOfflineNotice.querySelector ? mqttOfflineNotice.querySelector("span") : null;
